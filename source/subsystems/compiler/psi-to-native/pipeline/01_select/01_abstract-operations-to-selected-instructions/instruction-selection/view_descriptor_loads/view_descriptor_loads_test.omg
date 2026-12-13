@@ -694,3 +694,78 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
     require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
     require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
 }
+
+public machine test_base_view_readiness_csr_and_exit_jump_bfs()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. Base-view readiness CSR worklist over 6 vregs:
+    //    v0 = (place 7, slot 0), v1 = (place 9, slot 1)
+    //    Copy: v0 -> v2, v4 -> v5
+    //    Uniform param 0 (vreg 4): incoming args [v0, v2] (both place 7) -> settles v4 = place 7 -> copies to v5!
+    //    Conflicted param 1 (vreg 3): incoming args [v0, v1] (place 7 vs 9) -> stays invalid!
+    let copy_offsets: [u64; 7] = [0u64, 1u64, 1u64, 1u64, 1u64, 2u64, 2u64];
+    let copy_targets: [u64; 2] = [2u64, 5u64];
+    // Arg watchers: v0 -> [p0, p1], v1 -> [p1], v2 -> [p0].
+    let arg_offsets: [u64; 7] = [0u64, 2u64, 3u64, 4u64, 4u64, 4u64, 4u64];
+    let arg_watchers: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
+    let param_vregs: [u64; 2] = [4u64, 3u64];
+    let empty_view: |vdl|::BaseViewEntry = |vdl|::BaseViewEntry {
+        valid: false,
+        place_id: 0u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    mutable param_remaining: [u64; 2] = [2u64, 2u64];
+    mutable param_agreed: [|vdl|::BaseViewEntry; 2] = [empty_view, empty_view];
+    mutable param_conflicted: [bool; 2] = [false, false];
+    mutable base_views: [|vdl|::BaseViewEntry; 6] = [
+        |vdl|::BaseViewEntry {
+            valid: true,
+            place_id: 7u32,
+            has_local_slot: true,
+            local_slot: 0u32
+        },
+        |vdl|::BaseViewEntry {
+            valid: true,
+            place_id: 9u32,
+            has_local_slot: true,
+            local_slot: 1u32
+        },
+        empty_view,
+        empty_view,
+        empty_view,
+        empty_view
+    ];
+    mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    |vdl|::propagate_base_view_worklist_csr(
+        6u64,
+        2u64,
+        @copy_offsets[..],
+        @copy_targets[..],
+        @arg_offsets[..],
+        @arg_watchers[..],
+        @param_vregs[..],
+        @mutable param_remaining[..],
+        @mutable param_agreed[..],
+        @mutable param_conflicted[..],
+        @mutable base_views[..],
+        @mutable worklist[..]
+    );
+    require_true(base_views[2u64].valid && base_views[2u64].place_id == 7u32);
+    require_true(!base_views[3u64].valid && param_conflicted[1u64]);
+    require_true(base_views[4u64].valid && base_views[4u64].place_id == 7u32);
+    require_true(base_views[5u64].valid && base_views[5u64].place_id == 7u32);
+
+    // 2. Reverse-jump exit BFS over 5 blocks:
+    //    B0 --Jump--> B1 --Jump--> B2 (Exit); B3 (non-jump branch); B4 --Jump--> B3.
+    //    Reverse jumps: B1 <- [B0], B2 <- [B1], B3 <- [B4].
+    let jump_pred_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
+    let jump_pred_blocks: [u64; 3] = [0u64, 1u64, 4u64];
+    mutable exits: [bool; 5] = [false, false, true, false, false];
+    mutable exit_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    |vdl|::mark_exit_jump_blocks_bfs(5u64, @jump_pred_offsets[..], @jump_pred_blocks[..], @mutable exits[..], @mutable exit_worklist[..]);
+    require_true(exits[0u64] && exits[1u64] && exits[2u64]);
+    require_true(!exits[3u64] && !exits[4u64]);
+}

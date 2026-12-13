@@ -1710,55 +1710,117 @@ fn compute_base_views(
     if copy_edges.is_empty() && edge_bindings.is_empty() {
         return base_view;
     }
-    if edge_bindings.len() > 1 && !edge_bindings.is_sorted_by_key(|&(param, _)| param) {
-        edge_bindings.sort_unstable_by_key(|&(param, _)| param);
+    let vreg_count = base_view.len();
+
+    // Outgoing CSR over SSA `CopyI64` edges keyed by `src`.
+    let mut copy_offsets = vec![0usize; vreg_count + 1];
+    for &(src, dst) in &copy_edges {
+        let src_idx = src.0 as usize;
+        let dst_idx = dst.0 as usize;
+        if src_idx < vreg_count && dst_idx < vreg_count {
+            copy_offsets[src_idx + 1] += 1;
+        }
+    }
+    for vreg_index in 0..vreg_count {
+        copy_offsets[vreg_index + 1] += copy_offsets[vreg_index];
+    }
+    let mut copy_cursor = copy_offsets[..vreg_count].to_vec();
+    let mut copy_targets = vec![0usize; copy_offsets[vreg_count]];
+    for &(src, dst) in &copy_edges {
+        let src_idx = src.0 as usize;
+        let dst_idx = dst.0 as usize;
+        if src_idx < vreg_count && dst_idx < vreg_count {
+            let slot = copy_cursor[src_idx];
+            copy_targets[slot] = dst_idx;
+            copy_cursor[src_idx] = slot + 1;
+        }
     }
 
-    // Propagate immutable view bases through SSA copies and uniform block parameters.
-    loop {
-        let mut changed = false;
-        for &(src, dst) in &copy_edges {
-            let dst_idx = dst.0 as usize;
-            if dst_idx < base_view.len()
-                && base_view[dst_idx].is_none()
-                && let Some(view) = base_view.get(src.0 as usize).copied().flatten()
-            {
-                base_view[dst_idx] = Some(view);
-                changed = true;
+    // Argument-to-parameter readiness CSR over distinct non-self `(param, arg)` bindings.
+    edge_bindings.retain(|&(param, arg)| param != arg);
+    edge_bindings.sort_unstable();
+    edge_bindings.dedup();
+    let mut param_vregs: Vec<usize> = Vec::new();
+    let mut param_remaining: Vec<u32> = Vec::new();
+    let mut arg_offsets = vec![0usize; vreg_count + 1];
+    let mut arg_watch_pairs: Vec<(usize, usize)> = Vec::with_capacity(edge_bindings.len());
+    for chunk in edge_bindings.chunk_by(|a, b| a.0 == b.0) {
+        let param_idx = chunk[0].0.0 as usize;
+        if param_idx >= vreg_count || base_view[param_idx].is_some() {
+            continue;
+        }
+        let param_slot = param_vregs.len();
+        param_vregs.push(param_idx);
+        param_remaining.push(chunk.len() as u32);
+        for &(_, arg) in chunk {
+            let arg_idx = arg.0 as usize;
+            if arg_idx < vreg_count {
+                arg_offsets[arg_idx + 1] += 1;
+                arg_watch_pairs.push((arg_idx, param_slot));
             }
         }
-        for chunk in edge_bindings.chunk_by(|a, b| a.0 == b.0) {
-            let param = chunk[0].0;
-            let param_idx = param.0 as usize;
-            if param_idx >= base_view.len() || base_view[param_idx].is_some() {
+    }
+    let param_count = param_vregs.len();
+    for vreg_index in 0..vreg_count {
+        arg_offsets[vreg_index + 1] += arg_offsets[vreg_index];
+    }
+    let mut arg_cursor = arg_offsets[..vreg_count].to_vec();
+    let mut arg_watchers = vec![0usize; arg_offsets[vreg_count]];
+    for (arg_idx, param_slot) in arg_watch_pairs {
+        let slot = arg_cursor[arg_idx];
+        arg_watchers[slot] = param_slot;
+        arg_cursor[arg_idx] = slot + 1;
+    }
+
+    // Propagate immutable view bases through SSA copies and uniform block parameters in O(V + C + B).
+    let mut param_agreed: Vec<Option<(PlaceId, Option<LocalStorageSlotId>)>> =
+        vec![None; param_count];
+    let mut param_conflicted = vec![false; param_count];
+    let mut worklist = std::collections::VecDeque::new();
+    for (vreg_index, entry) in base_view.iter().enumerate() {
+        if entry.is_some()
+            && (copy_offsets[vreg_index] < copy_offsets[vreg_index + 1]
+                || arg_offsets[vreg_index] < arg_offsets[vreg_index + 1])
+        {
+            worklist.push_back(vreg_index);
+        }
+    }
+    while let Some(src_index) = worklist.pop_front() {
+        let Some(view) = base_view[src_index] else {
+            continue;
+        };
+        for &dst_index in &copy_targets[copy_offsets[src_index]..copy_offsets[src_index + 1]] {
+            if base_view[dst_index].is_none() {
+                base_view[dst_index] = Some(view);
+                if copy_offsets[dst_index] < copy_offsets[dst_index + 1]
+                    || arg_offsets[dst_index] < arg_offsets[dst_index + 1]
+                {
+                    worklist.push_back(dst_index);
+                }
+            }
+        }
+        for &param_slot in &arg_watchers[arg_offsets[src_index]..arg_offsets[src_index + 1]] {
+            let param_idx = param_vregs[param_slot];
+            if param_conflicted[param_slot] || base_view[param_idx].is_some() {
                 continue;
             }
-            let mut agreed: Option<(PlaceId, Option<LocalStorageSlotId>)> = None;
-            let mut uniform = true;
-            for &(_, arg) in chunk {
-                if arg == param {
+            match param_agreed[param_slot] {
+                None => param_agreed[param_slot] = Some(view),
+                Some(prev) if prev == view => {}
+                Some(_) => {
+                    param_conflicted[param_slot] = true;
                     continue;
                 }
-                let Some(view) = base_view.get(arg.0 as usize).copied().flatten() else {
-                    uniform = false;
-                    break;
-                };
-                match agreed {
-                    None => agreed = Some(view),
-                    Some(prev) if prev == view => {}
-                    Some(_) => {
-                        uniform = false;
-                        break;
-                    }
+            }
+            param_remaining[param_slot] -= 1;
+            if param_remaining[param_slot] == 0 {
+                base_view[param_idx] = Some(view);
+                if copy_offsets[param_idx] < copy_offsets[param_idx + 1]
+                    || arg_offsets[param_idx] < arg_offsets[param_idx + 1]
+                {
+                    worklist.push_back(param_idx);
                 }
             }
-            if uniform && let Some(view) = agreed {
-                base_view[param_idx] = Some(view);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
         }
     }
     base_view

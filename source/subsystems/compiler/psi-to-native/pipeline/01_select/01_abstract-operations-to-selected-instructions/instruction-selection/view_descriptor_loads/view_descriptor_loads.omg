@@ -1131,3 +1131,715 @@ public machine build_dominator_euler_tour_from_idom(
         }
     }
 }
+
+public data BaseViewEntry [copy] {
+    valid: bool;
+    place_id: u32;
+    has_local_slot: bool;
+    local_slot: u32;
+}
+
+machine base_views_equal(
+    left_entry: BaseViewEntry,
+    right_entry: BaseViewEntry
+) -> bool {
+    left_entry.valid == right_entry.valid && left_entry.place_id == right_entry.place_id && left_entry.has_local_slot == right_entry.has_local_slot
+        && left_entry.local_slot == right_entry.local_slot
+}
+
+machine seed_base_view_worklist_loop(
+    vreg_index: u64,
+    vreg_count: u64,
+    base_views: @[BaseViewEntry],
+    copy_offsets: @[u64],
+    arg_offsets: @[u64],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count <= base_views.length
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count + 1u64 <= arg_offsets.length
+    requires vreg_count <= worklist.length
+    requires vreg_index <= vreg_count
+    requires queue_tail <= vreg_index
+    terminates by vreg_count - vreg_index
+{
+    match vreg_index >= vreg_count {
+        true -> queue_tail,
+        false ->
+            match base_views[vreg_index].valid && (copy_offsets[vreg_index] < copy_offsets[vreg_index + 1u64] || arg_offsets[vreg_index] < arg_offsets[vreg_index + 1u64]) {
+                true -> {
+                    worklist[queue_tail] = vreg_index;
+                    seed_base_view_worklist_loop(vreg_index + 1u64, vreg_count, base_views, copy_offsets, arg_offsets, worklist, queue_tail + 1u64)
+                },
+                false -> seed_base_view_worklist_loop(vreg_index + 1u64, vreg_count, base_views, copy_offsets, arg_offsets, worklist, queue_tail)
+            }
+    }
+}
+
+machine propagate_view_copies_step(
+    edge_pos: u64,
+    edge_end: u64,
+    src_view: BaseViewEntry,
+    vreg_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    arg_offsets: @[u64],
+    base_views: @mutable [BaseViewEntry],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count + 1u64 <= arg_offsets.length
+    requires vreg_count <= base_views.length
+    requires vreg_count <= worklist.length
+    requires edge_end <= copy_targets.length
+    requires edge_pos <= edge_end
+    requires queue_tail <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_tail,
+        false -> {
+            let dst_vreg: u64 = copy_targets[edge_pos];
+            match dst_vreg < vreg_count && dst_vreg < base_views.length && dst_vreg < copy_offsets.length && dst_vreg + 1u64 < copy_offsets.length
+                    && dst_vreg < arg_offsets.length && dst_vreg + 1u64 < arg_offsets.length {
+                false ->
+                    propagate_view_copies_step(
+                        edge_pos + 1u64,
+                        edge_end,
+                        src_view,
+                        vreg_count,
+                        copy_offsets,
+                        copy_targets,
+                        arg_offsets,
+                        base_views,
+                        worklist,
+                        queue_tail
+                    ),
+                true ->
+                    match base_views[dst_vreg].valid {
+                        true ->
+                            propagate_view_copies_step(
+                                edge_pos + 1u64,
+                                edge_end,
+                                src_view,
+                                vreg_count,
+                                copy_offsets,
+                                copy_targets,
+                                arg_offsets,
+                                base_views,
+                                worklist,
+                                queue_tail
+                            ),
+                        false -> {
+                            base_views[dst_vreg] = src_view;
+                            match (copy_offsets[dst_vreg] < copy_offsets[dst_vreg + 1u64] || arg_offsets[dst_vreg] < arg_offsets[dst_vreg + 1u64])
+                                    && queue_tail < worklist.length {
+                                true -> {
+                                    worklist[queue_tail] = dst_vreg;
+                                    propagate_view_copies_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        src_view,
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        arg_offsets,
+                                        base_views,
+                                        worklist,
+                                        queue_tail + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_view_copies_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        src_view,
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        arg_offsets,
+                                        base_views,
+                                        worklist,
+                                        queue_tail
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine propagate_view_param_watchers_step(
+    watch_pos: u64,
+    watch_end: u64,
+    src_view: BaseViewEntry,
+    vreg_count: u64,
+    param_count: u64,
+    copy_offsets: @[u64],
+    arg_offsets: @[u64],
+    arg_watchers: @[u64],
+    param_vregs: @[u64],
+    param_remaining: @mutable [u64],
+    param_agreed: @mutable [BaseViewEntry],
+    param_conflicted: @mutable [bool],
+    base_views: @mutable [BaseViewEntry],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires param_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count + 1u64 <= arg_offsets.length
+    requires vreg_count <= base_views.length
+    requires vreg_count <= worklist.length
+    requires param_count <= param_vregs.length
+    requires param_count <= param_remaining.length
+    requires param_count <= param_agreed.length
+    requires param_count <= param_conflicted.length
+    requires watch_end <= arg_watchers.length
+    requires watch_pos <= watch_end
+    requires queue_tail <= worklist.length
+    terminates by watch_end - watch_pos
+{
+    match watch_pos >= watch_end {
+        true -> queue_tail,
+        false -> {
+            let p_slot: u64 = arg_watchers[watch_pos];
+            match p_slot < param_count && p_slot < param_vregs.length && p_slot < param_remaining.length && p_slot < param_agreed.length && p_slot < param_conflicted.length {
+                false ->
+                    propagate_view_param_watchers_step(
+                        watch_pos + 1u64,
+                        watch_end,
+                        src_view,
+                        vreg_count,
+                        param_count,
+                        copy_offsets,
+                        arg_offsets,
+                        arg_watchers,
+                        param_vregs,
+                        param_remaining,
+                        param_agreed,
+                        param_conflicted,
+                        base_views,
+                        worklist,
+                        queue_tail
+                    ),
+                true -> {
+                    let param_vreg: u64 = param_vregs[p_slot];
+                    transition param_vreg < 256u64 {
+                        false ->
+                            propagate_view_param_watchers_step(
+                                watch_pos + 1u64,
+                                watch_end,
+                                src_view,
+                                vreg_count,
+                                param_count,
+                                copy_offsets,
+                                arg_offsets,
+                                arg_watchers,
+                                param_vregs,
+                                param_remaining,
+                                param_agreed,
+                                param_conflicted,
+                                base_views,
+                                worklist,
+                                queue_tail
+                            ),
+                        true -> {
+                            let param_next: u64 = param_vreg +% 1u64;
+                            match param_vreg < vreg_count && param_vreg < base_views.length && param_vreg < copy_offsets.length && param_next < copy_offsets.length
+                                    && param_vreg < arg_offsets.length && param_next < arg_offsets.length && !param_conflicted[p_slot] && !base_views[param_vreg].valid
+                                    && param_remaining[p_slot] > 0u64 {
+                                false ->
+                                    propagate_view_param_watchers_step(
+                                        watch_pos + 1u64,
+                                        watch_end,
+                                        src_view,
+                                        vreg_count,
+                                        param_count,
+                                        copy_offsets,
+                                        arg_offsets,
+                                        arg_watchers,
+                                        param_vregs,
+                                        param_remaining,
+                                        param_agreed,
+                                        param_conflicted,
+                                        base_views,
+                                        worklist,
+                                        queue_tail
+                                    ),
+                                true -> {
+                                    let prev_agreed: BaseViewEntry = param_agreed[p_slot];
+                                    let matches_agreed: bool = match !prev_agreed.valid {
+                                        true -> {
+                                            param_agreed[p_slot] = src_view;
+                                            true
+                                        },
+                                        false -> base_views_equal(prev_agreed, src_view)
+                                    };
+                                    match !matches_agreed {
+                                        true -> {
+                                            param_conflicted[p_slot] = true;
+                                            propagate_view_param_watchers_step(
+                                                watch_pos + 1u64,
+                                                watch_end,
+                                                src_view,
+                                                vreg_count,
+                                                param_count,
+                                                copy_offsets,
+                                                arg_offsets,
+                                                arg_watchers,
+                                                param_vregs,
+                                                param_remaining,
+                                                param_agreed,
+                                                param_conflicted,
+                                                base_views,
+                                                worklist,
+                                                queue_tail
+                                            )
+                                        },
+                                        false -> {
+                                            let next_rem: u64 = param_remaining[p_slot] - 1u64;
+                                            param_remaining[p_slot] = next_rem;
+                                            match next_rem == 0u64 {
+                                                false ->
+                                                    propagate_view_param_watchers_step(
+                                                        watch_pos + 1u64,
+                                                        watch_end,
+                                                        src_view,
+                                                        vreg_count,
+                                                        param_count,
+                                                        copy_offsets,
+                                                        arg_offsets,
+                                                        arg_watchers,
+                                                        param_vregs,
+                                                        param_remaining,
+                                                        param_agreed,
+                                                        param_conflicted,
+                                                        base_views,
+                                                        worklist,
+                                                        queue_tail
+                                                    ),
+                                                true -> {
+                                                    base_views[param_vreg] = src_view;
+                                                    match (copy_offsets[param_vreg] < copy_offsets[param_next] || arg_offsets[param_vreg] < arg_offsets[param_next])
+                                                            && queue_tail < worklist.length {
+                                                        true -> {
+                                                            worklist[queue_tail] = param_vreg;
+                                                            propagate_view_param_watchers_step(
+                                                                watch_pos + 1u64,
+                                                                watch_end,
+                                                                src_view,
+                                                                vreg_count,
+                                                                param_count,
+                                                                copy_offsets,
+                                                                arg_offsets,
+                                                                arg_watchers,
+                                                                param_vregs,
+                                                                param_remaining,
+                                                                param_agreed,
+                                                                param_conflicted,
+                                                                base_views,
+                                                                worklist,
+                                                                queue_tail + 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            propagate_view_param_watchers_step(
+                                                                watch_pos + 1u64,
+                                                                watch_end,
+                                                                src_view,
+                                                                vreg_count,
+                                                                param_count,
+                                                                copy_offsets,
+                                                                arg_offsets,
+                                                                arg_watchers,
+                                                                param_vregs,
+                                                                param_remaining,
+                                                                param_agreed,
+                                                                param_conflicted,
+                                                                base_views,
+                                                                worklist,
+                                                                queue_tail
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_base_view_bfs_loop(
+    vreg_count: u64,
+    param_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    arg_offsets: @[u64],
+    arg_watchers: @[u64],
+    param_vregs: @[u64],
+    param_remaining: @mutable [u64],
+    param_agreed: @mutable [BaseViewEntry],
+    param_conflicted: @mutable [bool],
+    base_views: @mutable [BaseViewEntry],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_tail: u64
+)
+    requires vreg_count <= 256u64
+    requires param_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count + 1u64 <= arg_offsets.length
+    requires vreg_count <= base_views.length
+    requires vreg_count <= worklist.length
+    requires param_count <= param_vregs.length
+    requires param_count <= param_remaining.length
+    requires param_count <= param_agreed.length
+    requires param_count <= param_conflicted.length
+    requires queue_tail <= worklist.length
+    requires queue_head <= queue_tail
+    terminates by worklist.length - queue_head
+{
+    match queue_head >= queue_tail {
+        true -> {},
+        false -> {
+            let src_vreg: u64 = worklist[queue_head];
+            match src_vreg < vreg_count {
+                false ->
+                    drain_base_view_bfs_loop(
+                        vreg_count,
+                        param_count,
+                        copy_offsets,
+                        copy_targets,
+                        arg_offsets,
+                        arg_watchers,
+                        param_vregs,
+                        param_remaining,
+                        param_agreed,
+                        param_conflicted,
+                        base_views,
+                        worklist,
+                        queue_head + 1u64,
+                        queue_tail
+                    ),
+                true -> {
+                    let src_view: BaseViewEntry = base_views[src_vreg];
+                    match !src_view.valid {
+                        true ->
+                            drain_base_view_bfs_loop(
+                                vreg_count,
+                                param_count,
+                                copy_offsets,
+                                copy_targets,
+                                arg_offsets,
+                                arg_watchers,
+                                param_vregs,
+                                param_remaining,
+                                param_agreed,
+                                param_conflicted,
+                                base_views,
+                                worklist,
+                                queue_head + 1u64,
+                                queue_tail
+                            ),
+                        false -> {
+                            let c_start: u64 = copy_offsets[src_vreg];
+                            let c_end: u64 = copy_offsets[src_vreg + 1u64];
+                            let tail_after_copies: u64 = match c_start <= c_end && c_end <= copy_targets.length {
+                                true ->
+                                    propagate_view_copies_step(
+                                        c_start,
+                                        c_end,
+                                        src_view,
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        arg_offsets,
+                                        base_views,
+                                        worklist,
+                                        queue_tail
+                                    ),
+                                false -> queue_tail
+                            };
+                            match tail_after_copies <= worklist.length {
+                                false -> {},
+                                true -> {
+                                    let a_start: u64 = arg_offsets[src_vreg];
+                                    let a_end: u64 = arg_offsets[src_vreg + 1u64];
+                                    let tail_after_args: u64 = match a_start <= a_end && a_end <= arg_watchers.length {
+                                        true ->
+                                            propagate_view_param_watchers_step(
+                                                a_start,
+                                                a_end,
+                                                src_view,
+                                                vreg_count,
+                                                param_count,
+                                                copy_offsets,
+                                                arg_offsets,
+                                                arg_watchers,
+                                                param_vregs,
+                                                param_remaining,
+                                                param_agreed,
+                                                param_conflicted,
+                                                base_views,
+                                                worklist,
+                                                tail_after_copies
+                                            ),
+                                        false -> tail_after_copies
+                                    };
+                                    match tail_after_args >= queue_head + 1u64 && tail_after_args <= worklist.length {
+                                        true ->
+                                            drain_base_view_bfs_loop(
+                                                vreg_count,
+                                                param_count,
+                                                copy_offsets,
+                                                copy_targets,
+                                                arg_offsets,
+                                                arg_watchers,
+                                                param_vregs,
+                                                param_remaining,
+                                                param_agreed,
+                                                param_conflicted,
+                                                base_views,
+                                                worklist,
+                                                queue_head + 1u64,
+                                                tail_after_args
+                                            ),
+                                        false -> {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-visit O(V + C + B) CSR readiness worklist propagating immutable view bases
+// through SSA copies and uniform block parameters (`view_descriptor_loads.rs`).
+public machine propagate_base_view_worklist_csr(
+    vreg_count: u64,
+    param_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    arg_offsets: @[u64],
+    arg_watchers: @[u64],
+    param_vregs: @[u64],
+    param_remaining: @mutable [u64],
+    param_agreed: @mutable [BaseViewEntry],
+    param_conflicted: @mutable [bool],
+    base_views: @mutable [BaseViewEntry],
+    worklist: @mutable [u64]
+)
+    requires vreg_count <= 256u64
+    requires param_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count + 1u64 <= arg_offsets.length
+    requires vreg_count <= base_views.length
+    requires vreg_count <= worklist.length
+    requires param_count <= param_vregs.length
+    requires param_count <= param_remaining.length
+    requires param_count <= param_agreed.length
+    requires param_count <= param_conflicted.length
+{
+    let seeded_tail: u64 = seed_base_view_worklist_loop(0u64, vreg_count, @base_views[..], copy_offsets, arg_offsets, worklist, 0u64);
+    match seeded_tail <= worklist.length {
+        true ->
+            drain_base_view_bfs_loop(
+                vreg_count,
+                param_count,
+                copy_offsets,
+                copy_targets,
+                arg_offsets,
+                arg_watchers,
+                param_vregs,
+                param_remaining,
+                param_agreed,
+                param_conflicted,
+                base_views,
+                worklist,
+                0u64,
+                seeded_tail
+            ),
+        false -> {}
+    };
+}
+
+machine seed_exit_blocks_loop(
+    block_index: u64,
+    block_count: u64,
+    exits: @[bool],
+    jump_pred_offsets: @[u64],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires block_count <= 256u64
+    requires block_count <= exits.length
+    requires block_count + 1u64 <= jump_pred_offsets.length
+    requires block_count <= worklist.length
+    requires block_index <= block_count
+    requires queue_tail <= block_index
+    terminates by block_count - block_index
+{
+    match block_index >= block_count {
+        true -> queue_tail,
+        false ->
+            match exits[block_index] && jump_pred_offsets[block_index] < jump_pred_offsets[block_index + 1u64] {
+                true -> {
+                    worklist[queue_tail] = block_index;
+                    seed_exit_blocks_loop(block_index + 1u64, block_count, exits, jump_pred_offsets, worklist, queue_tail + 1u64)
+                },
+                false -> seed_exit_blocks_loop(block_index + 1u64, block_count, exits, jump_pred_offsets, worklist, queue_tail)
+            }
+    }
+}
+
+machine mark_jump_preds_step(
+    edge_pos: u64,
+    edge_end: u64,
+    block_count: u64,
+    jump_pred_offsets: @[u64],
+    jump_pred_blocks: @[u64],
+    exits: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires block_count <= 256u64
+    requires block_count + 1u64 <= jump_pred_offsets.length
+    requires block_count <= exits.length
+    requires block_count <= worklist.length
+    requires edge_end <= jump_pred_blocks.length
+    requires edge_pos <= edge_end
+    requires queue_tail <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_tail,
+        false -> {
+            let pred_block: u64 = jump_pred_blocks[edge_pos];
+            match pred_block < block_count && pred_block < exits.length && pred_block < jump_pred_offsets.length && pred_block + 1u64 < jump_pred_offsets.length {
+                false -> mark_jump_preds_step(edge_pos + 1u64, edge_end, block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, queue_tail),
+                true ->
+                    match exits[pred_block] {
+                        true -> mark_jump_preds_step(edge_pos + 1u64, edge_end, block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, queue_tail),
+                        false -> {
+                            exits[pred_block] = true;
+                            match jump_pred_offsets[pred_block] < jump_pred_offsets[pred_block + 1u64] && queue_tail < worklist.length {
+                                true -> {
+                                    worklist[queue_tail] = pred_block;
+                                    mark_jump_preds_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        block_count,
+                                        jump_pred_offsets,
+                                        jump_pred_blocks,
+                                        exits,
+                                        worklist,
+                                        queue_tail + 1u64
+                                    )
+                                },
+                                false ->
+                                    mark_jump_preds_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        block_count,
+                                        jump_pred_offsets,
+                                        jump_pred_blocks,
+                                        exits,
+                                        worklist,
+                                        queue_tail
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine drain_exit_jump_bfs_loop(
+    block_count: u64,
+    jump_pred_offsets: @[u64],
+    jump_pred_blocks: @[u64],
+    exits: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_tail: u64
+)
+    requires block_count <= 256u64
+    requires block_count + 1u64 <= jump_pred_offsets.length
+    requires block_count <= exits.length
+    requires block_count <= worklist.length
+    requires queue_tail <= worklist.length
+    requires queue_head <= queue_tail
+    terminates by worklist.length - queue_head
+{
+    match queue_head >= queue_tail {
+        true -> {},
+        false -> {
+            let target_block: u64 = worklist[queue_head];
+            match target_block < block_count {
+                false -> drain_exit_jump_bfs_loop(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, queue_head + 1u64, queue_tail),
+                true -> {
+                    let edge_start: u64 = jump_pred_offsets[target_block];
+                    let edge_end: u64 = jump_pred_offsets[target_block + 1u64];
+                    match edge_start <= edge_end && edge_end <= jump_pred_blocks.length {
+                        false -> drain_exit_jump_bfs_loop(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, queue_head + 1u64, queue_tail),
+                        true -> {
+                            let next_tail: u64 = mark_jump_preds_step(
+                                edge_start,
+                                edge_end,
+                                block_count,
+                                jump_pred_offsets,
+                                jump_pred_blocks,
+                                exits,
+                                worklist,
+                                queue_tail
+                            );
+                            match next_tail >= queue_head + 1u64 && next_tail <= worklist.length {
+                                true ->
+                                    drain_exit_jump_bfs_loop(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, queue_head + 1u64, next_tail),
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-visit O(B) reverse-jump CSR BFS marking blocks that jump unconditionally into exit blocks.
+// 1:1 mirror of `exits` backward jump closure in `edge_transfers/construction/construction.rs`.
+public machine mark_exit_jump_blocks_bfs(
+    block_count: u64,
+    jump_pred_offsets: @[u64],
+    jump_pred_blocks: @[u64],
+    exits: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires block_count <= 256u64
+    requires block_count + 1u64 <= jump_pred_offsets.length
+    requires block_count <= exits.length
+    requires block_count <= worklist.length
+{
+    let seeded_tail: u64 = seed_exit_blocks_loop(0u64, block_count, @exits[..], jump_pred_offsets, worklist, 0u64);
+    match seeded_tail <= worklist.length {
+        true -> drain_exit_jump_bfs_loop(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, 0u64, seeded_tail),
+        false -> {}
+    };
+}

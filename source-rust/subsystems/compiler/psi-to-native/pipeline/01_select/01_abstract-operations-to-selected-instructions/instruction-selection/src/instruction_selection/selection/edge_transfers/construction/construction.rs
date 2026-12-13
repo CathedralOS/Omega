@@ -589,23 +589,51 @@ impl BlockHeatAnalysis {
             succ_offsets.push(succ_targets.len());
         }
         if any_exit {
-            loop {
-                let mut changed = false;
+            let mut jump_pred_offsets = vec![0usize; n + 1];
+            for (idx, block) in blocks.iter().enumerate() {
+                if !exits[idx]
+                    && let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                    && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
+                    && target_idx != usize::MAX
+                {
+                    jump_pred_offsets[target_idx + 1] += 1;
+                }
+            }
+            for block_slot in 0..n {
+                jump_pred_offsets[block_slot + 1] += jump_pred_offsets[block_slot];
+            }
+            let jump_edge_count = jump_pred_offsets[n];
+            if jump_edge_count > 0 {
+                let mut jump_pred_cursor = jump_pred_offsets[..n].to_vec();
+                let mut jump_pred_blocks = vec![0usize; jump_edge_count];
                 for (idx, block) in blocks.iter().enumerate() {
-                    if exits[idx] {
-                        continue;
-                    }
-                    if let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                    if !exits[idx]
+                        && let SelectedTerminator::Jump { successor, .. } = &block.terminator
                         && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
                         && target_idx != usize::MAX
-                        && exits[target_idx]
                     {
-                        exits[idx] = true;
-                        changed = true;
+                        let write_slot = jump_pred_cursor[target_idx];
+                        jump_pred_blocks[write_slot] = idx;
+                        jump_pred_cursor[target_idx] = write_slot + 1;
                     }
                 }
-                if !changed {
-                    break;
+                let mut exit_worklist = std::collections::VecDeque::new();
+                for (idx, &is_exit) in exits.iter().enumerate() {
+                    if is_exit && jump_pred_offsets[idx] < jump_pred_offsets[idx + 1] {
+                        exit_worklist.push_back(idx);
+                    }
+                }
+                while let Some(target_idx) = exit_worklist.pop_front() {
+                    for &pred_idx in &jump_pred_blocks
+                        [jump_pred_offsets[target_idx]..jump_pred_offsets[target_idx + 1]]
+                    {
+                        if !exits[pred_idx] {
+                            exits[pred_idx] = true;
+                            if jump_pred_offsets[pred_idx] < jump_pred_offsets[pred_idx + 1] {
+                                exit_worklist.push_back(pred_idx);
+                            }
+                        }
+                    }
                 }
             }
         }
