@@ -101,43 +101,121 @@ impl Reached {
 }
 
 /// A block entry has one fallback value per backing place. Later reads are
-/// ordered by their position so a write can invalidate an earlier read.
+/// stored in a flat CSR keyed by `ReadCell` with each cell's observations
+/// ordered by their authored operation position so a write can invalidate an
+/// earlier read without per-cell `Vec` allocations or O(N^2) `Vec::insert` shifts.
 #[derive(Default)]
 pub(super) struct BlockObservations {
     pub(super) at_entry: Vec<(Lineage, ValueId)>,
-    pub(super) reads: Vec<(reads::read_selectors::ReadCell, Vec<ObservedRead>)>,
+    read_cells: Vec<reads::read_selectors::ReadCell>,
+    read_offsets: Vec<u32>,
+    read_entries: Vec<ObservedRead>,
 }
 
 impl BlockObservations {
     pub(super) fn entry_value(&self, leaf: &Lineage) -> Option<ValueId> {
-        self.at_entry
-            .binary_search_by(|(key, _)| key.cmp(leaf))
-            .ok()
-            .map(|pos| self.at_entry[pos].1)
+        if self.at_entry.len() <= 8 {
+            self.at_entry
+                .iter()
+                .find(|(key, _)| key == leaf)
+                .map(|(_, value)| *value)
+        } else {
+            self.at_entry
+                .binary_search_by(|(key, _)| key.cmp(leaf))
+                .ok()
+                .map(|pos| self.at_entry[pos].1)
+        }
     }
 
-    pub(super) fn record_entry(&mut self, place: Lineage, value: ValueId) {
-        if let Err(pos) = self.at_entry.binary_search_by(|(key, _)| key.cmp(&place)) {
-            self.at_entry.insert(pos, (place, value));
+    pub(super) fn record_entry_raw(&mut self, place: Lineage, value: ValueId) {
+        self.at_entry.push((place, value));
+    }
+
+    pub(super) fn finalize_entries(&mut self) {
+        if self.at_entry.len() <= 1 {
+            return;
         }
+        // Stable sort preserves the earliest declared value per backing place.
+        if !self.at_entry.is_sorted_by(|a, b| a.0 <= b.0) {
+            self.at_entry.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        self.at_entry
+            .dedup_by(|later, earlier| later.0 == earlier.0);
+    }
+
+    pub(super) fn has_reads(&self) -> bool {
+        !self.read_entries.is_empty()
     }
 
     pub(super) fn reads_for(
         &self,
         key: &reads::read_selectors::ReadCell,
     ) -> Option<&[ObservedRead]> {
-        self.reads
-            .binary_search_by(|(cell, _)| cell.cmp(key))
-            .ok()
-            .map(|pos| self.reads[pos].1.as_slice())
+        lookup_sorted_csr(
+            &self.read_cells,
+            &self.read_offsets,
+            &self.read_entries,
+            key,
+        )
     }
 
-    pub(super) fn push_read(&mut self, key: reads::read_selectors::ReadCell, read: ObservedRead) {
-        match self.reads.binary_search_by(|(cell, _)| cell.cmp(&key)) {
-            Ok(pos) => self.reads[pos].1.push(read),
-            Err(pos) => self.reads.insert(pos, (key, vec![read])),
-        }
+    pub(super) fn set_reads(
+        &mut self,
+        raw_reads: &mut Vec<(reads::read_selectors::ReadCell, ObservedRead)>,
+    ) {
+        pack_sorted_csr(
+            raw_reads,
+            &mut self.read_cells,
+            &mut self.read_offsets,
+            &mut self.read_entries,
+        );
     }
+}
+
+fn pack_sorted_csr<K: Ord, V>(
+    raw: &mut Vec<(K, V)>,
+    keys: &mut Vec<K>,
+    offsets: &mut Vec<u32>,
+    entries: &mut Vec<V>,
+) {
+    keys.clear();
+    offsets.clear();
+    entries.clear();
+    if raw.is_empty() {
+        return;
+    }
+    // Stable sort groups identical keys while keeping authored order within each group.
+    if raw.len() > 1 && !raw.is_sorted_by(|a, b| a.0 <= b.0) {
+        raw.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    entries.reserve(raw.len());
+    for (key, value) in raw.drain(..) {
+        if keys.last() != Some(&key) {
+            offsets.push(entries.len() as u32);
+            keys.push(key);
+        }
+        entries.push(value);
+    }
+    offsets.push(entries.len() as u32);
+}
+
+fn lookup_sorted_csr<'a, K: Ord, V>(
+    keys: &[K],
+    offsets: &[u32],
+    entries: &'a [V],
+    target: &K,
+) -> Option<&'a [V]> {
+    if keys.is_empty() {
+        return None;
+    }
+    let key_pos = if keys.len() <= 8 {
+        keys.iter().position(|key| key == target)
+    } else {
+        keys.binary_search(target).ok()
+    }?;
+    let start = offsets[key_pos] as usize;
+    let end = offsets[key_pos + 1] as usize;
+    Some(&entries[start..end])
 }
 
 pub(super) struct ObservedRead {
@@ -589,5 +667,67 @@ impl<'q> Asked<'q> {
                             || watched.current_subject_contains(&row.backing, crossed))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod block_observations_csr_tests {
+    use super::{BlockObservations, Lineage, ObservedRead, lookup_sorted_csr, pack_sorted_csr};
+    use semantic_vocabulary::{OperationId, PlaceId, ValueId};
+
+    fn root_lineage(place: u64) -> Lineage {
+        Lineage {
+            root: PlaceId::new(place).expect("place id"),
+            segments: Vec::new(),
+        }
+    }
+
+    fn observed(op: u64, position: usize, value: u64) -> ObservedRead {
+        ObservedRead {
+            payloads: Vec::new(),
+            operation: OperationId::new(op).expect("operation id"),
+            position,
+            value: ValueId::new(value).expect("value id"),
+        }
+    }
+
+    #[test]
+    fn block_observations_keeps_first_entry_and_groups_reads_in_flat_csr() {
+        let mut obs = BlockObservations::default();
+        let v1 = ValueId::new(1).expect("v1");
+        let v2 = ValueId::new(2).expect("v2");
+        let v3 = ValueId::new(3).expect("v3");
+        obs.record_entry_raw(root_lineage(5), v1);
+        obs.record_entry_raw(root_lineage(2), v2);
+        obs.record_entry_raw(root_lineage(5), v3);
+        obs.finalize_entries();
+
+        assert_eq!(obs.entry_value(&root_lineage(2)), Some(v2));
+        assert_eq!(obs.entry_value(&root_lineage(5)), Some(v1));
+        assert_eq!(obs.entry_value(&root_lineage(9)), None);
+
+        let mut raw_reads = vec![
+            (4u64, observed(1, 1, 10)),
+            (2u64, observed(2, 2, 20)),
+            (4u64, observed(3, 5, 30)),
+            (2u64, observed(4, 7, 40)),
+        ];
+        let mut cells = Vec::new();
+        let mut offsets = Vec::new();
+        let mut entries = Vec::new();
+        pack_sorted_csr(&mut raw_reads, &mut cells, &mut offsets, &mut entries);
+        assert!(raw_reads.is_empty());
+
+        let cell2 = lookup_sorted_csr(&cells, &offsets, &entries, &2u64).expect("cell 2 reads");
+        assert_eq!(
+            cell2.iter().map(|r| r.position).collect::<Vec<_>>(),
+            vec![2, 7]
+        );
+        let cell4 = lookup_sorted_csr(&cells, &offsets, &entries, &4u64).expect("cell 4 reads");
+        assert_eq!(
+            cell4.iter().map(|r| r.position).collect::<Vec<_>>(),
+            vec![1, 5]
+        );
+        assert!(lookup_sorted_csr(&cells, &offsets, &entries, &9u64).is_none());
     }
 }

@@ -434,3 +434,42 @@ public machine test_block_write_two_level_csr()
     fail_if(r2_4.start != 4u64 || r2_4.end != 6u64);
     fail_if(writes[4u64] != 12u64 || writes[5u64] != 15u64);
 }
+
+public machine test_block_observations_flat_csr()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    // Entry observations keep the earliest value per backing place.
+    mutable entries: [|lt|::BlockEntryObservation; 3] = [
+        |lt|::BlockEntryObservation { place_key: 5u64, value_id: 1u64 },
+        |lt|::BlockEntryObservation { place_key: 2u64, value_id: 2u64 },
+        |lt|::BlockEntryObservation { place_key: 5u64, value_id: 3u64 }
+    ];
+    let unique_entries: u64 = |lt|::finalize_block_entry_observations(@mutable entries[..], 3u64);
+    fail_if(unique_entries != 2u64);
+    fail_if(entries[0u64].place_key != 2u64 || entries[0u64].value_id != 2u64);
+    fail_if(entries[1u64].place_key != 5u64 || entries[1u64].value_id != 1u64);
+
+    // Read observations group by cell_key into flat CSR preserving authored order.
+    mutable reads: [|lt|::BlockReadObservationRow; 4] = [
+        |lt|::BlockReadObservationRow { cell_key: 4u64, read_position: 1u64, value_id: 10u64 },
+        |lt|::BlockReadObservationRow { cell_key: 2u64, read_position: 2u64, value_id: 20u64 },
+        |lt|::BlockReadObservationRow { cell_key: 4u64, read_position: 5u64, value_id: 30u64 },
+        |lt|::BlockReadObservationRow { cell_key: 2u64, read_position: 7u64, value_id: 40u64 }
+    ];
+    mutable cells: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let meta: |lt|::BlockReadObservationMeta = |lt|::build_block_read_observations_csr(@mutable reads[..], 4u64, @mutable cells[..], @mutable offsets[..]);
+    fail_if(meta.cell_count != 2u64 || meta.read_count != 4u64);
+
+    let r2: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 2u64);
+    fail_if(r2.start != 0u64 || r2.end != 2u64);
+    fail_if(reads[0u64].read_position != 2u64 || reads[1u64].read_position != 7u64);
+
+    let r4: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 4u64);
+    fail_if(r4.start != 2u64 || r4.end != 4u64);
+    fail_if(reads[2u64].read_position != 1u64 || reads[3u64].read_position != 5u64);
+
+    let rmiss: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 9u64);
+    fail_if(rmiss.start != rmiss.end);
+}
