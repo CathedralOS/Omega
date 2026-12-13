@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -182,4 +181,21 @@ machine arrival_storage_view_and_descriptor_access_test()
         all_projected_are_element_membership: true
     };
     expect(|arr|::descriptor_parameter_access(p_mut_ref, @types[..], 2u64) == |arr|::ARR_ACCESS_MUTABLE);
+
+    // SeenBlockRootsTable open-addressed dedup + single final sort (mirrors arrival_storage.rs).
+    mutable seen: |arr|::SeenBlockRootsTable = |arr|::seen_block_roots_new();
+    let p_a: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 5u64, root_id: 20u64 };
+    let p_b: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 2u64, root_id: 10u64 };
+    let p_c: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 5u64, root_id: 7u64 };
+    expect(|arr|::seen_block_roots_insert(@mutable seen, p_a));
+    expect(!|arr|::seen_block_roots_insert(@mutable seen, p_a));
+    expect(|arr|::seen_block_roots_insert(@mutable seen, p_b));
+    expect(|arr|::seen_block_roots_insert(@mutable seen, p_c));
+    expect(seen.occupied == 3u64);
+
+    mutable behind: [|arr|::BlockRootPair; 3] = [p_a, p_b, p_c];
+    |arr|::finalize_sorted_block_roots(@mutable behind[..], 3u64);
+    expect(behind[0u64].block_id == 2u64 && behind[0u64].root_id == 10u64);
+    expect(behind[1u64].block_id == 5u64 && behind[1u64].root_id == 7u64);
+    expect(behind[2u64].block_id == 5u64 && behind[2u64].root_id == 20u64);
 }

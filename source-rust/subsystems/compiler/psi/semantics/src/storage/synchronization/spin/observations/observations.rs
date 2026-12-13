@@ -433,28 +433,15 @@ fn derive_with<'a>(
     if single_block {
         analysis.block(header_block)?;
     } else {
-        let mut incoming: Vec<(BlockId, usize)> = vec![(header, 0usize)];
+        let mut incoming = BlockInDegreeTable::with_header(header);
         let mut pending = vec![header];
         while let Some(id) = pending.pop() {
             for (_, target) in machine.block(&id)?.terminator.successor_edge_iter() {
                 if !internal_edge(target) {
                     continue;
                 }
-                match find_incoming_block_slot(&incoming, target) {
-                    Ok(index) => {
-                        if incoming[index].1 == 0 {
-                            pending.push(target);
-                        }
-                        incoming[index].1 += 1;
-                    }
-                    Err(index) => {
-                        if index == incoming.len() {
-                            incoming.push((target, 1));
-                        } else {
-                            incoming.insert(index, (target, 1));
-                        }
-                        pending.push(target);
-                    }
+                if incoming.increment(target) {
+                    pending.push(target);
                 }
             }
         }
@@ -468,9 +455,8 @@ fn derive_with<'a>(
                 if !internal_edge(target) {
                     continue;
                 }
-                let index = find_incoming_block_slot(&incoming, target).ok()?;
-                incoming[index].1 -= 1;
-                if incoming[index].1 == 0 {
+                let remaining = incoming.decrement(target)?;
+                if remaining == 0 {
                     ready.push_back(target);
                 }
             }
@@ -517,30 +503,204 @@ fn contains_block_id(blocks: &[BlockId], target: BlockId) -> bool {
     blocks[1..last_index].binary_search(&target).is_ok()
 }
 
-fn find_incoming_block_slot(
-    incoming: &[(BlockId, usize)],
-    target: BlockId,
-) -> Result<usize, usize> {
-    let Some(&(last, _)) = incoming.last() else {
-        return Err(0);
-    };
-    let last_index = incoming.len() - 1;
-    match last.cmp(&target) {
-        std::cmp::Ordering::Less => return Err(incoming.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
+/// Direct-indexed dense + open-addressed overflow in-degree table keyed by
+/// `BlockId` (backported from Omega `retry_observation_region.omg`'s O(1)
+/// `indeg` array for Kahn's topological sort over internal retry blocks).
+struct BlockInDegreeTable {
+    dense: Vec<Option<usize>>,
+    overflow_keys: Vec<u64>,
+    overflow_counts: Vec<usize>,
+    overflow_occupied: usize,
+    entry_count: usize,
+}
+
+impl BlockInDegreeTable {
+    const MAX_DENSE_LEN: usize = 4096;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    fn with_header(header: BlockId) -> Self {
+        let mut table = Self {
+            dense: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_counts: Vec::new(),
+            overflow_occupied: 0,
+            entry_count: 0,
+        };
+        table.insert_zero(header);
+        table
     }
-    let first = incoming[0].0;
-    match target.cmp(&first) {
-        std::cmp::Ordering::Less => return Err(0),
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => {}
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.entry_count
     }
-    if last_index <= 1 {
-        return Err(1);
+
+    #[inline]
+    fn mix_block_id(raw_id: u64) -> usize {
+        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
     }
-    match incoming[1..last_index].binary_search_by_key(&target, |&(block, _)| block) {
-        Ok(offset) => Ok(1 + offset),
-        Err(offset) => Err(1 + offset),
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_keys.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_keys.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_keys = vec![0u64; next_slots];
+        let mut next_counts = vec![0usize; next_slots];
+        for (&existing_key, &existing_count) in
+            self.overflow_keys.iter().zip(self.overflow_counts.iter())
+        {
+            if existing_key == 0 {
+                continue;
+            }
+            let mut slot_index = Self::mix_block_id(existing_key) & mask;
+            while next_keys[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_keys[slot_index] = existing_key;
+            next_counts[slot_index] = existing_count;
+        }
+        self.overflow_keys = next_keys;
+        self.overflow_counts = next_counts;
+    }
+
+    fn insert_zero(&mut self, block: BlockId) {
+        let raw_id = block.get();
+        let dense_index = raw_id as usize;
+        if dense_index < Self::MAX_DENSE_LEN {
+            if dense_index >= self.dense.len() {
+                self.dense.resize(dense_index + 1, None);
+            }
+            if self.dense[dense_index].is_none() {
+                self.dense[dense_index] = Some(0);
+                self.entry_count += 1;
+            }
+            return;
+        }
+        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+            self.grow_overflow();
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = Self::mix_block_id(raw_id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == raw_id {
+                return;
+            }
+            if existing == 0 {
+                self.overflow_keys[slot_index] = raw_id;
+                self.overflow_counts[slot_index] = 0;
+                self.overflow_occupied += 1;
+                self.entry_count += 1;
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    /// Increments the in-degree for `block`, returning `true` iff `block` had
+    /// not yet received any incoming edge (i.e. absent or count was `0`).
+    fn increment(&mut self, block: BlockId) -> bool {
+        let raw_id = block.get();
+        let dense_index = raw_id as usize;
+        if dense_index < Self::MAX_DENSE_LEN {
+            if dense_index >= self.dense.len() {
+                self.dense.resize(dense_index + 1, None);
+            }
+            return match &mut self.dense[dense_index] {
+                Some(count) => {
+                    let was_zero = *count == 0;
+                    *count += 1;
+                    was_zero
+                }
+                slot @ None => {
+                    *slot = Some(1);
+                    self.entry_count += 1;
+                    true
+                }
+            };
+        }
+        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+            self.grow_overflow();
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = Self::mix_block_id(raw_id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == raw_id {
+                let was_zero = self.overflow_counts[slot_index] == 0;
+                self.overflow_counts[slot_index] += 1;
+                return was_zero;
+            }
+            if existing == 0 {
+                self.overflow_keys[slot_index] = raw_id;
+                self.overflow_counts[slot_index] = 1;
+                self.overflow_occupied += 1;
+                self.entry_count += 1;
+                return true;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn decrement(&mut self, block: BlockId) -> Option<usize> {
+        let raw_id = block.get();
+        let dense_index = raw_id as usize;
+        if dense_index < self.dense.len() {
+            let count = self.dense[dense_index].as_mut()?;
+            *count -= 1;
+            return Some(*count);
+        }
+        if dense_index < Self::MAX_DENSE_LEN || self.overflow_occupied == 0 {
+            return None;
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = Self::mix_block_id(raw_id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == raw_id {
+                self.overflow_counts[slot_index] -= 1;
+                return Some(self.overflow_counts[slot_index]);
+            }
+            if existing == 0 {
+                return None;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+}
+
+#[cfg(test)]
+mod block_indegree_tests {
+    use super::BlockInDegreeTable;
+    use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn block_indegree_table_handles_dense_and_sparse_blocks() {
+        let header = BlockId::new(1).unwrap();
+        let mut table = BlockInDegreeTable::with_header(header);
+        assert_eq!(table.len(), 1);
+        assert!(table.increment(header));
+        assert!(!table.increment(header));
+        assert_eq!(table.decrement(header), Some(1));
+        assert_eq!(table.decrement(header), Some(0));
+
+        for offset in (0..24u64).rev() {
+            let block = BlockId::new(10_000 + offset * 7).unwrap();
+            assert!(table.increment(block));
+            assert!(!table.increment(block));
+        }
+        assert_eq!(table.len(), 25);
+        for offset in 0..24u64 {
+            let block = BlockId::new(10_000 + offset * 7).unwrap();
+            assert_eq!(table.decrement(block), Some(1));
+            assert_eq!(table.decrement(block), Some(0));
+        }
     }
 }

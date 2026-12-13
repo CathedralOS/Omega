@@ -163,3 +163,171 @@ public machine descriptor_parameter_access(
         }
     }
 }
+
+// =========================================================================
+// 1:1 port of `SeenBlockRoots` + final sort in `arrival_storage.rs`.
+// =========================================================================
+
+public const ARR_SEEN_SLOT_COUNT: u64 = 32u64;
+const ARR_SEEN_SLOT_MASK: u64 = 31u64;
+
+public data BlockRootPair [copy] {
+    block_id: u64;
+    root_id: u64;
+}
+
+public data SeenBlockRootsTable [copy] {
+    slots: [BlockRootPair; 32];
+    occupied: u64;
+}
+
+public machine seen_block_roots_new(
+) -> SeenBlockRootsTable {
+    zero_value::<SeenBlockRootsTable>()
+}
+
+machine block_root_home(
+    pair: BlockRootPair
+) -> u64
+    ensures result < ARR_SEEN_SLOT_COUNT
+{
+    let low_block: u64 = (pair.block_id ^ (pair.block_id >> 32u64)) & 4294967295u64;
+    let low_root: u64 = (pair.root_id ^ (pair.root_id >> 32u64)) & 4294967295u64;
+    let folded: u64 = (low_block ^ ((low_root << 11u64) & 4294967295u64)) & 4294967295u64;
+    let mixed: u64 = folded * 16777619u64;
+    (mixed ^ (mixed >> 13u64)) & ARR_SEEN_SLOT_MASK
+}
+
+// Inserts a non-zero `(block_id, root_id)` pair; returns true if newly inserted.
+public machine seen_block_roots_insert(
+    table: @mutable SeenBlockRootsTable,
+    pair: BlockRootPair
+) -> bool {
+    match pair.block_id == 0u64 {
+        true -> false,
+        false -> probe(table, pair, block_root_home(pair), ARR_SEEN_SLOT_COUNT)
+    }
+
+    machine probe(
+        seen: @mutable SeenBlockRootsTable,
+        entry: BlockRootPair,
+        slot_index: u64,
+        remaining: u64
+    ) -> bool
+        requires slot_index < ARR_SEEN_SLOT_COUNT && remaining <= ARR_SEEN_SLOT_COUNT
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let existing: BlockRootPair = seen.slots[slot_index];
+                match existing.block_id == 0u64 {
+                    true ->
+                        match seen.occupied < ARR_SEEN_SLOT_COUNT {
+                            true -> {
+                                seen.slots[slot_index] = entry;
+                                seen.occupied = seen.occupied + 1u64;
+                                true
+                            },
+                            false -> false
+                        },
+                    false ->
+                        match existing.block_id == entry.block_id && existing.root_id == entry.root_id {
+                            true -> false,
+                            false -> probe(seen, entry, (slot_index + 1u64) & ARR_SEEN_SLOT_MASK, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine block_root_gt(
+    left: BlockRootPair,
+    right: BlockRootPair
+) -> bool {
+    match left.block_id != right.block_id {
+        true -> left.block_id > right.block_id,
+        false -> left.root_id > right.root_id
+    }
+}
+
+// Mirrors final canonical sort of `StorageNames.behind` in `arrival_storage.rs`.
+public machine finalize_sorted_block_roots(
+    entries: @mutable [BlockRootPair],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    transition entry_count > 1u64 {
+        false -> {},
+        true ->
+            match is_sorted_pairs(@entries[0u64..entry_count], entry_count, 1u64) {
+                true -> {},
+                false -> sort_pairs(entries, entry_count, 1u64)
+            }
+    }
+
+    machine is_sorted_pairs(
+        rows: @[BlockRootPair],
+        limit: u64,
+        row_index: u64
+    ) -> bool
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true ->
+                match block_root_gt(rows[row_index - 1u64], rows[row_index]) {
+                    true -> false,
+                    false -> is_sorted_pairs(rows, limit, row_index + 1u64)
+                },
+            false -> true
+        }
+    }
+
+    machine shift_pair(
+        rows: @mutable [BlockRootPair],
+        item: BlockRootPair,
+        slot_index: u64
+    )
+        requires slot_index < rows.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let prev_index: u64 = slot_index - 1u64;
+                transition block_root_gt(rows[prev_index], item) {
+                    true -> {
+                        rows[slot_index] = rows[prev_index];
+                        shift_pair(rows, item, prev_index)
+                    },
+                    false -> {
+                        rows[slot_index] = item;
+                    }
+                }
+            },
+            false -> {
+                rows[0u64] = item;
+            }
+        }
+    }
+
+    machine sort_pairs(
+        rows: @mutable [BlockRootPair],
+        limit: u64,
+        row_index: u64
+    )
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true -> {
+                let item: BlockRootPair = rows[row_index];
+                shift_pair(rows, item, row_index);
+                sort_pairs(rows, limit, row_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
