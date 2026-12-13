@@ -47,47 +47,95 @@ machine key_less(
     }
 }
 
-// Insertion sort + dedup mirroring `SurvivingBirthIndex::finalize`.
-machine insert_down(
+// In-place O(N log N) heapsort + dedup mirroring `SurvivingBirthIndex::finalize`.
+machine sift_down_entries(
     entries: @mutable [|sl|::SurvivingEntry],
-    j: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < entries.length
-    terminates by j
+    requires heap_len <= entries.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match j == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-        },
-        false -> {
-            let prev: |sl|::SurvivingEntry = entries[j - 1u64];
-            let cur: |sl|::SurvivingEntry = entries[j];
-            match entry_less(cur, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < entries.length {
                 true -> {
-                    entries[j - 1u64] = cur;
-                    entries[j] = prev;
-                    insert_down(entries, j - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && entry_less(
+                            entries[left_child],
+                            entries[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < entries.length && entry_less(entries[root_index], entries[largest_child]) {
+                        true -> {
+                            let tmp: |sl|::SurvivingEntry = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = tmp;
+                            sift_down_entries(entries, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_entries_loop(
+machine build_entries_heap(
     entries: @mutable [|sl|::SurvivingEntry],
     len: u64,
-    i: u64
+    remaining: u64
 )
-    requires len <= entries.length && i <= len
-    terminates by len - i
+    requires len <= entries.length && remaining <= len
+    terminates by remaining
 {
-    match i == len {
+    transition remaining > 0u64 {
         true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_entries(entries, len, node_index, len);
+            build_entries_heap(entries, len, node_index)
         },
+        false -> {}
+    }
+}
+
+machine extract_entries_heap(
+    entries: @mutable [|sl|::SurvivingEntry],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: |sl|::SurvivingEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_entries(entries, last_index, 0u64, last_index);
+            extract_entries_heap(entries, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_entries_heapsort(
+    entries: @mutable [|sl|::SurvivingEntry],
+    len: u64
+)
+    requires len <= entries.length
+{
+    match len <= 1u64 {
+        true -> {},
         false -> {
-            insert_down(entries, i);
-            sort_entries_loop(entries, len, i + 1u64)
+            build_entries_heap(entries, len, len / 2u64);
+            extract_entries_heap(entries, len)
         }
     }
 }
@@ -131,7 +179,7 @@ public machine finalize_surviving_entries(
     match len <= 1u64 {
         true -> len,
         false -> {
-            sort_entries_loop(entries, len, 1u64);
+            sort_entries_heapsort(entries, len);
             dedup_entries_loop(entries, len, 0u64, 0u64)
         }
     }

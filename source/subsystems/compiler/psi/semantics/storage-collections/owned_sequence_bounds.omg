@@ -195,49 +195,91 @@ machine is_sorted_bounds_loop(
     }
 }
 
-machine insert_bound_row(
+machine sift_down_bound_rows(
     rows: @mutable [SeqBoundRow],
-    key: SeqBoundRow,
-    pos: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < rows.length
-    terminates by pos
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
         true -> {
-            rows[0u64] = key;
-        },
-        false -> {
-            let prev: SeqBoundRow = rows[pos - 1u64];
-            transition (prev.type_id <= key.type_id) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < rows.length) {
                 true -> {
-                    rows[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < rows.length && rows[right_child].type_id > rows[left_child].type_id) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < rows.length && rows[largest_child].type_id > rows[root_index].type_id) {
+                        true -> {
+                            let tmp: SeqBoundRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_bound_rows(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    rows[pos] = prev;
-                    insert_bound_row(rows, key, pos - 1u64)
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_bounds_loop(
+machine build_bound_rows_heap(
     rows: @mutable [SeqBoundRow],
     count: u64,
-    idx: u64
+    remaining: u64
+)
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
+{
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_bound_rows(rows, count, node_index, count);
+            build_bound_rows_heap(rows, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_bound_rows_heap(
+    rows: @mutable [SeqBoundRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: SeqBoundRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_bound_rows(rows, last_index, 0u64, last_index);
+            extract_bound_rows_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_bound_rows_heapsort(
+    rows: @mutable [SeqBoundRow],
+    count: u64
 )
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx
 {
-    transition (idx == count) {
-        true -> {
-        },
+    transition (count <= 1u64) {
+        true -> {},
         false -> {
-            let key: SeqBoundRow = rows[idx];
-            insert_bound_row(rows, key, idx);
-            sort_bounds_loop(rows, count, idx + 1u64)
+            build_bound_rows_heap(rows, count, count / 2u64);
+            extract_bound_rows_heap(rows, count)
         }
     }
 }
@@ -268,7 +310,7 @@ public machine closed_owned_sequence_bounds(
                             transition (collected.error != SEQ_OK || collected.count <= 1u64 || is_sorted_bounds_loop(out, collected.count, 0u64)) {
                                 true -> collected,
                                 false -> {
-                                    sort_bounds_loop(out, collected.count, 1u64);
+                                    sort_bound_rows_heapsort(out, collected.count);
                                     collected
                                 }
                             }
