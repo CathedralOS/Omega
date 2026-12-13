@@ -1,0 +1,921 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/lifecycle.rs.
+
+use provider_backing.omg as backing;
+use provider_storage.omg as storage;
+
+public const LIFECYCLE_OK: u8 = 0u8;
+public const LIFECYCLE_ERR_MALFORMED: u8 = 1u8;
+public const LIFECYCLE_ERR_CLAIM_TRANSFER: u8 = 2u8;
+public const LIFECYCLE_ERR_RECEIPT_MISMATCH: u8 = 3u8;
+public const LIFECYCLE_ERR_CONTENT_MISMATCH: u8 = 4u8;
+public const LIFECYCLE_ERR_CAPACITY: u8 = 5u8;
+
+public const OWNER_EXTENT: u8 = 0u8;
+public const OWNER_RUN: u8 = 1u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const REJECTION_INCOMPATIBLE_SUPPLY: u8 = 1u8;
+public const REJECTION_OUT_OF_RANGE: u8 = 2u8;
+public const REJECTION_MISALIGNED: u8 = 3u8;
+
+public const MAX_DOMAINS: u64 = 16u64;
+public const MAX_TRANSPORTED_CLAIMS: u64 = 16u64;
+
+public data DomainSet [copy] {
+    count: u64;
+    domains: [u64; 16];
+}
+
+public data TransportedClaim [copy] {
+    path_hash: u64;
+    claim_id: u64;
+}
+
+public data TransportedClaimTable [copy] {
+    count: u64;
+    entries: [TransportedClaim; 16];
+}
+
+public data ReceivedClaimSet [copy] {
+    count: u64;
+    claim_ids: [u64; 16];
+}
+
+public data DomainUpdateOutcome [copy] {
+    ok: bool;
+    set: DomainSet;
+}
+
+public data TransportInsertOutcome [copy] {
+    status: u8;
+    table: TransportedClaimTable;
+}
+
+public data TransportRemoveOutcome [copy] {
+    status: u8;
+    claim_id: u64;
+    table: TransportedClaimTable;
+}
+
+public data ReceivedInsertOutcome [copy] {
+    status: u8;
+    set: ReceivedClaimSet;
+}
+
+public data InitializationPlanInput [copy] {
+    granted_domain: u64;
+    vacant_domain: u64;
+    resident_domain: u64;
+    owner_kind: u8;
+    has_singleton_domain: bool;
+    singleton_domain: u64;
+    extent_multiplicity: u8;
+    value_multiplicity: u8;
+    extent_transfers: bool;
+    value_transfers: bool;
+    extent_claim_count: u64;
+    extent_claim_is_root_only: bool;
+    custody_claim_count: u64;
+    completion_receipt_count: u64;
+    binding: |storage|::ProviderStorageBinding;
+    image_length: u64;
+    image_bytes: [u8; 16];
+}
+
+public data InitializationPlanOutcome [copy] {
+    status: u8;
+    updated_extent_domains: DomainSet;
+    updated_run_domains: DomainSet;
+    staged_run_count: u64;
+    assigned_resident_slot: u64;
+    updated_binding: |storage|::ProviderStorageBinding;
+    updated_backing: |backing|::BackingState;
+    updated_resident: |storage|::ResidentSlotMeta;
+}
+
+public data RejectionOperandInput [copy] {
+    source_access: u8;
+    parameter_access: u8;
+    actual_type_id: u64;
+    expected_type_id: u64;
+    parameter_multiplicity: u8;
+    transfers: bool;
+    has_live_loan: bool;
+}
+
+public data RejectionCheckOutcome [copy] {
+    status: u8;
+    failure_tag: u8;
+    received_count: u64;
+}
+
+public machine empty_domain_set(
+) -> DomainSet {
+    DomainSet {
+        count: 0u64,
+        domains: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ]
+    }
+}
+
+public machine empty_transported_table(
+) -> TransportedClaimTable {
+    let empty_row: TransportedClaim = TransportedClaim { path_hash: 0u64, claim_id: 0u64 };
+    TransportedClaimTable {
+        count: 0u64,
+        entries: [
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row
+        ]
+    }
+}
+
+public machine empty_received_set(
+) -> ReceivedClaimSet {
+    ReceivedClaimSet {
+        count: 0u64,
+        claim_ids: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ]
+    }
+}
+
+machine domain_contains_step(
+    domains: @[u64],
+    count: u64,
+    cursor: u64,
+    target_domain: u64
+) -> bool
+    requires count <= domains.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition domains[cursor] == target_domain {
+                true -> true,
+                false -> domain_contains_step(domains, count, cursor + 1u64, target_domain)
+            }
+        }
+    }
+}
+
+public machine domain_set_contains(
+    set: DomainSet,
+    target_domain: u64
+) -> bool {
+    transition set.count <= MAX_DOMAINS {
+        false -> false,
+        true -> domain_contains_step(@set.domains[..], set.count, 0u64, target_domain)
+    }
+}
+
+machine domain_remove_step(
+    source: @[u64],
+    count: u64,
+    read_cursor: u64,
+    target_domain: u64,
+    destination: @mutable [u64],
+    write_cursor: u64
+) -> u64
+    requires count <= source.length
+    requires count <= destination.length
+    requires read_cursor <= count
+    requires write_cursor <= read_cursor
+    terminates by count - read_cursor
+{
+    transition read_cursor < count {
+        false -> write_cursor,
+        true -> {
+            let candidate: u64 = source[read_cursor];
+            transition candidate == target_domain {
+                true -> domain_remove_step(source, count, read_cursor + 1u64, target_domain, destination, write_cursor),
+                false -> {
+                    destination[write_cursor] = candidate;
+                    domain_remove_step(source, count, read_cursor + 1u64, target_domain, destination, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine domain_set_remove(
+    set: DomainSet,
+    target_domain: u64
+) -> DomainSet {
+    transition set.count <= MAX_DOMAINS {
+        false -> empty_domain_set(),
+        true -> {
+            mutable next_set: DomainSet = empty_domain_set();
+            let kept_count: u64 = domain_remove_step(@set.domains[..], set.count, 0u64, target_domain, @mutable next_set.domains[..], 0u64);
+            next_set.count = kept_count;
+            next_set
+        }
+    }
+}
+
+machine find_domain_insert_position(
+    domains: @[u64],
+    count: u64,
+    cursor: u64,
+    new_domain: u64
+) -> u64
+    requires count <= domains.length
+    requires cursor <= count
+    ensures result <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> count,
+        false -> {
+            transition domains[cursor] >= new_domain {
+                true -> cursor,
+                false -> find_domain_insert_position(domains, count, cursor + 1u64, new_domain)
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    buffer: @mutable [u64],
+    insert_index: u64,
+    cursor: u64
+)
+    requires cursor < buffer.length
+    requires insert_index <= cursor
+    terminates by cursor - insert_index
+{
+    transition cursor == insert_index {
+        true -> {},
+        false -> {
+            buffer[cursor] = buffer[cursor - 1u64];
+            shift_u64_right(buffer, insert_index, cursor - 1u64)
+        }
+    }
+}
+
+public machine domain_set_insert_sorted(
+    set: DomainSet,
+    new_domain: u64
+) -> DomainUpdateOutcome {
+    transition set.count <= MAX_DOMAINS {
+        false -> DomainUpdateOutcome { ok: false, set: set },
+        true -> {
+            transition domain_contains_step(@set.domains[..], set.count, 0u64, new_domain) {
+                true -> DomainUpdateOutcome { ok: true, set: set },
+                false -> {
+                    transition set.count < MAX_DOMAINS {
+                        false -> DomainUpdateOutcome { ok: false, set: set },
+                        true -> {
+                            mutable next_set: DomainSet = set;
+                            let position: u64 = find_domain_insert_position(@next_set.domains[..], next_set.count, 0u64, new_domain);
+                            shift_u64_right(@mutable next_set.domains[..], position, next_set.count);
+                            next_set.domains[position] = new_domain;
+                            next_set.count = next_set.count + 1u64;
+                            DomainUpdateOutcome { ok: true, set: next_set }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the sorted claim-path lookup (`first`, `last`, interior binary search)
+// in `lifecycle.rs::reject_access_transfer`.
+machine find_transported_path_position(
+    entries: @[TransportedClaim],
+    count: u64,
+    cursor: u64,
+    target_path_hash: u64
+) -> u64
+    requires count <= entries.length
+    requires cursor <= count
+    ensures result <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> count,
+        false -> {
+            transition entries[cursor].path_hash >= target_path_hash {
+                true -> cursor,
+                false -> find_transported_path_position(entries, count, cursor + 1u64, target_path_hash)
+            }
+        }
+    }
+}
+
+machine shift_transported_right(
+    entries: @mutable [TransportedClaim],
+    insert_index: u64,
+    cursor: u64
+)
+    requires cursor < entries.length
+    requires insert_index <= cursor
+    terminates by cursor - insert_index
+{
+    transition cursor == insert_index {
+        true -> {},
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_transported_right(entries, insert_index, cursor - 1u64)
+        }
+    }
+}
+
+machine shift_transported_left(
+    entries: @mutable [TransportedClaim],
+    cursor: u64,
+    last_index: u64
+)
+    requires last_index < entries.length
+    requires cursor <= last_index
+    terminates by last_index - cursor
+{
+    transition cursor == last_index {
+        true -> {},
+        false -> {
+            entries[cursor] = entries[cursor + 1u64];
+            shift_transported_left(entries, cursor + 1u64, last_index)
+        }
+    }
+}
+
+// Mirrors `lifecycle.rs` sorted unique insertion into `transported`.
+public machine insert_transported_claim(
+    table: TransportedClaimTable,
+    path_hash: u64,
+    claim_id: u64
+) -> TransportInsertOutcome {
+    transition table.count < MAX_TRANSPORTED_CLAIMS {
+        false -> TransportInsertOutcome { status: LIFECYCLE_ERR_CAPACITY, table: table },
+        true -> {
+            mutable next_table: TransportedClaimTable = table;
+            let insert_at: u64 = find_transported_path_position(@next_table.entries[..], next_table.count, 0u64, path_hash);
+            transition insert_at < next_table.count {
+                true -> {
+                    transition next_table.entries[insert_at].path_hash == path_hash {
+                        true -> TransportInsertOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, table: table },
+                        false -> {
+                            shift_transported_right(@mutable next_table.entries[..], insert_at, next_table.count);
+                            next_table.entries[insert_at] = TransportedClaim { path_hash: path_hash, claim_id: claim_id };
+                            next_table.count = next_table.count + 1u64;
+                            TransportInsertOutcome { status: LIFECYCLE_OK, table: next_table }
+                        }
+                    }
+                },
+                false -> {
+                    next_table.entries[next_table.count] = TransportedClaim { path_hash: path_hash, claim_id: claim_id };
+                    next_table.count = next_table.count + 1u64;
+                    TransportInsertOutcome { status: LIFECYCLE_OK, table: next_table }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lifecycle.rs` active result claim lookup and removal from `transported`.
+public machine remove_transported_claim(
+    table: TransportedClaimTable,
+    path_hash: u64
+) -> TransportRemoveOutcome {
+    transition table.count <= MAX_TRANSPORTED_CLAIMS {
+        false -> TransportRemoveOutcome {
+                status: LIFECYCLE_ERR_MALFORMED,
+                claim_id: 0u64,
+                table: table
+            },
+        true -> {
+            transition table.count == 0u64 {
+                true -> TransportRemoveOutcome {
+                        status: LIFECYCLE_ERR_CLAIM_TRANSFER,
+                        claim_id: 0u64,
+                        table: table
+                    },
+                false -> {
+                    let position: u64 = find_transported_path_position(@table.entries[..], table.count, 0u64, path_hash);
+                    transition position < table.count {
+                        false -> TransportRemoveOutcome {
+                                status: LIFECYCLE_ERR_CLAIM_TRANSFER,
+                                claim_id: 0u64,
+                                table: table
+                            },
+                        true -> {
+                            transition table.entries[position].path_hash != path_hash {
+                                true -> TransportRemoveOutcome {
+                                        status: LIFECYCLE_ERR_CLAIM_TRANSFER,
+                                        claim_id: 0u64,
+                                        table: table
+                                    },
+                                false -> {
+                                    mutable next_table: TransportedClaimTable = table;
+                                    let found_claim: u64 = next_table.entries[position].claim_id;
+                                    let last_index: u64 = next_table.count - 1u64;
+                                    shift_transported_left(@mutable next_table.entries[..], position, last_index);
+                                    next_table.entries[last_index] = TransportedClaim { path_hash: 0u64, claim_id: 0u64 };
+                                    next_table.count = last_index;
+                                    TransportRemoveOutcome {
+                                        status: LIFECYCLE_OK,
+                                        claim_id: found_claim,
+                                        table: next_table
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lifecycle.rs` sorted unique insertion into `received`.
+public machine insert_received_claim(
+    set: ReceivedClaimSet,
+    claim_id: u64
+) -> ReceivedInsertOutcome {
+    transition set.count < MAX_TRANSPORTED_CLAIMS {
+        false -> ReceivedInsertOutcome { status: LIFECYCLE_ERR_CAPACITY, set: set },
+        true -> {
+            mutable next_set: ReceivedClaimSet = set;
+            let position: u64 = find_domain_insert_position(@next_set.claim_ids[..], next_set.count, 0u64, claim_id);
+            transition position < next_set.count {
+                true -> {
+                    transition next_set.claim_ids[position] == claim_id {
+                        true -> ReceivedInsertOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, set: set },
+                        false -> {
+                            shift_u64_right(@mutable next_set.claim_ids[..], position, next_set.count);
+                            next_set.claim_ids[position] = claim_id;
+                            next_set.count = next_set.count + 1u64;
+                            ReceivedInsertOutcome { status: LIFECYCLE_OK, set: next_set }
+                        }
+                    }
+                },
+                false -> {
+                    next_set.claim_ids[next_set.count] = claim_id;
+                    next_set.count = next_set.count + 1u64;
+                    ReceivedInsertOutcome { status: LIFECYCLE_OK, set: next_set }
+                }
+            }
+        }
+    }
+}
+
+machine fail_initialization(
+    status: u8,
+    extent_domains: DomainSet,
+    binding: |storage|::ProviderStorageBinding,
+    backing_state: |backing|::BackingState
+) -> InitializationPlanOutcome {
+    InitializationPlanOutcome {
+        status: status,
+        updated_extent_domains: extent_domains,
+        updated_run_domains: empty_domain_set(),
+        staged_run_count: 0u64,
+        assigned_resident_slot: 0u64,
+        updated_binding: binding,
+        updated_backing: backing_state,
+        updated_resident: |storage|::empty_resident_slot()
+    }
+}
+
+machine find_vacant_resident_slot(
+    residents: @[|storage|::ResidentSlotMeta],
+    cursor: u64,
+    limit: u64
+) -> u64
+    requires limit <= residents.length
+    requires cursor <= limit
+    ensures result <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> limit,
+        false -> {
+            transition !residents[cursor].live {
+                true -> cursor,
+                false -> find_vacant_resident_slot(residents, cursor + 1u64, limit)
+            }
+        }
+    }
+}
+
+// Mirrors `lifecycle.rs::complete_access_initialization`:
+// validates vacant/resident qualification ownership, receipt count, multiplicity
+// transfer, writes prepared image bytes into the live provider backing window,
+// and installs a live resident slot.
+public machine complete_access_initialization_plan(
+    input: InitializationPlanInput,
+    extent_domains: DomainSet,
+    backing_state: |backing|::BackingState,
+    residents: @[|storage|::ResidentSlotMeta]
+) -> InitializationPlanOutcome {
+    transition input.binding.has_resident {
+        true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
+        false -> {
+            let has_granted: bool = domain_set_contains(extent_domains, input.granted_domain);
+            let has_vacant: bool = domain_set_contains(extent_domains, input.vacant_domain);
+            let has_resident_dom: bool = domain_set_contains(extent_domains, input.resident_domain);
+            transition !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 || !has_granted || !has_vacant || has_resident_dom {
+                true -> fail_initialization(LIFECYCLE_ERR_CLAIM_TRANSFER, extent_domains, input.binding, backing_state),
+                false -> {
+                    let expected_receipts: u64 = input.extent_claim_count +% input.custody_claim_count;
+                    transition input.completion_receipt_count != expected_receipts {
+                        true -> fail_initialization(LIFECYCLE_ERR_RECEIPT_MISMATCH, extent_domains, input.binding, backing_state),
+                        false -> {
+                            let extent_transfer_bad: bool = input.extent_multiplicity != MULTIPLICITY_UNRESTRICTED && !input.extent_transfers;
+                            let value_transfer_bad: bool = input.value_multiplicity != MULTIPLICITY_UNRESTRICTED && !input.value_transfers;
+                            transition extent_transfer_bad || value_transfer_bad {
+                                true -> fail_initialization(LIFECYCLE_ERR_CLAIM_TRANSFER, extent_domains, input.binding, backing_state),
+                                false -> {
+                                    transition input.image_length > input.binding.length {
+                                        true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
+                                        false -> {
+                                            let written: |backing|::BackingWriteResult = |backing|::write_backing_slice(
+                                                backing_state,
+                                                input.binding.offset,
+                                                input.image_bytes,
+                                                input.image_length
+                                            );
+                                            transition !written.ok {
+                                                true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domains, input.binding, backing_state),
+                                                false -> {
+                                                    let limit: u64 = match residents.length < |storage|::MAX_SLOTS {
+                                                        true -> residents.length,
+                                                        _ -> |storage|::MAX_SLOTS
+                                                    };
+                                                    let resident_slot: u64 = find_vacant_resident_slot(residents, 0u64, limit);
+                                                    transition resident_slot == limit {
+                                                        true -> fail_initialization(LIFECYCLE_ERR_CAPACITY, extent_domains, input.binding, backing_state),
+                                                        false -> {
+                                                            let stripped: DomainSet = domain_set_remove(extent_domains, input.vacant_domain);
+                                                            transition input.owner_kind == OWNER_EXTENT {
+                                                                true -> {
+                                                                    let added: DomainUpdateOutcome = domain_set_insert_sorted(stripped, input.resident_domain);
+                                                                    transition !added.ok {
+                                                                        true ->
+                                                                            fail_initialization(
+                                                                                LIFECYCLE_ERR_CAPACITY,
+                                                                                extent_domains,
+                                                                                input.binding,
+                                                                                backing_state
+                                                                            ),
+                                                                        false -> {
+                                                                            let next_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                                allocation_slot: input.binding.allocation_slot,
+                                                                                offset: input.binding.offset,
+                                                                                length: input.binding.length,
+                                                                                has_resident: true,
+                                                                                resident_slot: resident_slot
+                                                                            };
+                                                                            let next_resident: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
+                                                                                live: true,
+                                                                                window_alloc_slot: input.binding.allocation_slot,
+                                                                                window_offset: input.binding.offset,
+                                                                                window_length: input.binding.length,
+                                                                                cell_count: 1u64
+                                                                            };
+                                                                            InitializationPlanOutcome {
+                                                                                status: LIFECYCLE_OK,
+                                                                                updated_extent_domains: added.set,
+                                                                                updated_run_domains: empty_domain_set(),
+                                                                                staged_run_count: 0u64,
+                                                                                assigned_resident_slot: resident_slot,
+                                                                                updated_binding: next_binding,
+                                                                                updated_backing: written.state,
+                                                                                updated_resident: next_resident
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition !input.has_singleton_domain {
+                                                                        true ->
+                                                                            fail_initialization(
+                                                                                LIFECYCLE_ERR_MALFORMED,
+                                                                                extent_domains,
+                                                                                input.binding,
+                                                                                backing_state
+                                                                            ),
+                                                                        false -> {
+                                                                            let run_dom1: DomainUpdateOutcome = domain_set_insert_sorted(
+                                                                                empty_domain_set(),
+                                                                                input.resident_domain
+                                                                            );
+                                                                            let run_dom2: DomainUpdateOutcome = domain_set_insert_sorted(
+                                                                                run_dom1.set,
+                                                                                input.singleton_domain
+                                                                            );
+                                                                            transition !run_dom1.ok || !run_dom2.ok {
+                                                                                true ->
+                                                                                    fail_initialization(
+                                                                                        LIFECYCLE_ERR_CAPACITY,
+                                                                                        extent_domains,
+                                                                                        input.binding,
+                                                                                        backing_state
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let next_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                                        allocation_slot: input.binding.allocation_slot,
+                                                                                        offset: input.binding.offset,
+                                                                                        length: input.binding.length,
+                                                                                        has_resident: true,
+                                                                                        resident_slot: resident_slot
+                                                                                    };
+                                                                                    let next_resident: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
+                                                                                        live: true,
+                                                                                        window_alloc_slot: input.binding.allocation_slot,
+                                                                                        window_offset: input.binding.offset,
+                                                                                        window_length: input.binding.length,
+                                                                                        cell_count: 1u64
+                                                                                    };
+                                                                                    InitializationPlanOutcome {
+                                                                                        status: LIFECYCLE_OK,
+                                                                                        updated_extent_domains: stripped,
+                                                                                        updated_run_domains: run_dom2.set,
+                                                                                        staged_run_count: 1u64,
+                                                                                        assigned_resident_slot: resident_slot,
+                                                                                        updated_binding: next_binding,
+                                                                                        updated_backing: written.state,
+                                                                                        updated_resident: next_resident
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_rejection_operand(
+    operand: RejectionOperandInput
+) -> u8 {
+    transition operand.source_access != ACCESS_OWNED || operand.parameter_access != ACCESS_OWNED {
+        true -> LIFECYCLE_ERR_MALFORMED,
+        false -> {
+            transition operand.actual_type_id != operand.expected_type_id {
+                true -> LIFECYCLE_ERR_MALFORMED,
+                false -> {
+                    transition operand.has_live_loan {
+                        true -> LIFECYCLE_ERR_CONTENT_MISMATCH,
+                        false -> {
+                            transition operand.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED && !operand.transfers {
+                                true -> LIFECYCLE_ERR_CLAIM_TRANSFER,
+                                false -> LIFECYCLE_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_claims_batch(
+    table: TransportedClaimTable,
+    source_claims: @[TransportedClaim],
+    cursor: u64,
+    count: u64
+) -> TransportInsertOutcome
+    requires count <= source_claims.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> TransportInsertOutcome { status: LIFECYCLE_OK, table: table },
+        false -> {
+            let row: TransportedClaim = source_claims[cursor];
+            let inserted: TransportInsertOutcome = insert_transported_claim(table, row.path_hash, row.claim_id);
+            transition inserted.status != LIFECYCLE_OK {
+                true -> inserted,
+                false -> insert_claims_batch(inserted.table, source_claims, cursor + 1u64, count)
+            }
+        }
+    }
+}
+
+machine drain_active_result_claims(
+    table: TransportedClaimTable,
+    received: ReceivedClaimSet,
+    result_claim_path_hashes: @[u64],
+    result_claim_active: @[bool],
+    cursor: u64,
+    count: u64
+) -> RejectionCheckOutcome
+    requires count <= result_claim_path_hashes.length
+    requires count <= result_claim_active.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> {
+            transition table.count != 0u64 {
+                true -> RejectionCheckOutcome {
+                        status: LIFECYCLE_ERR_RECEIPT_MISMATCH,
+                        failure_tag: 0u8,
+                        received_count: received.count
+                    },
+                false -> RejectionCheckOutcome {
+                        status: LIFECYCLE_OK,
+                        failure_tag: 0u8,
+                        received_count: received.count
+                    }
+            }
+        },
+        false -> {
+            transition !result_claim_active[cursor] {
+                true -> drain_active_result_claims(table, received, result_claim_path_hashes, result_claim_active, cursor + 1u64, count),
+                false -> {
+                    let removed: TransportRemoveOutcome = remove_transported_claim(table, result_claim_path_hashes[cursor]);
+                    transition removed.status != LIFECYCLE_OK {
+                        true -> RejectionCheckOutcome {
+                                status: removed.status,
+                                failure_tag: 0u8,
+                                received_count: received.count
+                            },
+                        false -> {
+                            let recorded: ReceivedInsertOutcome = insert_received_claim(received, removed.claim_id);
+                            transition recorded.status != LIFECYCLE_OK {
+                                true -> RejectionCheckOutcome {
+                                        status: recorded.status,
+                                        failure_tag: 0u8,
+                                        received_count: received.count
+                                    },
+                                false ->
+                                    drain_active_result_claims(removed.table, recorded.set, result_claim_path_hashes, result_claim_active, cursor + 1u64, count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lifecycle.rs::reject_access_transfer`:
+// validates no loan completions, fresh unused result place, owned non-borrowed
+// operands, transports all input claims into sorted table, binds active result
+// claims uniquely, and enforces `transported.is_empty() && received.len() == receipts`.
+public machine reject_access_transfer_plan(
+    has_loan_completions: bool,
+    result_place_in_use: bool,
+    has_result_establishments: bool,
+    rejection_tag: u8,
+    extent_operand: RejectionOperandInput,
+    value_operand: RejectionOperandInput,
+    transported_inputs: @[TransportedClaim],
+    transported_input_count: u64,
+    result_claim_path_hashes: @[u64],
+    result_claim_active: @[bool],
+    result_claim_count: u64,
+    completion_receipt_count: u64
+) -> RejectionCheckOutcome
+    requires transported_input_count <= transported_inputs.length
+    requires result_claim_count <= result_claim_path_hashes.length
+    requires result_claim_count <= result_claim_active.length
+{
+    transition has_loan_completions {
+        true -> RejectionCheckOutcome {
+                status: LIFECYCLE_ERR_CONTENT_MISMATCH,
+                failure_tag: 0u8,
+                received_count: 0u64
+            },
+        false -> {
+            transition result_place_in_use || has_result_establishments {
+                true -> RejectionCheckOutcome {
+                        status: LIFECYCLE_ERR_MALFORMED,
+                        failure_tag: 0u8,
+                        received_count: 0u64
+                    },
+                false -> {
+                    let extent_status: u8 = validate_rejection_operand(extent_operand);
+                    transition extent_status != LIFECYCLE_OK {
+                        true -> RejectionCheckOutcome {
+                                status: extent_status,
+                                failure_tag: 0u8,
+                                received_count: 0u64
+                            },
+                        false -> {
+                            let value_status: u8 = validate_rejection_operand(value_operand);
+                            transition value_status != LIFECYCLE_OK {
+                                true -> RejectionCheckOutcome { status: value_status, failure_tag: 0u8, received_count: 0u64 },
+                                false -> {
+                                    let staged: TransportInsertOutcome = insert_claims_batch(
+                                        empty_transported_table(),
+                                        transported_inputs,
+                                        0u64,
+                                        transported_input_count
+                                    );
+                                    transition staged.status != LIFECYCLE_OK {
+                                        true -> RejectionCheckOutcome {
+                                                status: staged.status,
+                                                failure_tag: 0u8,
+                                                received_count: 0u64
+                                            },
+                                        false -> {
+                                            let drained: RejectionCheckOutcome = drain_active_result_claims(
+                                                staged.table,
+                                                empty_received_set(),
+                                                result_claim_path_hashes,
+                                                result_claim_active,
+                                                0u64,
+                                                result_claim_count
+                                            );
+                                            transition drained.status != LIFECYCLE_OK {
+                                                true -> drained,
+                                                false -> {
+                                                    transition drained.received_count != completion_receipt_count {
+                                                        true ->
+                                                            RejectionCheckOutcome {
+                                                                status: LIFECYCLE_ERR_RECEIPT_MISMATCH,
+                                                                failure_tag: 0u8,
+                                                                received_count: drained.received_count
+                                                            },
+                                                        false ->
+                                                            RejectionCheckOutcome {
+                                                                status: LIFECYCLE_OK,
+                                                                failure_tag: rejection_tag,
+                                                                received_count: drained.received_count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

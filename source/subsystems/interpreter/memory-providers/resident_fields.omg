@@ -1,0 +1,1375 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/resident/{resident_fields.rs, field_access.rs, extraction.rs}.
+
+use provider_backing.omg as backing;
+use provider_storage.omg as storage;
+use value_image_codec.omg as codec;
+use lifecycle.omg as life;
+use profiles.omg as prof;
+
+public const RESIDENT_OK: u8 = 0u8;
+public const RESIDENT_ERR_MALFORMED: u8 = 1u8;
+public const RESIDENT_ERR_CONTENT_MISMATCH: u8 = 2u8;
+public const RESIDENT_ERR_CLAIM_TRANSFER: u8 = 3u8;
+public const RESIDENT_ERR_UNSUPPORTED: u8 = 4u8;
+public const RESIDENT_ERR_ACCESS_REF: u8 = 5u8;
+public const RESIDENT_ERR_CAPACITY: u8 = 6u8;
+
+public const PATH_SEGMENT_FIELD: u8 = 1u8;
+public const PATH_SEGMENT_CASE: u8 = 2u8;
+public const PATH_SEGMENT_INDEX: u8 = 3u8;
+
+public const MAX_PATH_SEGMENTS: u64 = 8u64;
+public const MAX_VACANCIES: u64 = 8u64;
+public const MAX_FIELD_WINDOW_ENTRIES: u64 = 8u64;
+public const U64_MAX_RESIDENT: u64 = 18446744073709551615u64;
+
+public const ACCESSOR_READ: u8 = 0u8;
+public const ACCESSOR_WRITE: u8 = 1u8;
+public const ACCESSOR_TAKE: u8 = 2u8;
+public const ACCESSOR_SWAP: u8 = 3u8;
+
+public const OBSERVATION_STABLE: u8 = 0u8;
+public const OBSERVATION_EXTERNAL: u8 = 1u8;
+public const OBSERVATION_ATOMIC: u8 = 2u8;
+
+public const SUPPLY_KIND_STABLE: u8 = 0u8;
+public const SUPPLY_KIND_EXTERNAL: u8 = 1u8;
+public const SUPPLY_KIND_ATOMIC: u8 = 2u8;
+
+public const CONTENT_RESIDENT: u8 = 0u8;
+public const CONTENT_BORROWED: u8 = 1u8;
+
+public const OCCUPANCY_PRESERVE: u8 = 0u8;
+public const OCCUPANCY_TAKE: u8 = 1u8;
+public const OCCUPANCY_REFILL: u8 = 2u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    identity: u64;
+}
+
+public data StructuralPath [copy] {
+    length: u64;
+    segments: [PathSegment; 8];
+}
+
+public data VacancyList [copy] {
+    count: u64;
+    paths: [StructuralPath; 8];
+}
+
+public data OccupancyChange [copy] {
+    kind: u8;
+    refill_index: u64;
+}
+
+public data OccupancyPrepareResult [copy] {
+    status: u8;
+    change: OccupancyChange;
+}
+
+public data OccupancyCommitResult [copy] {
+    status: u8;
+    vacancies: VacancyList;
+}
+
+public data FieldWindowEntry [copy] {
+    field_id: u64;
+    has_member_identity: bool;
+    member_identity: u64;
+    is_bitfield: bool;
+    offset_bytes: u64;
+    bit_offset: u16;
+    bit_width: u16;
+}
+
+public data FieldWindowReport [copy] {
+    entry_count: u64;
+    entries: [FieldWindowEntry; 8];
+    size: u64;
+    align: u64;
+}
+
+public data FieldWindowRebaseResult [copy] {
+    status: u8;
+    report: FieldWindowReport;
+}
+
+public data ResidentFieldWindowRequest [copy] {
+    binding: |storage|::ProviderStorageBinding;
+    lifecycle_matches: bool;
+    schema_matches: bool;
+    region_observation: u8;
+    region_supplied: bool;
+    image_field_matches: bool;
+    region_byte_offset: u64;
+    region_byte_length: u64;
+    region_transfer_width_bits: u16;
+    field_type_byte_length: u64;
+    selected_byte_offset: u64;
+    selected_byte_length: u64;
+    selected_is_scalar: bool;
+    value_layout_size: u64;
+    supplied_byte_length: u64;
+    accessor_kind: u8;
+    source_access: u8;
+    region_projection_authorized: bool;
+    stable_supply_authorized: bool;
+    path: StructuralPath;
+}
+
+public data ResidentFieldWindowResult [copy] {
+    status: u8;
+    byte_start: u64;
+    byte_end: u64;
+    change: OccupancyChange;
+}
+
+public data ProviderScalarFieldRequest [copy] {
+    binding: |storage|::ProviderStorageBinding;
+    content_kind: u8;
+    accessor_kind: u8;
+    source_access: u8;
+    observation_model: u8;
+    lifecycle_matches: bool;
+    schema_matches: bool;
+    image_field_matches: bool;
+    has_field_supply: bool;
+    supply_kind: u8;
+    supply_offset: u64;
+    supply_width_bits: u16;
+    region_covers_footprint: bool;
+    footprint_byte_offset: u64;
+    footprint_length_bytes: u64;
+    represented_bits: u64;
+    content_bytes: u64;
+    scalar_width_bytes: u64;
+    little_endian: bool;
+    has_write_value: bool;
+    write_value_bits: u64;
+    write_value_valid: bool;
+    stable_supply_authorized: bool;
+    has_root_qualifications: bool;
+    overlaps_projected_qualification: bool;
+    overlaps_resident_binding: bool;
+    field_path: StructuralPath;
+}
+
+public data ProviderScalarFieldResult [copy] {
+    status: u8;
+    has_scalar_result: bool;
+    scalar_bits: u64;
+    backing_state: |backing|::BackingState;
+    vacancies: VacancyList;
+}
+
+public data ResidentExtractionRequest [copy] {
+    owner_kind: u8;
+    granted_domain: u64;
+    vacant_domain: u64;
+    resident_domain: u64;
+    owner_claim_count: u64;
+    owner_claims_match_expected: bool;
+    owner_domains: |life|::DomainSet;
+    extent_domains: |life|::DomainSet;
+    binding: |storage|::ProviderStorageBinding;
+    observed_binding: |storage|::ProviderStorageBinding;
+    schema_matches: bool;
+    plan_matches: bool;
+    geometry_matches: bool;
+    required_bytes: u64;
+    layout_size_matches: bool;
+    profile_identity_matches: bool;
+    region_count: u64;
+    regions: [|prof|::ResourceRegion; 8];
+    receipt_count: u64;
+    expected_receipt_count: u64;
+    affine_frontier_matches: bool;
+}
+
+public data ResidentExtractionResult [copy] {
+    status: u8;
+    extracted_length: u64;
+    extracted_bytes: [u8; 16];
+    updated_extent_domains: |life|::DomainSet;
+    updated_binding: |storage|::ProviderStorageBinding;
+    residents: [|storage|::ResidentSlotMeta; 8];
+}
+
+public machine empty_path_segment(
+) -> PathSegment {
+    PathSegment { kind: 0u8, identity: 0u64 }
+}
+
+public machine empty_structural_path(
+) -> StructuralPath {
+    let empty_seg: PathSegment = empty_path_segment();
+    StructuralPath {
+        length: 0u64,
+        segments: [
+            empty_seg,
+            empty_seg,
+            empty_seg,
+            empty_seg,
+            empty_seg,
+            empty_seg,
+            empty_seg,
+            empty_seg
+        ]
+    }
+}
+
+public machine empty_vacancy_list(
+) -> VacancyList {
+    let empty_path: StructuralPath = empty_structural_path();
+    VacancyList {
+        count: 0u64,
+        paths: [
+            empty_path,
+            empty_path,
+            empty_path,
+            empty_path,
+            empty_path,
+            empty_path,
+            empty_path,
+            empty_path
+        ]
+    }
+}
+
+public machine empty_field_window_entry(
+) -> FieldWindowEntry {
+    FieldWindowEntry {
+        field_id: 0u64,
+        has_member_identity: false,
+        member_identity: 0u64,
+        is_bitfield: false,
+        offset_bytes: 0u64,
+        bit_offset: 0u16,
+        bit_width: 0u16
+    }
+}
+
+public machine empty_field_window_report(
+) -> FieldWindowReport {
+    let empty_entry: FieldWindowEntry = empty_field_window_entry();
+    FieldWindowReport {
+        entry_count: 0u64,
+        entries: [
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry
+        ],
+        size: 0u64,
+        align: 1u64
+    }
+}
+
+machine pick_path_segment(
+    cond: bool,
+    when_true: PathSegment,
+    when_false: PathSegment
+) -> PathSegment {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine set_path_segment(
+    segments: [PathSegment; 8],
+    index: u64,
+    value: PathSegment
+) -> [PathSegment; 8]
+    requires index < MAX_PATH_SEGMENTS
+{
+    [
+        pick_path_segment(index == 0u64, value, segments[0u64]),
+        pick_path_segment(index == 1u64, value, segments[1u64]),
+        pick_path_segment(index == 2u64, value, segments[2u64]),
+        pick_path_segment(index == 3u64, value, segments[3u64]),
+        pick_path_segment(index == 4u64, value, segments[4u64]),
+        pick_path_segment(index == 5u64, value, segments[5u64]),
+        pick_path_segment(index == 6u64, value, segments[6u64]),
+        pick_path_segment(index == 7u64, value, segments[7u64])
+    ]
+}
+
+public machine push_path_segment(
+    path: StructuralPath,
+    segment: PathSegment
+) -> StructuralPath {
+    transition (path.length < MAX_PATH_SEGMENTS) {
+        false -> path,
+        true -> {
+            let updated: [PathSegment; 8] = set_path_segment(path.segments, path.length, segment);
+            StructuralPath { length: path.length + 1u64, segments: updated }
+        }
+    }
+}
+
+machine segments_equal(
+    left: PathSegment,
+    right: PathSegment
+) -> bool {
+    left.kind == right.kind && left.identity == right.identity
+}
+
+machine path_prefix_equal_loop(
+    left: StructuralPath,
+    right: StructuralPath,
+    prefix_len: u64,
+    index: u64
+) -> bool
+    requires prefix_len <= MAX_PATH_SEGMENTS
+    requires index <= prefix_len
+    terminates by prefix_len - index
+{
+    transition (index == prefix_len) {
+        true -> true,
+        false -> {
+            transition (segments_equal(left.segments[index], right.segments[index])) {
+                false -> false,
+                true -> path_prefix_equal_loop(left, right, prefix_len, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine structural_paths_equal(
+    left: StructuralPath,
+    right: StructuralPath
+) -> bool {
+    transition (left.length != right.length) {
+        true -> false,
+        false -> {
+            transition (left.length <= MAX_PATH_SEGMENTS) {
+                false -> false,
+                true -> path_prefix_equal_loop(left, right, left.length, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `terminal_semantics::structural_paths_may_overlap`:
+// two paths overlap iff one is a prefix of the other.
+public machine structural_paths_may_overlap(
+    left: StructuralPath,
+    right: StructuralPath
+) -> bool {
+    transition (left.length <= MAX_PATH_SEGMENTS) {
+        false -> false,
+        true -> {
+            transition (right.length <= MAX_PATH_SEGMENTS) {
+                false -> false,
+                true -> {
+                    let shared_len: u64 = match (left.length <= right.length) {
+                        true -> left.length,
+                        false -> right.length
+                    };
+                    path_prefix_equal_loop(left, right, shared_len, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine pick_structural_path(
+    cond: bool,
+    when_true: StructuralPath,
+    when_false: StructuralPath
+) -> StructuralPath {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine set_vacancy_path(
+    paths: [StructuralPath; 8],
+    index: u64,
+    value: StructuralPath
+) -> [StructuralPath; 8]
+    requires index < MAX_VACANCIES
+{
+    [
+        pick_structural_path(index == 0u64, value, paths[0u64]),
+        pick_structural_path(index == 1u64, value, paths[1u64]),
+        pick_structural_path(index == 2u64, value, paths[2u64]),
+        pick_structural_path(index == 3u64, value, paths[3u64]),
+        pick_structural_path(index == 4u64, value, paths[4u64]),
+        pick_structural_path(index == 5u64, value, paths[5u64]),
+        pick_structural_path(index == 6u64, value, paths[6u64]),
+        pick_structural_path(index == 7u64, value, paths[7u64])
+    ]
+}
+
+data OverlapScan [copy] {
+    overlap_count: u64;
+    first_index: u64;
+}
+
+machine scan_vacancy_overlaps_loop(
+    vacancies: VacancyList,
+    target_path: StructuralPath,
+    index: u64,
+    overlap_count: u64,
+    first_index: u64
+) -> OverlapScan
+    requires vacancies.count <= MAX_VACANCIES
+    requires index <= vacancies.count
+    terminates by vacancies.count - index
+{
+    transition (index == vacancies.count) {
+        true -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
+        false -> {
+            let candidate: StructuralPath = vacancies.paths[index];
+            transition (structural_paths_may_overlap(candidate, target_path)) {
+                false -> scan_vacancy_overlaps_loop(vacancies, target_path, index + 1u64, overlap_count, first_index),
+                true -> {
+                    let next_first: u64 = match (overlap_count == 0u64) {
+                        true -> index,
+                        false -> first_index
+                    };
+                    let next_count: u64 = match (overlap_count < MAX_VACANCIES) {
+                        true -> overlap_count + 1u64,
+                        false -> overlap_count
+                    };
+                    scan_vacancy_overlaps_loop(vacancies, target_path, index + 1u64, next_count, next_first)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccupancyChange::prepare` in `resident_fields.rs`.
+public machine prepare_occupancy_change(
+    vacancies: VacancyList,
+    path: StructuralPath,
+    accessor_kind: u8
+) -> OccupancyPrepareResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    transition (vacancies.count <= MAX_VACANCIES) {
+        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+        true -> {
+            let scan: OverlapScan = scan_vacancy_overlaps_loop(vacancies, path, 0u64, 0u64, 0u64);
+            transition (scan.overlap_count == 0u64) {
+                true -> {
+                    transition (accessor_kind == ACCESSOR_TAKE) {
+                        true -> OccupancyPrepareResult {
+                                status: RESIDENT_OK,
+                                change: OccupancyChange { kind: OCCUPANCY_TAKE, refill_index: 0u64 }
+                            },
+                        false -> OccupancyPrepareResult { status: RESIDENT_OK, change: default_change }
+                    }
+                },
+                false -> {
+                    transition (scan.overlap_count == 1u64 && accessor_kind == ACCESSOR_WRITE) {
+                        false -> OccupancyPrepareResult {
+                                status: RESIDENT_ERR_CONTENT_MISMATCH,
+                                change: default_change
+                            },
+                        true -> {
+                            transition (scan.first_index < vacancies.count) {
+                                false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+                                true -> {
+                                    let exact_hole: StructuralPath = vacancies.paths[scan.first_index];
+                                    transition (structural_paths_equal(exact_hole, path)) {
+                                        true ->
+                                            OccupancyPrepareResult {
+                                                status: RESIDENT_OK,
+                                                change: OccupancyChange { kind: OCCUPANCY_REFILL, refill_index: scan.first_index }
+                                            },
+                                        false -> OccupancyPrepareResult {
+                                                status: RESIDENT_ERR_CONTENT_MISMATCH,
+                                                change: default_change
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccupancyChange::commit` in `resident_fields.rs`.
+public machine commit_occupancy_change(
+    change: OccupancyChange,
+    vacancies: VacancyList,
+    path: StructuralPath
+) -> OccupancyCommitResult {
+    transition (change.kind == OCCUPANCY_PRESERVE) {
+        true -> OccupancyCommitResult { status: RESIDENT_OK, vacancies: vacancies },
+        false -> {
+            transition (vacancies.count <= MAX_VACANCIES) {
+                false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
+                true -> {
+                    transition (change.kind == OCCUPANCY_TAKE) {
+                        true -> {
+                            transition (vacancies.count < MAX_VACANCIES) {
+                                false -> OccupancyCommitResult { status: RESIDENT_ERR_CAPACITY, vacancies: vacancies },
+                                true -> {
+                                    let updated_paths: [StructuralPath; 8] = set_vacancy_path(vacancies.paths, vacancies.count, path);
+                                    OccupancyCommitResult {
+                                        status: RESIDENT_OK,
+                                        vacancies: VacancyList { count: vacancies.count + 1u64, paths: updated_paths }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (change.kind == OCCUPANCY_REFILL) {
+                                false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
+                                true -> {
+                                    transition (change.refill_index < vacancies.count) {
+                                        false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
+                                        true -> {
+                                            let existing: StructuralPath = vacancies.paths[change.refill_index];
+                                            transition (structural_paths_equal(existing, path)) {
+                                                false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
+                                                true -> {
+                                                    let last_index: u64 = vacancies.count - 1u64;
+                                                    let last_path: StructuralPath = vacancies.paths[last_index];
+                                                    let swapped: [StructuralPath; 8] = set_vacancy_path(vacancies.paths, change.refill_index, last_path);
+                                                    let cleared: [StructuralPath; 8] = set_vacancy_path(swapped, last_index, empty_structural_path());
+                                                    OccupancyCommitResult {
+                                                        status: RESIDENT_OK,
+                                                        vacancies: VacancyList { count: last_index, paths: cleared }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeProviderStorage::require_complete_resident` in `resident_fields.rs`.
+public machine require_complete_resident(
+    binding: |storage|::ProviderStorageBinding,
+    residents: [|storage|::ResidentSlotMeta; 8],
+    vacancies: VacancyList
+) -> u8 {
+    transition (!binding.has_resident) {
+        true -> RESIDENT_OK,
+        false -> {
+            transition (binding.resident_slot < |storage|::MAX_SLOTS) {
+                false -> RESIDENT_ERR_MALFORMED,
+                true -> {
+                    let slot: |storage|::ResidentSlotMeta = residents[binding.resident_slot];
+                    transition (!slot.live) {
+                        true -> RESIDENT_ERR_MALFORMED,
+                        false -> {
+                            transition (vacancies.count == 0u64) {
+                                true -> RESIDENT_OK,
+                                false -> RESIDENT_ERR_CONTENT_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pick_window_entry(
+    cond: bool,
+    when_true: FieldWindowEntry,
+    when_false: FieldWindowEntry
+) -> FieldWindowEntry {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine set_window_entry(
+    entries: [FieldWindowEntry; 8],
+    index: u64,
+    value: FieldWindowEntry
+) -> [FieldWindowEntry; 8]
+    requires index < MAX_FIELD_WINDOW_ENTRIES
+{
+    [
+        pick_window_entry(index == 0u64, value, entries[0u64]),
+        pick_window_entry(index == 1u64, value, entries[1u64]),
+        pick_window_entry(index == 2u64, value, entries[2u64]),
+        pick_window_entry(index == 3u64, value, entries[3u64]),
+        pick_window_entry(index == 4u64, value, entries[4u64]),
+        pick_window_entry(index == 5u64, value, entries[5u64]),
+        pick_window_entry(index == 6u64, value, entries[6u64]),
+        pick_window_entry(index == 7u64, value, entries[7u64])
+    ]
+}
+
+machine rebase_field_window_loop(
+    source_entries: [FieldWindowEntry; 8],
+    source_count: u64,
+    target_field_id: u64,
+    base_offset: u64,
+    window_length: u64,
+    index: u64,
+    out_count: u64,
+    out_entries: [FieldWindowEntry; 8]
+) -> FieldWindowRebaseResult
+    requires source_count <= MAX_FIELD_WINDOW_ENTRIES
+    requires index <= source_count
+    requires out_count <= MAX_FIELD_WINDOW_ENTRIES
+    terminates by source_count - index
+{
+    transition (index == source_count) {
+        true -> {
+            transition (out_count == 0u64) {
+                true -> FieldWindowRebaseResult {
+                        status: RESIDENT_ERR_MALFORMED,
+                        report: empty_field_window_report()
+                    },
+                false ->
+                    FieldWindowRebaseResult {
+                        status: RESIDENT_OK,
+                        report: FieldWindowReport {
+                            entry_count: out_count,
+                            entries: out_entries,
+                            size: window_length,
+                            align: 1u64
+                        }
+                    }
+            }
+        },
+        false -> {
+            let current: FieldWindowEntry = source_entries[index];
+            transition (current.field_id != target_field_id) {
+                true ->
+                    rebase_field_window_loop(source_entries, source_count, target_field_id, base_offset, window_length, index + 1u64, out_count, out_entries),
+                false -> {
+                    transition (current.offset_bytes < base_offset) {
+                        true -> FieldWindowRebaseResult {
+                                status: RESIDENT_ERR_MALFORMED,
+                                report: empty_field_window_report()
+                            },
+                        false -> {
+                            transition (out_count < MAX_FIELD_WINDOW_ENTRIES) {
+                                false -> FieldWindowRebaseResult {
+                                        status: RESIDENT_ERR_CAPACITY,
+                                        report: empty_field_window_report()
+                                    },
+                                true -> {
+                                    let rebased_entry: FieldWindowEntry = FieldWindowEntry {
+                                        field_id: current.field_id,
+                                        has_member_identity: current.has_member_identity,
+                                        member_identity: current.member_identity,
+                                        is_bitfield: current.is_bitfield,
+                                        offset_bytes: current.offset_bytes - base_offset,
+                                        bit_offset: current.bit_offset,
+                                        bit_width: current.bit_width
+                                    };
+                                    let next_entries: [FieldWindowEntry; 8] = set_window_entry(out_entries, out_count, rebased_entry);
+                                    rebase_field_window_loop(
+                                        source_entries,
+                                        source_count,
+                                        target_field_id,
+                                        base_offset,
+                                        window_length,
+                                        index + 1u64,
+                                        out_count + 1u64,
+                                        next_entries
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `field_access.rs::field_window`: filters layout entries for `target_field_id`
+// and rebases their byte offsets by `base_offset`, refusing underflow or empty result.
+public machine rebase_field_window_entries(
+    layout_entries: [FieldWindowEntry; 8],
+    layout_count: u64,
+    target_field_id: u64,
+    base_offset: u64,
+    window_length: u64
+) -> FieldWindowRebaseResult {
+    transition (layout_count <= MAX_FIELD_WINDOW_ENTRIES) {
+        false -> FieldWindowRebaseResult {
+                status: RESIDENT_ERR_MALFORMED,
+                report: empty_field_window_report()
+            },
+        true -> {
+            let empty_report: FieldWindowReport = empty_field_window_report();
+            rebase_field_window_loop(layout_entries, layout_count, target_field_id, base_offset, window_length, 0u64, 0u64, empty_report.entries)
+        }
+    }
+}
+
+machine validate_resident_window_geometry(
+    request: ResidentFieldWindowRequest,
+    vacancies: VacancyList
+) -> ResidentFieldWindowResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    let transfer_unit_bytes: u64 = (request.region_transfer_width_bits / 8u16) as u64;
+    let size: u64 = request.value_layout_size;
+    let start_in_region: u64 = request.selected_byte_offset;
+    transition (transfer_unit_bytes == 0u64 || size == 0u64) {
+        true -> ResidentFieldWindowResult {
+                status: RESIDENT_ERR_MALFORMED,
+                byte_start: 0u64,
+                byte_end: 0u64,
+                change: default_change
+            },
+        false -> {
+            transition (start_in_region % transfer_unit_bytes != 0u64 || size % transfer_unit_bytes != 0u64) {
+                true -> ResidentFieldWindowResult {
+                        status: RESIDENT_ERR_MALFORMED,
+                        byte_start: 0u64,
+                        byte_end: 0u64,
+                        change: default_change
+                    },
+                false -> {
+                    transition (request.selected_byte_length != size || request.selected_is_scalar || request.field_type_byte_length != request.region_byte_length) {
+                        true -> ResidentFieldWindowResult {
+                                status: RESIDENT_ERR_MALFORMED,
+                                byte_start: 0u64,
+                                byte_end: 0u64,
+                                change: default_change
+                            },
+                        false -> {
+                            transition (start_in_region <= U64_MAX_RESIDENT - size) {
+                                false -> ResidentFieldWindowResult {
+                                        status: RESIDENT_ERR_MALFORMED,
+                                        byte_start: 0u64,
+                                        byte_end: 0u64,
+                                        change: default_change
+                                    },
+                                true -> {
+                                    let region_end_rel: u64 = start_in_region + size;
+                                    transition (region_end_rel > request.region_byte_length) {
+                                        true ->
+                                            ResidentFieldWindowResult {
+                                                status: RESIDENT_ERR_MALFORMED,
+                                                byte_start: 0u64,
+                                                byte_end: 0u64,
+                                                change: default_change
+                                            },
+                                        false -> {
+                                            transition (request.region_byte_offset <= U64_MAX_RESIDENT - start_in_region) {
+                                                false ->
+                                                    ResidentFieldWindowResult {
+                                                        status: RESIDENT_ERR_MALFORMED,
+                                                        byte_start: 0u64,
+                                                        byte_end: 0u64,
+                                                        change: default_change
+                                                    },
+                                                true -> {
+                                                    let offset: u64 = request.region_byte_offset + start_in_region;
+                                                    transition (offset <= U64_MAX_RESIDENT - size) {
+                                                        false ->
+                                                            ResidentFieldWindowResult {
+                                                                status: RESIDENT_ERR_MALFORMED,
+                                                                byte_start: 0u64,
+                                                                byte_end: 0u64,
+                                                                change: default_change
+                                                            },
+                                                        true -> {
+                                                            let end: u64 = offset + size;
+                                                            transition (end > request.binding.length || end > request.supplied_byte_length) {
+                                                                true ->
+                                                                    ResidentFieldWindowResult {
+                                                                        status: RESIDENT_ERR_MALFORMED,
+                                                                        byte_start: 0u64,
+                                                                        byte_end: 0u64,
+                                                                        change: default_change
+                                                                    },
+                                                                false -> validate_resident_window_auth(request, vacancies, offset, size)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_resident_window_auth(
+    request: ResidentFieldWindowRequest,
+    vacancies: VacancyList,
+    offset: u64,
+    size: u64
+) -> ResidentFieldWindowResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
+    transition (!valid_borrow) {
+        true -> ResidentFieldWindowResult {
+                status: RESIDENT_ERR_MALFORMED,
+                byte_start: 0u64,
+                byte_end: 0u64,
+                change: default_change
+            },
+        false -> {
+            transition (!request.region_projection_authorized || !request.stable_supply_authorized) {
+                true -> ResidentFieldWindowResult {
+                        status: RESIDENT_ERR_ACCESS_REF,
+                        byte_start: 0u64,
+                        byte_end: 0u64,
+                        change: default_change
+                    },
+                false -> {
+                    transition (request.binding.offset <= U64_MAX_RESIDENT - offset) {
+                        false -> ResidentFieldWindowResult {
+                                status: RESIDENT_ERR_MALFORMED,
+                                byte_start: 0u64,
+                                byte_end: 0u64,
+                                change: default_change
+                            },
+                        true -> {
+                            let absolute_start: u64 = request.binding.offset + offset;
+                            transition (absolute_start <= U64_MAX_RESIDENT - size) {
+                                false -> ResidentFieldWindowResult {
+                                        status: RESIDENT_ERR_MALFORMED,
+                                        byte_start: 0u64,
+                                        byte_end: 0u64,
+                                        change: default_change
+                                    },
+                                true -> {
+                                    let prepared: OccupancyPrepareResult = prepare_occupancy_change(vacancies, request.path, request.accessor_kind);
+                                    transition (prepared.status != RESIDENT_OK) {
+                                        true -> ResidentFieldWindowResult {
+                                                status: prepared.status,
+                                                byte_start: 0u64,
+                                                byte_end: 0u64,
+                                                change: default_change
+                                            },
+                                        false ->
+                                            ResidentFieldWindowResult {
+                                                status: RESIDENT_OK,
+                                                byte_start: absolute_start,
+                                                byte_end: absolute_start + size,
+                                                change: prepared.change
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resident_fields.rs::resident_field_window`.
+public machine validate_resident_field_window(
+    allocs: [|storage|::AllocationSlotMeta; 8],
+    residents: [|storage|::ResidentSlotMeta; 8],
+    vacancies: VacancyList,
+    request: ResidentFieldWindowRequest
+) -> ResidentFieldWindowResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
+    transition (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
+        true -> ResidentFieldWindowResult {
+                status: RESIDENT_ERR_CONTENT_MISMATCH,
+                byte_start: 0u64,
+                byte_end: 0u64,
+                change: default_change
+            },
+        false -> {
+            transition (request.region_observation != OBSERVATION_STABLE || !request.region_supplied || !request.image_field_matches) {
+                true -> ResidentFieldWindowResult {
+                        status: RESIDENT_ERR_MALFORMED,
+                        byte_start: 0u64,
+                        byte_end: 0u64,
+                        change: default_change
+                    },
+                false -> validate_resident_window_geometry(request, vacancies)
+            }
+        }
+    }
+}
+
+machine fail_scalar_field(
+    status: u8,
+    backing_state: |backing|::BackingState,
+    vacancies: VacancyList
+) -> ProviderScalarFieldResult {
+    ProviderScalarFieldResult {
+        status: status,
+        has_scalar_result: false,
+        scalar_bits: 0u64,
+        backing_state: backing_state,
+        vacancies: vacancies
+    }
+}
+
+machine bytes16_to_bytes8(
+    source: [u8; 16]
+) -> [u8; 8] {
+    [
+        source[0u64],
+        source[1u64],
+        source[2u64],
+        source[3u64],
+        source[4u64],
+        source[5u64],
+        source[6u64],
+        source[7u64]
+    ]
+}
+
+machine bytes8_to_bytes16(
+    source: [u8; 8]
+) -> [u8; 16] {
+    [
+        source[0u64],
+        source[1u64],
+        source[2u64],
+        source[3u64],
+        source[4u64],
+        source[5u64],
+        source[6u64],
+        source[7u64],
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine execute_scalar_field_io(
+    request: ProviderScalarFieldRequest,
+    backing_state: |backing|::BackingState,
+    vacancies: VacancyList,
+    has_change: bool,
+    change: OccupancyChange,
+    start: u64,
+    needs_read: bool,
+    is_write_op: bool
+) -> ProviderScalarFieldResult {
+    let read_res: |backing|::BackingReadResult = match (needs_read) {
+        true -> |backing|::read_backing_slice(backing_state, start, request.footprint_length_bytes),
+        false -> |backing|::BackingReadResult {
+                ok: true,
+                count: request.footprint_length_bytes,
+                bytes: |backing|::zero_bytes16()
+            }
+    };
+    transition (!read_res.ok) {
+        true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+        false -> {
+            let decoded: |codec|::DecodedScalarBits = match (request.accessor_kind == ACCESSOR_WRITE) {
+                true -> |codec|::DecodedScalarBits { ok: true, bits: 0u64 },
+                false -> |codec|::decode_scalar_bytes(bytes16_to_bytes8(read_res.bytes), request.scalar_width_bytes, request.little_endian)
+            };
+            transition (!decoded.ok) {
+                true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                false -> {
+                    let write_outcome: |backing|::BackingWriteResult = match (is_write_op) {
+                        false -> |backing|::BackingWriteResult { ok: true, state: backing_state },
+                        true -> {
+                            let encoded: |codec|::EncodedScalarBytes = |codec|::encode_scalar_bytes(
+                                request.write_value_bits,
+                                request.scalar_width_bytes,
+                                request.little_endian
+                            );
+                            match (encoded.ok) {
+                                false -> |backing|::BackingWriteResult { ok: false, state: backing_state },
+                                true -> |backing|::write_backing_slice(backing_state, start, bytes8_to_bytes16(encoded.bytes), request.footprint_length_bytes)
+                            }
+                        }
+                    };
+                    transition (!write_outcome.ok) {
+                        true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                        false -> {
+                            let committed: OccupancyCommitResult = match (has_change) {
+                                true -> commit_occupancy_change(change, vacancies, request.field_path),
+                                false -> OccupancyCommitResult { status: RESIDENT_OK, vacancies: vacancies }
+                            };
+                            transition (committed.status != RESIDENT_OK) {
+                                true -> fail_scalar_field(committed.status, write_outcome.state, vacancies),
+                                false ->
+                                    ProviderScalarFieldResult {
+                                        status: RESIDENT_OK,
+                                        has_scalar_result: request.accessor_kind != ACCESSOR_WRITE,
+                                        scalar_bits: decoded.bits,
+                                        backing_state: write_outcome.state,
+                                        vacancies: committed.vacancies
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine execute_scalar_field_supply_and_args(
+    request: ProviderScalarFieldRequest,
+    backing_state: |backing|::BackingState,
+    vacancies: VacancyList
+) -> ProviderScalarFieldResult {
+    transition (request.footprint_byte_offset <= U64_MAX_RESIDENT - request.footprint_length_bytes) {
+        false -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+        true -> {
+            let footprint_end: u64 = request.footprint_byte_offset + request.footprint_length_bytes;
+            let width_bits_check: bool = request.footprint_length_bytes <= 8u64 && (request.supply_width_bits as u64) == request.footprint_length_bytes * 8u64;
+            let field_supply_ok: bool = (request.observation_model != OBSERVATION_STABLE || request.supply_kind == SUPPLY_KIND_STABLE) && request.supply_offset == request.footprint_byte_offset
+                && width_bits_check;
+            let supplied: bool = match (request.has_field_supply) {
+                true -> field_supply_ok,
+                false -> request.region_covers_footprint
+            };
+            transition (!supplied || footprint_end > request.content_bytes || footprint_end > request.binding.length) {
+                true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                false -> {
+                    let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
+                    transition (is_resident && !request.image_field_matches) {
+                        true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                        false -> {
+                            let is_write_op: bool = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
+                            let args_ok: bool = match (is_write_op) {
+                                true -> request.has_write_value && request.write_value_valid,
+                                false -> !request.has_write_value
+                            };
+                            transition (!args_ok) {
+                                true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                                false -> {
+                                    let mutation_blocked: bool = request.accessor_kind != ACCESSOR_READ && is_resident && (request.has_root_qualifications
+                                        || request.overlaps_projected_qualification || request.overlaps_resident_binding);
+                                    transition (mutation_blocked) {
+                                        true -> fail_scalar_field(RESIDENT_ERR_UNSUPPORTED, backing_state, vacancies),
+                                        false -> {
+                                            let footprint_bits: u64 = match (request.footprint_length_bytes <= 16u64) {
+                                                true -> request.footprint_length_bytes * 8u64,
+                                                false -> 0u64
+                                            };
+                                            let needs_read: bool = request.accessor_kind != ACCESSOR_WRITE || request.represented_bits != footprint_bits;
+                                            let external_rpw: bool = request.observation_model != OBSERVATION_STABLE && is_write_op && needs_read;
+                                            transition (external_rpw) {
+                                                true -> fail_scalar_field(RESIDENT_ERR_UNSUPPORTED, backing_state, vacancies),
+                                                false -> {
+                                                    transition (request.observation_model == OBSERVATION_STABLE && !request.stable_supply_authorized) {
+                                                        true -> fail_scalar_field(RESIDENT_ERR_ACCESS_REF, backing_state, vacancies),
+                                                        false -> {
+                                                            transition (request.binding.offset <= U64_MAX_RESIDENT - request.footprint_byte_offset) {
+                                                                false -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                                                                true -> {
+                                                                    let start: u64 = request.binding.offset + request.footprint_byte_offset;
+                                                                    let prep: OccupancyPrepareResult = match (is_resident) {
+                                                                        true -> prepare_occupancy_change(vacancies, request.field_path, request.accessor_kind),
+                                                                        false ->
+                                                                            OccupancyPrepareResult {
+                                                                                status: RESIDENT_OK,
+                                                                                change: OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 }
+                                                                            }
+                                                                    };
+                                                                    transition (prep.status != RESIDENT_OK) {
+                                                                        true -> fail_scalar_field(prep.status, backing_state, vacancies),
+                                                                        false ->
+                                                                            execute_scalar_field_io(
+                                                                                request,
+                                                                                backing_state,
+                                                                                vacancies,
+                                                                                is_resident,
+                                                                                prep.change,
+                                                                                start,
+                                                                                needs_read,
+                                                                                is_write_op
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `field_access.rs::execute_provider_field`.
+public machine execute_provider_scalar_field(
+    allocs: [|storage|::AllocationSlotMeta; 8],
+    residents: [|storage|::ResidentSlotMeta; 8],
+    backing_state: |backing|::BackingState,
+    vacancies: VacancyList,
+    request: ProviderScalarFieldRequest
+) -> ProviderScalarFieldResult {
+    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
+    transition (!live_check.live) {
+        true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
+        false -> {
+            let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
+            transition (!valid_borrow) {
+                true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, backing_state, vacancies),
+                false -> {
+                    let is_ownership_transfer: bool = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
+                    let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
+                    transition ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
+                        true -> fail_scalar_field(RESIDENT_ERR_UNSUPPORTED, backing_state, vacancies),
+                        false -> {
+                            transition (!is_resident && request.observation_model == OBSERVATION_STABLE && is_ownership_transfer) {
+                                true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
+                                false -> {
+                                    transition (is_resident && (!request.binding.has_resident || !request.lifecycle_matches || !request.schema_matches)) {
+                                        true -> fail_scalar_field(RESIDENT_ERR_CONTENT_MISMATCH, backing_state, vacancies),
+                                        false -> execute_scalar_field_supply_and_args(request, backing_state, vacancies)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_stable_read_supply_loop(
+    regions: [|prof|::ResourceRegion; 8],
+    region_count: u64,
+    required_bytes: u64,
+    index: u64,
+    covered: u64
+) -> bool
+    requires region_count <= 8u64
+    requires index <= region_count
+    terminates by region_count - index
+{
+    transition (covered == required_bytes) {
+        true -> true,
+        false -> {
+            transition (index == region_count) {
+                true -> false,
+                false -> {
+                    let region: |prof|::ResourceRegion = regions[index];
+                    let readable: bool = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
+                    transition (region.offset != covered || !readable) {
+                        true -> false,
+                        false -> {
+                            transition (region.offset <= U64_MAX_RESIDENT - region.length) {
+                                false -> false,
+                                true -> {
+                                    let region_end: u64 = region.offset + region.length;
+                                    let next_covered: u64 = match (region_end <= required_bytes) {
+                                        true -> region_end,
+                                        false -> required_bytes
+                                    };
+                                    check_stable_read_supply_loop(regions, region_count, required_bytes, index + 1u64, next_covered)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the contiguous `covered` loop in `extraction.rs::extract_access_resident`.
+public machine check_complete_stable_read_supply(
+    regions: [|prof|::ResourceRegion; 8],
+    region_count: u64,
+    required_bytes: u64
+) -> bool {
+    transition (region_count <= 8u64) {
+        false -> false,
+        true -> check_stable_read_supply_loop(regions, region_count, required_bytes, 0u64, 0u64)
+    }
+}
+
+machine pick_resident_slot(
+    cond: bool,
+    when_true: |storage|::ResidentSlotMeta,
+    when_false: |storage|::ResidentSlotMeta
+) -> |storage|::ResidentSlotMeta {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine clear_resident_slot(
+    residents: [|storage|::ResidentSlotMeta; 8],
+    slot_index: u64
+) -> [|storage|::ResidentSlotMeta; 8]
+    requires slot_index < |storage|::MAX_SLOTS
+{
+    let empty_slot: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
+    [
+        pick_resident_slot(slot_index == 0u64, empty_slot, residents[0u64]),
+        pick_resident_slot(slot_index == 1u64, empty_slot, residents[1u64]),
+        pick_resident_slot(slot_index == 2u64, empty_slot, residents[2u64]),
+        pick_resident_slot(slot_index == 3u64, empty_slot, residents[3u64]),
+        pick_resident_slot(slot_index == 4u64, empty_slot, residents[4u64]),
+        pick_resident_slot(slot_index == 5u64, empty_slot, residents[5u64]),
+        pick_resident_slot(slot_index == 6u64, empty_slot, residents[6u64]),
+        pick_resident_slot(slot_index == 7u64, empty_slot, residents[7u64])
+    ]
+}
+
+machine bindings_equal(
+    left: |storage|::ProviderStorageBinding,
+    right: |storage|::ProviderStorageBinding
+) -> bool {
+    left.allocation_slot == right.allocation_slot && left.offset == right.offset && left.length == right.length && left.has_resident == right.has_resident
+        && left.resident_slot == right.resident_slot
+}
+
+machine fail_extraction(
+    status: u8,
+    request: ResidentExtractionRequest,
+    residents: [|storage|::ResidentSlotMeta; 8]
+) -> ResidentExtractionResult {
+    ResidentExtractionResult {
+        status: status,
+        extracted_length: 0u64,
+        extracted_bytes: |backing|::zero_bytes16(),
+        updated_extent_domains: request.extent_domains,
+        updated_binding: request.binding,
+        residents: residents
+    }
+}
+
+machine complete_extraction_transfer(
+    residents: [|storage|::ResidentSlotMeta; 8],
+    backing_state: |backing|::BackingState,
+    request: ResidentExtractionRequest
+) -> ResidentExtractionResult {
+    let read_res: |backing|::BackingReadResult = |backing|::read_backing_slice(backing_state, request.binding.offset, request.required_bytes);
+    transition (!read_res.ok) {
+        true -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
+        false -> {
+            transition (request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches) {
+                true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
+                false -> {
+                    let without_resident: |life|::DomainSet = |life|::domain_set_remove(request.extent_domains, request.resident_domain);
+                    let with_vacant: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(without_resident, request.vacant_domain);
+                    transition (!with_vacant.ok) {
+                        true -> fail_extraction(RESIDENT_ERR_CAPACITY, request, residents),
+                        false -> {
+                            transition (request.binding.resident_slot < |storage|::MAX_SLOTS) {
+                                false -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
+                                true -> {
+                                    let updated_residents: [|storage|::ResidentSlotMeta; 8] = clear_resident_slot(residents, request.binding.resident_slot);
+                                    let updated_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                        allocation_slot: request.binding.allocation_slot,
+                                        offset: request.binding.offset,
+                                        length: request.binding.length,
+                                        has_resident: false,
+                                        resident_slot: 0u64
+                                    };
+                                    ResidentExtractionResult {
+                                        status: RESIDENT_OK,
+                                        extracted_length: read_res.count,
+                                        extracted_bytes: read_res.bytes,
+                                        updated_extent_domains: with_vacant.set,
+                                        updated_binding: updated_binding,
+                                        residents: updated_residents
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `extraction.rs::extract_access_resident`.
+public machine execute_resident_extraction(
+    allocs: [|storage|::AllocationSlotMeta; 8],
+    residents: [|storage|::ResidentSlotMeta; 8],
+    backing_state: |backing|::BackingState,
+    vacancies: VacancyList,
+    request: ResidentExtractionRequest
+) -> ResidentExtractionResult {
+    let owner_has_resident: bool = |life|::domain_set_contains(request.owner_domains, request.resident_domain);
+    transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
+        true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
+        false -> {
+            let has_granted: bool = |life|::domain_set_contains(request.extent_domains, request.granted_domain);
+            let has_vacant: bool = |life|::domain_set_contains(request.extent_domains, request.vacant_domain);
+            transition (!has_granted || has_vacant) {
+                true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
+                false -> {
+                    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
+                    transition (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
+                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
+                        false -> {
+                            let complete_status: u8 = require_complete_resident(request.binding, residents, vacancies);
+                            transition (complete_status != RESIDENT_OK) {
+                                true -> fail_extraction(complete_status, request, residents),
+                                false -> {
+                                    transition (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
+                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
+                                        false -> {
+                                            transition (!request.layout_size_matches || request.required_bytes > request.binding.length) {
+                                                true -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
+                                                false -> {
+                                                    transition (!request.profile_identity_matches) {
+                                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
+                                                        false -> {
+                                                            let supply_ok: bool = check_complete_stable_read_supply(
+                                                                request.regions,
+                                                                request.region_count,
+                                                                request.required_bytes
+                                                            );
+                                                            transition (!supply_ok) {
+                                                                true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
+                                                                false -> complete_extraction_transfer(residents, backing_state, request)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

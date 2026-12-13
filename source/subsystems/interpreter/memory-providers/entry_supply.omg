@@ -1,0 +1,486 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/entry/supply.rs.
+
+use provider_storage.omg as storage;
+
+public const SUPPLY_OK: u8 = 0u8;
+public const SUPPLY_ERR_REQUEST_OVERFLOW: u8 = 1u8;
+public const SUPPLY_ERR_ALLOCATION_MISMATCH: u8 = 2u8;
+public const SUPPLY_ERR_LOAN_RESTRICTION: u8 = 3u8;
+public const SUPPLY_ERR_ADMISSION_CHANGED: u8 = 4u8;
+public const SUPPLY_ERR_ALLOCATION_OVERLAP: u8 = 5u8;
+public const SUPPLY_ERR_OWNER_OVERLAP: u8 = 6u8;
+public const SUPPLY_ERR_CAPACITY: u8 = 7u8;
+
+public const U64_MAX_SUPPLY: u64 = 18446744073709551615u64;
+public const MAX_DYNAMIC_ALLOCATIONS: u64 = 8u64;
+public const MAX_DYNAMIC_DESCRIPTORS: u64 = 16u64;
+
+public data ProviderStorageRequest [copy] {
+    base: u64;
+    length: u64;
+    boundary_id: u64;
+    provider_machine_id: u64;
+}
+
+public data ProviderExtentMeta [copy] {
+    has_provider_issuance: bool;
+    address_space: u64;
+    era: u64;
+    base: u64;
+    length: u64;
+}
+
+public data ProviderAdmissionMeta [copy] {
+    receipt_id: u64;
+    profile_identity: u64;
+}
+
+public data ProviderStorageSupply [copy] {
+    extent: ProviderExtentMeta;
+    admission: ProviderAdmissionMeta;
+    backing_allocation_id: u64;
+    backing_byte_length: u64;
+    loan_restriction_ok: bool;
+}
+
+public data DynamicAllocationRow [copy] {
+    live: bool;
+    is_host_backing: bool;
+    backing_allocation_id: u64;
+    extent: ProviderExtentMeta;
+    admission: ProviderAdmissionMeta;
+}
+
+public data DynamicDescriptorRow [copy] {
+    live: bool;
+    owner_place_id: u64;
+    binding: |storage|::ProviderStorageBinding;
+}
+
+public data BindSupplyOutcome [copy] {
+    status: u8;
+    reused_allocation: bool;
+    allocation_slot: u64;
+    descriptor_slot: u64;
+    binding: |storage|::ProviderStorageBinding;
+}
+
+public machine empty_dynamic_allocation_row(
+) -> DynamicAllocationRow {
+    DynamicAllocationRow {
+        live: false,
+        is_host_backing: false,
+        backing_allocation_id: 0u64,
+        extent: ProviderExtentMeta {
+            has_provider_issuance: false,
+            address_space: 0u64,
+            era: 0u64,
+            base: 0u64,
+            length: 0u64
+        },
+        admission: ProviderAdmissionMeta { receipt_id: 0u64, profile_identity: 0u64 }
+    }
+}
+
+public machine empty_dynamic_descriptor_row(
+) -> DynamicDescriptorRow {
+    DynamicDescriptorRow {
+        live: false,
+        owner_place_id: 0u64,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 0u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    }
+}
+
+machine fail_supply(
+    status: u8
+) -> BindSupplyOutcome {
+    BindSupplyOutcome {
+        status: status,
+        reused_allocation: false,
+        allocation_slot: 0u64,
+        descriptor_slot: 0u64,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 0u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    }
+}
+
+public machine extent_equals(
+    left: ProviderExtentMeta,
+    right: ProviderExtentMeta
+) -> bool {
+    left.has_provider_issuance == right.has_provider_issuance && left.address_space == right.address_space && left.era == right.era && left.base == right.base
+        && left.length == right.length
+}
+
+public machine ranges_overlap(
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    left_start < right_end && right_start < left_end
+}
+
+data ScanAllocationsOutcome [copy] {
+    status: u8;
+    found_existing: bool;
+    existing_slot: u64;
+    has_vacant: bool;
+    vacant_slot: u64;
+}
+
+machine scan_dynamic_allocations(
+    allocations: @[DynamicAllocationRow],
+    cursor: u64,
+    limit: u64,
+    supply: ProviderStorageSupply,
+    supply_end: u64,
+    found_existing: bool,
+    existing_slot: u64,
+    has_vacant: bool,
+    vacant_slot: u64
+) -> ScanAllocationsOutcome
+    requires limit <= allocations.length
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true ->
+            ScanAllocationsOutcome {
+                status: SUPPLY_OK,
+                found_existing: found_existing,
+                existing_slot: existing_slot,
+                has_vacant: has_vacant,
+                vacant_slot: vacant_slot
+            },
+        false -> {
+            let row: DynamicAllocationRow = allocations[cursor];
+            transition !row.live {
+                true -> {
+                    let next_has_vacant: bool = true;
+                    let next_vacant_slot: u64 = match has_vacant {
+                        true -> vacant_slot,
+                        _ -> cursor
+                    };
+                    scan_dynamic_allocations(
+                        allocations,
+                        cursor + 1u64,
+                        limit,
+                        supply,
+                        supply_end,
+                        found_existing,
+                        existing_slot,
+                        next_has_vacant,
+                        next_vacant_slot
+                    )
+                },
+                false -> {
+                    transition row.is_host_backing && row.backing_allocation_id == supply.backing_allocation_id {
+                        true -> {
+                            let same_ext: bool = extent_equals(row.extent, supply.extent);
+                            let same_receipt: bool = row.admission.receipt_id == supply.admission.receipt_id;
+                            let same_profile: bool = row.admission.profile_identity == supply.admission.profile_identity;
+                            transition !same_ext || !same_receipt || !same_profile {
+                                true ->
+                                    ScanAllocationsOutcome {
+                                        status: SUPPLY_ERR_ADMISSION_CHANGED,
+                                        found_existing: false,
+                                        existing_slot: 0u64,
+                                        has_vacant: false,
+                                        vacant_slot: 0u64
+                                    },
+                                false -> scan_dynamic_allocations(allocations, cursor + 1u64, limit, supply, supply_end, true, cursor, has_vacant, vacant_slot)
+                            }
+                        },
+                        false -> {
+                            let row_end_valid: bool = row.extent.base <= U64_MAX_SUPPLY - row.extent.length;
+                            let row_end: u64 = match row_end_valid {
+                                true -> row.extent.base +% row.extent.length,
+                                _ -> U64_MAX_SUPPLY
+                            };
+                            let overlaps: bool = row.extent.address_space == supply.extent.address_space && row.extent.era == supply.extent.era
+                                && ranges_overlap(row.extent.base, row_end, supply.extent.base, supply_end);
+                            transition overlaps {
+                                true ->
+                                    ScanAllocationsOutcome {
+                                        status: SUPPLY_ERR_ALLOCATION_OVERLAP,
+                                        found_existing: false,
+                                        existing_slot: 0u64,
+                                        has_vacant: false,
+                                        vacant_slot: 0u64
+                                    },
+                                false ->
+                                    scan_dynamic_allocations(
+                                        allocations,
+                                        cursor + 1u64,
+                                        limit,
+                                        supply,
+                                        supply_end,
+                                        found_existing,
+                                        existing_slot,
+                                        has_vacant,
+                                        vacant_slot
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ScanDescriptorsOutcome [copy] {
+    status: u8;
+    has_vacant: bool;
+    vacant_slot: u64;
+}
+
+machine scan_dynamic_descriptors(
+    descriptors: @[DynamicDescriptorRow],
+    cursor: u64,
+    limit: u64,
+    home_owner_place_id: u64,
+    check_existing_allocation: bool,
+    existing_allocation_slot: u64,
+    request_offset: u64,
+    request_offset_end: u64,
+    has_vacant: bool,
+    vacant_slot: u64
+) -> ScanDescriptorsOutcome
+    requires limit <= descriptors.length
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> ScanDescriptorsOutcome {
+                status: SUPPLY_OK,
+                has_vacant: has_vacant,
+                vacant_slot: vacant_slot
+            },
+        false -> {
+            let row: DynamicDescriptorRow = descriptors[cursor];
+            transition !row.live {
+                true -> {
+                    let next_vacant: u64 = match has_vacant {
+                        true -> vacant_slot,
+                        _ -> cursor
+                    };
+                    scan_dynamic_descriptors(
+                        descriptors,
+                        cursor + 1u64,
+                        limit,
+                        home_owner_place_id,
+                        check_existing_allocation,
+                        existing_allocation_slot,
+                        request_offset,
+                        request_offset_end,
+                        true,
+                        next_vacant
+                    )
+                },
+                false -> {
+                    transition row.owner_place_id == home_owner_place_id {
+                        true -> ScanDescriptorsOutcome {
+                                status: SUPPLY_ERR_OWNER_OVERLAP,
+                                has_vacant: false,
+                                vacant_slot: 0u64
+                            },
+                        false -> {
+                            let same_alloc: bool = check_existing_allocation && row.binding.allocation_slot == existing_allocation_slot;
+                            let other_end: u64 = row.binding.offset +% row.binding.length;
+                            let overlaps: bool = same_alloc && row.binding.offset <= U64_MAX_SUPPLY - row.binding.length && ranges_overlap(
+                                row.binding.offset,
+                                other_end,
+                                request_offset,
+                                request_offset_end
+                            );
+                            transition overlaps {
+                                true -> ScanDescriptorsOutcome {
+                                        status: SUPPLY_ERR_OWNER_OVERLAP,
+                                        has_vacant: false,
+                                        vacant_slot: 0u64
+                                    },
+                                false ->
+                                    scan_dynamic_descriptors(
+                                        descriptors,
+                                        cursor + 1u64,
+                                        limit,
+                                        home_owner_place_id,
+                                        check_existing_allocation,
+                                        existing_allocation_slot,
+                                        request_offset,
+                                        request_offset_end,
+                                        has_vacant,
+                                        vacant_slot
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `entry/supply.rs::bind_dynamic_provider_storage`:
+// checks request overflow, extent issuance/containment/length match, loan
+// restriction, existing-allocation admission consistency, cross-allocation
+// address-space overlap, live-owner window overlap, and installs descriptor +
+// allocation slots.
+public machine bind_dynamic_provider_storage(
+    home_owner_place_id: u64,
+    request: ProviderStorageRequest,
+    supply: ProviderStorageSupply,
+    allocations: @mutable [DynamicAllocationRow],
+    descriptors: @mutable [DynamicDescriptorRow]
+) -> BindSupplyOutcome {
+    transition request.base <= U64_MAX_SUPPLY - request.length {
+        false -> fail_supply(SUPPLY_ERR_REQUEST_OVERFLOW),
+        true -> {
+            let request_end: u64 = request.base + request.length;
+            transition supply.extent.base <= U64_MAX_SUPPLY - supply.extent.length {
+                false -> fail_supply(SUPPLY_ERR_ALLOCATION_MISMATCH),
+                true -> {
+                    let extent_end: u64 = supply.extent.base + supply.extent.length;
+                    transition !supply.extent.has_provider_issuance || request.base < supply.extent.base || request_end > extent_end || supply.extent.length != supply.backing_byte_length {
+                        true -> fail_supply(SUPPLY_ERR_ALLOCATION_MISMATCH),
+                        false -> {
+                            let offset: u64 = request.base - supply.extent.base;
+                            transition !supply.loan_restriction_ok || offset > U64_MAX_SUPPLY - request.length {
+                                true -> fail_supply(SUPPLY_ERR_LOAN_RESTRICTION),
+                                false -> {
+                                    let offset_end: u64 = offset + request.length;
+                                    let alloc_limit: u64 = match allocations.length < MAX_DYNAMIC_ALLOCATIONS {
+                                        true -> allocations.length,
+                                        _ -> MAX_DYNAMIC_ALLOCATIONS
+                                    };
+                                    let scanned_alloc: ScanAllocationsOutcome = scan_dynamic_allocations(
+                                        @allocations[..],
+                                        0u64,
+                                        alloc_limit,
+                                        supply,
+                                        extent_end,
+                                        false,
+                                        0u64,
+                                        false,
+                                        0u64
+                                    );
+                                    transition scanned_alloc.status != SUPPLY_OK {
+                                        true -> fail_supply(scanned_alloc.status),
+                                        false -> {
+                                            let desc_limit: u64 = match descriptors.length < MAX_DYNAMIC_DESCRIPTORS {
+                                                true -> descriptors.length,
+                                                _ -> MAX_DYNAMIC_DESCRIPTORS
+                                            };
+                                            let scanned_desc: ScanDescriptorsOutcome = scan_dynamic_descriptors(
+                                                @descriptors[..],
+                                                0u64,
+                                                desc_limit,
+                                                home_owner_place_id,
+                                                scanned_alloc.found_existing,
+                                                scanned_alloc.existing_slot,
+                                                offset,
+                                                offset_end,
+                                                false,
+                                                0u64
+                                            );
+                                            transition scanned_desc.status != SUPPLY_OK {
+                                                true -> fail_supply(scanned_desc.status),
+                                                false -> {
+                                                    transition !scanned_desc.has_vacant {
+                                                        true -> fail_supply(SUPPLY_ERR_CAPACITY),
+                                                        false -> {
+                                                            transition scanned_desc.vacant_slot < descriptors.length {
+                                                                false -> fail_supply(SUPPLY_ERR_CAPACITY),
+                                                                true -> {
+                                                                    transition scanned_alloc.found_existing {
+                                                                        true -> {
+                                                                            let bound: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                                allocation_slot: scanned_alloc.existing_slot,
+                                                                                offset: offset,
+                                                                                length: request.length,
+                                                                                has_resident: false,
+                                                                                resident_slot: 0u64
+                                                                            };
+                                                                            descriptors[scanned_desc.vacant_slot] = DynamicDescriptorRow {
+                                                                                live: true,
+                                                                                owner_place_id: home_owner_place_id,
+                                                                                binding: bound
+                                                                            };
+                                                                            BindSupplyOutcome {
+                                                                                status: SUPPLY_OK,
+                                                                                reused_allocation: true,
+                                                                                allocation_slot: scanned_alloc.existing_slot,
+                                                                                descriptor_slot: scanned_desc.vacant_slot,
+                                                                                binding: bound
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition !scanned_alloc.has_vacant {
+                                                                                true -> fail_supply(SUPPLY_ERR_CAPACITY),
+                                                                                false -> {
+                                                                                    transition scanned_alloc.vacant_slot < allocations.length {
+                                                                                        false -> fail_supply(SUPPLY_ERR_CAPACITY),
+                                                                                        true -> {
+                                                                                            allocations[scanned_alloc.vacant_slot] = DynamicAllocationRow {
+                                                                                                live: true,
+                                                                                                is_host_backing: true,
+                                                                                                backing_allocation_id: supply.backing_allocation_id,
+                                                                                                extent: supply.extent,
+                                                                                                admission: supply.admission
+                                                                                            };
+                                                                                            let bound: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                                                allocation_slot: scanned_alloc.vacant_slot,
+                                                                                                offset: offset,
+                                                                                                length: request.length,
+                                                                                                has_resident: false,
+                                                                                                resident_slot: 0u64
+                                                                                            };
+                                                                                            descriptors[scanned_desc.vacant_slot] = DynamicDescriptorRow {
+                                                                                                live: true,
+                                                                                                owner_place_id: home_owner_place_id,
+                                                                                                binding: bound
+                                                                                            };
+                                                                                            BindSupplyOutcome {
+                                                                                                status: SUPPLY_OK,
+                                                                                                reused_allocation: false,
+                                                                                                allocation_slot: scanned_alloc.vacant_slot,
+                                                                                                descriptor_slot: scanned_desc.vacant_slot,
+                                                                                                binding: bound
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
