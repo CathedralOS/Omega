@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -359,8 +358,7 @@ machine fill_graph_keys(
             keys[position] = position;
             fill_graph_keys(keys, position + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -378,4 +376,79 @@ public machine test_graph_visits_cross_word_boundary()
     assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 65u64) == |frc|::GRAPH_INVALID);
     assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 63u64) == |frc|::GRAPH_REVISITED);
     assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 64u64) == |frc|::GRAPH_REVISITED);
+}
+
+public machine test_zeroed_canonical_intersect_and_widening_compaction()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let idx1_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(1u64), |cr|::seg_field(1u64), z, z]
+    };
+    let idx4_deep: |cr|::CompactPath = |cr|::CompactPath {
+        len: 4u64,
+        segs: [
+            |cr|::seg_fixed_index(4u64),
+            |cr|::seg_field(2u64),
+            |cr|::seg_case(1u64),
+            |cr|::seg_field(10u64)
+        ]
+    };
+    let any_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_any_element(), |cr|::seg_field(1u64), z, z]
+    };
+    let idx4_only: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_fixed_index(4u64), z, z, z] };
+
+    // Mirror Rust `intersect_and_compact_preserve_canonical_subsumption_for_mixed_wildcards`.
+    let base: |zs|::ZeroedSubtree = |zs|::zeroed_fresh(9u64);
+    let left: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx1_f1), idx4_deep);
+    let right: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, any_f1), idx4_only);
+
+    let joined_lr: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(left, right);
+    let joined_rl: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(right, left);
+    assert_true(joined_lr.valid && joined_rl.valid);
+    assert_true(|zs|::zeroed_equal(joined_lr, joined_rl));
+    assert_true(joined_lr.len == 2u64);
+    assert_true(|zs|::path_eq(joined_lr.excluded[0u64], idx4_only));
+    assert_true(|zs|::path_eq(joined_lr.excluded[1u64], any_f1));
+
+    // Widening compaction (> 4 concrete fixed indices) collapses to [AnyElement].f1
+    // and subsumes deeper widened paths in a single O(N) prefix pass while keeping f2 zeroed.
+    let idx0_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(0u64), |cr|::seg_field(1u64), z, z]
+    };
+    let idx2_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(2u64), |cr|::seg_field(1u64), z, z]
+    };
+    let idx3_f1_deep: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_fixed_index(3u64),
+            |cr|::seg_field(1u64),
+            |cr|::seg_field(9u64),
+            z
+        ]
+    };
+    let idx4_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64), z, z]
+    };
+    let idx2_f2: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(2u64), |cr|::seg_field(2u64), z, z]
+    };
+
+    let b_left: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx0_f1), idx1_f1), idx2_f1);
+    let b_right: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx3_f1_deep), idx4_f1);
+    let widened_lr: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(b_left, b_right);
+    let widened_rl: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(b_right, b_left);
+    assert_true(widened_lr.valid && |zs|::zeroed_equal(widened_lr, widened_rl));
+    assert_true(widened_lr.len == 1u64 && |zs|::path_eq(widened_lr.excluded[0u64], any_f1));
+    assert_true(|zs|::zeroed_excludes_tag(widened_lr, idx4_f1));
+    assert_true(!|zs|::zeroed_excludes_tag(widened_lr, idx2_f2));
 }
