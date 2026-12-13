@@ -61,109 +61,60 @@ public machine compare_claim_paths(
     compare_claim_paths_at(a, b, 0u64)
 }
 
-machine is_strictly_sorted(
-    paths: @[|ctc|::ClaimPath4],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= paths.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx
-{
-    match idx < len - 1u64 {
-        true -> {
-            let a: |ctc|::ClaimPath4 = paths[idx];
-            let b: |ctc|::ClaimPath4 = paths[idx + 1u64];
-            match a.len <= 4u64 && b.len <= 4u64 && compare_claim_paths(a, b) < 0i8 {
-                true -> is_strictly_sorted(paths, len, idx + 1u64),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine sift_claim_path_left(
+// The prefix before cursor is already sorted. A path that stays in
+// place needs just one comparison and no writes.
+machine insert_claim_path(
     paths: @mutable [|ctc|::ClaimPath4],
-    cursor: u64
-)
-    reaches none
+    cursor: u64,
+    result: CanonicalCatalogueResult
+) -> CanonicalCatalogueResult
     requires cursor < paths.length
     terminates by cursor
 {
-    match cursor > 0u64 {
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            let a: |ctc|::ClaimPath4 = paths[prev];
-            let b: |ctc|::ClaimPath4 = paths[cursor];
-            match a.len <= 4u64 && b.len <= 4u64 && compare_claim_paths(a, b) > 0i8 {
+    match cursor == 0u64 {
+        true -> result,
+        false -> {
+            let previous: u64 = cursor - 1u64;
+            let left: |ctc|::ClaimPath4 = paths[previous];
+            let right: |ctc|::ClaimPath4 = paths[cursor];
+            match left.len <= 4u64 && right.len <= 4u64 {
+                false -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
                 true -> {
-                    paths[prev] = b;
-                    paths[cursor] = a;
-                    sift_claim_path_left(paths, prev)
-                },
-                false -> done()
+                    let order: i8 = compare_claim_paths(left, right);
+                    transition {
+                        order < 0i8 -> result,
+                        order == 0i8 -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
+                        _ -> {
+                            paths[previous] = right;
+                            paths[cursor] = left;
+                            insert_claim_path(paths, previous, CanonicalCatalogueResult { status: result.status, fast_path: false })
+                        }
+                    }
+                }
             }
-        },
-        false -> done()
-    }
-
-    machine done() {
+        }
     }
 }
 
-machine sort_claim_paths_from(
+machine canonicalize_from(
     paths: @mutable [|ctc|::ClaimPath4],
-    len: u64,
-    idx: u64
-)
-    reaches none
-    requires len <= paths.length
-    requires idx <= len
-    terminates by len - idx
+    cursor: u64,
+    result: CanonicalCatalogueResult
+) -> CanonicalCatalogueResult
+    requires cursor <= paths.length
+    terminates by paths.length - cursor
 {
-    match idx < len {
+    match cursor < paths.length {
         true -> {
-            sift_claim_path_left(paths, idx);
-            sort_claim_paths_from(paths, len, idx + 1u64)
+            let updated: CanonicalCatalogueResult = insert_claim_path(paths, cursor, result);
+            canonicalize_from(paths, cursor + 1u64, updated)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> result
     }
 }
 
-machine has_adjacent_duplicate(
-    paths: @[|ctc|::ClaimPath4],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= paths.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx
-{
-    match idx < len - 1u64 {
-        true -> {
-            let a: |ctc|::ClaimPath4 = paths[idx];
-            let b: |ctc|::ClaimPath4 = paths[idx + 1u64];
-            match a.len <= 4u64 && b.len <= 4u64 {
-                true ->
-                    match compare_claim_paths(a, b) == 0i8 {
-                        true -> true,
-                        false -> has_adjacent_duplicate(paths, len, idx + 1u64)
-                    },
-                false -> true
-            }
-        },
-        false -> false
-    }
-}
-
-// Mirrors flat sorted `claim_catalogue` canonicalization with O(N) sorted fast path
-// and duplicate-path rejection.
+// Accumulate duplicate and ordering information while inserting each path.
+// Even on duplicate input, finish ordering the complete requested prefix.
 public machine canonicalize_claim_catalogue(
     paths: @mutable [|ctc|::ClaimPath4],
     len: u64,
@@ -171,23 +122,11 @@ public machine canonicalize_claim_catalogue(
 ) -> CanonicalCatalogueResult
     requires len <= paths.length
 {
-    match len > maximum {
-        true -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
-        false ->
-            match len <= 1u64 {
-                true -> CanonicalCatalogueResult { status: CAT_OK, fast_path: true },
-                false ->
-                    match is_strictly_sorted(paths, len, 0u64) {
-                        true -> CanonicalCatalogueResult { status: CAT_OK, fast_path: true },
-                        false -> {
-                            sort_claim_paths_from(paths, len, 1u64);
-                            match has_adjacent_duplicate(paths, len, 0u64) {
-                                true -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
-                                false -> CanonicalCatalogueResult { status: CAT_OK, fast_path: false }
-                            }
-                        }
-                    }
-            }
+    let ordered: CanonicalCatalogueResult = CanonicalCatalogueResult { status: CAT_OK, fast_path: true };
+    transition {
+        len > maximum -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
+        len <= 1u64 -> ordered,
+        _ -> canonicalize_from(@mutable paths[..len], 1u64, ordered)
     }
 }
 
