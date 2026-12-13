@@ -12,8 +12,7 @@ machine require_true(
     reaches none
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -137,4 +136,75 @@ machine test_member_chain_and_schema_shape()
     ];
     let cyc: |refl|::MemberChainOutcome = |refl|::walk_member_chain(@cycle_steps[..], 0u64, @mutable visited[..]);
     require_true(cyc.status == |refl|::CHAIN_CYCLE);
+}
+
+machine test_open_schema_ref_interning()
+    satisfies DeclarationReflectionTests::run
+    crashes? Trap
+{
+    let zero_key: |refl|::SchemaRefKey = |refl|::SchemaRefKey { owner_identity: 0u64, application_identity: 0u64 };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keys: [|refl|::SchemaRefKey; 8] = [
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key
+    ];
+    mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let k1: |refl|::SchemaRefKey = |refl|::SchemaRefKey { owner_identity: 10u64, application_identity: 100u64 };
+    let k2: |refl|::SchemaRefKey = |refl|::SchemaRefKey { owner_identity: 10u64, application_identity: 101u64 };
+
+    // Self-edge short-circuits directly to root handle without touching the table.
+    let self_out: |refl|::SchemaRefInternOutcome = |refl|::intern_schema_ref_open(
+        true,
+        1u64,
+        @mutable occupied[..],
+        @mutable keys[..],
+        @mutable handles[..],
+        8u64,
+        k1,
+        2u64
+    );
+    require_true(self_out.reused_existing && self_out.handle == 1u64);
+
+    let r1: |refl|::SchemaRefInternOutcome = |refl|::intern_schema_ref_open(
+        false,
+        1u64,
+        @mutable occupied[..],
+        @mutable keys[..],
+        @mutable handles[..],
+        8u64,
+        k1,
+        2u64
+    );
+    require_true(!r1.reused_existing && r1.handle == 2u64);
+
+    let r1_dup: |refl|::SchemaRefInternOutcome = |refl|::intern_schema_ref_open(
+        false,
+        1u64,
+        @mutable occupied[..],
+        @mutable keys[..],
+        @mutable handles[..],
+        8u64,
+        k1,
+        3u64
+    );
+    require_true(r1_dup.reused_existing && r1_dup.handle == 2u64);
+
+    let r2: |refl|::SchemaRefInternOutcome = |refl|::intern_schema_ref_open(
+        false,
+        1u64,
+        @mutable occupied[..],
+        @mutable keys[..],
+        @mutable handles[..],
+        8u64,
+        k2,
+        3u64
+    );
+    require_true(!r2.reused_existing && r2.handle == 3u64);
 }

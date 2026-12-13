@@ -1634,16 +1634,16 @@ fn construct_data_schema_graph(
     nodes.push(SchemaNode::Invalid);
     nodes.push(SchemaNode::Invalid);
     let root = SchemaNodeHandle::from_index(1);
-    let mut interned: Vec<SchemaNodeHandle> = Vec::with_capacity(parameters.len());
+    let mut interned = InternedReferenceTable::default();
     let parameter_references = parameters
         .into_iter()
         .map(|parameter| {
             let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
             nodes.push(SchemaNode::ParameterReference(parameter));
-            let key = interned_node_key(&nodes[handle.index()]);
-            let slot = interned
-                .partition_point(|existing| interned_node_key(&nodes[existing.index()]) < key);
-            interned.insert(slot, handle);
+            let (owner, application) = interned_node_key(&nodes[handle.index()]);
+            if let Err(key_hash) = interned.lookup(owner, application, &nodes) {
+                interned.insert_with_hash(key_hash, handle);
+            }
             handle
         })
         .collect();
@@ -1781,6 +1781,89 @@ fn interned_node_key(node: &SchemaNode) -> (&str, &str) {
     }
 }
 
+fn interned_key_hash(owner: &str, application: &str) -> u64 {
+    let mut hash =
+        ((owner.len() as u64) << 17) ^ (application.len() as u64) ^ 0x9E37_79B9_7F4A_7C15;
+    for &byte in owner.as_bytes() {
+        let low = byte as u64;
+        let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7) ^ (hash >> 11) ^ (low << 13) ^ low;
+        hash = mixed ^ (mixed >> 31);
+    }
+    hash ^= 0xA5A5_5A5A;
+    for &byte in application.as_bytes() {
+        let low = byte as u64;
+        let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7) ^ (hash >> 11) ^ (low << 13) ^ low;
+        hash = mixed ^ (mixed >> 31);
+    }
+    hash ^ (hash >> 33) ^ (hash >> 16)
+}
+
+/// Open-addressed power-of-two linear-probing table interning schema reference
+/// nodes by `(owner_identity, application_identity)` in O(1) amortized time
+/// without O(N^2) `Vec::insert` shifts or binary-search string comparisons.
+#[derive(Default)]
+struct InternedReferenceTable {
+    slots: Vec<Option<(u64, SchemaNodeHandle)>>,
+    count: usize,
+}
+
+impl InternedReferenceTable {
+    fn lookup(
+        &self,
+        owner: &str,
+        application: &str,
+        nodes: &[SchemaNode],
+    ) -> Result<SchemaNodeHandle, u64> {
+        let key_hash = interned_key_hash(owner, application);
+        if self.slots.is_empty() {
+            return Err(key_hash);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => return Err(key_hash),
+                Some((existing_hash, handle)) => {
+                    if existing_hash == key_hash
+                        && interned_node_key(&nodes[handle.index()]) == (owner, application)
+                    {
+                        return Ok(handle);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn insert_with_hash(&mut self, key_hash: u64, handle: SchemaNodeHandle) {
+        if self.slots.is_empty() {
+            self.rehash(8);
+        } else if (self.count + 1) * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some((key_hash, handle));
+        self.count += 1;
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for (key_hash, handle) in self.slots.drain(..).flatten() {
+            let mut slot_index = (key_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some((key_hash, handle));
+        }
+        self.slots = next_slots;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_field_node(
     typed: &TypedTrees,
@@ -1789,7 +1872,7 @@ fn push_field_node(
     owner_case: SchemaNodeHandle,
     scope: FieldSchemaScope<'_>,
     root: SchemaNodeHandle,
-    interned: &mut Vec<SchemaNodeHandle>,
+    interned: &mut InternedReferenceTable,
     nodes: &mut Vec<SchemaNode>,
 ) -> Result<SchemaNodeHandle, String> {
     let (mut description, expectations) =
@@ -1806,21 +1889,19 @@ fn push_field_node(
 fn intern_reference(
     expectation: NominalExpectation,
     root: SchemaNodeHandle,
-    interned: &mut Vec<SchemaNodeHandle>,
+    interned: &mut InternedReferenceTable,
     nodes: &mut Vec<SchemaNode>,
 ) -> SchemaNodeHandle {
     if expectation.is_self_edge {
         return root;
     }
-    let key = (
+    match interned.lookup(
         expectation.owner_identity.as_str(),
         expectation.application_identity.as_str(),
-    );
-    match interned
-        .binary_search_by(|existing| interned_node_key(&nodes[existing.index()]).cmp(&key))
-    {
-        Ok(slot) => interned[slot],
-        Err(slot) => {
+        nodes,
+    ) {
+        Ok(existing) => existing,
+        Err(key_hash) => {
             let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
             nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
                 owner_identity: expectation.owner_identity,
@@ -1828,7 +1909,7 @@ fn intern_reference(
                 name: expectation.name,
                 application_identity: expectation.application_identity,
             }));
-            interned.insert(slot, handle);
+            interned.insert_with_hash(key_hash, handle);
             handle
         }
     }
@@ -1839,4 +1920,40 @@ pub fn sorted(mut identities: Vec<u64>) -> Vec<u64> {
         identities.sort_unstable();
     }
     identities
+}
+
+#[cfg(test)]
+mod interned_reference_table_tests {
+    use super::{
+        InternedReferenceTable, NominalReferenceDescription, SchemaNode, SchemaNodeHandle,
+    };
+
+    #[test]
+    fn interned_reference_table_deduplicates_and_rehashes_cleanly() {
+        let mut nodes = vec![SchemaNode::Invalid];
+        let mut table = InternedReferenceTable::default();
+        let mut handles = Vec::new();
+        for i in 0..28usize {
+            let owner = format!("pkg::Type{i}");
+            let app = format!("Type{i}<u64>");
+            let key_hash = table.lookup(&owner, &app, &nodes).unwrap_err();
+            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+            nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
+                owner_identity: owner.clone(),
+                owner_kind: "Data".to_owned(),
+                name: format!("Type{i}"),
+                application_identity: app.clone(),
+            }));
+            table.insert_with_hash(key_hash, handle);
+            handles.push(handle);
+            assert_eq!(table.lookup(&owner, &app, &nodes), Ok(handle));
+        }
+        assert_eq!(table.count, 28);
+        assert!(table.slots.len() >= 64);
+        assert_eq!(
+            table.lookup("pkg::Type0", "Type0<u64>", &nodes),
+            Ok(handles[0])
+        );
+        assert!(table.lookup("pkg::Type0", "Type0<i64>", &nodes).is_err());
+    }
 }
