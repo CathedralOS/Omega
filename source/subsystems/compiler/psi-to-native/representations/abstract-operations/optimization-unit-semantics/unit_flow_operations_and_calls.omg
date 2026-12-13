@@ -299,7 +299,9 @@ public data StructuralBindingInputRow [copy] {
     argument_place_id: u64;
     argument_access: u8;
     argument_exact_location: bool;
-    has_runtime_index: bool;
+    // One ValueId per argument path segment in binding_indices. Zero marks a static segment.
+    argument_path_offset: u64;
+    argument_path_count: u64;
 }
 
 public data CaseSuccessorInputRow [copy] {
@@ -2455,12 +2457,32 @@ data EdgeBindingCheckOutcome [copy] {
     has_runtime_index_capture: bool;
 }
 
+machine path_has_runtime_index(
+    binding_indices: @[u64],
+    cursor: u64,
+    end: u64
+) -> bool
+    requires cursor <= end
+    requires end <= binding_indices.length
+    terminates by end - cursor
+{
+    transition cursor < end {
+        true ->
+            match binding_indices[cursor] != 0u64 {
+                true -> true,
+                _ -> path_has_runtime_index(binding_indices, cursor + 1u64, end)
+            },
+        _ -> false
+    }
+}
+
 machine verify_edge_structural_bindings_loop(
     output: @UnitGraphOutput,
     block_structural_parameters: @[StructuralParameterRow],
     parameter_offset: u64,
     parameter_count: u64,
     structural_bindings: @[StructuralBindingInputRow],
+    binding_indices: @[u64],
     binding_offset: u64,
     binding_count: u64,
     scan_index: u64,
@@ -2498,7 +2520,9 @@ machine verify_edge_structural_bindings_loop(
                 _ -> {
                     let binding: StructuralBindingInputRow = structural_bindings[binding_lookup.binding_index];
                     let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, binding.argument_place_id);
-                    match binding.argument_access != parameter.access || !place_lookup.found {
+                    let start: u64 = binding.argument_path_offset;
+                    let count: u64 = binding.argument_path_count;
+                    match binding.argument_access != parameter.access || !place_lookup.found || start > binding_indices.length || count > binding_indices.length - start {
                         true ->
                             EdgeBindingCheckOutcome {
                                 status: ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
@@ -2517,13 +2541,18 @@ machine verify_edge_structural_bindings_loop(
                                 true -> saturating_add_u64(definition_count, 1u64),
                                 _ -> definition_count
                             };
-                            let next_capture: bool = has_runtime_index_capture || (!binding.argument_exact_location && binding.has_runtime_index);
+                            let next_capture: bool = has_runtime_index_capture || (!binding.argument_exact_location && path_has_runtime_index(
+                                binding_indices,
+                                start,
+                                start + count
+                            ));
                             verify_edge_structural_bindings_loop(
                                 output,
                                 block_structural_parameters,
                                 parameter_offset,
                                 parameter_count,
                                 structural_bindings,
+                                binding_indices,
                                 binding_offset,
                                 binding_count,
                                 scan_index + 1u64,
@@ -2576,6 +2605,7 @@ machine adapt_explicit_successors_loop(
     node: UnitNodeInputRow,
     successor_edges: @[SuccessorEdgeInputRow],
     structural_bindings: @[StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[CaseSuccessorInputRow],
     cleanup_actions: @[CleanupActionInputRow],
     scan_index: u64,
@@ -2640,6 +2670,7 @@ machine adapt_explicit_successors_loop(
                                                 target_block.structural_parameter_offset,
                                                 target_block.structural_parameter_count,
                                                 structural_bindings,
+                                                binding_indices,
                                                 edge.structural_binding_offset,
                                                 edge.structural_binding_count,
                                                 0u64,
@@ -2683,6 +2714,7 @@ machine adapt_explicit_successors_loop(
                                                                         node,
                                                                         successor_edges,
                                                                         structural_bindings,
+                                                                        binding_indices,
                                                                         case_successors,
                                                                         cleanup_actions,
                                                                         scan_index + 1u64,
@@ -2713,6 +2745,7 @@ public machine adapt_node_successors(
     node: UnitNodeInputRow,
     successor_edges: @[SuccessorEdgeInputRow],
     structural_bindings: @[StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[CaseSuccessorInputRow],
     cleanup_actions: @[CleanupActionInputRow],
     step_state: @mutable NodeFlowStepAccumulator
@@ -2752,6 +2785,7 @@ public machine adapt_node_successors(
                         node,
                         successor_edges,
                         structural_bindings,
+                        binding_indices,
                         case_successors,
                         cleanup_actions,
                         0u64,
@@ -3843,6 +3877,7 @@ public machine adapt_operation_flow_step(
     call_arguments: @[CallArgumentInputRow],
     successor_edges: @[SuccessorEdgeInputRow],
     structural_bindings: @[StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[CaseSuccessorInputRow],
     cleanup_actions: @[CleanupActionInputRow]
 ) -> u8
@@ -3995,6 +4030,7 @@ public machine adapt_operation_flow_step(
                                                                 node,
                                                                 successor_edges,
                                                                 structural_bindings,
+                                                                binding_indices,
                                                                 case_successors,
                                                                 cleanup_actions,
                                                                 @mutable step_state

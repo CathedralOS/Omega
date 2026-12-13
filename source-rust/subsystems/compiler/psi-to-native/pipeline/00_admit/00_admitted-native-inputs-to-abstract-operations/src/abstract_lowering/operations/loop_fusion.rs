@@ -1797,9 +1797,7 @@ fn defined_scalar_value_and_type(op: &AbstractOperation) -> Option<(ValueId, Sca
 }
 
 fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueId)) {
-    for (idx, _) in op.runtime_indices() {
-        visit(idx);
-    }
+    op.for_each_runtime_index(|index, _| visit(index));
     match op {
         AbstractOperation::BooleanNot { operand, .. }
         | AbstractOperation::IntegerBitwiseNot { operand, .. }

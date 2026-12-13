@@ -1438,6 +1438,7 @@ machine adapt_single_block_nodes_loop(
     call_arguments: @[|flow_ops|::CallArgumentInputRow],
     successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
     structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
     scan_index: u64
@@ -1493,6 +1494,7 @@ machine adapt_single_block_nodes_loop(
                 call_arguments,
                 successor_edges,
                 structural_bindings,
+                binding_indices,
                 case_successors,
                 cleanup_actions
             );
@@ -1520,6 +1522,7 @@ machine adapt_single_block_nodes_loop(
                         call_arguments,
                         successor_edges,
                         structural_bindings,
+                        binding_indices,
                         case_successors,
                         cleanup_actions,
                         scan_index + 1u64
@@ -1548,6 +1551,7 @@ machine adapt_function_blocks_loop(
     call_arguments: @[|flow_ops|::CallArgumentInputRow],
     successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
     structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
     scan_index: u64
@@ -1594,6 +1598,7 @@ machine adapt_function_blocks_loop(
                         call_arguments,
                         successor_edges,
                         structural_bindings,
+                        binding_indices,
                         case_successors,
                         cleanup_actions,
                         0u64
@@ -1619,6 +1624,7 @@ machine adapt_function_blocks_loop(
                                 call_arguments,
                                 successor_edges,
                                 structural_bindings,
+                                binding_indices,
                                 case_successors,
                                 cleanup_actions,
                                 scan_index + 1u64
@@ -1653,6 +1659,7 @@ public machine adapt_function_unit(
     call_arguments: @[|flow_ops|::CallArgumentInputRow],
     successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
     structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
 ) -> u8 {
@@ -1708,6 +1715,7 @@ public machine adapt_function_unit(
                 call_arguments,
                 successor_edges,
                 structural_bindings,
+                binding_indices,
                 case_successors,
                 cleanup_actions,
                 0u64
@@ -1748,6 +1756,7 @@ machine adapt_cohort_units_loop(
     call_arguments: @[|flow_ops|::CallArgumentInputRow],
     successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
     structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
     scan_index: u64
@@ -1788,6 +1797,7 @@ machine adapt_cohort_units_loop(
                         call_arguments,
                         successor_edges,
                         structural_bindings,
+                        binding_indices,
                         case_successors,
                         cleanup_actions
                     );
@@ -1815,6 +1825,7 @@ machine adapt_cohort_units_loop(
                                 call_arguments,
                                 successor_edges,
                                 structural_bindings,
+                                binding_indices,
                                 case_successors,
                                 cleanup_actions,
                                 scan_index + 1u64
@@ -1848,6 +1859,7 @@ public machine adapt_cohort_units(
     call_arguments: @[|flow_ops|::CallArgumentInputRow],
     successor_edges: @[|flow_ops|::SuccessorEdgeInputRow],
     structural_bindings: @[|flow_ops|::StructuralBindingInputRow],
+    binding_indices: @[u64],
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
 ) -> u8 {
@@ -1880,6 +1892,7 @@ public machine adapt_cohort_units(
                         call_arguments,
                         successor_edges,
                         structural_bindings,
+                        binding_indices,
                         case_successors,
                         cleanup_actions,
                         0u64
