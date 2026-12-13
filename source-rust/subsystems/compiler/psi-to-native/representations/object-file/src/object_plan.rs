@@ -127,23 +127,53 @@ impl ObjectPlan {
                 }
             }
             _ => {
-                let mut encoded: Vec<_> = imports
-                    .iter()
-                    .map(|entry| (entry.identity.identity_digest(), &entry.identity))
-                    .collect();
-                let mut symbols: Vec<_> = layout
-                    .normalized_imports
-                    .iter()
-                    .map(|symbol| (symbol.locator.identity_digest(), &symbol.locator))
-                    .collect();
-                if !encoded.is_sorted_by_key(|(digest, _)| *digest) {
-                    encoded.sort_unstable_by_key(|(digest, _)| *digest);
+                let mut aligned_and_strictly_increasing = true;
+                let mut previous_digest = None;
+                for (entry, symbol) in imports.iter().zip(&layout.normalized_imports) {
+                    if entry.identity != symbol.locator {
+                        aligned_and_strictly_increasing = false;
+                        break;
+                    }
+                    let digest = entry.identity.identity_digest();
+                    if previous_digest.is_some_and(|previous| previous >= digest) {
+                        aligned_and_strictly_increasing = false;
+                        break;
+                    }
+                    previous_digest = Some(digest);
                 }
-                if !symbols.is_sorted_by_key(|(digest, _)| *digest) {
-                    symbols.sort_unstable_by_key(|(digest, _)| *digest);
-                }
-                if encoded != symbols || encoded.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                    return Err(mismatch);
+                if !aligned_and_strictly_increasing {
+                    let mut encoded: Vec<_> = imports
+                        .iter()
+                        .map(|entry| (entry.identity.identity_digest(), &entry.identity))
+                        .collect();
+                    let mut encoded_unsorted = false;
+                    for pair in encoded.windows(2) {
+                        match pair[0].0.cmp(&pair[1].0) {
+                            std::cmp::Ordering::Less => {}
+                            std::cmp::Ordering::Equal => return Err(mismatch),
+                            std::cmp::Ordering::Greater => {
+                                encoded_unsorted = true;
+                                break;
+                            }
+                        }
+                    }
+                    if encoded_unsorted {
+                        encoded.sort_unstable_by_key(|(digest, _)| *digest);
+                        if encoded.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                            return Err(mismatch);
+                        }
+                    }
+                    let mut symbols: Vec<_> = layout
+                        .normalized_imports
+                        .iter()
+                        .map(|symbol| (symbol.locator.identity_digest(), &symbol.locator))
+                        .collect();
+                    if !symbols.is_sorted_by_key(|(digest, _)| *digest) {
+                        symbols.sort_unstable_by_key(|(digest, _)| *digest);
+                    }
+                    if encoded != symbols {
+                        return Err(mismatch);
+                    }
                 }
             }
         }
@@ -159,15 +189,27 @@ impl ObjectPlan {
             .map(|(_, reference)| reference.identity)
             .eq(expected_refs.iter().copied())
         {
+            let mut previous_bytes = None;
+            let mut already_sorted = true;
+            for (_, reference) in layout.function_symbols.iter() {
+                let bytes = reference.identity.to_bytes();
+                if previous_bytes.is_some_and(|previous| previous > bytes) {
+                    already_sorted = false;
+                    break;
+                }
+                previous_bytes = Some(bytes);
+            }
+            if already_sorted {
+                return Err(
+                    "object publication changed the closed physical program's private references",
+                );
+            }
             let mut references: Vec<_> = layout
                 .function_symbols
                 .iter()
                 .map(|(_, reference)| reference.identity)
                 .collect();
-            if references.len() > 1 && !references.is_sorted_by_key(|identity| identity.to_bytes())
-            {
-                references.sort_unstable_by_key(|identity| identity.to_bytes());
-            }
+            references.sort_unstable_by_key(|identity| identity.to_bytes());
             if references.as_slice() != expected_refs {
                 return Err(
                     "object publication changed the closed physical program's private references",
