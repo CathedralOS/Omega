@@ -1866,6 +1866,36 @@ machine index_stream_signature_name_visibility(
     require_true(stream_signature_name_visibility(ts, prog));
 }
 
+machine index_stream_record_field_owners(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both batches reuse the same names and declaration slots.
+    let source: @[u8] = "a.omgb.omgpublic data Member [copy] { id:u64; } public data Store { items:[Member;4]; current:Member; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let first: u32 = |arena|::fnv1a_span32(source, 0, 5);
+    let second: u32 = |arena|::fnv1a_span32(source, 5, 5);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 0, 5, 10, 93, ts, prog));
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    |arena|::stream_decl_record_batch(source, prog, |arena|::PKG_ROOT, first, true, @mutable declarations);
+    require_true(declarations.field_count == 3 && declarations.fields[0].record_target == 0);
+    require_true(declarations.fields[1].record_target == first as u64 && declarations.fields[2].record_target == first as u64);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 5, 5, 10, 93, ts, prog));
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    |arena|::stream_decl_record_batch(source, prog, |arena|::PKG_ROOT, second, true, @mutable declarations);
+    |arena|::stream_decl_refresh_data(source, prog, |arena|::PKG_ROOT, second, prog.decl_count, @mutable declarations);
+    require_true(declarations.field_count == 6 && declarations.fields[1].elem_name_hash == declarations.fields[4].elem_name_hash);
+    require_true(declarations.fields[1].record_target == first as u64 && declarations.fields[2].record_target == first as u64);
+    require_true(declarations.fields[4].record_target == second as u64 && declarations.fields[5].record_target == second as u64);
+}
+
 machine index_stream_array_constant_spans(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
