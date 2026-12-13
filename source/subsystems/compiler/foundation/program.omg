@@ -1825,17 +1825,55 @@ public machine restore_stream_parameters(
         transition {
             remaining == 0 -> true,
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
+                let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
-                    type_id: declarations.param_tys[start],
+                    type_id: parameter.type_id,
                     lifetime_id: 0,
-                    name_start: 0,
-                    name_len: 0,
+                    name_start: parameter.name_start as u64,
+                    name_len: parameter.name_len as u64,
                     type_start: 0,
                     type_len: 0
                 };
-                program.param_flags[first] = declarations.param_flags[start];
+                program.param_flags[first] = parameter.flags;
                 copy_parameters(program, declarations, start + 1, first + 1, remaining - 1)
             },
+            _ -> false
+        }
+    }
+}
+
+public machine restore_stream_contracts(
+    program: @mutable |pops|::ProgramArena,
+    declarations: @|pops|::StreamDeclIndex,
+    entry: |ptab|::StreamDeclSummary,
+    position: u64
+) -> u64 {
+    let start: u64 = entry.first_contract as u64;
+    let count: u64 = entry.contract_count as u64;
+    let base: u64 = program.contract_count;
+    transition {
+        count == 0 -> 0,
+        start <= declarations.contract_count && count <= declarations.contract_count - start && declarations.contract_count <= |ptab|::MAX_STREAM_CONTRACTS && base < |ptab|::MAX_CONTRACTS && count < |ptab|::MAX_CONTRACTS - base && restore(program, declarations, start, count, position) ->
+            (base + 1),
+        _ -> {
+            _ = |pops|::fail_program(program, position);
+            0
+        }
+    }
+
+    machine restore(
+        program: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        start: u64,
+        remaining: u64,
+        position: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            start < |ptab|::MAX_STREAM_CONTRACTS && remaining > 0 && push_contract(program, declarations.contracts[start], position) ->
+                restore(program, declarations, start + 1, remaining - 1, position),
             _ -> false
         }
     }
@@ -1969,6 +2007,8 @@ public machine stream_decl_record_batch(
                 copy_kind: 0,
                 trait_parameter_count: 0,
                 ret_valid: 0,
+                first_contract: 0,
+                contract_count: 0,
                 ret_le_mask: 0
             };
             sidx.next_chain[slot] = sidx.buckets[b];
@@ -2648,7 +2688,7 @@ public machine stream_decl_record_batch(
                 _ -> 0
             };
             let recorded_parameters: u16 = match to.is_boundary != 0 && sd.param_count > 0 {
-                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx),
+                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, false),
                 _ -> 0
             };
             let b_r_data_h: u64 = match to.is_boundary != 0 && sd.ret_type_len > 0 {
@@ -2702,12 +2742,53 @@ public machine stream_decl_record_batch(
             };
         }
     }
+    machine record_contracts(
+        program: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        declarations: @mutable |pops|::StreamDeclIndex
+    ) -> u16 {
+        let start: u64 = declarations.contract_count;
+        let count: u64 = d.contract_count;
+        let first: u64 = d.first_contract;
+        transition {
+            d.kind != |ptab|::DECL_MACHINE || count == 0 -> 0,
+            first > 0 && first <= program.contract_count && program.contract_count < |ptab|::MAX_CONTRACTS && count <= program.contract_count - first + 1 && start <= |ptab|::MAX_STREAM_CONTRACTS && count <= |ptab|::MAX_STREAM_CONTRACTS - start && count < 65536 && copy_contracts(program, first, declarations, start, count) -> {
+                declarations.contract_count = start + count;
+                count as u16
+            },
+            _ -> {
+                note_overflow(declarations);
+                0
+            }
+        }
+    }
+
+    machine copy_contracts(
+        program: @|pops|::ProgramArena,
+        first: u64,
+        declarations: @mutable |pops|::StreamDeclIndex,
+        start: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > 0 && first < |ptab|::MAX_CONTRACTS && start < |ptab|::MAX_STREAM_CONTRACTS -> {
+                declarations.contracts[start] = program.contracts[first];
+                copy_contracts(program, first + 1, declarations, start + 1, remaining - 1)
+            },
+            _ -> false
+        }
+    }
+
     machine record_mach_params(
         src: @[u8],
         program: @|pops|::ProgramArena,
         first: u64,
         count: u64,
-        declarations: @mutable |pops|::StreamDeclIndex
+        declarations: @mutable |pops|::StreamDeclIndex,
+        keep_names: bool
     ) -> u16 {
         let start: u64 = declarations.param_ty_count;
         transition first > 0 && first < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && program.param_count < |ptab|::MAX_PARAMS && first + count <= program.param_count + 1
@@ -2717,7 +2798,8 @@ public machine stream_decl_record_batch(
                 first,
                 declarations,
                 start,
-                count
+                count,
+                keep_names
             ) {
             true -> {
                 declarations.param_ty_count = start + count;
@@ -2734,7 +2816,8 @@ public machine stream_decl_record_batch(
             first: u64,
             declarations: @mutable |pops|::StreamDeclIndex,
             start: u64,
-            remaining: u64
+            remaining: u64,
+            keep_names: bool
         ) -> bool
             terminates by remaining
         {
@@ -2746,12 +2829,29 @@ public machine stream_decl_record_batch(
                         true -> parameter.type_id,
                         _ -> |ptab|::resolve_stream_scalar_ty(src, parameter.type_start, parameter.type_len)
                     };
-                    declarations.param_tys[start] = match scalar == 0 && parameter.type_len > 0 {
-                        true -> 100,
-                        _ -> scalar
+                    let name_start: u64 = match keep_names {
+                        true -> parameter.name_start,
+                        _ -> 0
                     };
-                    declarations.param_flags[start] = program.param_flags[first];
-                    copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1)
+                    let name_len: u64 = match keep_names {
+                        true -> parameter.name_len,
+                        _ -> 0
+                    };
+                    transition name_start <= 4294967295 && name_len <= 4294967295 {
+                        true -> {
+                            declarations.parameters[start] = |ptab|::StreamParameter {
+                                type_id: match scalar == 0 && parameter.type_len > 0 {
+                                    true -> 100,
+                                    _ -> scalar
+                                },
+                                name_start: name_start as u32,
+                                name_len: name_len as u32,
+                                flags: program.param_flags[first]
+                            };
+                            copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, keep_names)
+                        },
+                        _ -> false
+                    }
                 },
                 _ -> false
             }
@@ -3032,7 +3132,15 @@ public machine stream_decl_record_batch(
                             true -> record_trait_ops(src, prog, d.first_member, d.member_count, pkg_id, fhash, @t_gps, t_gcnt, is_gen_trait, sidx, 0, 0),
                             _ ->
                                 match is_mach {
-                                    true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx),
+                                    true ->
+                                        record_mach_params(
+                                            src,
+                                            prog,
+                                            d.first_param,
+                                            d.param_count,
+                                            sidx,
+                                            d.kind == |ptab|::DECL_MACHINE && d.contract_count > 0
+                                        ),
                                     _ -> 0
                                 }
                         }
@@ -3062,6 +3170,11 @@ public machine stream_decl_record_batch(
             true -> extract_stream_ret_dom_hash(src, d.ret_type_start, d.ret_type_len),
             _ -> 0
         };
+        let first_contract: u16 = match sidx.contract_count < 65536 {
+            true -> sidx.contract_count as u16,
+            _ -> 0
+        };
+        let contract_count: u16 = record_contracts(prog, d, sidx);
         sidx.entries[slot] = |ptab|::StreamDeclSummary {
             name_hash: nh,
             const_val: cval,
@@ -3076,6 +3189,8 @@ public machine stream_decl_record_batch(
             file_path_hash: fhash,
             first_sub: fsub,
             sub_count: scnt,
+            first_contract: first_contract,
+            contract_count: contract_count,
             pkg_id: pkg_id,
             ret_ty: rty,
             kind: d.kind,

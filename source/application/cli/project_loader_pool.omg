@@ -25,9 +25,12 @@ public const META_CAP: u64 = 32768;
 public const DIRECT_SOURCE_CAP: u64 = 262144;
 public const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
 // Once discovery is complete, streaming reuses the direct source region.
-// File imports reset per file. Indexed constant spans live across all files.
-public const CONSTANT_BASE: u64 = META_CAP + 32768;
-public const STREAM_BASE: u64 = CONSTANT_BASE + 131072;
+// File imports reset per file. Indexed declaration spans live across all files.
+public const RETAINED_BASE: u64 = META_CAP + 32768;
+// The stream index retains initializer bytes and contract operands across
+// all windows. Reserve 32 source bytes per contract slot beyond the array budget.
+public const RETAINED_CAP: u64 = 131072 + 32 * |ptab|::MAX_STREAM_CONTRACTS;
+public const STREAM_BASE: u64 = RETAINED_BASE + RETAINED_CAP;
 public const STREAM_WIN_CAP: u64 = 229376;
 public const POOL_CAP: u64 = STREAM_BASE + STREAM_WIN_CAP;
 const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
@@ -84,10 +87,10 @@ public data ProjectPool {
     // Direct source and streamed windows share one contiguous address space.
     buf: [u8; POOL_CAP];
     meta_len: u64;
-    constant_end: u64; // Next byte in [CONSTANT_BASE, STREAM_BASE).
+    retained_end: u64; // Next byte in [RETAINED_BASE, STREAM_BASE).
     saved_imports: [|index_core|::ImportBinding; 512];
     saved_import_count: u64;
-    import_end: u64; // Next byte in [META_CAP, CONSTANT_BASE).
+    import_end: u64; // Next byte in [META_CAP, RETAINED_BASE).
     build_chain_hashes: [u64; 128];
     build_chain_count: u64;
     len: u64;
@@ -246,7 +249,7 @@ public machine project_pool_init(
     terminates?
 {
     pool.meta_len = 0;
-    pool.constant_end = CONSTANT_BASE;
+    pool.retained_end = RETAINED_BASE;
     reset_file_imports(pool);
     pool.build_chain_count = 0;
     pool.len = META_CAP;

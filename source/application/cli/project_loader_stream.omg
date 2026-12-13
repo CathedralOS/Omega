@@ -127,8 +127,9 @@ public machine pool_copy_span_to_meta(
     }
 }
 
-// Keep array constant types and initializers alive across window refills and batch resets.
-public machine retain_stream_array_constants(
+// Move the spans the declaration index will publish out of the refillable
+// window. The normal contract parser reads these bytes when lowering calls.
+public machine retain_stream_declarations(
     pool: @mutable |pl_pool|::ProjectPool,
     prog: @mutable |pops|::ProgramArena,
     window_end: u64,
@@ -159,12 +160,18 @@ public machine retain_stream_array_constants(
         let type_length: u64 = entry.ret_type_len;
         let literal_start: u64 = entry.alias_type_start;
         let literal_length: u64 = entry.alias_type_len;
-        let destination: u64 = pool.constant_end;
+        let destination: u64 = pool.retained_end;
         transition {
+            entry.kind == |arena|::DECL_MACHINE && entry.parent_decl == 0 && entry.contract_count > 0 -> {
+                transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count) {
+                    true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
+                    _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
+                }
+            },
             entry.kind != |arena|::DECL_CONST || type_length == 0 || literal_length < 2 ->
-                retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1),
+                retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
             type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::STREAM_BASE && literal_start >= |pl_pool|::STREAM_BASE && (pool.buf[literal_start] == 91 || (pool.buf[type_start] == 91 && pool.buf[literal_start] == 34)) -> {
-                transition destination >= |pl_pool|::CONSTANT_BASE && destination <= |pl_pool|::STREAM_BASE && type_length <= |pl_pool|::STREAM_BASE - destination {
+                transition destination >= |pl_pool|::RETAINED_BASE && destination <= |pl_pool|::STREAM_BASE && type_length <= |pl_pool|::STREAM_BASE - destination {
                     true -> {
                         let literal_destination: u64 = destination + type_length;
                         transition literal_destination <= |pl_pool|::STREAM_BASE && literal_length <= |pl_pool|::STREAM_BASE - literal_destination
@@ -175,10 +182,10 @@ public machine retain_stream_array_constants(
                                 literal_length
                             ) {
                             true -> {
-                                pool.constant_end = literal_destination + literal_length;
+                                pool.retained_end = literal_destination + literal_length;
                                 prog.decls[declaration].ret_type_start = destination;
                                 prog.decls[declaration].alias_type_start = literal_destination;
-                                retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
+                                retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1)
                             },
                             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                         }
@@ -186,7 +193,69 @@ public machine retain_stream_array_constants(
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                 }
             },
-            _ -> retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
+            _ -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1)
+        }
+    }
+
+    machine retain_signature(
+        pool: @mutable |pl_pool|::ProjectPool,
+        prog: @mutable |pops|::ProgramArena,
+        window_end: u64,
+        param: u64,
+        params: u64,
+        clause: u64,
+        clauses: u64
+    ) -> bool
+        requires window_end <= |pl_pool|::POOL_CAP
+        terminates?
+    {
+        transition {
+            params > 0 && param > 0 && param <= prog.param_count && param < |arena|::MAX_PARAMS -> {
+                let name: |ptab|::Param = prog.params[param];
+                let start: u64 = retain_span(pool, window_end, name.name_start, name.name_len);
+                transition start > 0 {
+                    true -> {
+                        prog.params[param].name_start = start;
+                        retain_signature(pool, prog, window_end, param + 1, params - 1, clause, clauses)
+                    },
+                    _ -> false
+                }
+            },
+            params > 0 -> false,
+            clauses == 0 -> true,
+            clauses > 0 && clause > 0 && clause <= prog.contract_count && clause < |arena|::MAX_CONTRACTS -> {
+                let expression: |ptab|::ContractSpan = prog.contracts[clause];
+                let start: u64 = retain_span(pool, window_end, expression.start, expression.len);
+                transition start > 0 {
+                    true -> {
+                        prog.contracts[clause].start = start;
+                        retain_signature(pool, prog, window_end, param, 0, clause + 1, clauses - 1)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine retain_span(
+        pool: @mutable |pl_pool|::ProjectPool,
+        window_end: u64,
+        start: u64,
+        len: u64
+    ) -> u64
+        requires window_end <= |pl_pool|::POOL_CAP
+        terminates?
+    {
+        let next: u64 = pool.retained_end;
+        transition {
+            len == 0 || next < |pl_pool|::RETAINED_BASE || next > |pl_pool|::STREAM_BASE -> 0,
+            start >= |pl_pool|::RETAINED_BASE && start <= next && len <= next - start -> start,
+            start >= |pl_pool|::STREAM_BASE && start < window_end && len <= window_end - start && next <= |pl_pool|::STREAM_BASE && len <= |pl_pool|::STREAM_BASE - next && copy_retained_span(pool, start, next, len) -> {
+                pool.retained_end = next + len;
+                next
+            },
+            _ -> 0
         }
     }
 }
@@ -403,10 +472,10 @@ public machine scan_file_item(
         let entry: |ptab|::Import = prog.imports[import_id];
         let destination: u64 = pool.import_end;
         let slot: u64 = pool.saved_import_count;
-        transition destination >= |pl_pool|::META_CAP && destination <= |pl_pool|::CONSTANT_BASE && entry.path_len <= |pl_pool|::CONSTANT_BASE - destination {
+        transition destination >= |pl_pool|::META_CAP && destination <= |pl_pool|::RETAINED_BASE && entry.path_len <= |pl_pool|::RETAINED_BASE - destination {
             true -> {
                 let path_end: u64 = destination + entry.path_len;
-                transition path_end <= |pl_pool|::CONSTANT_BASE && entry.alias_len <= |pl_pool|::CONSTANT_BASE - path_end && copy_retained_span(
+                transition path_end <= |pl_pool|::RETAINED_BASE && entry.alias_len <= |pl_pool|::RETAINED_BASE - path_end && copy_retained_span(
                         pool,
                         entry.path_start,
                         destination,
