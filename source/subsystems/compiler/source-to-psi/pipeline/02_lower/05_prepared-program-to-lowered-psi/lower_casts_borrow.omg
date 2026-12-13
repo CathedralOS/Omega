@@ -3442,7 +3442,7 @@ public machine lower_borrow_expr(
             !case_ok || (indexed && (array || is_sl_full || is_sl_rng)) -> |lcor|::err_expr_d(ir, 125, pos),
             is_sl_rng && fp.next_tok < 4090 && borrowed_array_type_index > 0 && borrowed_array_type_index < |arena|::MAX_TYPES && prog.types[borrowed_array_type_index].kind == |arena|::TYK_ARRAY && access == |psi|::ACCESS_SHARED ->
                 emit_shared_borrowed_array_element(src, prog, ts, fp, pid, is_rb, fidx, borrowed_array_type_index, pos, base, ir),
-            fp.next_tok < 4092 && is_sl_full && fp.type_id == |psi|::TY_SLICE -> {
+            fp.next_tok < 4092 && (is_sl_full || is_sl_rng) && fp.type_id == |psi|::TY_SLICE -> {
                 let writable: bool = match is_rb {
                     true -> |psi|::strip_domains(prog, p.type_id) == |psi|::TY_BORROW_MUT,
                     _ -> p.mutable_flag != 0
@@ -3450,7 +3450,7 @@ public machine lower_borrow_expr(
                 let mutable_field: bool = member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_SLICE
                     && (prog.types[member_type_index].flags & |arena|::TYF_MUT) != 0;
                 transition access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field) {
-                    true if is_rb && cur_ic < 1023 && fp.byte_off <= 4194304 -> {
+                    true if (is_rb || is_sl_rng) && cur_ic < 1023 && fp.byte_off <= 4194304 -> {
                         let loan: |lcor|::ExprResult = emit_op(
                             fp.next_tok,
                             op,
@@ -3505,11 +3505,37 @@ public machine lower_borrow_expr(
                             _ -> 0
                         };
                         transition saved > 0 {
-                            true -> emit_slice_field_view(src, prog, fp.next_tok + 3, descriptor, true, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                            true if is_sl_rng && descriptor < |psi|::MAX_PLACES -> {
+                                let backing: |ldin|::TempFieldPlace = read_slice_descriptor(src, prog, descriptor, fp, pos, ir);
+                                // The upper bound must be compared with this descriptor's
+                                // length, including when the source supplies both bounds.
+                                let length: u64 = match backing.pid > 0 && backing.pid < |psi|::MAX_PLACES {
+                                    true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, backing.pid, 0, 0, pos, ir),
+                                    _ -> 0
+                                };
+                                transition length > 0 && backing.pid < |psi|::MAX_PLACES && fp.next_tok < 4092 {
+                                    true ->
+                                        |lidx|::make_subslice(
+                                            src,
+                                            prog,
+                                            ts,
+                                            fp.next_tok + 1,
+                                            backing.pid,
+                                            length,
+                                            backing.elem_ty,
+                                            access == |psi|::ACCESS_MUT,
+                                            pos,
+                                            base,
+                                            ir
+                                        ),
+                                    _ -> |lcor|::err_expr_d(ir, 125, pos)
+                                }
+                            },
+                            true if is_sl_full -> emit_slice_field_view(src, prog, fp.next_tok + 3, descriptor, true, fp, access == |psi|::ACCESS_MUT, pos, ir),
                             _ -> |lcor|::err_expr_d(ir, 125, pos)
                         }
                     },
-                    true if !is_rb -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, false, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                    true if !is_rb && is_sl_full -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, false, fp, access == |psi|::ACCESS_MUT, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 125, pos)
                 }
             },
@@ -3790,6 +3816,22 @@ public machine lower_borrow_expr(
         }
     }
 
+    // Keep the exact field loan alive while the view borrows its descriptor.
+    // A detached copy would let two mutable arguments alias.
+    machine read_slice_descriptor(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        receiver_place: u64,
+        field: |lcor|::FieldPathResult,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |ldin|::TempFieldPlace
+        terminates?
+    {
+        let element: u16 = |ldin|::resolve_slice_member_elem(source, program, field.member_slot);
+        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, |psi|::TY_SLICE, receiver_place, 0, 0, position, body);
+        |ldin|::store_temp_descriptor(body, |psi|::TY_SLICE, element, value, position)
+    }
     machine emit_slice_field_view(
         source: @[u8],
         program: @|pops|::ProgramArena,
@@ -3804,13 +3846,7 @@ public machine lower_borrow_expr(
         terminates?
     {
         let backing: |ldin|::TempFieldPlace = match through_reference {
-            true -> {
-                // Keep the field reborrow live through this view. A detached
-                // descriptor would let two mutable arguments alias.
-                let element: u16 = |ldin|::resolve_slice_member_elem(source, program, field.member_slot);
-                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, |psi|::TY_SLICE, receiver_place, 0, 0, position, body);
-                |ldin|::store_temp_descriptor(body, |psi|::TY_SLICE, element, value, position)
-            },
+            true -> read_slice_descriptor(source, program, receiver_place, field, position, body),
             _ -> |ldin|::emit_field_to_temp_place(source, program, receiver_place, false, field, position, body)
         };
         let header_place: u64 = match backing.pid > 0 {

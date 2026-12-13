@@ -4954,6 +4954,57 @@ machine check_partial_call_bindings(
     require_true(!compile_and_check_mono(unbound, tokens, program, mono, ir, state));
 }
 
+machine check_projected_slice_ranges(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state) && state.ok);
+    let valid_record: @[u8] = "data Slot { index: u64; kind: u8; } data Context<'fields> { fields: @'fields mutable [Slot]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[Slot]) {}";
+    require_true(compile_and_check_mono(valid_record, tokens, program, mono, ir, state) && state.ok);
+    let wrong_count: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; other:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.other]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(wrong_count, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let wrong_slice: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; other:@'fields mutable [u8]; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.other[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(wrong_slice, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let wrong_access: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@mutable context.fields[0u64..context.count]); } machine flush(fields:@mutable [u8]) {}";
+    require_true(!compile_and_check_mono(wrong_access, tokens, program, mono, ir, state));
+    let duplicate: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@mutable Context) requires context.count <= context.fields.length { flush(@mutable context.fields[0u64..context.count], @mutable context.fields[0u64..context.count]); } machine flush(left:@mutable [u8], right:@mutable [u8]) {}";
+    require_true(!compile_and_check_mono(duplicate, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let invalid_order: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[1u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(invalid_order, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let valid_mutable: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@mutable Context) requires context.count <= context.fields.length { flush(@mutable context.fields[0u64..context.count]); } machine flush(fields:@mutable [u8]) {}";
+    require_true(compile_and_check_mono(valid_mutable, tokens, program, mono, ir, state) && state.ok);
+    let suffix: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[context.count..]); } machine flush(fields:@[u8]) {}";
+    require_true(compile_and_check_mono(suffix, tokens, program, mono, ir, state) && state.ok);
+    let prefix: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(compile_and_check_mono(prefix, tokens, program, mono, ir, state) && state.ok);
+    let wrong_root: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context, other:@Context) requires context.count <= context.fields.length { flush(@other.fields[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(wrong_root, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let offset: @[u8] = "data Context<'fields> { spare: u64; fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(compile_and_check_mono(offset, tokens, program, mono, ir, state) && state.ok);
+    let stale_count: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@mutable Context) requires context.count <= context.fields.length { context.count = 128; flush(@context.fields[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(stale_count, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let no_proof: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(!compile_and_check_mono(no_proof, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let mut_denied: @[u8] = "data Context<'fields> { fields: @'fields [u8]; count:u64; } machine frame(context:@mutable Context) requires context.count <= context.fields.length { flush(@mutable context.fields[0u64..context.count]); } machine flush(fields:@mutable [u8]) {}";
+    require_true(!compile_and_check_mono(mut_denied, tokens, program, mono, ir, state));
+    let count_shifted: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count > 0u64 && context.count <= context.fields.length { flush(@context.fields[1u64..context.count]); } machine flush(fields:@[u8]) {}";
+    require_true(compile_and_check_mono(count_shifted, tokens, program, mono, ir, state) && state.ok);
+    let nonmatching_element: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[u64]) {}";
+    require_true(!compile_and_check_mono(nonmatching_element, tokens, program, mono, ir, state));
+    let wrong_sign: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@[i8]) {}";
+    require_true(!compile_and_check_mono(wrong_sign, tokens, program, mono, ir, state));
+    let needs_mutable: @[u8] = "data Context<'fields> { fields: @'fields mutable [u8]; count:u64; } machine frame(context:@Context) requires context.count <= context.fields.length { flush(@context.fields[0u64..context.count]); } machine flush(fields:@mutable [u8]) {}";
+    require_true(!compile_and_check_mono(needs_mutable, tokens, program, mono, ir, state));
+}
+
 machine check_shared_slice_precondition(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

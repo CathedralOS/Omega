@@ -3628,13 +3628,14 @@ public machine stamp_call_arg_expectations(
             true -> prog.params[fp + k],
             _ -> |ptab|::Param { .. }
         };
+        let mismatched_slice: bool = |psi|::strip_domains(prog, pti.type_id) == |psi|::TY_SLICE && subslice_argument_mismatch(ir, ir.call_args[slot], pti, ciid);
         let mismatch: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) && |psi|::strip_domains(prog, pti.elem_type) == |psi|::TY_ARRAY
             && fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp && !forwarded_array_matches(src, prog, mono, @c_sub, parameter, ir.call_args[slot], ir);
         prog.mods.active_fid = saved_fid;
         ir.call_arg_expected_ty[first_ca + k] = pti.type_id;
         ir.call_arg_expected_elem[first_ca + k] = pti.elem_type;
         transition {
-            mismatch -> {
+            mismatch || mismatched_slice -> {
                 let position: u64 = ir.insts[ciid].src_tok;
                 _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, position);
                 false
@@ -3642,6 +3643,25 @@ public machine stamp_call_arg_expectations(
             _ -> walk(src, prog, mono, callee_id, ciid, first_ca, p_cnt, k + 1, ir)
         }
     }
+    // A subslice carries its actual element and access in the new header.
+    // Check the concrete parameter after specialization, on every call path.
+    machine subslice_argument_mismatch(
+        body: @|psi|::TerminalMachine,
+        value: u64,
+        parameter: |lcor|::ParamTypeInfo,
+        before: u64
+    ) -> bool {
+        let definition: u64 = |psi|::defining_inst(body, value, before);
+        transition definition > 0 && definition < before && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_MAKE_SUBSLICE {
+            true -> {
+                let header: u64 = body.insts[definition].arg1;
+                !(header > 0 && header <= body.place_count && header < |psi|::MAX_PLACES && body.places[header].type_id == |psi|::TY_SLICE && parameter.elem_type != |psi|::TY_NONE
+                    && body.places[header].elem_type == parameter.elem_type && body.places[header].mutable_flag == parameter.is_mut)
+            },
+            _ -> false
+        }
+    }
+
     // A cast changes domain membership. It cannot widen a fixed array
     // or change its element carrier. Resolve the callee's exact referent
     // in its substitution before recording this call's expectations.
