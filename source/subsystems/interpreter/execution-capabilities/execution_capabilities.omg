@@ -674,8 +674,7 @@ machine shift_u64_right(
     terminates by cursor - insert_at
 {
     transition cursor > insert_at {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = cursor - 1u64;
             values[cursor] = values[prev];
@@ -753,4 +752,127 @@ public machine collect_reachable_scalar_entry_conditions(
     ensures result <= out_applications.length
 {
     filter_scalar_conditions_loop(rows, row_count, 0u64, visited, visited_count, out_applications, 0u64)
+}
+
+// O(1) dense bitset + sparse overflow set mirroring `arena::IdSet` in
+// `capabilities.rs` (reachable machines) and `boundary_effects/results.rs` (visited types).
+public const DENSE_VISITED_LIMIT: u64 = 256u64;
+public const DENSE_VISITED_OVERFLOW_CAP: u64 = 32u64;
+
+public data DenseVisitedIdSet [copy] {
+    words: [u64; 4];
+    overflow: [u64; 32];
+    overflow_count: u64;
+}
+
+public machine dense_visited_empty(
+) -> DenseVisitedIdSet {
+    zero_value::<DenseVisitedIdSet>()
+}
+
+machine dense_visited_overflow_contains(
+    set: @DenseVisitedIdSet,
+    target_id: u64,
+    entry_index: u64
+) -> bool
+    requires entry_index <= DENSE_VISITED_OVERFLOW_CAP
+    terminates by DENSE_VISITED_OVERFLOW_CAP - entry_index
+{
+    match entry_index < set.overflow_count && entry_index < DENSE_VISITED_OVERFLOW_CAP {
+        false -> false,
+        true ->
+            match set.overflow[entry_index] == target_id {
+                true -> true,
+                false -> dense_visited_overflow_contains(set, target_id, entry_index + 1u64)
+            }
+    }
+}
+
+public machine dense_visited_contains(
+    set: @DenseVisitedIdSet,
+    target_id: u64
+) -> bool {
+    match target_id < DENSE_VISITED_LIMIT {
+        true -> {
+            let word_index: u64 = target_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (target_id & 63u64);
+            (set.words[word_index] & bit_mask) != 0u64
+        },
+        false -> dense_visited_overflow_contains(set, target_id, 0u64)
+    }
+}
+
+public machine dense_visited_insert(
+    set: @mutable DenseVisitedIdSet,
+    target_id: u64
+) -> bool {
+    match target_id < DENSE_VISITED_LIMIT {
+        true -> {
+            let word_index: u64 = target_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (target_id & 63u64);
+            match (set.words[word_index] & bit_mask) != 0u64 {
+                true -> false,
+                false -> {
+                    set.words[word_index] = set.words[word_index] | bit_mask;
+                    true
+                }
+            }
+        },
+        false ->
+            match dense_visited_overflow_contains(set, target_id, 0u64) {
+                true -> false,
+                false ->
+                    match set.overflow_count < DENSE_VISITED_OVERFLOW_CAP {
+                        false -> false,
+                        true -> {
+                            let entry_index: u64 = set.overflow_count;
+                            set.overflow[entry_index] = target_id;
+                            set.overflow_count = entry_index + 1u64;
+                            true
+                        }
+                    }
+            }
+    }
+}
+
+machine filter_scalar_conditions_idset_loop(
+    rows: @[ScalarEntryConditionRow],
+    row_count: u64,
+    row_index: u64,
+    visited: @DenseVisitedIdSet,
+    out_applications: @mutable [u64],
+    write_count: u64
+) -> u64
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    requires write_count <= out_applications.length
+    ensures result <= out_applications.length
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> write_count,
+        true -> {
+            let row: ScalarEntryConditionRow = rows[row_index];
+            let keep: bool = row.has_condition && dense_visited_contains(visited, row.entry_machine_id);
+            transition keep && write_count < out_applications.length {
+                true -> {
+                    out_applications[write_count] = row.application_id;
+                    filter_scalar_conditions_idset_loop(rows, row_count, row_index + 1u64, visited, out_applications, write_count + 1u64)
+                },
+                false -> filter_scalar_conditions_idset_loop(rows, row_count, row_index + 1u64, visited, out_applications, write_count)
+            }
+        }
+    }
+}
+
+public machine collect_reachable_scalar_entry_conditions_idset(
+    rows: @[ScalarEntryConditionRow],
+    row_count: u64,
+    visited: @DenseVisitedIdSet,
+    out_applications: @mutable [u64]
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= out_applications.length
+{
+    filter_scalar_conditions_idset_loop(rows, row_count, 0u64, visited, out_applications, 0u64)
 }

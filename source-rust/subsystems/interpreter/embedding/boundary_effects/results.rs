@@ -416,28 +416,11 @@ pub(crate) fn requires_materialized_host_custody(
     if pending.is_empty() {
         return false;
     }
-    let mut visited = vec![root];
+    let mut visited = arena::IdSet::<StructuralTypeId>::new();
+    visited.insert(root);
     while let Some(current) = pending.pop() {
-        let last_index = visited.len() - 1;
-        let last = visited[last_index];
-        if current > last {
-            visited.push(current);
-        } else if current == last {
+        if !visited.insert(current) {
             continue;
-        } else {
-            let first = visited[0];
-            if current < first {
-                visited.insert(0, current);
-            } else if current == first {
-                continue;
-            } else if last_index <= 1 {
-                visited.insert(1, current);
-            } else {
-                match visited[1..last_index].binary_search(&current) {
-                    Ok(_) => continue,
-                    Err(offset) => visited.insert(offset + 1, current),
-                }
-            }
         }
         if inspect_custody_declaration(types, current, &mut pending) {
             return true;

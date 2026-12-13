@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -120,4 +119,73 @@ public machine test_storage_interpretation_membership_walk()
     require_true(|sf|::validate_storage_interpretation(true, 3u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
     // Unknown referent type fails with ERR_INTERP_LOST_STORED_TYPE
     require_true(|sf|::validate_storage_interpretation(true, 99u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_LOST_STORED_TYPE);
+}
+
+public machine test_contains_membership_dense_bitset_and_sparse_cycle()
+    satisfies ScalarFieldsTests::run
+    crashes? Trap
+{
+    // Cycle across dense (id=10, id=200) and sparse overflow (id=500) type nodes.
+    let rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 99u64, scalar_type: 1u64, qual_set_id: 1u64, qual_set_present: true, dom_start: 0u64, dom_count: 1u64 }];
+    let nodes: [|sf|::TypeGraphNode; 3] = [
+        |sf|::TypeGraphNode {
+            type_id: 10u64,
+            shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+            array_is_zero_len: false,
+            elem_type_id: 0u64,
+            field_start: 0u64,
+            field_count: 1u64
+        },
+        |sf|::TypeGraphNode {
+            type_id: 200u64,
+            shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+            array_is_zero_len: false,
+            elem_type_id: 0u64,
+            field_start: 1u64,
+            field_count: 1u64
+        },
+        |sf|::TypeGraphNode {
+            type_id: 500u64,
+            shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+            array_is_zero_len: false,
+            elem_type_id: 0u64,
+            field_start: 2u64,
+            field_count: 1u64
+        }
+    ];
+    let edges: [|sf|::TypeFieldEdge; 3] = [
+        |sf|::TypeFieldEdge {
+            field_id: 1u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 200u64
+        },
+        |sf|::TypeFieldEdge {
+            field_id: 2u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 500u64
+        },
+        |sf|::TypeFieldEdge {
+            field_id: 3u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 10u64
+        }
+    ];
+    let plain_cycle: |sf|::MembershipCheck = |sf|::contains_membership(@nodes[..], @edges[..], @rows[..], 10u64);
+    require_true(plain_cycle.code == |sf|::ERR_OK && !plain_cycle.found);
+
+    let qualified_edges: [|sf|::TypeFieldEdge; 3] = [
+        edges[0u64],
+        edges[1u64],
+        |sf|::TypeFieldEdge {
+            field_id: 99u64,
+            is_erased: false,
+            is_structural: false,
+            child_type_id: 0u64
+        }
+    ];
+    let qualified_hit: |sf|::MembershipCheck = |sf|::contains_membership(@nodes[..], @qualified_edges[..], @rows[..], 10u64);
+    require_true(qualified_hit.code == |sf|::ERR_OK && qualified_hit.found);
 }
