@@ -48,11 +48,19 @@ const COUNTERS: [(&str, &Counter); 13] = [
 ];
 
 pub(crate) fn measure<T>(work: impl FnOnce() -> T) -> T {
+    let window = Window::open();
     let before = COUNTERS.map(|(_, counter)| counter.read());
     let started = Instant::now();
     let result = terminal_semantics::publication_profile::measure(work);
     let elapsed = started.elapsed();
-    summarize_inputs();
+    if let Some(inputs) = window.finish() {
+        summarize_inputs(inputs);
+    } else {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "[psi-06 search inputs] skipped=overlap"
+        );
+    }
     let after = COUNTERS.map(|(_, counter)| counter.read());
     let mut log = std::io::stderr().lock();
     let _ = writeln!(log, "[psi-06 profile] wall_us={}", elapsed.as_micros());
@@ -76,11 +84,51 @@ struct Inputs {
     omitted: usize,
 }
 
-static INPUTS: std::sync::Mutex<Inputs> = std::sync::Mutex::new(Inputs {
-    keys: Vec::new(),
-    split: None,
-    omitted: 0,
+#[derive(Default)]
+struct Ledger {
+    active: usize,
+    inputs: Option<Inputs>,
+}
+
+impl Ledger {
+    fn begin(&mut self) {
+        // An overlapping publication has no unique pass boundary.
+        self.inputs = (self.active == 0).then(Inputs::default);
+        self.active += 1;
+    }
+
+    fn end(&mut self) -> Option<Inputs> {
+        self.active -= 1;
+        self.inputs.take()
+    }
+}
+
+static INPUTS: std::sync::Mutex<Ledger> = std::sync::Mutex::new(Ledger {
+    active: 0,
+    inputs: None,
 });
+
+struct Window(bool);
+
+impl Window {
+    fn open() -> Self {
+        INPUTS.lock().expect("diagnostic input ledger").begin();
+        Self(true)
+    }
+
+    fn finish(mut self) -> Option<Inputs> {
+        self.0 = false;
+        INPUTS.lock().expect("diagnostic input ledger").end()
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if self.0 {
+            INPUTS.lock().expect("diagnostic input ledger").end();
+        }
+    }
+}
 
 pub(crate) fn search_inputs(key: impl std::hash::Hash) {
     use std::hash::{DefaultHasher, Hasher};
@@ -89,7 +137,10 @@ pub(crate) fn search_inputs(key: impl std::hash::Hash) {
     }
     let mut hash = DefaultHasher::new();
     key.hash(&mut hash);
-    let mut inputs = INPUTS.lock().expect("diagnostic input ledger");
+    let mut ledger = INPUTS.lock().expect("diagnostic input ledger");
+    let Some(inputs) = &mut ledger.inputs else {
+        return;
+    };
     if inputs.keys.len() < 1_048_576 {
         inputs.keys.push(hash.finish());
     } else {
@@ -102,8 +153,12 @@ pub(crate) fn boundary(name: &str) {
         return;
     }
     if name == "original_released" {
-        let mut inputs = INPUTS.lock().expect("diagnostic input ledger");
-        inputs.split = Some(inputs.keys.len());
+        let mut ledger = INPUTS.lock().expect("diagnostic input ledger");
+        if let Some(inputs) = &mut ledger.inputs
+            && inputs.split.replace(inputs.keys.len()).is_some()
+        {
+            ledger.inputs = None;
+        }
     }
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let field = |name: &str| {
@@ -122,8 +177,7 @@ pub(crate) fn boundary(name: &str) {
     }
 }
 
-fn summarize_inputs() {
-    let mut inputs = std::mem::take(&mut *INPUTS.lock().expect("diagnostic input ledger"));
+fn summarize_inputs(mut inputs: Inputs) {
     let split = inputs.split.unwrap_or(inputs.keys.len());
     let (original, later) = inputs.keys.split_at_mut(split);
     original.sort_unstable();
@@ -144,4 +198,16 @@ fn summarize_inputs() {
         distinct(later),
         inputs.omitted
     );
+}
+
+#[test]
+fn overlapping_judgments_discard_both_input_sets_and_recover() {
+    let mut ledger = Ledger::default();
+    ledger.begin();
+    ledger.inputs.as_mut().unwrap().keys.push(1);
+    ledger.begin();
+    assert!(ledger.end().is_none());
+    assert!(ledger.end().is_none());
+    ledger.begin();
+    assert!(ledger.end().unwrap().keys.is_empty());
 }
