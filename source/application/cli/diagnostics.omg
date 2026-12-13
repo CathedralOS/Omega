@@ -703,6 +703,7 @@ public data CheckMessage [copy] {
     carrier: u16;
     caller_start: u64;
     caller_length: u64;
+    // Referenced declaration or named local at the failed instruction.
     target_start: u64;
     target_length: u64;
     target_kind: u8;
@@ -726,10 +727,35 @@ public machine checked_message(
     let index: u64 = cs.err_inst;
     let standing: bool = code == |cst|::CHK_DATA_INVARIANT_UNPROVED;
     let contract: bool = standing || code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_POSTCOND;
-    let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count;
+    let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS;
+    let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
-        site && code == |cst|::CHK_INDEX_OOB && index < |psi|::MAX_INSTS -> index_message(ir, index, ir.insts[index], code, carrier),
-        contract && site && index < |psi|::MAX_INSTS && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE -> {
+        site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, carrier),
+        named && code == |cst|::CHK_USE_AFTER_MOVE -> {
+            let instruction: |psi|::Inst = ir.insts[index];
+            let place: u64 = instruction.arg0;
+            // The same refusal also covers operations without a unique input
+            // place (such as swap). Only these uses name their source in arg0.
+            transition (instruction.op == |psi|::OP_MOVE || instruction.op == |psi|::OP_READ || instruction.op == |psi|::OP_FIELD_READ) && place > 0
+                    && place <= ir.place_count && place < |psi|::MAX_PLACES {
+                true -> {
+                    let local: bool = ir.places[place].kind == |psi|::PLACE_LOCAL;
+                    CheckMessage {
+                        code: code,
+                        caller_start: prog.decls[owner].name_start,
+                        caller_length: prog.decls[owner].name_len,
+                        target_start: ir.places[place].name_start,
+                        target_length: match local {
+                            true -> ir.places[place].name_len,
+                            _ -> 0
+                        },
+                        ..
+                    }
+                },
+                _ -> CheckMessage { code: code, .. }
+            }
+        },
+        named && contract -> {
             let op: |psi|::Inst = ir.insts[index];
             let declared: u64 = ir.inst_contract[index];
             let requirement: bool = (op.op == |psi|::OP_ASSERT_REQ && code == |cst|::CHK_CALL_PRECOND) || (standing && op.op == |psi|::OP_ASSUME);
@@ -864,6 +890,18 @@ machine append_check_message(
                 && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
         message.index_op == |psi|::OP_SLICE_READ || message.index_op == |psi|::OP_SLICE_WRITE -> diag_push_slice(out, "cannot prove index is within length"),
         message.index_op == |psi|::OP_MAKE_SUBSLICE -> diag_push_slice(out, "need start <= end <= slice length"),
+        caller && code == |cst|::CHK_USE_AFTER_MOVE ->
+            diag_push_slice(out, "unestablished storage: owned storage is used after its value was transferred or consumed in machine `") && diag_push_subslice(
+                out,
+                src,
+                message.caller_start,
+                message.caller_length
+            ) && diag_push_slice(out, "`") && (!target || (diag_push_slice(out, ": cannot use `") && diag_push_subslice(
+                out,
+                src,
+                message.target_start,
+                message.target_length
+            ) && diag_push_slice(out, "`"))),
         caller && code == |cst|::CHK_POSTCOND ->
             diag_push_slice(out, "cannot prove ensures contract for exit from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
         caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_MACHINE ->
