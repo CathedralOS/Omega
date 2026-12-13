@@ -7,6 +7,7 @@
 
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/structural_fields.omg as formats;
 use {psi_declaration_encoding}/wire.omg;
 
@@ -117,8 +118,10 @@ public data FieldType [copy] {
     case Erased(identity: u32);
     case IeeeFloat(format: u8);
     case ByteSequence(carrier: ByteSequenceCarrierRecord);
+    case BoundedInteger(bounds: |integers|::IntegerRange);
     case PredicateByteSequence(value: PredicateByteSeqRecord);
     case Atomic(value: |places|::ScalarTypeWire);
+    case AtomicBoundedInteger(bounds: |integers|::IntegerRange);
     case ErasedScalar(identity: u32, value: |places|::ScalarTypeWire);
 }
 
@@ -167,8 +170,8 @@ public machine decode_field(
 }
 
 // Scalar restrictions and atomic residents also use this tagged payload
-// without an enclosing field header. Bounded and refined forms require
-// additional range or proposition checks and are refused here.
+// without an enclosing field header. Refined scalars still require
+// validation of a closed, carrier-typed proposition.
 public machine decode_field_type(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -179,6 +182,22 @@ public machine decode_field_type(
     transition {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == TAG_FIELD_SCALAR || tag.value == TAG_FIELD_ATOMIC -> scalar(reader, bytes, tag.value, 0, out),
+        tag.value == TAG_FIELD_BOUNDED_INTEGER || tag.value == TAG_FIELD_ATOMIC_BOUNDED_INTEGER -> {
+            mutable bounds: |integers|::IntegerRange;
+            let status: u8 = |integers|::read_range(reader, bytes, @mutable bounds);
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                // BoundedIntegerType permits only fixed signed or unsigned carriers.
+                bounds.integer_type.sub_tag > 2 || !|integers|::valid_endpoints(bounds) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                _ -> {
+                    $out = match tag.value == TAG_FIELD_ATOMIC_BOUNDED_INTEGER {
+                        true -> FieldType::AtomicBoundedInteger { bounds: bounds },
+                        false -> FieldType::BoundedInteger { bounds: bounds }
+                    };
+                    |codec|::CODEC_OK
+                }
+            }
+        },
         tag.value == TAG_FIELD_STRUCTURAL -> {
             let type_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match type_id.status == |codec|::CODEC_OK {

@@ -20,13 +20,13 @@ use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
 
 const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
 const PSICORE_FORMAT_MARKER: u16 = 5u16;
 const PREDICATE_KIND_CAP: u64 = 256u64;
-const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data SectionCountResult [copy] {
@@ -136,13 +136,6 @@ data BigIntSpan [copy] {
     negative: bool;
     words_start: u64;
     word_count: u64;
-}
-
-data IntegerValueSpan [copy] {
-    status: u8;
-    sign_tag: u8;
-    low: u64;
-    high: u64;
 }
 
 data FloatValueSpan [copy] {
@@ -665,95 +658,6 @@ machine bigint_less_or_equal(
     }
 }
 
-machine read_integer_value_wire(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> IntegerValueSpan {
-    let sign_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        sign_tag.status != |codec|::CODEC_OK -> IntegerValueSpan {
-                status: sign_tag.status,
-                sign_tag: 0u8,
-                low: 0u64,
-                high: 0u64
-            },
-        sign_tag.value != 1u8 && sign_tag.value != 2u8 -> IntegerValueSpan {
-                status: |codec|::CODEC_ERR_INVALID_TAG,
-                sign_tag: 0u8,
-                low: 0u64,
-                high: 0u64
-            },
-        _ -> {
-            let low_word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-            let high_word: |wire|::ReadU64Result = match low_word.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u64(reader, bytes),
-                false -> |wire|::ReadU64Result { status: low_word.status, value: 0u64 }
-            };
-            match high_word.status != |codec|::CODEC_OK {
-                true -> IntegerValueSpan {
-                        status: high_word.status,
-                        sign_tag: 0u8,
-                        low: 0u64,
-                        high: 0u64
-                    },
-                false -> IntegerValueSpan {
-                        status: |codec|::CODEC_OK,
-                        sign_tag: sign_tag.value,
-                        low: low_word.value,
-                        high: high_word.value
-                    }
-            }
-        }
-    }
-}
-
-machine integer_type_admits_value(
-    integer_type: |places|::ScalarTypeWire,
-    value: IntegerValueSpan
-) -> bool {
-    let is_signed_value: bool = value.sign_tag == 1u8;
-    let width_bits: u16 = integer_type.width_bits;
-    transition {
-        is_signed_value != (integer_type.sub_tag == 1u8 || integer_type.sub_tag == 4u8) -> false,
-        integer_type.sub_tag == 4u8 || integer_type.sub_tag == 5u8 || width_bits >= 128u16 -> true,
-        width_bits == 0u16 -> false,
-        _ -> {
-            let magnitude_bits: u16 = match is_signed_value {
-                true -> width_bits - 1u16,
-                false -> width_bits
-            };
-            let is_negative: bool = is_signed_value && value.high >= SIGN_BIT_U64;
-            let folded_high: u64 = match is_negative {
-                true -> ~value.high,
-                false -> value.high
-            };
-            let folded_low: u64 = match is_negative {
-                true -> ~value.low,
-                false -> value.low
-            };
-            transition {
-                magnitude_bits < 64u16 -> (folded_high == 0u64 && (folded_low >>(magnitude_bits as u32)) == 0u64),
-                _ -> ((folded_high >>((magnitude_bits - 64u16) as u32)) == 0u64)
-            }
-        }
-    }
-}
-
-machine integer_value_less_or_equal(
-    left: IntegerValueSpan,
-    right: IntegerValueSpan
-) -> bool {
-    transition {
-        left.sign_tag != right.sign_tag -> false,
-        left.sign_tag == 1u8 -> {
-            let left_key: u64 = left.high ^ SIGN_BIT_U64;
-            let right_key: u64 = right.high ^ SIGN_BIT_U64;
-            left_key < right_key || (left_key == right_key && left.low <= right.low)
-        },
-        _ -> (left.high < right.high || (left.high == right.high && left.low <= right.low))
-    }
-}
-
 machine read_ieee_float_value_wire(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -1090,10 +994,11 @@ machine decode_scalar_term_full(
                 match integer_type.status != |codec|::CODEC_OK {
                     true -> integer_type.status,
                     false -> {
-                        let literal: IntegerValueSpan = read_integer_value_wire(reader, bytes);
+                        mutable literal: |integers|::IntegerValue;
+                        let status: u8 = |integers|::read_value(reader, bytes, @mutable literal);
                         transition {
-                            literal.status != |codec|::CODEC_OK -> literal.status,
-                            !integer_type_admits_value(integer_type.value, literal) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                            status != |codec|::CODEC_OK -> status,
+                            !|integers|::admits(integer_type.value, literal) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
                             _ -> |codec|::CODEC_OK
                         }
                     }
@@ -4139,33 +4044,16 @@ public machine decode_scalar_qualifications(
                     true -> |wire|::read_id(reader, bytes),
                     false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
                 };
-                let integer_type: |places|::ReadScalarTypeResult = match param_id.status == |codec|::CODEC_OK {
-                    true -> |places|::decode_integer_type_wire(reader, bytes),
-                    false ->
-                        |places|::ReadScalarTypeResult {
-                            status: param_id.status,
-                            value: |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
-                        }
-                };
-                let min_value: IntegerValueSpan = match integer_type.status == |codec|::CODEC_OK {
-                    true -> read_integer_value_wire(reader, bytes),
-                    false -> IntegerValueSpan {
-                            status: integer_type.status,
-                            sign_tag: 0u8,
-                            low: 0u64,
-                            high: 0u64
-                        }
-                };
-                let max_value: IntegerValueSpan = match min_value.status == |codec|::CODEC_OK {
-                    true -> read_integer_value_wire(reader, bytes),
-                    false -> min_value
+                mutable bounds: |integers|::IntegerRange;
+                let status: u8 = match param_id.status == |codec|::CODEC_OK {
+                    true -> |integers|::read_range(reader, bytes, @mutable bounds),
+                    false -> param_id.status
                 };
                 transition {
-                    max_value.status != |codec|::CODEC_OK -> max_value.status,
+                    status != |codec|::CODEC_OK -> status,
                     has_previous && !(machine_id.value > prev_machine || (machine_id.value == prev_machine && param_id.value > prev_param)) ->
                         |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    integer_type.value.sub_tag == 3u8 || !integer_type_admits_value(integer_type.value, min_value) || !integer_type_admits_value(integer_type.value, max_value) || !integer_value_less_or_equal(min_value, max_value) ->
-                        |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                    bounds.integer_type.sub_tag == 3 || !|integers|::valid_endpoints(bounds) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                     _ -> read_integer_ranges(reader, bytes, remaining_ranges - 1u64, true, machine_id.value, param_id.value)
                 }
             }
