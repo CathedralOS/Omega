@@ -12,6 +12,21 @@ Runtime register and memory layout:
 - `i_limit` caps emitted code at `134,213,552` bytes (`(def i_limit () Int 134213553)`), keeping the 16 KiB-aligned image inside the 128 MiB buffered publication limit and returning exit 254 with no output on overflow.
 - Because Apple Silicon requires a valid code signature to `exec` a Mach-O binary, the compiler emits deterministic unsigned `.macho` artifacts (used for byte-exact fixed-point comparison) and realization copies the artifact, sets executable permissions, and applies ad-hoc `codesign -f -s - -i gamma`.
 
+## Wide integer literals
+
+The packed construction input can contain millions of seven-byte words.
+Loading each with four moves and a call costs 20 bytes of native code.
+For an integer outside the range `-4294967296..4294967295`, the compiler
+instead emits a call followed by the eight literal bytes. The helper
+loads the value through the link register and advances it past the data
+before entering the usual checked push. The assembler counts those eight
+bytes in branch distances and the image limit.
+
+Compile [wide_literals.gamma](../../../tests/bootstrap/independent/fixtures/wide_literals.gamma)
+with both the Alpha and macOS backends. Input byte zero must yield one
+byte `+` and input byte one must yield `*`. The program checks both ends
+of the short range, their immediate neighbors and the signed 64-bit limits.
+
 ## Value stack boundary
 
 The native push and pop helpers transfer each value and its tag together.

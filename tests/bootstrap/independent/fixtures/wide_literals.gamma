@@ -1,0 +1,17 @@
+; Compare wide pushes with arithmetic from short immediates. Both branches
+; must skip literal data on return, including at the signed endpoints.
+(def same ((value Int) (expected Int)) Int
+  (if (eq value expected) 1 (/ 1 0)))
+
+(def main () Int
+  (let ((unit Int (* 65536 65536))
+        (high Int (* 2147483647 unit))
+        (a Int (same 4294967295 (- unit 1)))
+        (b Int (same 4294967296 unit))
+        (c Int (same -4294967296 (- 0 unit)))
+        (d Int (same -4294967297 (- -1 unit)))
+        (e Int (same 9223372036854775807 (+ high (- unit 1))))
+        (f Int (same -9223372036854775808 (- (- 0 high) unit))))
+    (if (read 0)
+      (if (same 72057594037927935 (- (* 16777216 unit) 1)) 42 0)
+      (if (same -72057594037927936 (* -16777216 unit)) 43 0))))

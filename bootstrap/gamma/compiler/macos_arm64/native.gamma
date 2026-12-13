@@ -67,7 +67,12 @@
   (i_call (i_imm s 11 words) 42))
 
 (def e_push_imm ((s Int) (value Int)) Int
-  (i_call (n_load_imm_a s value) 56))
+  ; Keep short move sequences for small literals. When the high half is occupied,
+  ; store the scalar immediately after the call. The link register points
+  ; to the first of two literal words, both counted by the usual layout.
+  (if (lt (if (lt value 0) (- -1 value) value) 4294967296)
+    (i_call (n_load_imm_a s value) 56)
+    (i_field (i_call s 72) 8 value)))
 (def e_load_local ((s Int) (slot Int)) Int
   (i_call (n_load_u32_a s (* slot 16)) 57))
 (def e_store_local ((s Int) (slot Int)) Int
@@ -191,7 +196,10 @@
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; call-depth check, tail-call frame transfer, function entry, and return.
 (def n_frame_helpers ((s Int)) Int
-  (let ((h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark s 56)) 0) 1 0) 14))))
+  ; A wide literal can start on either four-byte boundary. Load it and
+  ; advance the return address before falling through to the checked push.
+  (let ((wide Int (i_field (s_mark s 72) 4 4164978633)) ; ldr x9, [x30], #8
+        (h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark wide 56)) 0) 1 0) 14))))
         (h57 Int (i_ret (n_pop_lr (i_call (e_slot_at (n_store
           (i_field (n_load_b (n_push_lr (s_mark h56 57)) 247) 4 2332623177) 10) 0) 14)))) ; add x9, x10, x9
         (h58 Int (i_ret (n_pop_lr (i_call (e_pop (n_store (n_push_lr (s_mark h57 58)) 11) 0) 41))))
