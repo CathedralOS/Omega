@@ -7,8 +7,8 @@ public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
 
 public const FMT_ELF: u8 = 0u8;
-public const FMT_COFF: u8 = 1u8;
-public const FMT_MACHO: u8 = 2u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
 public const FMT_WASM_MODULE: u8 = 3u8;
 public const FMT_WASM_COMPONENT: u8 = 4u8;
 
@@ -50,7 +50,11 @@ public machine object_target_policy(
         _ -> {
             let align: u64 = match arch == ARCH_AARCH64 {
                 true -> 4u64,
-                _ -> 1u64
+                _ ->
+                    match arch == ARCH_X86_64 {
+                        true -> 16u64,
+                        _ -> 1u64
+                    }
             };
             match format == FMT_MACHO {
                 true -> ObjectTargetPolicy {

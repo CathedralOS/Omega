@@ -33,13 +33,20 @@ public machine test_target_matrix_and_symbol_names()
 {
     mutable buf: [u8; 128];
 
+    // Canonical format tags match target_profile.omg (ELF=0, MACHO=1, COFF=2, WASM_MODULE=3, WASM_COMPONENT=4).
+    require_true(|tm|::FMT_ELF == 0u8 && |tm|::FMT_MACHO == 1u8 && |tm|::FMT_COFF == 2u8);
+
     // Target policy matrix: linux_arm64, macos_arm64, windows_arm64, linux_x64, macos_x64, wasm32.
     let p_mac_a64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO);
     require_true(p_mac_a64.text_section_alignment == 4u64 && p_mac_a64.entry_symbol == |tm|::ENTRY_UNDERSCORE_MAIN);
     let p_win_a64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_AARCH64, |tm|::FMT_COFF);
     require_true(p_win_a64.text_section_alignment == 4u64 && p_win_a64.entry_symbol == |tm|::ENTRY_MAIN);
     let p_lin_x64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_X86_64, |tm|::FMT_ELF);
-    require_true(p_lin_x64.text_section_alignment == 1u64 && p_lin_x64.entry_symbol == |tm|::ENTRY_MAIN);
+    require_true(p_lin_x64.text_section_alignment == 16u64 && p_lin_x64.entry_symbol == |tm|::ENTRY_MAIN);
+    let p_mac_x64: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_X86_64, |tm|::FMT_MACHO);
+    require_true(p_mac_x64.text_section_alignment == 16u64 && p_mac_x64.entry_symbol == |tm|::ENTRY_UNDERSCORE_MAIN);
+    let p_wasm: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_WASM32, |tm|::FMT_WASM_MODULE);
+    require_true(p_wasm.text_section_alignment == 1u64 && p_wasm.entry_symbol == |tm|::ENTRY_START);
 
     let w_entry: |tm|::WriteNameResult = |tm|::write_entry_symbol_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, @mutable buf[..]);
     let exp_umain: [u8; 5] = "_main";
@@ -217,6 +224,47 @@ public machine test_validate_relocation_free_object()
         @pool[..],
         @mutable scratch[..]
     ) == |rfo|::ERR_WRONG_TEXT_SECTION_ALIGNMENT);
+
+    // 6. Out-of-range arch, object_format, and relocation_requirements tags are refused.
+    mutable hdr_bad_tag: |rfo|::RelocationFreeObjectHeader = hdr_none;
+    hdr_bad_tag.arch = 9u8;
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_bad_tag,
+        @text_name[..],
+        @syms[..],
+        @no_imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_NON_CANONICAL_TARGET);
+    hdr_bad_tag.arch = |tm|::ARCH_AARCH64;
+    hdr_bad_tag.object_format = 9u8;
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_bad_tag,
+        @text_name[..],
+        @syms[..],
+        @no_imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_NON_CANONICAL_TARGET);
+    hdr_bad_tag.object_format = |tm|::FMT_ELF;
+    hdr_bad_tag.relocation_requirements = 9u8;
+    require_true(|rfo|::validate_relocation_free_object(
+        hdr_bad_tag,
+        @text_name[..],
+        @syms[..],
+        @no_imps[..],
+        @no_fcalls[..],
+        @no_fixed[..],
+        @no_imgs[..],
+        @pool[..],
+        @mutable scratch[..]
+    ) == |rfo|::ERR_NON_CANONICAL_TARGET);
 }
 
 public machine test_object_plan_origins_bindings_and_relocations()
