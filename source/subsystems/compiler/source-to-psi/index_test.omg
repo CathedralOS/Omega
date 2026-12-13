@@ -43,9 +43,9 @@ machine test_index_braces_in_strings_and_comments(
     terminates?
 {
     // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
-    let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
+    let src: [u8; 62] = "machine s() { let x: @[u8] = \"{{{\"; /* {{{ */ } data After {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
-    ok && prog.decl_count == 2 && prog.decls[1].kind == |arena|::DECL_MACHINE && prog.decls[1].body_start == 12 && prog.decls[1].body_len == 28
+    ok && prog.decl_count == 2 && prog.decls[1].kind == |arena|::DECL_MACHINE && prog.decls[1].body_start == 12 && prog.decls[1].body_len == 35
         && prog.decls[2].kind == |arena|::DECL_DATA
 }
 
@@ -1128,6 +1128,51 @@ machine write(
     }
 }
 
+machine index_local_bindings(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    reject("machine bad() -> u32 { let y = 1u32; y }", |tables|::CHK_MISSING_LOCAL_TYPE, 29, 1, tokens, program);
+    reject("machine bad() -> u32 { mutable y = 1u32; y }", |tables|::CHK_MISSING_LOCAL_TYPE, 33, 1, tokens, program);
+    reject("machine bad(x: u32) -> u32 { let y = x; y }", |tables|::CHK_MISSING_LOCAL_TYPE, 35, 1, tokens, program);
+    reject("machine bad(x: u32) -> u32 { mutable y = x; y }", |tables|::CHK_MISSING_LOCAL_TYPE, 39, 1, tokens, program);
+    reject("machine bad() -> u32 { let x = 1u32; x }", |tables|::CHK_MISSING_LOCAL_TYPE, 29, 1, tokens, program);
+    reject("machine bad() { let mutable slot: u32 = 1u32; }", |tables|::CHK_LET_MUTABLE, 20, 7, tokens, program);
+    reject("machine bad() -> u32 { let mutable x: u32 = 1; x }", |tables|::CHK_LET_MUTABLE, 27, 7, tokens, program);
+    reject("machine f() { let x; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 1, tokens, program);
+    reject("machine f() { mutable y }", |tables|::CHK_MISSING_LOCAL_TYPE, 24, 1, tokens, program);
+    reject("machine f() { let x 1000; }", |tables|::CHK_MISSING_LOCAL_TYPE, 20, 4, tokens, program);
+    reject("machine f() { mutable x u8 = 3; }", |tables|::CHK_MISSING_LOCAL_TYPE, 24, 2, tokens, program);
+    reject("machine f() { let x [erased,] = 2; }", |tables|::CHK_MISSING_LOCAL_TYPE, 30, 1, tokens, program);
+    reject("machine f() { transition ok { true -> { mutable y = 3; }, _ -> {} } }", |tables|::CHK_MISSING_LOCAL_TYPE, 50, 1, tokens, program);
+    reject("machine f() { machine inner() { let x = 1; } }", |tables|::CHK_MISSING_LOCAL_TYPE, 38, 1, tokens, program);
+    require_true(|index|::scan_file("machine f() { let mutable: u32 = 2; mutable mutable: u8; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let slot: @mutable Place = p; slot.let = x; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let x [erased,]: Nat = 2; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let Pair<u8> { mutable as first, right } = pair; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let Foo::Bar { let as field } = pair; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let Pair { left, right } = pair; let { x } = row; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let (value; out: proof) = get(); }", tokens, program));
+
+    machine reject(
+        source: @[u8],
+        kind: u8,
+        position: u64,
+        length: u64,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(!|index|::scan_file(source, tokens, program) && program.err_kind == kind && program.err_pos == position && program.err_len == length);
+    }
+}
+
 machine index_missing_operands(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
@@ -1219,6 +1264,10 @@ machine index_delimiters_between_windows(
     source[4113] = 50;
     source[4114] = 59;
     require_true(|index|::scan_file(@source[..], tokens, program));
+    // The local name ends one window and '=' starts the next.
+    write(@mutable source[4102..4119], "g(0);let x=1;   }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
+        && program.err_len == 1);
     write(@mutable source[4102..4106], "g();", 0);
 
     // The chunked path must reject an incomplete code point even in a
@@ -2090,8 +2139,8 @@ machine index_source_utf8(
     |arena|::reset_program(prog);
     require_true(|index|::scan_file_append(pool, 0, 0, 1, 7, ts, prog));
     require_true(!|index|::scan_file_append(pool, 0, 0, 1, 5, ts, prog));
-    require_true(prog.file_count == 1 && prog.err_kind == |tables|::CHK_INVALID_UTF8 && prog.err_pos == 4);
-    require_true(|index|::scan_file("machine ok() {}", ts, prog) && prog.ok && prog.err_kind == 0);
+    require_true(prog.file_count == 1 && prog.err_kind == |tables|::CHK_INVALID_UTF8 && prog.err_pos == 4 && prog.err_len == 2);
+    require_true(|index|::scan_file("machine ok() {}", ts, prog) && prog.ok && prog.err_kind == 0 && prog.err_len == 0);
 }
 
 machine index_source_parse_inputs(

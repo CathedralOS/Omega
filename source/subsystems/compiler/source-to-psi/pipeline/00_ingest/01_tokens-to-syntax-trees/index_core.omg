@@ -586,13 +586,15 @@ public data BodyDelimiters {
     count: u64;
     braces: u64;
     previous: u16;
+    binding: u8;
+    modifier: |lex|::Token;
 }
 
 // Token windows may end between an operator and its operand. Keep only
 // the last significant kind, so comments and window refills are invisible.
 // A closing angle or double angle can complete a generic type. A range
 // can omit an endpoint. Leave those decisions to the expression parser.
-public machine missing_operand(
+machine missing_operand(
     previous: u16,
     kind: u16
 ) -> bool {
@@ -604,11 +606,69 @@ public machine missing_operand(
     }
 }
 
+// A name may be a contextual keyword. Only start a local at a statement
+// boundary, so a reference type like @mutable Place cannot introduce one.
+// Stop at a typed binding or a decomposition pattern. The only bracketed
+// suffix before the colon is the binding's relevance list.
+const LOCAL_LET: u8 = 1;
+const LOCAL_MUTABLE: u8 = 2;
+const LOCAL_NAMED: u8 = 3;
+const LOCAL_RELEVANCE: u8 = 4;
+const LOCAL_AMBIGUOUS_MUTABLE: u8 = 5;
+
+public machine start_body(
+    delimiters: @mutable BodyDelimiters
+) {
+    delimiters.count = 0;
+    delimiters.braces = 0;
+    delimiters.previous = |lex|::TOK_LBRACE;
+    delimiters.binding = 0;
+}
+
+public machine check_body_syntax(
+    delimiters: @mutable BodyDelimiters,
+    token: |lex|::Token,
+    program: @mutable |pops|::ProgramArena
+) -> bool {
+    let kind: u16 = token.kind;
+    let previous: u16 = delimiters.previous;
+    let binding: u8 = delimiters.binding;
+    let starts_statement: bool = previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_SEMI;
+    let named: bool = binding == LOCAL_NAMED || binding == LOCAL_AMBIGUOUS_MUTABLE;
+    transition {
+        missing_operand(previous, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        // "let mutable: T" names a local. A following name instead makes
+        // mutable the retired modifier, even across a token window.
+        binding == LOCAL_AMBIGUOUS_MUTABLE && (|lex|::is_word_token(kind) || kind == |lex|::TOK_AT) ->
+            |pops|::fail_program_span(program, |ptab|::CHK_LET_MUTABLE, delimiters.modifier.start, delimiters.modifier.len),
+        // A path, type arguments or a field list may continue a pattern.
+        // Inside a field list, "let as name" renames a field called let.
+        named && kind != |lex|::TOK_COLON && kind != |lex|::TOK_LBRACKET && kind != |lex|::TOK_LBRACE && kind != |lex|::TOK_LT && kind != |lex|::TOK_COLON2 && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
+            |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, token.start, token.len),
+        _ -> {
+            delimiters.binding = match {
+                binding == LOCAL_LET && kind == |lex|::TOK_MUTABLE -> {
+                    delimiters.modifier = token;
+                    LOCAL_AMBIGUOUS_MUTABLE
+                },
+                (binding == LOCAL_LET || binding == LOCAL_MUTABLE) && |lex|::is_word_token(kind) -> LOCAL_NAMED,
+                named && kind == |lex|::TOK_LBRACKET -> LOCAL_RELEVANCE,
+                binding == LOCAL_RELEVANCE && kind == |lex|::TOK_RBRACKET -> LOCAL_NAMED,
+                binding == LOCAL_RELEVANCE -> LOCAL_RELEVANCE,
+                starts_statement && kind == |lex|::TOK_LET -> LOCAL_LET,
+                starts_statement && kind == |lex|::TOK_MUTABLE -> LOCAL_MUTABLE,
+                _ -> 0
+            };
+            delimiters.previous = kind;
+            true
+        }
+    }
+}
+
 public machine accept_body_token(
     delimiters: @mutable BodyDelimiters,
     kind: u16
 ) -> bool {
-    delimiters.previous = kind;
     let depth: u64 = delimiters.count;
     let closer: u16 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE,
@@ -658,9 +718,7 @@ public machine skip_braced_body(
 {
     let b_start: u64 = tok_start(ts, lbrace_idx);
     mutable delimiters: BodyDelimiters;
-    delimiters.count = 0;
-    delimiters.braces = 0;
-    delimiters.previous = |lex|::TOK_LBRACE;
+    start_body(@mutable delimiters);
     walk(ts, lbrace_idx + 1, @mutable delimiters, b_start, prog)
 
     machine walk(
@@ -677,7 +735,7 @@ public machine skip_braced_body(
             true -> {
                 let kind: u16 = ts.tokens[i].kind;
                 transition {
-                    missing_operand(delimiters.previous, kind) -> fail_zero_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, ts.tokens[i].start),
+                    !check_body_syntax(delimiters, ts.tokens[i], prog) -> 0,
                     kind == |lex|::TOK_RBRACE && delimiters.count == 0 -> i + 1,
                     accept_body_token(delimiters, kind) -> walk(ts, i + 1, delimiters, b_start, prog),
                     _ -> fail_zero(prog, ts.tokens[i].start)
