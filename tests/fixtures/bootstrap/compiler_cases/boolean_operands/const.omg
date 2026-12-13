@@ -1,0 +1,5 @@
+const ZERO: u8 = 0;
+machine main() -> u8 {
+    let active: bool = !ZERO;
+    transition active { true -> 42, _ -> 7 }
+}

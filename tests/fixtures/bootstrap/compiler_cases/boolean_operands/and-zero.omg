@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let active: bool = 0 && true;
+    transition active { true -> 42, _ -> 7 }
+}

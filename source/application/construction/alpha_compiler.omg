@@ -1175,22 +1175,20 @@ machine expr_push_binop(
 {
     |acor|::reduce_ops(st, base, |acor|::op_prec(bop));
     |acor|::next_tok(st);
-    match bop == |acor|::OPK_AND {
+    // Check the reduced left operand before parsing the right one.
+    match bop == |acor|::OPK_AND || bop == |acor|::OPK_OR {
         true -> {
-            let p1: u64 = |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0);
-            |acor|::op_push(st, |acor|::OPK_AND, p1, 0, 0);
+            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
+            let branch: u8 = match bop == |acor|::OPK_AND {
+                true -> |acor|::OP_JZ,
+                _ -> |acor|::OP_JNZ
+            };
+            let patch: u64 = |acor|::emit_jcc(st, branch, 0, 0);
+            |acor|::op_push(st, bop, patch, 0, 0);
         },
         _ -> {
-            match bop == |acor|::OPK_OR {
-                true -> {
-                    let p1: u64 = |acor|::emit_jcc(st, |acor|::OP_JNZ, 0, 0);
-                    |acor|::op_push(st, |acor|::OPK_OR, p1, 0, 0);
-                },
-                _ -> {
-                    |acor|::emit_push(st, 0);
-                    |acor|::op_push(st, bop, 0, 0, 0);
-                }
-            };
+            |acor|::emit_push(st, 0);
+            |acor|::op_push(st, bop, 0, 0, 0);
         }
     };
     transition {
@@ -1683,7 +1681,7 @@ machine compile_blk_pop(
     match (k == LET_TRUE || k == LET_FALSE || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS {
         true -> {
             let slot: u64 = st.v_kind[count - 1];
-            check_scalar_value(st, slot);
+            |acor|::check_scalar_value(st, slot);
         },
         _ -> {}
     };
@@ -1859,7 +1857,7 @@ machine check_initializer(
     kind: u64,
     record: u64
 ) {
-    check_scalar_value(compiler, kind);
+    |acor|::check_scalar_value(compiler, kind);
     let allowed: bool = !exclusive || operand_exclusive(compiler);
     transition {
         kind == 2 -> |acor|::set_err(compiler, |acor|::ERR_UNSUPPORTED),
@@ -2043,40 +2041,11 @@ machine finish_transition_arm(
     };
 }
 
-machine incompatible_byte(
-    kind: u64
-) -> bool {
-    kind == |acor|::EXPR_BOOL || kind == |acor|::EXPR_NONBYTE || |acor|::outside_byte(kind)
-}
-
-// A call may precede its signature. Other known operands can be
-// checked immediately. Zero still denotes an unclassified expression.
-machine check_scalar_value(
-    st: @mutable |acor|::CompilerState,
-    slot: u64
-) {
-    let kind: u64 = st.last_expr_kind;
-    transition {
-        slot != |acor|::BYTE_SLOT && slot != |acor|::BOOL_SLOT -> {},
-        kind == |acor|::EXPR_CALL -> {
-            let callee: u64 = st.last_callee;
-            let required: u8 = match slot == |acor|::BOOL_SLOT {
-                true -> |acor|::BOOL_RESULT,
-                _ -> |acor|::BYTE_RESULT
-            };
-            |acor|::constrain_result(st, callee, required);
-        },
-        slot == |acor|::BYTE_SLOT && incompatible_byte(kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        slot == |acor|::BOOL_SLOT && kind != 0 && kind != |acor|::EXPR_BOOL -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        _ -> {}
-    }
-}
-
 machine emit_machine_return(
     st: @mutable |acor|::CompilerState
 ) {
     let slot: u64 = st.cur_result_slot;
-    check_scalar_value(st, slot);
+    |acor|::check_scalar_value(st, slot);
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
