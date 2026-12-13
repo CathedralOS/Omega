@@ -3679,7 +3679,7 @@ machine proves_scaled_step(
             true -> {
                 let instruction: |psi|::Inst = ir.insts[definition];
                 match instruction.op == operation && instruction.type_id == |psi|::TY_U64 && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
-                        && |cpoly|::exact_unsigned_step(ir, state, instruction) {
+                        && |crel|::exact_unsigned_step(ir, state, instruction) {
                     true -> instruction,
                     _ -> |psi|::Inst { .. }
                 }
@@ -5147,8 +5147,8 @@ public machine check_assert_inst(
         machine is_poly_binop(
             inst: |psi|::Inst
         ) -> bool {
-            inst.op == |psi|::OP_ADD_TRAP || inst.op == |psi|::OP_SUB_TRAP || inst.op == |psi|::OP_MUL_TRAP || (inst.op == |psi|::OP_MATH_BINOP
-                && (inst.imm == |psi|::MATH_OP_ADD || inst.imm == |psi|::MATH_OP_SUB || inst.imm == |psi|::MATH_OP_MUL))
+            (|crel|::exact_integer_mode(inst.imm) && (inst.op == |psi|::OP_ADD_TRAP || inst.op == |psi|::OP_SUB_TRAP || inst.op == |psi|::OP_MUL_TRAP))
+                || (inst.op == |psi|::OP_MATH_BINOP && (inst.imm == |psi|::MATH_OP_ADD || inst.imm == |psi|::MATH_OP_SUB || inst.imm == |psi|::MATH_OP_MUL))
         }
         machine eval_poly_2(
             prog: @|pops|::ProgramArena,
@@ -5752,7 +5752,11 @@ public machine check_assert_inst(
         requires di < |psi|::MAX_INSTS
     {
         let ci: |psi|::Inst = ir.insts[di];
-        ci.op == |psi|::OP_CMP_EQ && |crel|::vals_struct_equiv(ir, cs, ci.arg0, ci.arg1)
+        transition ci.op {
+            |psi|::OP_CMP_EQ -> |crel|::vals_struct_equiv(ir, cs, ci.arg0, ci.arg1),
+            |psi|::OP_CMP_LE -> |crel|::inverse_integer_value(ir, cs, ci.arg0, ci.arg1) || |crel|::inverse_integer_value(ir, cs, ci.arg1, ci.arg0),
+            _ -> false
+        }
     }
 }
 

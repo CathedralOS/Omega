@@ -575,6 +575,14 @@ machine same_leaf_cs(
         && c2 != v2 && same_leaf_source(ir, cs, c1, c2)) || same_cast_cs(ir, cs, c1, c2)
 }
 
+// Equal operand trees need the same carrier and arithmetic interpretation.
+machine same_binary_operation(
+    left: |psi|::Inst,
+    right: |psi|::Inst
+) -> bool {
+    left.op == right.op && left.imm == right.imm && left.type_id == right.type_id
+}
+
 machine same_bin_cs(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -610,10 +618,11 @@ machine same_bin_cs(
             || i1.op == |psi|::OP_BIT_XOR;
         let ord: bool = i1.op == |psi|::OP_SUB_TRAP || i1.op == |psi|::OP_SHR || i1.op == |psi|::OP_SHL || i1.op == |psi|::OP_DIV_TRAP || i1.op == |psi|::OP_MOD_TRAP;
         transition {
-            comm && i1.op == i2.op ->
+            !same_binary_operation(i1, i2) -> false,
+            comm ->
                 ((same_leaf_cs(ir, cs, i1.arg0, i2.arg0) && same_leaf_cs(ir, cs, i1.arg1, i2.arg1)) || (same_leaf_cs(ir, cs, i1.arg0, i2.arg1)
                     && same_leaf_cs(ir, cs, i1.arg1, i2.arg0))),
-            ord && i1.op == i2.op -> (same_leaf_cs(ir, cs, i1.arg0, i2.arg0) && same_leaf_cs(ir, cs, i1.arg1, i2.arg1)),
+            ord -> (same_leaf_cs(ir, cs, i1.arg0, i2.arg0) && same_leaf_cs(ir, cs, i1.arg1, i2.arg1)),
             _ -> false
         }
     }
@@ -1935,6 +1944,7 @@ machine same_val_1(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
+            !same_binary_operation(i1, i2) -> false,
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_leaf_source(ir, cs, i1.arg0, i2.arg0),
             i1.op == |psi|::OP_ADD_TRAP && i2.op == |psi|::OP_ADD_TRAP ->
                 ((same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1)) || (same_leaf_source(ir, cs, i1.arg0, i2.arg1)
@@ -1991,6 +2001,7 @@ machine same_val_2(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
+            !same_binary_operation(i1, i2) -> false,
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_val_1(ir, cs, i1.arg0, i2.arg0),
             i1.op == |psi|::OP_ADD_TRAP && i2.op == |psi|::OP_ADD_TRAP ->
                 ((same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1)) || (same_val_1(ir, cs, i1.arg0, i2.arg1) && same_val_1(
@@ -2042,6 +2053,7 @@ machine same_val_3(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
+            !same_binary_operation(i1, i2) -> false,
             i1.op == |psi|::OP_ADD_TRAP && i2.op == |psi|::OP_ADD_TRAP ->
                 ((same_val_2(ir, cs, i1.arg0, i2.arg0) && same_val_2(ir, cs, i1.arg1, i2.arg1)) || (same_val_2(ir, cs, i1.arg0, i2.arg1) && same_val_2(
                     ir,
@@ -2366,6 +2378,7 @@ public machine same_val_source(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
+            !same_binary_operation(i1, i2) -> false,
             i1.op == |psi|::OP_FCVT && i2.op == |psi|::OP_FCVT && i1.type_id == i2.type_id && i1.imm == (|psi|::FCVT_TO_BITS << 4) && i1.imm == i2.imm ->
                 same_float_value(ir, cs, i1.arg0, i2.arg0, false),
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_val_3(ir, cs, i1.arg0, i2.arg0),
@@ -4136,6 +4149,98 @@ public machine unwrap_math_val(
     }
 }
 
+// Only the continuing path of a trapping operation has a result.
+public machine exact_integer_mode(
+    mode: u64
+) -> bool {
+    mode == |psi|::ARITH_EXACT || mode == |psi|::ARITH_TRAP
+}
+
+public machine exact_unsigned_step(
+    body: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    instruction: |psi|::Inst
+) -> bool {
+    let left: u64 = instruction.arg0;
+    let right: u64 = instruction.arg1;
+    transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
+            && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
+        true -> {
+            let high: u64 = cs.val_hi[left];
+            let other_high: u64 = cs.val_hi[right];
+            let maximum: u64 = |cint|::carrier_max(instruction.type_id);
+            match instruction.op {
+                |psi|::OP_ADD_TRAP -> high <= maximum && other_high <= maximum - high,
+                |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left] || has_rel_lt(body, cs, right, left) || has_rel_le(body, cs, right, left),
+                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= maximum / high,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// The second operation recovers a representable input if the first was
+// exact. Two wrapping operations also cancel in the same residue ring.
+// A saturated intermediate loses information unless its bounds exclude a clamp.
+public machine inverse_integer_value(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    expression: u64,
+    expected: u64
+) -> bool {
+    let value: u64 = canon_read_val(body, state, expression);
+    let definition: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && expected > 0 && expected < |psi|::MAX_VALS {
+        true -> {
+            let outer: |psi|::Inst = body.insts[definition];
+            transition {
+                outer.type_id != body.vals[expected].type_id -> false,
+                outer.op == |psi|::OP_ADD_TRAP ->
+                    cancels(body, state, outer, outer.arg0, outer.arg1, expected) || cancels(body, state, outer, outer.arg1, outer.arg0, expected),
+                outer.op == |psi|::OP_SUB_TRAP -> cancels(body, state, outer, outer.arg0, outer.arg1, expected),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine cancels(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        outer: |psi|::Inst,
+        nested: u64,
+        other: u64,
+        expected: u64
+    ) -> bool {
+        let origin: u64 = canon_read_val(body, state, nested);
+        let definition: u64 = |psi|::defining_inst(body, origin, |psi|::MAX_INSTS);
+        transition definition > 0 && definition < |psi|::MAX_INSTS {
+            true -> {
+                let inner: |psi|::Inst = body.insts[definition];
+                let inverse: bool = match outer.op {
+                    |psi|::OP_ADD_TRAP -> inner.op == |psi|::OP_SUB_TRAP,
+                    _ -> inner.op == |psi|::OP_ADD_TRAP
+                };
+                let operands: bool = inverse && inner.type_id == outer.type_id && ((same_val_cs(body, state, inner.arg1, other) && same_val_cs(
+                    body,
+                    state,
+                    inner.arg0,
+                    expected
+                )) || (inner.op == |psi|::OP_ADD_TRAP && same_val_cs(body, state, inner.arg0, other) && same_val_cs(body, state, inner.arg1, expected)));
+                transition {
+                    !operands -> false,
+                    exact_integer_mode(outer.imm) && exact_integer_mode(inner.imm) -> true,
+                    outer.imm == |psi|::ARITH_WRAP && inner.imm == |psi|::ARITH_WRAP -> true,
+                    outer.imm == |psi|::ARITH_SAT && inner.imm == |psi|::ARITH_SAT && |psi|::int_bit_width(inner.type_id) > 1 && !|psi|::is_signed_type(inner.type_id) ->
+                        exact_unsigned_step(body, state, inner),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine vals_struct_equiv(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -4163,126 +4268,12 @@ public machine vals_struct_equiv(
         let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
         let same_c: bool = |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b) && cs.val_lo_neg[a] == cs.val_lo_neg[b]
             && cs.val_lo[a] == cs.val_lo[b];
-        transition same_k || same_c || is_add_sub_inverse(ir, cs, a, b) || is_add_sub_inverse(ir, cs, b, a) {
+        transition same_k || same_c || inverse_integer_value(ir, cs, a, b) || inverse_integer_value(ir, cs, b, a) {
             true -> true,
             _ -> chk_bin_eq(ir, cs, a, b)
         }
     }
-    machine is_add_sub_inverse(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        expr_v: u64,
-        tgt_v: u64
-    ) -> bool
-        requires expr_v < 1024, tgt_v < 1024
-    {
-        let ce: u64 = canon_read_val(ir, cs, expr_v);
-        transition ce > 0 && ce < 1024 {
-            true -> chk_ce(ir, cs, ce, tgt_v),
-            _ -> false
-        }
-        machine chk_ce(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            ce: u64,
-            tgt_v: u64
-        ) -> bool
-            requires ce < 1024, tgt_v < 1024
-        {
-            let de: u64 = ir.vals[ce].def_inst;
-            transition de > 0 && de < 1024 {
-                true -> chk_op(ir, cs, ir.insts[de], tgt_v),
-                _ -> false
-            }
-        }
-        machine chk_op(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            ins: |psi|::Inst,
-            tgt_v: u64
-        ) -> bool
-            requires tgt_v < 1024
-        {
-            transition {
-                ins.op == |psi|::OP_ADD_TRAP -> {
-                    chk_sub_cancel(ir, cs, ins.arg0, ins.arg1, tgt_v) || chk_sub_cancel(ir, cs, ins.arg1, ins.arg0, tgt_v)
-                },
-                ins.op == |psi|::OP_SUB_TRAP -> chk_add_cancel(ir, cs, ins.arg0, ins.arg1, tgt_v),
-                _ -> false
-            }
-        }
-        machine chk_sub_cancel(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            sub_cand: u64,
-            other: u64,
-            tgt_v: u64
-        ) -> bool
-            requires tgt_v < 1024
-        {
-            let cs_v: u64 = canon_read_val(ir, cs, sub_cand);
-            transition cs_v > 0 && cs_v < 1024 {
-                true -> chk_sub_def(ir, cs, cs_v, other, tgt_v),
-                _ -> false
-            }
-        }
-        machine chk_sub_def(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            cs_v: u64,
-            other: u64,
-            tgt_v: u64
-        ) -> bool
-            requires cs_v < 1024, tgt_v < 1024
-        {
-            let ds: u64 = ir.vals[cs_v].def_inst;
-            transition ds > 0 && ds < 1024 {
-                true -> {
-                    let si: |psi|::Inst = ir.insts[ds];
-                    si.op == |psi|::OP_SUB_TRAP && same_val_cs(ir, cs, si.arg1, other) && same_val_cs(ir, cs, si.arg0, tgt_v)
-                },
-                _ -> false
-            }
-        }
-        machine chk_add_cancel(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            add_cand: u64,
-            other: u64,
-            tgt_v: u64
-        ) -> bool
-            requires tgt_v < 1024
-        {
-            let ca_v: u64 = canon_read_val(ir, cs, add_cand);
-            transition ca_v > 0 && ca_v < 1024 {
-                true -> chk_add_def(ir, cs, ca_v, other, tgt_v),
-                _ -> false
-            }
-        }
-        machine chk_add_def(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            ca_v: u64,
-            other: u64,
-            tgt_v: u64
-        ) -> bool
-            requires ca_v < 1024, tgt_v < 1024
-        {
-            let da: u64 = ir.vals[ca_v].def_inst;
-            transition da > 0 && da < 1024 {
-                true -> {
-                    let ai: |psi|::Inst = ir.insts[da];
-                    ai.op == |psi|::OP_ADD_TRAP && ((same_val_cs(ir, cs, ai.arg1, other) && same_val_cs(ir, cs, ai.arg0, tgt_v)) || (same_val_cs(
-                        ir,
-                        cs,
-                        ai.arg0,
-                        other
-                    ) && same_val_cs(ir, cs, ai.arg1, tgt_v)))
-                },
-                _ -> false
-            }
-        }
-    }
+
     machine chk_bin_eq(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
@@ -4343,6 +4334,16 @@ public machine vals_struct_equiv(
             _ -> false
         }
     }
+    machine compatible_binary_kind(
+        left: |psi|::Inst,
+        right: |psi|::Inst
+    ) -> u64 {
+        transition same_binary_operation(left, right) || (left.op == |psi|::OP_MATH_BINOP && exact_integer_mode(right.imm)) || (right.op == |psi|::OP_MATH_BINOP
+                && exact_integer_mode(left.imm)) {
+            true -> bin_kind(right),
+            _ -> 0
+        }
+    }
     machine bin_kind(
         ins: |psi|::Inst
     ) -> u64 {
@@ -4389,7 +4390,7 @@ public machine vals_struct_equiv(
         ib: |psi|::Inst
     ) -> bool {
         let ka: u64 = bin_kind(ia);
-        let kb: u64 = bin_kind(ib);
+        let kb: u64 = compatible_binary_kind(ia, ib);
         let ua0: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ia.arg0, 0));
         let ua1: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ia.arg1, 0));
         let ub0: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ib.arg0, 0));
@@ -4443,7 +4444,7 @@ public machine vals_struct_equiv(
         ib: |psi|::Inst
     ) -> bool {
         let ka: u64 = bin_kind(ia);
-        let kb: u64 = bin_kind(ib);
+        let kb: u64 = compatible_binary_kind(ia, ib);
         let comm: bool = ka == |psi|::MATH_OP_ADD || ka == |psi|::MATH_OP_MUL || ka >= 101;
         let dir_ok: bool = ka > 0 && ka == kb && bin_eq_1(ir, cs, ia.arg0, ib.arg0) && bin_eq_1(ir, cs, ia.arg1, ib.arg1);
         let swp_ok: bool = comm && ka == kb && bin_eq_1(ir, cs, ia.arg0, ib.arg1) && bin_eq_1(ir, cs, ia.arg1, ib.arg0);
