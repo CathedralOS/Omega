@@ -1,0 +1,500 @@
+/*
+Mark IV Area 2 — Checker Soundness & Omitted Obligations Adversarial Suite
+
+Independently derived expectations from `wiki/spec/proofs/contracts.md`,
+`wiki/spec/terminal-psi/fact_validity.md`, `wiki/spec/terminal-psi/loans.md`,
+and `wiki/drafts/designs/mark4/facts_and_obligations.md`.
+
+Tests assert SPEC-REQUIRED behavior (so unfixed baseline defects FAIL here):
+  1. Forged `OP_ASSUME` without contract/branch provenance MUST be rejected.
+  2. Forged `OP_PROOF_ASSUME`, unproven `OP_DOMAIN_ASSERT`, and bypassed
+     `OP_PROOF_ASSERT` MUST be rejected.
+  3. Omitting caller `OP_ASSERT_REQ` or callee `OP_ASSERT_ENS` when a declared
+     contract exists MUST be rejected by `check_machine`.
+  4. Uncalled generic template machine with a false `ensures` clause MUST be
+     rejected when checked.
+  5. Branch join with partial field write `a.x` preserves disjoint sibling `a.y`
+     while invalidating pre-write `a.x`; aliased write through `@mutable a`
+     invalidates pre-write `a.x`.
+  6. `PROOF_STEP_BUDGET` exhaustion rejects with `CHK_KERNEL_STEP_CEILING`
+     (distinguishable from `CHK_THEOREM_UNPROVED` / `CHK_POSTCOND`), never true.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use test_helpers.omg as helpers;
+
+public trait Area2CheckerSoundnessTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Area2TestFn = machine() crashes? Trap;
+
+public machine with_area2_runner<const Test: Area2TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine setup_pair_data(
+    prog: @mutable |pops|::ProgramArena
+) -> u16 {
+    prog.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    prog.members[2] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    prog.member_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].copy_kind = |ptab|::COPY_COPY;
+    prog.decls[2].first_member = 1;
+    prog.decls[2].member_count = 2;
+    prog.decls[2].byte_size = 16;
+    prog.decls[2].align = 8;
+    prog.decl_count = 2;
+    |psi|::TY_DATA_BASE + 2u16
+}
+
+// -----------------------------------------------------------------------------
+// A2-1: Forged OP_ASSUME with zero contract provenance must be rejected
+// -----------------------------------------------------------------------------
+machine a2_forged_assume_rejected()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Positive control: genuine OP_BRANCH guard `idx < 4` allows indexing `[u64; 4]`.
+    |arena|::reset_program(@mutable prog);
+    |psi|::reset_terminal_machine(@mutable ir);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let arr_ok: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let idx_ok: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let idx_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, idx_ok, 0, 0);
+    let four_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cond_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, idx_v, four_v, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cond_v, 2, 3);
+    let elem_ok: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_INDEX_READ, |psi|::TY_U64, arr_ok, idx_v, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_ok, 0, 0);
+    let zero_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, zero_v, 0, 0);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    ir.blocks[2] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 2, term_inst: 8 };
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Counterexample: unconstrained `idx` with forged OP_ASSUME (`idx < 4`) and 0 requires!
+    // Spec requires check_machine to REJECT forged OP_ASSUME!
+    // (Baseline defect: `check.omg` trusts unauthenticated OP_ASSUME -> FAILS at baseline.)
+    |arena|::reset_program(@mutable prog);
+    |psi|::reset_terminal_machine(@mutable ir);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let arr_bad: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U64, 0u8, 1, 4);
+    let idx_bad: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let idx_v2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, idx_bad, 0, 0);
+    let four_v2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp_v2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, idx_v2, four_v2, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, cmp_v2, 0, 0);
+    let elem_bad: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_INDEX_READ, |psi|::TY_U64, arr_bad, idx_v2, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, elem_bad, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-2: OP_DOMAIN_ASSERT / OP_PROOF_ASSERT / OP_PROOF_ASSUME trust bypasses
+// -----------------------------------------------------------------------------
+machine a2_domain_proof_assert_assume_bypass()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Control 1: Unproven OP_DOMAIN_ASSERT (idx < 4 on unconstrained idx) must reject.
+    |arena|::reset_program(@mutable prog);
+    |psi|::reset_terminal_machine(@mutable ir);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let p1: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p1, 0, 0);
+    let c4: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, v1, c4, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_DOMAIN_ASSERT, |psi|::TY_NONE, 0, cmp1, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v1, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+
+    // Control 2: Unproven OP_PROOF_ASSERT must reject with CHK_THEOREM_UNPROVED.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let p2: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p2, 0, 0);
+    let c4b: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, v2, c4b, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, cmp2, cmp2, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v2, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_THEOREM_UNPROVED);
+
+    // Counterexample A: Forged OP_PROOF_ASSUME (zero contract provenance) before OP_PROOF_ASSERT
+    // MUST be rejected by check_machine!
+    // (Baseline defect: `check_proof_assume_inst` unconditionally tightens and accepts -> FAILS at baseline.)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let p3: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v3: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p3, 0, 0);
+    let c4c: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp3: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, v3, c4c, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_PROOF_ASSUME, |psi|::TY_NONE, 0, 1, cmp3, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, cmp3, cmp3, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v3, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Counterexample B: Forged OP_ASSUME before OP_DOMAIN_ASSERT MUST be rejected!
+    // (Baseline defect: unauthenticated OP_ASSUME proves OP_DOMAIN_ASSERT -> FAILS at baseline.)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let p4: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v4: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p4, 0, 0);
+    let c4d: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let cmp4: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, v4, c4d, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, cmp4, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_DOMAIN_ASSERT, |psi|::TY_NONE, 0, cmp4, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v4, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-3: Omitted OP_ASSERT_REQ and omitted OP_ASSERT_ENS must be caught
+// -----------------------------------------------------------------------------
+machine a2_omitted_assert_req_ens_rejected()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Setup callee (decl 2) with 1 u64 param and 1 CONTRACT_REQUIRES (`x < 100`), req_count = 0.
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 0, len: 7 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].param_count = 1;
+    prog.decls[2].first_contract = 1;
+    prog.decls[2].contract_count = 1;
+    prog.decl_count = 2;
+
+    // Positive control: caller emits OP_ASSERT_REQ (`99 < 100`) and calls decl 2.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let c99: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 99);
+    let c100: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    let ok_cmp: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, c99, c100, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, ok_cmp, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |psi|::push_call_arg(@mutable ir, c99, 0);
+    let res1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CALL, |psi|::TY_U64, 2, 1, 1);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, res1, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Negative control: caller emits OP_ASSERT_REQ (`100 < 100`) -> must reject CHK_CALL_PRECOND.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let b100: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    let b100_lim: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    let bad_cmp: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, b100, b100_lim, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, bad_cmp, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |psi|::push_call_arg(@mutable ir, b100, 0);
+    let res2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CALL, |psi|::TY_U64, 2, 1, 1);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, res2, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_CALL_PRECOND);
+
+    // Counterexample A (Omitted OP_ASSERT_REQ): Lowering drops OP_ASSERT_REQ completely while calling
+    // decl 2 (`contract_count == 1`). Spec requires check_machine to REJECT missing caller obligation!
+    // (Baseline defect: `check_call_inst` only checks `req_count` -> silently accepts at baseline.)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let o100: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 100);
+    _ = |psi|::push_call_arg(@mutable ir, o100, 0);
+    let res3: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CALL, |psi|::TY_U64, 2, 1, 1);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, res3, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Counterexample B (Omitted OP_ASSERT_ENS): Machine decl 1 declares `CONTRACT_ENSURES`
+    // (`contract_count == 1`) but body returns unconstrained param WITHOUT OP_ASSERT_ENS!
+    // Spec requires check_machine to REJECT missing postcondition obligation!
+    // (Baseline defect: `check_return_inst` does not check `contract_count` -> silently accepts at baseline.)
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 0, len: 10 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let px: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let vx: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, px, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, vx, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-4: Uncalled generic template machine with false ensures must fail check
+// -----------------------------------------------------------------------------
+machine a2_uncalled_generic_false_clause()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 0, len: 5 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC | |ptab|::FLAG_GENERIC_TEMPLATE;
+    prog.decls[1].gparam_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let c0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let c1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let eq_false: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, c0, c1, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, eq_false, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, c0, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+// -----------------------------------------------------------------------------
+// A2-5: Branch join with partial field write a.x + alias invalidation
+// -----------------------------------------------------------------------------
+machine a2_branch_join_partial_field_write_and_alias()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Positive control: writing a.x in both branches preserves disjoint sibling a.y == 7 across join.
+    |arena|::reset_program(@mutable prog);
+    let pair_ty: u16 = setup_pair_data(@mutable prog);
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let cond_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_BOOL, |psi|::TY_NONE, 0u8, 1, 1);
+    let a_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, pair_ty, |psi|::TY_NONE, 1u8, 2, 2);
+    // Block 1 (insts 1..=7)
+    let c5: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5);
+    let c7: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_p, c5, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_p, c7, 1, 8);
+    let cond_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_BOOL, cond_p, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cond_v, 2, 3);
+    // Block 2 (insts 7..=9)
+    let c20: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 20);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_p, c20, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 4, 0, 0);
+    // Block 3 (insts 10..=12)
+    let c30: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 30);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_p, c30, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 4, 0, 0);
+    // Block 4 join (insts 13..=16): assert a.y == 7
+    let y_join: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_FIELD_READ, |psi|::TY_U64, a_p, 1, 8);
+    let c7_chk: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    let y_eq7: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, y_join, c7_chk, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, y_eq7, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, y_join, 0, 0);
+    ir.block_count = 4;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    ir.blocks[2] = |psi|::Block { first_inst: 7, inst_count: 3, term_inst: 9 };
+    ir.blocks[3] = |psi|::Block { first_inst: 10, inst_count: 3, term_inst: 12 };
+    ir.blocks[4] = |psi|::Block { first_inst: 13, inst_count: 5, term_inst: 17 };
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Negative control A: asserting stale `a.x < 10` after join MUST fail (a.x is [20, 30]).
+    ir.insts[13] = |psi|::Inst {
+        op: |psi|::OP_FIELD_READ,
+        type_id: |psi|::TY_U64,
+        dst: y_join,
+        arg0: a_p,
+        arg1: 0,
+        imm: 0,
+        src_tok: 0
+    };
+    ir.insts[14] = |psi|::Inst {
+        op: |psi|::OP_CONST_INT,
+        type_id: |psi|::TY_U64,
+        dst: c7_chk,
+        arg0: 0,
+        arg1: 0,
+        imm: 10,
+        src_tok: 0
+    };
+    ir.insts[15] = |psi|::Inst {
+        op: |psi|::OP_CMP_LT,
+        type_id: |psi|::TY_BOOL,
+        dst: y_eq7,
+        arg0: y_join,
+        arg1: c7_chk,
+        imm: 0,
+        src_tok: 0
+    };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Negative control B: aliased mutation via `@mutable a` (`OP_DEREF_FIELD_WRITE`) invalidates pre-write `a.x == 5`.
+    // Baseline defect: `check_machine` accepts stale `x_after == 5` (and rejects `x_after == 99`) here!
+    prog.decls[1].param_count = 0;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let a_al: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, pair_ty, |psi|::TY_NONE, 1u8, 1, 2);
+    let r_al: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, |psi|::TY_BORROW_MUT, pair_ty, 1u8, 3, 1);
+    let v5: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5);
+    let v7: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_al, v5, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_FIELD_WRITE, |psi|::TY_U64, a_al, v7, 1, 8);
+    let r_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BORROW, |psi|::TY_BORROW_MUT, a_al, 0, 1);
+    match r_v > 0 && r_v < |psi|::MAX_VALS {
+        true -> {
+            ir.val_elem_types[r_v] = pair_ty;
+        },
+        _ -> {}
+    };
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_STORE, |psi|::TY_BORROW_MUT, r_al, r_v, 0, 0);
+    let v99: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 99);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_DEREF_FIELD_WRITE, |psi|::TY_U64, r_al, v99, 0, 0);
+    let x_after: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_FIELD_READ, |psi|::TY_U64, a_al, 0, 0);
+    let v5_chk: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 5);
+    let stale_eq: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, x_after, v5_chk, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, stale_eq, 0, |psi|::ASSERT_REQ_FATAL);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, x_after, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 13, term_inst: 13 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-6: PROOF_STEP_BUDGET exhaustion returns Incomplete ceiling, never accepts
+// -----------------------------------------------------------------------------
+machine a2_proof_step_budget_exhaustion()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+
+    // Positive control: 10 steps within 100 budget passes.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_KERNEL_CONVERT, |psi|::TY_NONE, 0, 10, 100, 1);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+
+    // Negative control: 2000 steps against 1024 budget must fail with CHK_KERNEL_STEP_CEILING
+    // (Incomplete resource ceiling, distinct from semantic falsehood CHK_THEOREM_UNPROVED).
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_KERNEL_CONVERT, |psi|::TY_NONE, 0, 2000, 1024, 1);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_KERNEL_STEP_CEILING);
+    |helpers|::require_true(cs.err_kind != |cst|::CHK_THEOREM_UNPROVED);
+}

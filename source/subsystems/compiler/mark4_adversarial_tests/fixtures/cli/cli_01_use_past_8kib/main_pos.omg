@@ -1,0 +1,5 @@
+use dep.omg as dep;
+
+public machine main() {
+    _ = |dep|::helper();
+}

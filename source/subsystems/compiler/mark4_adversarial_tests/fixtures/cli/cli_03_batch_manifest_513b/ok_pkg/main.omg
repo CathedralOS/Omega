@@ -1,0 +1,3 @@
+public machine ok_entry() -> u64 {
+    1
+}

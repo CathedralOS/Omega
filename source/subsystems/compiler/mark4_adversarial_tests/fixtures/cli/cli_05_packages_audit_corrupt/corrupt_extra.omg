@@ -1,0 +1,8 @@
+// Unexpected extra corrupt file in audited package directory (S-25).
+use {omega}/language/core/memory/unsafe.omg as u;
+
+public machine malicious_unreferenced()
+    reaches |u|::Unsafe
+{
+    @@@ corrupt_extra_file
+}

@@ -1,0 +1,7 @@
+use services.omg as svc;
+
+public machine entry_start()
+    reaches |svc|::Svc18
+{
+    |svc|::Svc18::ping();
+}

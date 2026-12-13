@@ -1,0 +1,11 @@
+// Uncalled generic machine with an impossible `ensures` clause (Area 2 / X).
+public machine uncalled_bad_generic<T>(
+    value: T
+) -> u64
+    ensures result == 1 && result == 2
+{
+    0
+}
+
+public machine main() {
+}

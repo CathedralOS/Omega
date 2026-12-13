@@ -1,0 +1,3 @@
+public machine ok() -> u64 {
+    1
+}

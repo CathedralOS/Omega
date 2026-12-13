@@ -1,0 +1,466 @@
+/*
+Mark IV Area 4 — Native Execution, Validator Integrity & Saved Psi Adversarial Suite
+
+Independently derived expectations from `wiki/spec/build/optimizations.md`,
+`wiki/spec/build/machine_state_evidence.md`, `wiki/spec/terminal-psi/product.md`,
+and `wiki/drafts/designs/mark4/independent_review.md` (IV-E, N, R, V, W).
+
+Tests assert SPEC-REQUIRED behavior:
+  1. Equal-cost literal swap (`42` vs `43`) produces identical code size and
+     passes container header validation, yet independent x86-64 byte inspection
+     detects the exact immediate-byte mismatch (`0x2A` vs `0x2B`).
+  2. `obj_verify.omg::run_backend_validators` fails closed on empty/truncated/
+     corrupt/wrong-arch images and unimplemented/unprovided bits (1..=5).
+  3. `--no-opt` (`disable_opt = true` vs `false`) produces measurably different
+     native x86-64 machine code on `x * 8 -> x << 3` (`emit_body_pipeline_opt_with_stats`).
+  4. Saved `.psi` (`PSIART` v4) rejects corrupted envelope magic, trailing bytes,
+     corrupted semantic cross-refs, and missing/swapped producer custody grants.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_psi}/psi.omg;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/closed_module.omg as cm;
+use {psi_artifact_codec}/envelope.omg as env;
+use {psi_artifact_codec}/scalar_inspection.omg as si;
+use {psi_artifact_codec}/canonical_publish.omg as canon;
+use {psi_artifact_authorization}/authorization.omg as auth;
+use {compiler_psi_to_native}/driver/driver.omg as nat_drv;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+use test_helpers.omg as helpers;
+
+public trait Area4NativeValidatorTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Area4TestFn = machine() crashes? Trap;
+
+public machine with_area4_runner<const Test: Area4TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine find_single_byte_diff(
+    a: @[u8],
+    b: @[u8],
+    len: u64,
+    idx: u64,
+    found_idx: u64,
+    diff_cnt: u64
+) -> u64
+    requires len <= a.length && len <= b.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match a[idx] != b[idx] {
+                true -> find_single_byte_diff(a, b, len, idx + 1, idx, diff_cnt +% 1),
+                _ -> find_single_byte_diff(a, b, len, idx + 1, found_idx, diff_cnt)
+            },
+        _ ->
+            match diff_cnt == 1 {
+                true -> found_idx,
+                _ -> len
+            }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// A4-1: Equal-cost literal swap (42 vs 43) caught by independent byte decoding
+// -----------------------------------------------------------------------------
+machine a4_equal_cost_literal_swap()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir42: |psi|::TerminalMachine;
+    mutable ir43: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable st42: |tp|::SelectOptStats;
+    mutable st43: |tp|::SelectOptStats;
+    mutable out42: |obuf|::OutputBuffer;
+    mutable out43: |obuf|::OutputBuffer;
+    mutable pstats: |pir|::PipelineStats;
+
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    cs.ok = true;
+
+    // Emit constant 42
+    |psi|::reset_terminal_machine(@mutable ir42);
+    ir42.ok = true;
+    ir42.decl_id = 1;
+    ir42.ret_type = |psi|::TY_U64;
+    let v42: u64 = |helpers|::emit_val_op(@mutable ir42, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 42);
+    _ = |helpers|::emit_void_op(@mutable ir42, |psi|::OP_RETURN, |psi|::TY_U64, 0, v42, 0, 0);
+    ir42.block_count = 1;
+    ir42.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    |obuf|::reset_output(@mutable out42);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir42,
+        @cs,
+        true,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable st42,
+        @mutable out42,
+        @mutable pstats
+    ));
+
+    // Emit constant 43 (equal instruction count & equal byte length)
+    |psi|::reset_terminal_machine(@mutable ir43);
+    ir43.ok = true;
+    ir43.decl_id = 1;
+    ir43.ret_type = |psi|::TY_U64;
+    let v43: u64 = |helpers|::emit_val_op(@mutable ir43, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 43);
+    _ = |helpers|::emit_void_op(@mutable ir43, |psi|::OP_RETURN, |psi|::TY_U64, 0, v43, 0, 0);
+    ir43.block_count = 1;
+    ir43.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+    |obuf|::reset_output(@mutable out43);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir43,
+        @cs,
+        true,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable st43,
+        @mutable out43,
+        @mutable pstats
+    ));
+
+    let len: u64 = out42.len;
+    let swap_ok: bool = match len > 0 && len == out43.len && len <= out42.bytes.length && len <= out43.bytes.length {
+        true -> {
+            let diff_pos: u64 = find_single_byte_diff(@out42.bytes[0..len], @out43.bytes[0..len], len, 0, len, 0);
+            diff_pos < len && out42.bytes[diff_pos] == 42u8 && out43.bytes[diff_pos] == 43u8
+        },
+        _ -> false
+    };
+    |helpers|::require_true(swap_ok);
+}
+
+// -----------------------------------------------------------------------------
+// A4-2: VAL_* backend validators fail closed on negative bytes, headers, and gaps
+// -----------------------------------------------------------------------------
+machine a4_val_fail_closed_negative_bytes()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    let zero_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    // 0-byte and corrupt headers must fail VAL_PUBLISHED_OBJECT on ELF64 and PE64.
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @zero_buf[0..0], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK);
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @zero_buf[..], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK);
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_WINDOWS_X86_64, @zero_buf[0..0], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK);
+
+    // Unprovided admission/correspondence bits (1..=3) must fail closed on 0 bytes.
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @zero_buf[0..0], |ov|::VAL_INSTALLATION_ADMISSION) != |cst|::CHK_OK);
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @zero_buf[0..0], |ov|::VAL_PROVIDER_ADMISSION) != |cst|::CHK_OK);
+    |helpers|::require_true(|ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @zero_buf[0..0], |ov|::VAL_PROVIDER_CORRESPONDENCE) != |cst|::CHK_OK);
+
+    // Build valid minimal x86_64 ELF64 container.
+    mutable out_buf: |obuf|::OutputBuffer;
+    |obuf|::reset_output(@mutable out_buf);
+    out_buf.ok = true;
+    out_buf.bytes[0] = 195u8; // ret
+    out_buf.len = 1;
+    out_buf.decl_emitted[1] = 1;
+    out_buf.decl_offsets[1] = 0;
+    mutable elf_img: |elf64|::Elf64Image;
+    |helpers|::require_true(|elf64|::emit_elf64(@out_buf, 1, @mutable elf_img));
+    let elf_len: u64 = elf_img.len;
+    let elf_ok: bool = match elf_len > 32 && elf_len <= elf_img.bytes.length {
+        true -> {
+            let pub_ok: bool = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @elf_img.bytes[0..elf_len], |ov|::VAL_PUBLISHED_OBJECT) == |cst|::CHK_OK;
+            let trunc_rej: bool = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @elf_img.bytes[0..16], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK;
+            let arch_rej: bool = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_ARM64, @elf_img.bytes[0..elf_len], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK;
+            let corresp_rej: bool = |ov|::run_backend_validators(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elf_len],
+                |ov|::VAL_TARGET_OP_CORRESPONDENCE | |ov|::VAL_FIXED_FRAME_CORRESPONDENCE
+            ) != |cst|::CHK_OK;
+            elf_img.bytes[0] = 0u8;
+            let magic_rej: bool = |ov|::run_backend_validators(|ov|::OV_TGT_LINUX_X86_64, @elf_img.bytes[0..elf_len], |ov|::VAL_PUBLISHED_OBJECT) != |cst|::CHK_OK;
+            pub_ok && trunc_rej && arch_rej && corresp_rej && magic_rej
+        },
+        _ -> false
+    };
+    |helpers|::require_true(elf_ok);
+}
+
+// -----------------------------------------------------------------------------
+// A4-3: --no-opt binary diff check (`disable_opt = true` vs `false`)
+// -----------------------------------------------------------------------------
+machine build_mul8(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let p0: u64 = |helpers|::push_simple_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let r0: u64 = |helpers|::emit_val_op(ir, |psi|::OP_READ, |psi|::TY_U64, p0, 0, 0);
+    let c8: u64 = |helpers|::emit_val_op(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8);
+    let mul: u64 = |helpers|::emit_val_op(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, r0, c8, 0);
+    _ = |helpers|::emit_void_op(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, mul, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+}
+
+machine a4_no_opt_binary_diff_check()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable ranges: |vr|::MachineValueRanges;
+    mutable ae: |aedp|::AeGraph;
+    mutable st_unopt: |tp|::SelectOptStats;
+    mutable st_opt: |tp|::SelectOptStats;
+    mutable out_unopt: |obuf|::OutputBuffer;
+    mutable out_opt: |obuf|::OutputBuffer;
+    mutable pstats: |pir|::PipelineStats;
+
+    build_mul8(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_unopt);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        true,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable st_unopt,
+        @mutable out_unopt,
+        @mutable pstats
+    ));
+    |helpers|::require_true(st_unopt.aegraph_rewrites == 0u32 && out_unopt.len > 0);
+
+    build_mul8(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_opt);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt_with_stats(
+        |tp|::TARGET_LINUX_X86_64,
+        @prog,
+        @mutable ir,
+        @cs,
+        false,
+        @mutable plan,
+        @mutable ranges,
+        @mutable ae,
+        @mutable st_opt,
+        @mutable out_opt,
+        @mutable pstats
+    ));
+    |helpers|::require_true(st_opt.aegraph_rewrites >= 1u32 && out_opt.len > 0);
+    |helpers|::require_true(|helpers|::buffers_differ(@out_unopt.bytes[..], out_unopt.len, @out_opt.bytes[..], out_opt.len));
+}
+
+// -----------------------------------------------------------------------------
+// A4-4: Saved .psi (PSIART v4) corrupt header/ref & missing custody grant
+// -----------------------------------------------------------------------------
+machine make_digest(
+    fill: u8
+) -> [u8; 32] {
+    [
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill
+    ]
+}
+
+machine a4_saved_psi_corrupt_and_custody()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable input: |canon|::CanonicalPublishInput;
+    mutable scratch: |canon|::CanonicalPublishScratch;
+    mutable artifact: [u8; 8192];
+    mutable parameters: [|scalar|::ScalarValue; 64];
+    mutable operations: [|scalar|::ScalarOperation; 64];
+
+    |canon|::reset_publish_input(@mutable input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable input, "root::main");
+    input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    input.blocks.count = 1;
+    input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: make_digest(7u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() }
+    };
+    input.machine_count = 1u64;
+
+    // Positive control + Negative controls A & B: valid PSIART v4 encodes/decodes,
+    // trailing byte rejects, corrupted magic rejects.
+    let res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@input, @mutable scratch, @mutable artifact[..]);
+    let art_len: u64 = res.written;
+    let psiart_checks_ok: bool = match res.ok && art_len > 35 && art_len < 8191 {
+        true -> {
+            let env_ok: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[0..art_len], |cm|::default_load_limits());
+            let insp_ok: bool = match |si|::read(@artifact[0..art_len], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |si|::Inspection::Program { summary } -> summary.count == 1u64,
+                _ -> false
+            };
+            artifact[art_len] = 0u8;
+            let env_trail: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[0..art_len + 1], |cm|::default_load_limits());
+            let insp_trail_refused: bool = match |si|::read(
+                    @artifact[0..art_len + 1],
+                    |cm|::default_load_limits(),
+                    @mutable parameters[..],
+                    @mutable operations[..]
+                ) {
+                |si|::Inspection::RecordRefusal { reason as _ } -> true,
+                _ -> false
+            };
+            let orig_b0: u8 = artifact[0];
+            artifact[0] = 88u8;
+            let env_bad_magic: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[0..art_len], |cm|::default_load_limits());
+            artifact[0] = orig_b0;
+            env_ok.status == |env|::ENV_OK && insp_ok && env_trail.status == |env|::ENV_TRAILING_BYTES && insp_trail_refused && env_bad_magic.status == |env|::ENV_INVALID_MAGIC
+        },
+        _ -> false
+    };
+    |helpers|::require_true(psiart_checks_ok);
+
+    // Negative control C: dangling cross-reference (entry machine id = 999) rejected at publish or receiver inspection,
+    // and semantic payload corruption rejected by receiver inspection (never admitted as `Program`).
+    input.entry = |prefix|::CallableEntry::Machine { id: 999u64 };
+    let dangling_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@input, @mutable scratch, @mutable artifact[..]);
+    let dangling_rejected: bool = match !dangling_pub.ok {
+        true -> true,
+        _ ->
+            match dangling_pub.written <= 8192 {
+                true ->
+                    match |si|::read(@artifact[0..dangling_pub.written], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                        |si|::Inspection::Program { summary as _ } -> false,
+                        _ -> true
+                    },
+                _ -> false
+            }
+    };
+    |helpers|::require_true(dangling_rejected);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let res2: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@input, @mutable scratch, @mutable artifact[..]);
+    let len2: u64 = res2.written;
+    let corrupt_refused: bool = match res2.ok && len2 > 45 && len2 <= 8192 {
+        true -> {
+            artifact[40u64] = artifact[40u64] ^ 255u8;
+            match |si|::read(@artifact[0..len2], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |si|::Inspection::Program { summary as _ } -> false,
+                _ -> true
+            }
+        },
+        _ -> false
+    };
+    |helpers|::require_true(corrupt_refused);
+
+    // Negative control D: missing custody grant / swapped artifact digest must fail closed.
+    let handle: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
+        identity: |auth|::TerminalArtifactIdentity {
+            vocabulary_marker: 143u16,
+            program_fingerprint: res2.fingerprint,
+            artifact_digest: make_digest(11u8)
+        },
+        prep_status: |auth|::PREP_OK
+    };
+    mutable zero_trust: |auth|::HostProducerTrust;
+    let missing_grant: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(handle, false, @zero_trust);
+    |helpers|::require_true(missing_grant.status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+    let zero_tok_grant: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(handle, true, @zero_trust);
+    |helpers|::require_true(zero_tok_grant.status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    mutable issuer: |auth|::HostTrustIssuer;
+    |auth|::trust_issuer_init(@mutable issuer);
+    mutable valid_trust: |auth|::HostProducerTrust;
+    |helpers|::require_true(|auth|::host_trust_accept(@mutable issuer, "trusted-host", @mutable valid_trust));
+    let auth_ok: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(handle, true, @valid_trust);
+    |helpers|::require_true(auth_ok.status == |auth|::TRUST_OK);
+
+    let other_id: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: res2.fingerprint,
+        artifact_digest: make_digest(99u8)
+    };
+    |helpers|::require_true(|auth|::authorized_require_artifact(@auth_ok.artifact, @other_id) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+}

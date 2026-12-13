@@ -1,0 +1,294 @@
+/*
+Mark IV Area 1 — Source Identity & Contract Completeness Adversarial Suite
+
+Independently derived expectations from `wiki/spec/proofs/contracts.md`,
+`wiki/spec/packages/review.md`, `wiki/drafts/designs/mark4/identity_and_correspondence.md`,
+and `wiki/drafts/designs/mark4/facts_and_obligations.md`.
+
+Tests assert SPEC-REQUIRED behavior (so unfixed baseline defects FAIL here):
+  1. Same-named DECL_MACHINE and DECL_DATA across two packages/files keep distinct
+     owners, visibility, and contracts (no cross-package hash collision).
+  2. Resident vs evicted caller preserves complete DECL_MACHINE contracts AND
+     DECL_DATA invariants across `StreamDeclIndex` after `ProgramArena` reset.
+  3. Capacity exhaustion in `StreamDeclIndex` (decl table, trait ops boundary slot,
+     param table wrap) sets `overflow_count > 0` instead of silent truncation/wrap.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use test_helpers.omg as helpers;
+
+public trait Area1IdentityContractTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Area1TestFn = machine() crashes? Trap;
+
+public machine with_area1_runner<const Test: Area1TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+// -----------------------------------------------------------------------------
+// A1-1: Same-named DECL_MACHINE and DECL_DATA across packages/files stay isolated
+// -----------------------------------------------------------------------------
+machine a1_same_name_cross_package_isolation()
+    satisfies Area1IdentityContractTests::run
+    crashes? Trap
+{
+    // Layout: "shared_name req_a_100  req_b_200  SharedData  inv_a  inv_b "
+    let src_a: [u8; 64] = "shared_name val_a req_a100 SharedData inv_a                     ";
+    let src_b: [u8; 64] = "shared_name val_b req_b200 ens_b SharedData inv_b1 inv_b2       ";
+
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    // Package 1 (file hash 101): public machine `shared_name` (1 contract, 1 param) + public data `SharedData`
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 12,
+        name_len: 5,
+        type_start: 12,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 18, len: 8 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 11;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].file_id = 1;
+    prog.decls[2].name_start = 27;
+    prog.decls[2].name_len = 10;
+    prog.decls[2].byte_size = 8;
+    prog.decls[2].align = 8;
+    prog.decl_count = 2;
+    |arena|::stream_decl_record_batch(@src_a[..], @prog, 1u16, 101u32, true, @mutable sidx);
+
+    // Package 2 (even with identical file_path_hash 101!): same names, 2 contracts on machine, byte_size 16 on data
+    |arena|::reset_program(@mutable prog);
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 12,
+        name_len: 5,
+        type_start: 12,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 18, len: 8 };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 27, len: 5 };
+    prog.contract_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 11;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = 0u8; // private in package 2!
+    prog.decls[2].file_id = 1;
+    prog.decls[2].name_start = 33;
+    prog.decls[2].name_len = 10;
+    prog.decls[2].byte_size = 16;
+    prog.decls[2].align = 8;
+    prog.decl_count = 2;
+    |arena|::stream_decl_record_batch(@src_b[..], @prog, 2u16, 101u32, true, @mutable sidx);
+
+    let mach_hash: u64 = |arena|::fnv1a_span(@src_a[..], 0, 11);
+    let data_hash: u64 = |arena|::fnv1a_span(@src_a[..], 27, 10);
+
+    let slot1_m: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 101u32, mach_hash, |ptab|::DECL_MACHINE, true);
+    let slot2_m: u64 = |pops|::stream_decl_lookup(@sidx, 2u16, 101u32, mach_hash, |ptab|::DECL_MACHINE, true);
+    |helpers|::require_true(slot1_m > 0 && slot2_m > 0 && slot1_m != slot2_m);
+    |helpers|::require_true(slot1_m < |ptab|::MAX_STREAM_DECLS && sidx.entries[slot1_m].contract_count == 1u16);
+    |helpers|::require_true(slot2_m < |ptab|::MAX_STREAM_DECLS && sidx.entries[slot2_m].contract_count == 2u16);
+
+    // Visibility isolation: private DECL_DATA in pkg 2 must NOT match require_pub=true,
+    // while require_pub=false returns pkg 2's 16-byte record distinct from pkg 1's 8-byte record.
+    let slot2_d_pub: u64 = |pops|::stream_decl_lookup(@sidx, 2u16, 101u32, data_hash, |ptab|::DECL_DATA, true);
+    let slot2_d_priv: u64 = |pops|::stream_decl_lookup(@sidx, 2u16, 101u32, data_hash, |ptab|::DECL_DATA, false);
+    let slot1_d_pub: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 101u32, data_hash, |ptab|::DECL_DATA, true);
+    |helpers|::require_true(slot2_d_pub == 0);
+    |helpers|::require_true(slot1_d_pub > 0 && slot1_d_pub < |ptab|::MAX_STREAM_DECLS && sidx.entries[slot1_d_pub].const_val == 8);
+    |helpers|::require_true(slot2_d_priv > 0 && slot2_d_priv < |ptab|::MAX_STREAM_DECLS && sidx.entries[slot2_d_priv].const_val == 16);
+
+    // Cross-file isolation within same pkg 1: different file_path_hash must not hit file 101.
+    let wrong_file: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 999u32, mach_hash, |ptab|::DECL_MACHINE, true);
+    |helpers|::require_true(wrong_file == 0);
+}
+
+// -----------------------------------------------------------------------------
+// A1-2: Resident vs evicted contract preservation for DECL_MACHINE and DECL_DATA
+// -----------------------------------------------------------------------------
+machine a1_resident_vs_evicted_contracts()
+    satisfies Area1IdentityContractTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "next    value   val<100 res<=100BoundedVal  val>0               ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    // Record DECL_MACHINE `next` (requires + ensures) and DECL_DATA `BoundedVal` (1 invariant)
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 8,
+        name_len: 5,
+        type_start: 8,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 16, len: 7 };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 24, len: 8 };
+    prog.contracts[3] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 44, len: 5 };
+    prog.contract_count = 3;
+
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 4;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 2;
+
+    prog.decls[2].kind = |ptab|::DECL_DATA;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].file_id = 1;
+    prog.decls[2].name_start = 32;
+    prog.decls[2].name_len = 10;
+    prog.decls[2].first_contract = 3;
+    prog.decls[2].contract_count = 1;
+    prog.decls[2].byte_size = 8;
+    prog.decls[2].align = 8;
+    prog.decl_count = 2;
+
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 77u32, true, @mutable sidx);
+
+    // Evict ProgramArena completely.
+    |arena|::reset_program(@mutable prog);
+
+    // Positive control: DECL_MACHINE `next` retains both clauses + param name after eviction.
+    let m_hash: u64 = |arena|::fnv1a_span(@src[..], 0, 4);
+    let m_slot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 77u32, m_hash, |ptab|::DECL_MACHINE, true);
+    let m_ok: bool = match m_slot > 0 && m_slot < |ptab|::MAX_STREAM_DECLS {
+        true -> {
+            let ms: |ptab|::StreamDeclSummary = sidx.entries[m_slot];
+            let fc: u64 = ms.first_contract as u64;
+            ms.contract_count == 2u16 && ms.sub_count == 1u16 && fc + 1 < |ptab|::MAX_STREAM_CONTRACTS && sidx.contracts[fc].kind == |ptab|::CONTRACT_REQUIRES
+                && sidx.contracts[fc + 1].kind == |ptab|::CONTRACT_ENSURES
+        },
+        _ -> false
+    };
+    |helpers|::require_true(m_ok);
+
+    // Spec-required check: DECL_DATA `BoundedVal` MUST ALSO retain its invariant contract after eviction!
+    // (Baseline defect: `program.omg:2753` skips `d.kind != DECL_MACHINE` -> FAILS at baseline.)
+    let d_hash: u64 = |arena|::fnv1a_span(@src[..], 32, 10);
+    let d_slot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 77u32, d_hash, |ptab|::DECL_DATA, true);
+    let d_ok: bool = match d_slot > 0 && d_slot < |ptab|::MAX_STREAM_DECLS {
+        true -> sidx.entries[d_slot].contract_count == 1u16,
+        _ -> false
+    };
+    |helpers|::require_true(d_ok);
+}
+
+// -----------------------------------------------------------------------------
+// A1-3: Capacity exhaustion must set overflow_count > 0 (never silent drop/wrap)
+// -----------------------------------------------------------------------------
+machine a1_capacity_overflow_fail_closed()
+    satisfies Area1IdentityContractTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "OverDecl  OverTrait  op_one                                     ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+
+    // Case A: Decl table at capacity (MAX_STREAM_DECLS - 1) must record overflow_count > 0.
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 8;
+    prog.decl_count = 1;
+    sidx.count = |ptab|::MAX_STREAM_DECLS - 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 11u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+
+    // Case B: Boundary trait op needing 3 field slots when field_count == 16382 (2 slots left)
+    // must set overflow_count > 0 instead of silently dropping the 3rd boundary descriptor slot!
+    // (Baseline defect: `program.omg:2522, 2725` omits `note_overflow` -> FAILS at baseline.)
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC | |ptab|::FLAG_BOUNDARY_OP;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].parent_decl = 2;
+    prog.decls[1].name_start = 21;
+    prog.decls[1].name_len = 6;
+    prog.trait_ops[0] = |ptab|::TraitOp {
+        owner_trait: 2,
+        sig_decl: 1,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 0u8,
+        has_crashes: 0u8
+    };
+    prog.trait_op_count = 1;
+    prog.decls[2].kind = |ptab|::DECL_BOUNDARY;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[2].file_id = 1;
+    prog.decls[2].name_start = 10;
+    prog.decls[2].name_len = 9;
+    prog.decls[2].first_member = 0;
+    prog.decls[2].member_count = 1;
+    prog.decl_count = 2;
+    sidx.field_count = 16382;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 12u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+
+    // Case C: param_ty_count > 32768 on boundary trait op must NOT silently wrap byte_offset to 0
+    // with overflow_count == 0!
+    // (Baseline defect: `program.omg:2721` sets b_pstart_u32 = 0 without overflow -> FAILS at baseline.)
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    sidx.param_ty_count = 32769;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 13u32, true, @mutable sidx);
+    let trait_hash: u64 = |arena|::fnv1a_span(@src[..], 10, 9);
+    let tslot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 13u32, trait_hash, |ptab|::DECL_BOUNDARY, true);
+    let no_silent_wrap: bool = match sidx.overflow_count > 0 {
+        true -> true,
+        _ ->
+            match tslot > 0 && tslot < |ptab|::MAX_STREAM_DECLS {
+                true -> {
+                    let fstart: u64 = sidx.entries[tslot].first_sub as u64;
+                    fstart + 2 < |ptab|::MAX_STREAM_FIELDS && sidx.fields[fstart + 2].byte_offset == 32769u32
+                },
+                _ -> false
+            }
+    };
+    |helpers|::require_true(no_silent_wrap);
+}

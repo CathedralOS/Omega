@@ -1,0 +1,28 @@
+public boundary trait Svc01 {}
+public boundary trait Svc02 {}
+public boundary trait Svc03 {}
+public boundary trait Svc04 {}
+public boundary trait Svc05 {}
+public boundary trait Svc06 {}
+public boundary trait Svc07 {}
+public boundary trait Svc08 {}
+public boundary trait Svc09 {}
+public boundary trait Svc10 {}
+public boundary trait Svc11 {}
+public boundary trait Svc12 {}
+public boundary trait Svc13 {}
+public boundary trait Svc14 {}
+public boundary trait Svc15 {}
+public boundary trait Svc16 {}
+public boundary trait Svc17 {}
+public boundary trait Svc18 {
+    machine ping()
+        reaches Svc18;
+}
+
+public Svc18Impl satisfies Svc18 {
+    machine ping()
+        reaches Svc18
+    {
+    }
+}

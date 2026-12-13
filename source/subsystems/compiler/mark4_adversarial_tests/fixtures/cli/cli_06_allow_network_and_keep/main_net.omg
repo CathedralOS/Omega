@@ -1,0 +1,6 @@
+use {omega}/language/core/authority/network_authority.omg as net;
+
+public machine main()
+    reaches |net|::Network
+{
+}

@@ -1,0 +1,134 @@
+/*
+Shared lightweight IR and assertion helpers for Mark IV independent adversarial tests.
+No large arenas are stored or allocated here so each leaf test machine controls its stack frame.
+*/
+
+use {compiler_psi}/psi.omg;
+
+public machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine push_simple_place(
+    ir: @mutable |psi|::TerminalMachine,
+    place_kind: u8,
+    type_id: u16,
+    elem_type: u16,
+    mutable_flag: u8,
+    check_slot: u64,
+    field_count: u64
+) -> u64 {
+    |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: place_kind,
+            mutable_flag: mutable_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: type_id,
+            elem_type: elem_type,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: check_slot,
+            field_count: field_count
+        },
+        0
+    )
+}
+
+public machine emit_val_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    let next_inst: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 0
+    };
+    let value_id: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: type_id, def_inst: next_inst, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: value_id, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0);
+    value_id
+}
+
+public machine emit_void_op(
+    ir: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    destination: u64,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    |psi|::push_inst(ir, |psi|::Inst { op: opcode, type_id: type_id, dst: destination, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0)
+}
+
+public machine buffers_differ(
+    left: @[u8],
+    left_len: u64,
+    right: @[u8],
+    right_len: u64
+) -> bool {
+    transition left_len != right_len {
+        true -> true,
+        _ -> scan_diff(left, right, left_len, 0)
+    }
+    machine scan_diff(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= limit
+        terminates by limit - offset
+    {
+        transition offset < limit && offset < left.length && offset < right.length {
+            true ->
+                match left[offset] != right[offset] {
+                    true -> true,
+                    _ -> scan_diff(left, right, limit, offset + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        true -> scan_eq(left, right, 0),
+        _ -> false
+    }
+    machine scan_eq(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool
+        requires left.length == right.length && offset <= left.length
+        terminates by left.length - offset
+    {
+        transition offset < left.length {
+            true ->
+                match left[offset] == right[offset] {
+                    true -> scan_eq(left, right, offset + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

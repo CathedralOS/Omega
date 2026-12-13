@@ -1,0 +1,2 @@
+// Intentionally malformed build.omg for negative CLI dependency policy test (S-13).
+machine build( { @@@ invalid_syntax_marker

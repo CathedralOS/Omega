@@ -1,0 +1,8 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_04_malformed_dep_build" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dep" }));
+}

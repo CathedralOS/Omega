@@ -1,0 +1,7 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_08_saved_psi_corrupt" };
+}

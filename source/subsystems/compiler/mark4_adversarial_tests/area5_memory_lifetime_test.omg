@@ -1,0 +1,264 @@
+/*
+Mark IV Area 5 — Memory Lifetime & Capacity Bounds Adversarial Suite
+
+Independently derived expectations from `wiki/drafts/designs/mark4/representation_lifetimes.md`
+and `wiki/spec/resources/bounded_input.md`.
+
+Tests assert SPEC-REQUIRED behavior:
+  1. Double-eviction + slot reuse + stale lookup: evicting Package A and Package B,
+     then reusing the exact same ProgramArena slots for Package C, must still resolve
+     Package A's helper with its exact contracts and reject lookups under wrong
+     package/file keys. Insufficient capacity during eviction/reuse must report
+     `overflow_count > 0` without corrupting retained entries.
+  2. `StreamDeclIndex` capacity bounds (`MAX_STREAM_DECLS`, `MAX_STREAM_CONTRACTS`,
+     `MAX_STREAM_PARAMS`, `MAX_STREAM_FIELDS`) must succeed cleanly up to capacity and
+     record `overflow_count > 0` when exceeded without panic or silent wrap.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use test_helpers.omg as helpers;
+
+public trait Area5MemoryLifetimeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Area5TestFn = machine() crashes? Trap;
+
+public machine with_area5_runner<const Test: Area5TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+// -----------------------------------------------------------------------------
+// A5-1: Double-eviction + slot reuse + stale lookup (`representation_lifetimes.md`)
+// -----------------------------------------------------------------------------
+machine a5_double_eviction_slot_reuse_stale_lookup()
+    satisfies Area5MemoryLifetimeTests::run
+    crashes? Trap
+{
+    let src_a: [u8; 64] = "helper  x_a  x<10   res<=10                                     ";
+    let src_b: [u8; 64] = "other_fny_b  y<50                                               ";
+    let src_c: [u8; 64] = "third_fnz_c  z<99                                               ";
+
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    // 1. Package A (pkg 1, file 11) recorded into slot 1, then evicted via reset_program.
+    |arena|::reset_program(@mutable prog);
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 8,
+        name_len: 3,
+        type_start: 8,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 13, len: 4 };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 20, len: 7 };
+    prog.contract_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 6;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 2;
+    prog.decl_count = 1;
+    |arena|::stream_decl_record_batch(@src_a[..], @prog, 1u16, 11u32, true, @mutable sidx);
+    |arena|::reset_program(@mutable prog); // Eviction #1
+
+    // 2. Package B (pkg 2, file 22) recorded reusing ProgramArena slot 1, then evicted.
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 8,
+        name_len: 3,
+        type_start: 8,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 13, len: 4 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 8;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+    |arena|::stream_decl_record_batch(@src_b[..], @prog, 2u16, 22u32, true, @mutable sidx);
+    |arena|::reset_program(@mutable prog); // Eviction #2
+
+    // 3. Package C (pkg 3, file 33) reuses ProgramArena slot 1.
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 8,
+        name_len: 3,
+        type_start: 8,
+        type_len: 3
+    };
+    prog.param_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 13, len: 4 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 8;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+    |arena|::stream_decl_record_batch(@src_c[..], @prog, 3u16, 33u32, true, @mutable sidx);
+
+    let h_a: u64 = |arena|::fnv1a_span(@src_a[..], 0, 6);
+    let h_c: u64 = |arena|::fnv1a_span(@src_c[..], 0, 8);
+
+    // Positive: Package A's helper still resolves cleanly with its 2 contracts and 1 param!
+    let slot_a: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 11u32, h_a, |ptab|::DECL_MACHINE, true);
+    let slot_a_ok: bool = match slot_a > 0 && slot_a < |ptab|::MAX_STREAM_DECLS {
+        true -> {
+            let fc: u64 = sidx.entries[slot_a].first_contract as u64;
+            sidx.entries[slot_a].contract_count == 2u16 && sidx.entries[slot_a].sub_count == 1u16 && fc + 1 < |ptab|::MAX_STREAM_CONTRACTS && sidx.contracts[fc].kind == |ptab|::CONTRACT_REQUIRES
+                && sidx.contracts[fc + 1].kind == |ptab|::CONTRACT_ENSURES
+        },
+        _ -> false
+    };
+    |helpers|::require_true(slot_a_ok);
+
+    // Negative: Stale / cross-package lookups MUST return 0!
+    |helpers|::require_true(|pops|::stream_decl_lookup(@sidx, 3u16, 33u32, h_a, |ptab|::DECL_MACHINE, true) == 0);
+    |helpers|::require_true(|pops|::stream_decl_lookup(@sidx, 1u16, 11u32, h_c, |ptab|::DECL_MACHINE, true) == 0);
+
+    // Insufficient capacity test: fill StreamDeclIndex to MAX_STREAM_DECLS - 1 and attempt Package D.
+    let src_d: [u8; 32] = "fourth_fnd_p                    ";
+    sidx.count = |ptab|::MAX_STREAM_DECLS - 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 9;
+    |arena|::stream_decl_record_batch(@src_d[..], @prog, 4u16, 44u32, true, @mutable sidx);
+    let h_d: u64 = |arena|::fnv1a_span(@src_d[..], 0, 9);
+    |helpers|::require_true(sidx.overflow_count > 0);
+    |helpers|::require_true(|pops|::stream_decl_lookup(@sidx, 4u16, 44u32, h_d, |ptab|::DECL_MACHINE, true) == 0);
+    // Retained Package A entry must remain intact after overflow!
+    |helpers|::require_true(|pops|::stream_decl_lookup(@sidx, 1u16, 11u32, h_a, |ptab|::DECL_MACHINE, true) == slot_a);
+}
+
+// -----------------------------------------------------------------------------
+// A5-2: StreamDeclIndex & retained table bounds (contracts, params, fields)
+// -----------------------------------------------------------------------------
+machine a5_stream_decl_bounds()
+    satisfies Area5MemoryLifetimeTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "fn_fit  fn_over p1  p2  c1  DataFit x   y                       ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+
+    // 1. Contract capacity boundary (`MAX_STREAM_CONTRACTS = 32768`):
+    //    Filling last slot succeeds with overflow_count == 0; exceeding sets overflow_count > 0.
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 24, len: 2 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 6;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+    sidx.contract_count = |ptab|::MAX_STREAM_CONTRACTS - 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 1u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.contract_count == |ptab|::MAX_STREAM_CONTRACTS && sidx.overflow_count == 0);
+
+    // Exceed contract capacity:
+    prog.decls[1].name_start = 8;
+    prog.decls[1].name_len = 7;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 2u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+
+    // 2. Param capacity boundary (`MAX_STREAM_PARAMS = 65536`):
+    //    Exceeding must set overflow_count > 0 (never wrap u16).
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 16,
+        name_len: 2,
+        type_start: 16,
+        type_len: 2
+    };
+    prog.params[2] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 20,
+        name_len: 2,
+        type_start: 20,
+        type_len: 2
+    };
+    prog.param_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 8;
+    prog.decls[1].name_len = 7;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 2;
+    prog.decl_count = 1;
+    sidx.param_ty_count = |ptab|::MAX_STREAM_PARAMS - 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 3u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+
+    // 3. Field capacity boundary (`MAX_STREAM_FIELDS = 16384`):
+    //    Exceeding on DECL_DATA must set overflow_count > 0.
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 36,
+        name_len: 1,
+        type_start: 36,
+        type_len: 1,
+        byte_offset: 0
+    };
+    prog.members[2] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 40,
+        name_len: 1,
+        type_start: 40,
+        type_len: 1,
+        byte_offset: 8
+    };
+    prog.member_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 28;
+    prog.decls[1].name_len = 7;
+    prog.decls[1].first_member = 1;
+    prog.decls[1].member_count = 2;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    prog.decl_count = 1;
+    sidx.field_count = |ptab|::MAX_STREAM_FIELDS - 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 4u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+}

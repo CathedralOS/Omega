@@ -1,0 +1,2743 @@
+// Mark IV Phase 1 — Standalone Omega Compiler Reachability & Classification Auditor
+//
+// Independently traverses:
+//   1. All `build.omg` packages and `.omg` files under `source/subsystems/compiler/`
+//      via `Filesystem::open_dir` / `read_dir_next` / `close_dir`.
+//   2. The `build.omg` dependency graph starting from `source/application/build.omg`
+//      -> `source/application/product.omg` -> transitive `Source::Path` packages.
+//   3. Production `use` closure from `source/application/main.omg` and
+//      `source/application/cli/live_native_provider.omg`.
+//   4. Full `product.omg` `use` closure (including `app_test_fixtures.omg` and
+//      all `source/application/self_tests` suites).
+//   5. Subsystem `--tests` `use` closures from:
+//      - `source/subsystems/compiler/foundation/build.omg`
+//      - `source/subsystems/compiler/psi/build.omg`
+//      - `source/subsystems/compiler/source-to-psi/build.omg`
+//      - `source/subsystems/compiler/psi-to-native/build.omg`
+//
+// All parsing uses a chunked comment- and string-aware scanner so embedded `.omg`
+// code inside test string literals never creates false imports.
+//
+// Note on execution:
+// Format with `omega source format source/subsystems/compiler/mark4_phase0_repro/reachability_audit.omg`.
+// Requires `{system}` (`DirectoryEnumeration`, `FilesystemContentRead`,
+// `FilesystemMetadataQuery`, `StandardOutput`) bound by a `build.omg` application
+// manifest rooted at the repository checkout (or `--run-directories-readonly`).
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+const MAX_PATH_POOL: u64 = 458752;
+const MAX_PACKAGES: u64 = 1536;
+const MAX_DIR_STACK: u64 = 1024;
+const MAX_ROOT_PACKAGES: u64 = 128;
+const MAX_FILE_QUEUE: u64 = 2048;
+const MAX_VISITED_FILES: u64 = 2048;
+const MAX_PROD_FILES: u64 = 512;
+const READ_CHUNK_SIZE: u64 = 16384;
+const MAX_TOKEN_TEXT: u64 = 512;
+const MAX_PATH_TEXT: u64 = 512;
+
+const FLAG_IMPORTED_PRODUCT: u8 = 1u8;
+const FLAG_REL_USE_MAIN: u8 = 2u8;
+const FLAG_SELF_TESTS_USE: u8 = 4u8;
+const FLAG_SUBSYSTEM_TESTS_USE: u8 = 8u8;
+
+const KIND_NONE: u8 = 0u8;
+const KIND_SOURCE_PATH: u8 = 1u8;
+const KIND_SOURCE_BUNDLED: u8 = 2u8;
+const KIND_PRODUCT_PACKAGE: u8 = 3u8;
+const KIND_PRODUCT_APP: u8 = 4u8;
+const KIND_INTERPRETED_BUILD: u8 = 5u8;
+
+const TOK_EOF: u8 = 0u8;
+const TOK_IDENT: u8 = 1u8;
+const TOK_STRING: u8 = 2u8;
+const TOK_COLON2: u8 = 3u8;
+const TOK_SEMI: u8 = 4u8;
+const TOK_LBRACE: u8 = 5u8;
+const TOK_RBRACE: u8 = 6u8;
+const TOK_OTHER: u8 = 7u8;
+
+const CLOSURE_PROD_MAIN: u8 = 1u8;
+const CLOSURE_PRODUCT_SELF_TESTS: u8 = 2u8;
+const CLOSURE_SUBSYSTEM_TESTS: u8 = 3u8;
+
+data AuditState {
+    path_pool: [u8; 458752];
+    path_pool_used: u64;
+
+    pkg_dir_off: [u32; 1536];
+    pkg_dir_len: [u16; 1536];
+    pkg_flags: [u8; 1536];
+    pkg_count: u64;
+    compiler_omg_files: u64;
+
+    dir_stack_off: [u32; 1024];
+    dir_stack_len: [u16; 1024];
+    dir_stack_count: u64;
+
+    root_dir_off: [u32; 128];
+    root_dir_len: [u16; 128];
+    root_alias_off: [u32; 128];
+    root_alias_len: [u16; 128];
+    root_scanned: [u8; 128];
+    root_count: u64;
+
+    build_queue: [u16; 128];
+    build_queue_head: u64;
+    build_queue_tail: u64;
+
+    file_queue_off: [u32; 2048];
+    file_queue_len: [u16; 2048];
+    file_queue_root: [u16; 2048];
+    file_queue_head: u64;
+    file_queue_tail: u64;
+
+    visited_file_off: [u32; 2048];
+    visited_file_len: [u16; 2048];
+    visited_file_count: u64;
+
+    prod_file_off: [u32; 512];
+    prod_file_len: [u16; 512];
+    prod_file_count: u64;
+
+    self_test_file_off: [u32; 512];
+    self_test_file_len: [u16; 512];
+    self_test_file_count: u64;
+
+    read_buf: [u8; 16384];
+    scratch_path: [u8; 512];
+    scratch_norm: [u8; 512];
+    scratch_use: [u8; 512];
+    token_buf: [u8; 512];
+    line_buf: [u8; 512];
+
+    unresolved_use_count: u64;
+    overflow_error: bool;
+}
+
+data ScannerCursor {
+    read_len: u64;
+    cursor_pos: u64;
+    eof_reached: bool;
+    in_line_comment: bool;
+    block_comment_depth: u64;
+    pending_kind: u8;
+    expect_use_target: bool;
+    last_was_source: bool;
+    last_was_build_product: bool;
+    last_was_colon2: bool;
+    last_was_dot: bool;
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates?
+{
+    transition left.length == right.length {
+        true -> compare_at(left, right, 0),
+        _ -> false
+    }
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length
+        terminates?
+    {
+        transition index < left.length {
+            true -> check_byte(left, right, index),
+            _ -> true
+        }
+    }
+
+    machine check_byte(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index < left.length
+        terminates?
+    {
+        transition left[index] == right[index] {
+            true -> compare_at(left, right, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine bytes_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool
+    terminates?
+{
+    transition prefix.length <= haystack.length {
+        true -> check_prefix(haystack, prefix, 0),
+        _ -> false
+    }
+
+    machine check_prefix(
+        haystack: @[u8],
+        prefix: @[u8],
+        index: u64
+    ) -> bool
+        requires prefix.length <= haystack.length
+        terminates?
+    {
+        transition index < prefix.length {
+            true -> check_one(haystack, prefix, index),
+            _ -> true
+        }
+    }
+
+    machine check_one(
+        haystack: @[u8],
+        prefix: @[u8],
+        index: u64
+    ) -> bool
+        requires prefix.length <= haystack.length && index < prefix.length
+        terminates?
+    {
+        transition haystack[index] == prefix[index] {
+            true -> check_prefix(haystack, prefix, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine bytes_ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool
+    terminates?
+{
+    transition suffix.length <= haystack.length {
+        true -> check_suffix(haystack, suffix, haystack.length - suffix.length, 0),
+        _ -> false
+    }
+
+    machine check_suffix(
+        haystack: @[u8],
+        suffix: @[u8],
+        base: u64,
+        index: u64
+    ) -> bool
+        requires base <= haystack.length && suffix.length <= haystack.length - base
+        terminates?
+    {
+        transition index < suffix.length {
+            true -> check_one(haystack, suffix, base, index),
+            _ -> true
+        }
+    }
+
+    machine check_one(
+        haystack: @[u8],
+        suffix: @[u8],
+        base: u64,
+        index: u64
+    ) -> bool
+        requires base <= haystack.length && suffix.length <= haystack.length - base && index < suffix.length
+        terminates?
+    {
+        transition haystack[base + index] == suffix[index] {
+            true -> check_suffix(haystack, suffix, base, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine path_has_dir_prefix(
+    candidate_path: @[u8],
+    dir_prefix: @[u8]
+) -> bool
+    terminates?
+{
+    transition {
+        bytes_equal(candidate_path, dir_prefix) -> true,
+        dir_prefix.length < candidate_path.length && bytes_starts_with(candidate_path, dir_prefix) -> candidate_path[dir_prefix.length] == 47u8,
+        _ -> false
+    }
+}
+
+machine pool_slice_equals(
+    state: @AuditState,
+    pool_off: u64,
+    pool_len: u64,
+    target: @[u8]
+) -> bool
+    terminates?
+{
+    transition pool_len == target.length && pool_off <= MAX_PATH_POOL && pool_len <= MAX_PATH_POOL - pool_off {
+        true -> bytes_equal(@state.path_pool[pool_off..pool_off + pool_len], target),
+        _ -> false
+    }
+}
+
+machine intern_pool_bytes(
+    state: @mutable AuditState,
+    bytes: @[u8],
+    out_off: @mutable u32,
+    out_len: @mutable u16
+) -> bool
+    terminates?
+{
+    transition bytes.length <= 65535 && state.path_pool_used <= MAX_PATH_POOL && bytes.length <= MAX_PATH_POOL - state.path_pool_used {
+        true -> {
+            let start: u64 = state.path_pool_used;
+            copy_into_pool(state, bytes, start, 0);
+            state.path_pool_used = start + bytes.length;
+            $out_off = start as u32;
+            $out_len = bytes.length as u16;
+            true
+        },
+        _ -> {
+            state.overflow_error = true;
+            false
+        }
+    }
+
+    machine copy_into_pool(
+        state: @mutable AuditState,
+        bytes: @[u8],
+        start: u64,
+        index: u64
+    )
+        requires start <= MAX_PATH_POOL && bytes.length <= MAX_PATH_POOL - start
+        terminates?
+    {
+        transition index < bytes.length {
+            true -> {
+                state.path_pool[start + index] = bytes[index];
+                copy_into_pool(state, bytes, start, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine copy_to_buffer(
+    dest: @mutable [u8],
+    src: @[u8]
+) -> u64
+    ensures result <= dest.length
+    terminates?
+{
+    let count: u64 = match src.length <= dest.length {
+        true -> src.length,
+        _ -> dest.length
+    };
+    copy_step(dest, src, count, 0);
+    count
+
+    machine copy_step(
+        dest: @mutable [u8],
+        src: @[u8],
+        count: u64,
+        index: u64
+    )
+        requires count <= dest.length && count <= src.length
+        terminates?
+    {
+        transition index < count {
+            true -> {
+                dest[index] = src[index];
+                copy_step(dest, src, count, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine append_u64_decimal(
+    dest: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    terminates?
+{
+    transition value == 0 {
+        true -> write_zero(dest, pos),
+        _ -> write_digits(dest, pos, value)
+    }
+
+    machine write_zero(
+        dest: @mutable [u8],
+        pos: u64
+    ) -> u64 {
+        transition pos < dest.length {
+            true -> {
+                dest[pos] = 48u8;
+                pos + 1
+            },
+            _ -> pos
+        }
+    }
+
+    machine write_digits(
+        dest: @mutable [u8],
+        pos: u64,
+        value: u64
+    ) -> u64
+        terminates?
+    {
+        mutable rev: [u8; 24];
+        let digit_count: u64 = extract_digits(value, @mutable rev, 0);
+        emit_reversed(dest, pos, @rev, digit_count)
+    }
+
+    machine extract_digits(
+        rem: u64,
+        rev: @mutable [u8; 24],
+        count: u64
+    ) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates?
+    {
+        transition rem > 0 && count < 24 {
+            true -> {
+                let digit: u8 = ((rem % 10) + 48) as u8;
+                rev[count] = digit;
+                extract_digits(rem / 10, rev, count + 1)
+            },
+            _ -> count
+        }
+    }
+
+    machine emit_reversed(
+        dest: @mutable [u8],
+        pos: u64,
+        rev: @[u8; 24],
+        rem_count: u64
+    ) -> u64
+        requires rem_count <= 24
+        terminates?
+    {
+        transition rem_count > 0 && pos < dest.length {
+            true -> {
+                dest[pos] = rev[rem_count - 1];
+                emit_reversed(dest, pos + 1, rev, rem_count - 1)
+            },
+            _ -> pos
+        }
+    }
+}
+
+machine append_bytes(
+    dest: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> u64
+    terminates?
+{
+    append_step(dest, pos, src, 0)
+
+    machine append_step(
+        dest: @mutable [u8],
+        pos: u64,
+        src: @[u8],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < src.length && pos < dest.length {
+            true -> {
+                dest[pos] = src[index];
+                append_step(dest, pos + 1, src, index + 1)
+            },
+            _ -> pos
+        }
+    }
+}
+
+machine write_label_count(
+    label: @[u8],
+    count: u64,
+    buf: @mutable [u8; 512]
+)
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    let pos0: u64 = append_bytes(@mutable buf[..], 0, label);
+    let pos1: u64 = append_u64_decimal(@mutable buf[..], pos0, count);
+    let safe_len: u64 = match pos1 <= 512 {
+        true -> pos1,
+        _ -> 512
+    };
+    |console|::Console::write_line(@buf[0..safe_len]);
+}
+
+// Join `base_dir` and `rel_path`, normalizing `.` and `..` segments into `out_buf`.
+machine join_and_normalize_path(
+    base_dir: @[u8],
+    rel_path: @[u8],
+    out_buf: @mutable [u8; 512]
+) -> u64
+    ensures result <= 512
+    terminates?
+{
+    let raw_len: u64 = build_raw(base_dir, rel_path, out_buf);
+    mutable norm_buf: [u8; 512];
+    let norm_len: u64 = normalize_segments(@out_buf[0..raw_len], @mutable norm_buf);
+    copy_to_buffer(@mutable out_buf[..], @norm_buf[0..norm_len])
+
+    machine build_raw(
+        base_dir: @[u8],
+        rel_path: @[u8],
+        out_buf: @mutable [u8; 512]
+    ) -> u64
+        ensures result <= 512
+        terminates?
+    {
+        transition base_dir.length == 0 {
+            true -> copy_to_buffer(@mutable out_buf[..], rel_path),
+            _ -> {
+                let p0: u64 = append_bytes(@mutable out_buf[..], 0, base_dir);
+                let p1: u64 = append_bytes(@mutable out_buf[..], p0, "/");
+                let p2: u64 = append_bytes(@mutable out_buf[..], p1, rel_path);
+                match p2 <= 512 {
+                    true -> p2,
+                    _ -> 512
+                }
+            }
+        }
+    }
+
+    machine normalize_segments(
+        raw: @[u8],
+        norm: @mutable [u8; 512]
+    ) -> u64
+        requires raw.length <= 512
+        ensures result <= 512
+        terminates?
+    {
+        mutable seg_starts: [u16; 64];
+        mutable seg_lens: [u16; 64];
+        let seg_count: u64 = collect_segments(raw, 0, @mutable seg_starts, @mutable seg_lens, 0);
+        emit_segments(raw, @seg_starts, @seg_lens, seg_count, norm)
+    }
+
+    machine collect_segments(
+        raw: @[u8],
+        pos: u64,
+        seg_starts: @mutable [u16; 64],
+        seg_lens: @mutable [u16; 64],
+        seg_count: u64
+    ) -> u64
+        requires raw.length <= 512 && pos <= raw.length && seg_count <= 64
+        ensures result <= 64
+        terminates?
+    {
+        let start: u64 = skip_slashes(raw, pos);
+        transition start < raw.length {
+            true -> {
+                let end_pos: u64 = find_slash(raw, start);
+                let len: u64 = match end_pos >= start {
+                    true -> end_pos - start,
+                    _ -> 0
+                };
+                let is_dot: bool = len == 1 && raw[start] == 46u8;
+                let is_dotdot: bool = len == 2 && start + 1 < raw.length && raw[start] == 46u8 && raw[start + 1] == 46u8;
+                transition {
+                    is_dot -> collect_segments(raw, end_pos, seg_starts, seg_lens, seg_count),
+                    is_dotdot -> {
+                        let popped: u64 = match seg_count > 0 {
+                            true -> seg_count - 1,
+                            _ -> 0
+                        };
+                        collect_segments(raw, end_pos, seg_starts, seg_lens, popped)
+                    },
+                    seg_count < 64 -> {
+                        seg_starts[seg_count] = start as u16;
+                        seg_lens[seg_count] = len as u16;
+                        collect_segments(raw, end_pos, seg_starts, seg_lens, seg_count + 1)
+                    },
+                    _ -> seg_count
+                }
+            },
+            _ -> seg_count
+        }
+    }
+
+    machine skip_slashes(
+        raw: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= raw.length
+        ensures result >= pos && result <= raw.length
+        terminates?
+    {
+        transition pos < raw.length && raw[pos] == 47u8 {
+            true -> skip_slashes(raw, pos + 1),
+            _ -> pos
+        }
+    }
+
+    machine find_slash(
+        raw: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= raw.length
+        ensures result >= pos && result <= raw.length
+        terminates?
+    {
+        transition pos < raw.length && raw[pos] != 47u8 {
+            true -> find_slash(raw, pos + 1),
+            _ -> pos
+        }
+    }
+
+    machine emit_segments(
+        raw: @[u8],
+        seg_starts: @[u16; 64],
+        seg_lens: @[u16; 64],
+        seg_count: u64,
+        norm: @mutable [u8; 512]
+    ) -> u64
+        requires seg_count <= 64
+        ensures result <= 512
+        terminates?
+    {
+        emit_step(raw, seg_starts, seg_lens, seg_count, 0, norm, 0)
+    }
+
+    machine emit_step(
+        raw: @[u8],
+        seg_starts: @[u16; 64],
+        seg_lens: @[u16; 64],
+        seg_count: u64,
+        idx: u64,
+        norm: @mutable [u8; 512],
+        out_pos: u64
+    ) -> u64
+        requires seg_count <= 64 && out_pos <= 512
+        ensures result <= 512
+        terminates?
+    {
+        transition idx < seg_count {
+            true -> {
+                let p0: u64 = match idx > 0 {
+                    true -> append_bytes(@mutable norm[..], out_pos, "/"),
+                    _ -> out_pos
+                };
+                let s_off: u64 = seg_starts[idx] as u64;
+                let s_len: u64 = seg_lens[idx] as u64;
+                let p1: u64 = match s_off <= raw.length && s_len <= raw.length - s_off {
+                    true -> append_bytes(@mutable norm[..], p0, @raw[s_off..s_off + s_len]),
+                    _ -> p0
+                };
+                let safe_p1: u64 = match p1 <= 512 {
+                    true -> p1,
+                    _ -> 512
+                };
+                emit_step(raw, seg_starts, seg_lens, seg_count, idx + 1, norm, safe_p1)
+            },
+            _ -> out_pos
+        }
+    }
+}
+
+// Extract parent directory of `file_path` into `out_buf`. Returns length.
+machine parent_dir_of(
+    file_path: @[u8],
+    out_buf: @mutable [u8; 512]
+) -> u64
+    terminates?
+{
+    let slash_pos: u64 = find_last_slash(file_path, file_path.length);
+    transition slash_pos > 0 && slash_pos <= file_path.length {
+        true -> copy_to_buffer(@mutable out_buf[..], @file_path[0..slash_pos]),
+        _ -> 0
+    }
+
+    machine find_last_slash(
+        file_path: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= file_path.length
+        terminates?
+    {
+        transition pos > 0 {
+            true -> {
+                let prev: u64 = pos - 1;
+                transition file_path[prev] == 47u8 {
+                    true -> prev,
+                    _ -> find_last_slash(file_path, prev)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+machine push_dir_stack(
+    state: @mutable AuditState,
+    dir_path: @[u8]
+) -> bool
+    terminates?
+{
+    transition state.dir_stack_count < MAX_DIR_STACK {
+        true -> {
+            mutable off: u32 = 0u32;
+            mutable len: u16 = 0u16;
+            let ok: bool = intern_pool_bytes(state, dir_path, @mutable off, @mutable len);
+            transition ok {
+                true -> {
+                    let slot: u64 = state.dir_stack_count;
+                    state.dir_stack_off[slot] = off;
+                    state.dir_stack_len[slot] = len;
+                    state.dir_stack_count = slot + 1;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> {
+            state.overflow_error = true;
+            false
+        }
+    }
+}
+
+machine register_package(
+    state: @mutable AuditState,
+    pkg_dir: @[u8]
+)
+    terminates?
+{
+    transition state.pkg_count < MAX_PACKAGES {
+        true -> {
+            mutable off: u32 = 0u32;
+            mutable len: u16 = 0u16;
+            let ok: bool = intern_pool_bytes(state, pkg_dir, @mutable off, @mutable len);
+            transition ok {
+                true -> {
+                    let slot: u64 = state.pkg_count;
+                    state.pkg_dir_off[slot] = off;
+                    state.pkg_dir_len[slot] = len;
+                    state.pkg_flags[slot] = 0u8;
+                    state.pkg_count = slot + 1;
+                },
+                _ -> {}
+            }
+        },
+        _ -> {
+            state.overflow_error = true;
+        }
+    }
+}
+
+machine find_exact_package(
+    state: @AuditState,
+    pkg_dir: @[u8]
+) -> u64
+    terminates?
+{
+    search_pkg(state, pkg_dir, 0)
+
+    machine search_pkg(
+        state: @AuditState,
+        pkg_dir: @[u8],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < state.pkg_count && index < MAX_PACKAGES {
+            true -> {
+                let off: u64 = state.pkg_dir_off[index] as u64;
+                let len: u64 = state.pkg_dir_len[index] as u64;
+                transition pool_slice_equals(state, off, len, pkg_dir) {
+                    true -> index,
+                    _ -> search_pkg(state, pkg_dir, index + 1)
+                }
+            },
+            _ -> MAX_PACKAGES
+        }
+    }
+}
+
+machine find_longest_enclosing_package(
+    state: @AuditState,
+    file_path: @[u8]
+) -> u64
+    terminates?
+{
+    search_longest(state, file_path, 0, MAX_PACKAGES, 0)
+
+    machine search_longest(
+        state: @AuditState,
+        file_path: @[u8],
+        index: u64,
+        best_slot: u64,
+        best_len: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < state.pkg_count && index < MAX_PACKAGES {
+            true -> {
+                let off: u64 = state.pkg_dir_off[index] as u64;
+                let len: u64 = state.pkg_dir_len[index] as u64;
+                let matches: bool = match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off {
+                    true -> path_has_dir_prefix(file_path, @state.path_pool[off..off + len]),
+                    _ -> false
+                };
+                let next_best_slot: u64 = match matches && len >= best_len {
+                    true -> index,
+                    _ -> best_slot
+                };
+                let next_best_len: u64 = match matches && len >= best_len {
+                    true -> len,
+                    _ -> best_len
+                };
+                search_longest(state, file_path, index + 1, next_best_slot, next_best_len)
+            },
+            _ -> best_slot
+        }
+    }
+}
+
+// Phase 1: Enumerate all `build.omg` packages and `.omg` files under `source/subsystems/compiler`.
+machine enumerate_compiler_packages(
+    state: @mutable AuditState
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    terminates?
+{
+    _ = push_dir_stack(state, "source/subsystems/compiler");
+    blocks? drain_dir_stack(state);
+
+    machine drain_dir_stack(
+        state: @mutable AuditState
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        transition state.dir_stack_count > 0 && !state.overflow_error {
+            true -> {
+                let pop_slot: u64 = state.dir_stack_count - 1;
+                state.dir_stack_count = pop_slot;
+                let pop_off: u64 = match pop_slot < MAX_DIR_STACK {
+                    true -> state.dir_stack_off[pop_slot] as u64,
+                    _ -> 0
+                };
+                let pop_len: u64 = match pop_slot < MAX_DIR_STACK {
+                    true -> state.dir_stack_len[pop_slot] as u64,
+                    _ -> 0
+                };
+                let dir_len: u64 = match pop_slot < MAX_DIR_STACK {
+                    true -> copy_pool_to_scratch(state, pop_off, pop_len),
+                    _ -> 0
+                };
+                blocks? inspect_directory(state, dir_len);
+                blocks? drain_dir_stack(state)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_pool_to_scratch(
+        state: @mutable AuditState,
+        off: u64,
+        len: u64
+    ) -> u64
+        ensures result <= MAX_PATH_TEXT
+        terminates?
+    {
+        transition off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+            true -> {
+                mutable temp_buf: [u8; 512];
+                let copied: u64 = copy_to_buffer(@mutable temp_buf[..], @state.path_pool[off..off + len]);
+                let copied_out: u64 = match copied <= MAX_PATH_TEXT {
+                    true -> copy_to_buffer(@mutable state.scratch_path[..], @temp_buf[0..copied]),
+                    _ -> 0
+                };
+                match copied_out <= MAX_PATH_TEXT {
+                    true -> copied_out,
+                    _ -> MAX_PATH_TEXT
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine inspect_directory(
+        state: @mutable AuditState,
+        dir_len: u64
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        transition dir_len > 0 && dir_len <= MAX_PATH_TEXT {
+            true -> {
+                mutable current_dir: [u8; 512];
+                let copied_len: u64 = copy_to_buffer(@mutable current_dir[..], @state.scratch_path[0..dir_len]);
+                blocks? validate_and_open_dir(state, @current_dir[0..copied_len])
+            },
+            _ -> {}
+        }
+    }
+
+    machine validate_and_open_dir(
+        state: @mutable AuditState,
+        dir_slice: @[u8]
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        transition |bytes|::no_nul(dir_slice) {
+            true -> blocks? open_and_read_dir(state, dir_slice),
+            _ -> {}
+        }
+    }
+
+    machine open_and_read_dir(
+        state: @mutable AuditState,
+        safe_dir: @[u8]
+    )
+        requires |bytes|::no_nul(safe_dir)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(safe_dir as + |paths|::Path);
+        transition opened {
+            |fs|::OpenDirResult::Ok { directory } -> blocks? read_dir_entries(state, safe_dir, directory),
+            _ -> {}
+        }
+    }
+
+    machine read_dir_entries(
+        state: @mutable AuditState,
+        dir_path: @[u8],
+        dir_handle: |fs|::ReadDir
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable dir: |fs|::ReadDir = dir_handle;
+        blocks? loop_dir_entries(state, dir_path, @mutable dir);
+        _ = blocks? |fs|::Filesystem::close_dir(dir);
+    }
+
+    machine loop_dir_entries(
+        state: @mutable AuditState,
+        dir_path: @[u8],
+        dir: @mutable |fs|::ReadDir
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        terminates?
+    {
+        let next_res: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(dir);
+        transition next_res {
+            |fs|::DirEntryResult::Ok { entry } -> {
+                handle_dir_entry(state, dir_path, entry);
+                blocks? loop_dir_entries(state, dir_path, dir)
+            },
+            _ -> {}
+        }
+    }
+
+    machine handle_dir_entry(
+        state: @mutable AuditState,
+        dir_path: @[u8],
+        entry: |fs|::DirEntry
+    )
+        terminates?
+    {
+        let name_len: u64 = entry.name_len;
+        let name_buf: [u8; 765] = entry.name;
+        transition name_len > 0 && name_len <= 765 {
+            true -> {
+                let entry_name: @[u8] = @name_buf[0..name_len];
+                let is_dot: bool = bytes_equal(entry_name, ".");
+                let is_dotdot: bool = bytes_equal(entry_name, "..");
+                transition !is_dot && !is_dotdot {
+                    true -> handle_non_dot_entry(state, dir_path, entry, entry_name),
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine handle_non_dot_entry(
+        state: @mutable AuditState,
+        dir_path: @[u8],
+        entry: |fs|::DirEntry,
+        entry_name: @[u8]
+    )
+        terminates?
+    {
+        transition {
+            entry.is_dir -> {
+                mutable child_buf: [u8; 512];
+                let child_len: u64 = join_and_normalize_path(dir_path, entry_name, @mutable child_buf);
+                match child_len <= 512 {
+                    true -> {
+                        _ = push_dir_stack(state, @child_buf[0..child_len]);
+                    },
+                    _ -> {}
+                };
+            },
+            entry.is_file -> {
+                match bytes_ends_with(entry_name, ".omg") && state.compiler_omg_files < 1000000000 {
+                    true -> {
+                        state.compiler_omg_files = state.compiler_omg_files + 1;
+                    },
+                    _ -> {}
+                };
+                match bytes_equal(entry_name, "build.omg") {
+                    true -> register_package(state, dir_path),
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Register or look up a package root in `root_*` tables (all imported packages + application).
+machine ensure_root_package(
+    state: @mutable AuditState,
+    pkg_dir: @[u8]
+) -> u64
+    terminates?
+{
+    let existing: u64 = find_root_by_dir(state, pkg_dir, 0);
+    transition existing < MAX_ROOT_PACKAGES {
+        true -> existing,
+        _ -> insert_root(state, pkg_dir)
+    }
+
+    machine find_root_by_dir(
+        state: @AuditState,
+        pkg_dir: @[u8],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < state.root_count && index < MAX_ROOT_PACKAGES {
+            true -> {
+                let off: u64 = state.root_dir_off[index] as u64;
+                let len: u64 = state.root_dir_len[index] as u64;
+                transition pool_slice_equals(state, off, len, pkg_dir) {
+                    true -> index,
+                    _ -> find_root_by_dir(state, pkg_dir, index + 1)
+                }
+            },
+            _ -> MAX_ROOT_PACKAGES
+        }
+    }
+
+    machine insert_root(
+        state: @mutable AuditState,
+        pkg_dir: @[u8]
+    ) -> u64
+        terminates?
+    {
+        transition state.root_count < MAX_ROOT_PACKAGES {
+            true -> {
+                mutable off: u32 = 0u32;
+                mutable len: u16 = 0u16;
+                let ok: bool = intern_pool_bytes(state, pkg_dir, @mutable off, @mutable len);
+                transition ok {
+                    true -> {
+                        let slot: u64 = state.root_count;
+                        state.root_dir_off[slot] = off;
+                        state.root_dir_len[slot] = len;
+                        state.root_alias_off[slot] = 0u32;
+                        state.root_alias_len[slot] = 0u16;
+                        state.root_scanned[slot] = 0u8;
+                        state.root_count = slot + 1;
+                        slot
+                    },
+                    _ -> MAX_ROOT_PACKAGES
+                }
+            },
+            _ -> {
+                state.overflow_error = true;
+                MAX_ROOT_PACKAGES
+            }
+        }
+    }
+}
+
+machine find_root_by_alias(
+    state: @AuditState,
+    alias_name: @[u8]
+) -> u64
+    terminates?
+{
+    search_alias(state, alias_name, 0)
+
+    machine search_alias(
+        state: @AuditState,
+        alias_name: @[u8],
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < state.root_count && index < MAX_ROOT_PACKAGES {
+            true -> {
+                let off: u64 = state.root_alias_off[index] as u64;
+                let len: u64 = state.root_alias_len[index] as u64;
+                transition len > 0 && pool_slice_equals(state, off, len, alias_name) {
+                    true -> index,
+                    _ -> search_alias(state, alias_name, index + 1)
+                }
+            },
+            _ -> MAX_ROOT_PACKAGES
+        }
+    }
+}
+
+machine enqueue_build_root(
+    state: @mutable AuditState,
+    pkg_dir: @[u8],
+    mark_compiler_imported: bool
+)
+    terminates?
+{
+    let root_slot: u64 = ensure_root_package(state, pkg_dir);
+    transition root_slot < MAX_ROOT_PACKAGES {
+        true -> {
+            match mark_compiler_imported {
+                true -> {
+                    let pkg_slot: u64 = find_exact_package(state, pkg_dir);
+                    match pkg_slot < MAX_PACKAGES {
+                        true -> {
+                            state.pkg_flags[pkg_slot] = state.pkg_flags[pkg_slot] | FLAG_IMPORTED_PRODUCT;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            match state.root_scanned[root_slot] == 0u8 && state.build_queue_tail < MAX_ROOT_PACKAGES {
+                true -> {
+                    state.root_scanned[root_slot] = 1u8;
+                    let q_slot: u64 = state.build_queue_tail;
+                    state.build_queue[q_slot] = root_slot as u16;
+                    state.build_queue_tail = q_slot + 1;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    }
+}
+
+machine enqueue_source_file(
+    state: @mutable AuditState,
+    file_path: @[u8],
+    root_slot: u64
+)
+    terminates?
+{
+    let already_visited: bool = is_file_visited(state, file_path, 0);
+    transition !already_visited {
+        true -> {
+            transition state.visited_file_count < MAX_VISITED_FILES && state.file_queue_tail < MAX_FILE_QUEUE {
+                true -> {
+                    mutable off: u32 = 0u32;
+                    mutable len: u16 = 0u16;
+                    let ok: bool = intern_pool_bytes(state, file_path, @mutable off, @mutable len);
+                    transition ok {
+                        true -> {
+                            let v_slot: u64 = state.visited_file_count;
+                            state.visited_file_off[v_slot] = off;
+                            state.visited_file_len[v_slot] = len;
+                            state.visited_file_count = v_slot + 1;
+                            let fq_slot: u64 = state.file_queue_tail;
+                            state.file_queue_off[fq_slot] = off;
+                            state.file_queue_len[fq_slot] = len;
+                            state.file_queue_root[fq_slot] = match root_slot < MAX_ROOT_PACKAGES {
+                                true -> root_slot as u16,
+                                _ -> 0u16
+                            };
+                            state.file_queue_tail = fq_slot + 1;
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {
+                    state.overflow_error = true;
+                }
+            }
+        },
+        _ -> {}
+    }
+
+    machine is_file_visited(
+        state: @AuditState,
+        file_path: @[u8],
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < state.visited_file_count && index < MAX_VISITED_FILES {
+            true -> {
+                let off: u64 = state.visited_file_off[index] as u64;
+                let len: u64 = state.visited_file_len[index] as u64;
+                transition pool_slice_equals(state, off, len, file_path) {
+                    true -> true,
+                    _ -> is_file_visited(state, file_path, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine is_ident_start(
+    byte_val: u8
+) -> bool
+    terminates?
+{
+    (byte_val >= 65u8 && byte_val <= 90u8) || (byte_val >= 97u8 && byte_val <= 122u8) || byte_val == 95u8
+}
+
+machine is_ident_continue(
+    byte_val: u8
+) -> bool
+    terminates?
+{
+    is_ident_start(byte_val) || (byte_val >= 48u8 && byte_val <= 57u8)
+}
+
+machine is_whitespace(
+    byte_val: u8
+) -> bool
+    terminates?
+{
+    byte_val == 32u8 || byte_val == 9u8 || byte_val == 10u8 || byte_val == 13u8
+}
+
+// Streaming byte fetcher for `ScannerCursor`.
+machine refill_chunk_if_needed(
+    state: @mutable AuditState,
+    file: |fs|::File,
+    cursor: @mutable ScannerCursor
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead
+    terminates?
+{
+    transition cursor.cursor_pos < cursor.read_len {
+        true -> true,
+        _ -> {
+            transition cursor.eof_reached {
+                true -> false,
+                _ -> {
+                    let read_res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable state.read_buf[..], READ_CHUNK_SIZE);
+                    transition read_res {
+                        |fs|::IoResult::Ok { count } -> {
+                            cursor.read_len = match count <= READ_CHUNK_SIZE {
+                                true -> count,
+                                _ -> READ_CHUNK_SIZE
+                            };
+                            cursor.cursor_pos = 0;
+                            cursor.eof_reached = cursor.read_len == 0;
+                            cursor.read_len > 0
+                        },
+                        _ -> {
+                            cursor.read_len = 0;
+                            cursor.cursor_pos = 0;
+                            cursor.eof_reached = true;
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine next_byte(
+    state: @mutable AuditState,
+    file: |fs|::File,
+    cursor: @mutable ScannerCursor,
+    out_byte: @mutable u8
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead
+    terminates?
+{
+    let has_data: bool = blocks? refill_chunk_if_needed(state, file, cursor);
+    transition has_data && cursor.cursor_pos < READ_CHUNK_SIZE {
+        true -> {
+            $out_byte = state.read_buf[cursor.cursor_pos];
+            cursor.cursor_pos = cursor.cursor_pos + 1;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine peek_byte(
+    state: @mutable AuditState,
+    file: |fs|::File,
+    cursor: @mutable ScannerCursor,
+    out_byte: @mutable u8
+) -> bool
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead
+    terminates?
+{
+    let has_data: bool = blocks? refill_chunk_if_needed(state, file, cursor);
+    transition has_data && cursor.cursor_pos < READ_CHUNK_SIZE {
+        true -> {
+            $out_byte = state.read_buf[cursor.cursor_pos];
+            true
+        },
+        _ -> false
+    }
+}
+
+// Parse one `.omg` file (either a `build.omg` manifest or source file), handling:
+//   - `BuildProduct::Package / Application / InterpretedBuild`
+//   - `Source::Path { location: "..." }`
+//   - `use <spec> ...;`
+machine scan_omg_file(
+    state: @mutable AuditState,
+    file_path: @[u8],
+    is_build_manifest: bool,
+    root_slot: u64,
+    track_use_imports: bool,
+    mark_compiler_imported: bool
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable path_copy: [u8; 512];
+    let path_len: u64 = copy_to_buffer(@mutable path_copy[..], file_path);
+    blocks? validate_and_scan_file(state, @path_copy[0..path_len], is_build_manifest, root_slot, track_use_imports, mark_compiler_imported);
+
+    machine validate_and_scan_file(
+        state: @mutable AuditState,
+        path_slice: @[u8],
+        is_build_manifest: bool,
+        root_slot: u64,
+        track_use_imports: bool,
+        mark_compiler_imported: bool
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition |bytes|::no_nul(path_slice) {
+            true -> blocks? open_and_scan_file(state, path_slice, is_build_manifest, root_slot, track_use_imports, mark_compiler_imported),
+            _ -> {}
+        }
+    }
+
+    machine open_and_scan_file(
+        state: @mutable AuditState,
+        safe_path: @[u8],
+        is_build_manifest: bool,
+        root_slot: u64,
+        track_use_imports: bool,
+        mark_compiler_imported: bool
+    )
+        requires |bytes|::no_nul(safe_path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(safe_path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> {
+                mutable cursor: ScannerCursor = ScannerCursor {
+                    read_len: 0,
+                    cursor_pos: 0,
+                    eof_reached: false,
+                    in_line_comment: false,
+                    block_comment_depth: 0,
+                    pending_kind: KIND_NONE,
+                    expect_use_target: false,
+                    last_was_source: false,
+                    last_was_build_product: false,
+                    last_was_colon2: false,
+                    last_was_dot: false
+                };
+                blocks? scan_tokens(state, file, safe_path, @mutable cursor, is_build_manifest, root_slot, track_use_imports, mark_compiler_imported);
+                _ = blocks? |fs|::Filesystem::close(file);
+            },
+            _ -> {}
+        }
+    }
+
+    machine scan_tokens(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        file_path: @[u8],
+        cursor: @mutable ScannerCursor,
+        is_build_manifest: bool,
+        root_slot: u64,
+        track_use_imports: bool,
+        mark_compiler_imported: bool
+    )
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        let skipped: bool = blocks? skip_ws_and_comments(state, file, cursor);
+        transition skipped {
+            true -> {
+                transition cursor.expect_use_target {
+                    true -> {
+                        cursor.expect_use_target = false;
+                        let target_len: u64 = blocks? read_use_target(state, file, cursor);
+                        match track_use_imports && target_len > 0 && target_len <= MAX_TOKEN_TEXT {
+                            true -> {
+                                mutable target_copy: [u8; 512];
+                                let copied_target: u64 = copy_to_buffer(@mutable target_copy[..], @state.token_buf[0..target_len]);
+                                match copied_target <= 512 {
+                                    true -> handle_use_target(state, @target_copy[0..copied_target], root_slot),
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        blocks? scan_tokens(state, file, file_path, cursor, is_build_manifest, root_slot, track_use_imports, mark_compiler_imported)
+                    },
+                    _ -> {
+                        mutable tok_len: u64 = 0;
+                        let tok_kind: u8 = blocks? read_next_token(state, file, cursor, @mutable tok_len);
+                        transition tok_kind == TOK_EOF {
+                            true -> {},
+                            _ -> {
+                                process_token(state, file_path, cursor, tok_kind, tok_len, is_build_manifest, root_slot, mark_compiler_imported);
+                                blocks? scan_tokens(state, file, file_path, cursor, is_build_manifest, root_slot, track_use_imports, mark_compiler_imported)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine skip_ws_and_comments(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        cursor: @mutable ScannerCursor
+    ) -> bool
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        mutable peeked: u8 = 0u8;
+        let has_byte: bool = blocks? peek_byte(state, file, cursor, @mutable peeked);
+        transition has_byte {
+            false -> false,
+            _ -> {
+                transition {
+                    cursor.in_line_comment -> {
+                        _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                        match peeked == 10u8 {
+                            true -> {
+                                cursor.in_line_comment = false;
+                            },
+                            _ -> {}
+                        };
+                        blocks? skip_ws_and_comments(state, file, cursor)
+                    },
+                    cursor.block_comment_depth > 0 -> {
+                        _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                        match peeked {
+                            47u8 -> {
+                                mutable second: u8 = 0u8;
+                                let has_second: bool = blocks? peek_byte(state, file, cursor, @mutable second);
+                                match has_second && second == 42u8 && cursor.block_comment_depth < 1000 {
+                                    true -> {
+                                        _ = blocks? next_byte(state, file, cursor, @mutable second);
+                                        match cursor.block_comment_depth < 1000 {
+                                            true -> {
+                                                cursor.block_comment_depth = cursor.block_comment_depth + 1;
+                                            },
+                                            _ -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            42u8 -> {
+                                mutable second: u8 = 0u8;
+                                let has_second: bool = blocks? peek_byte(state, file, cursor, @mutable second);
+                                match has_second && second == 47u8 {
+                                    true -> {
+                                        _ = blocks? next_byte(state, file, cursor, @mutable second);
+                                        match cursor.block_comment_depth > 0 {
+                                            true -> {
+                                                cursor.block_comment_depth = cursor.block_comment_depth - 1;
+                                            },
+                                            _ -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        blocks? skip_ws_and_comments(state, file, cursor)
+                    },
+                    is_whitespace(peeked) -> {
+                        _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                        blocks? skip_ws_and_comments(state, file, cursor)
+                    },
+                    peeked == 47u8 -> {
+                        _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                        mutable second: u8 = 0u8;
+                        let has_second: bool = blocks? peek_byte(state, file, cursor, @mutable second);
+                        transition {
+                            has_second && second == 47u8 -> {
+                                _ = blocks? next_byte(state, file, cursor, @mutable second);
+                                cursor.in_line_comment = true;
+                                blocks? skip_ws_and_comments(state, file, cursor)
+                            },
+                            has_second && second == 42u8 -> {
+                                _ = blocks? next_byte(state, file, cursor, @mutable second);
+                                cursor.block_comment_depth = 1;
+                                blocks? skip_ws_and_comments(state, file, cursor)
+                            },
+                            _ -> {
+                                // Put back '/' logically by handling as non-comment?
+                                // In `use` or `build.omg`, a bare `/` only occurs inside `use`,
+                                // which uses `read_use_target`, or arithmetic. Returning true
+                                // lets `read_next_token` emit TOK_OTHER.
+                                true
+                            }
+                        }
+                    },
+                    _ -> true
+                }
+            }
+        }
+    }
+
+    machine read_use_target(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        cursor: @mutable ScannerCursor
+    ) -> u64
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        blocks? read_use_loop(state, file, cursor, 0)
+
+        machine read_use_loop(
+            state: @mutable AuditState,
+            file: |fs|::File,
+            cursor: @mutable ScannerCursor,
+            len: u64
+        ) -> u64
+            blocks?
+            reaches |fs_auth|::FilesystemContentRead
+            terminates?
+        {
+            mutable peeked: u8 = 0u8;
+            let has_byte: bool = blocks? peek_byte(state, file, cursor, @mutable peeked);
+            transition has_byte {
+                false -> len,
+                _ -> {
+                    transition is_whitespace(peeked) || peeked == 59u8 {
+                        true -> len,
+                        _ -> {
+                            _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                            let next_len: u64 = match len < MAX_TOKEN_TEXT {
+                                true -> {
+                                    state.token_buf[len] = peeked;
+                                    len + 1
+                                },
+                                _ -> len
+                            };
+                            blocks? read_use_loop(state, file, cursor, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_next_token(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        cursor: @mutable ScannerCursor,
+        out_len: @mutable u64
+    ) -> u8
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        mutable first: u8 = 0u8;
+        let has_byte: bool = blocks? next_byte(state, file, cursor, @mutable first);
+        transition has_byte {
+            false -> TOK_EOF,
+            _ -> {
+                transition {
+                    is_ident_start(first) -> {
+                        state.token_buf[0] = first;
+                        $out_len = blocks? read_ident_rest(state, file, cursor, 1);
+                        TOK_IDENT
+                    },
+                    first == 34u8 -> {
+                        $out_len = blocks? read_string_literal(state, file, cursor, 0);
+                        TOK_STRING
+                    },
+                    first == 58u8 -> {
+                        mutable second: u8 = 0u8;
+                        let has_second: bool = blocks? peek_byte(state, file, cursor, @mutable second);
+                        transition has_second && second == 58u8 {
+                            true -> {
+                                _ = blocks? next_byte(state, file, cursor, @mutable second);
+                                TOK_COLON2
+                            },
+                            _ -> {
+                                state.token_buf[0] = first;
+                                $out_len = 1;
+                                TOK_OTHER
+                            }
+                        }
+                    },
+                    first == 59u8 -> TOK_SEMI,
+                    first == 123u8 -> TOK_LBRACE,
+                    first == 125u8 -> TOK_RBRACE,
+                    _ -> {
+                        state.token_buf[0] = first;
+                        $out_len = 1;
+                        TOK_OTHER
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_ident_rest(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        cursor: @mutable ScannerCursor,
+        len: u64
+    ) -> u64
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        mutable peeked: u8 = 0u8;
+        let has_byte: bool = blocks? peek_byte(state, file, cursor, @mutable peeked);
+        transition has_byte && is_ident_continue(peeked) {
+            true -> {
+                _ = blocks? next_byte(state, file, cursor, @mutable peeked);
+                let next_len: u64 = match len < MAX_TOKEN_TEXT {
+                    true -> {
+                        state.token_buf[len] = peeked;
+                        len + 1
+                    },
+                    _ -> len
+                };
+                blocks? read_ident_rest(state, file, cursor, next_len)
+            },
+            _ -> len
+        }
+    }
+
+    machine read_string_literal(
+        state: @mutable AuditState,
+        file: |fs|::File,
+        cursor: @mutable ScannerCursor,
+        len: u64
+    ) -> u64
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead
+        terminates?
+    {
+        mutable byte_val: u8 = 0u8;
+        let has_byte: bool = blocks? next_byte(state, file, cursor, @mutable byte_val);
+        transition has_byte {
+            false -> len,
+            _ -> {
+                transition {
+                    byte_val == 34u8 -> len,
+                    byte_val == 92u8 -> {
+                        mutable escaped: u8 = 0u8;
+                        let has_esc: bool = blocks? next_byte(state, file, cursor, @mutable escaped);
+                        let next_len: u64 = match has_esc && len < MAX_TOKEN_TEXT {
+                            true -> {
+                                state.token_buf[len] = escaped;
+                                len + 1
+                            },
+                            _ -> len
+                        };
+                        blocks? read_string_literal(state, file, cursor, next_len)
+                    },
+                    _ -> {
+                        let next_len: u64 = match len < MAX_TOKEN_TEXT {
+                            true -> {
+                                state.token_buf[len] = byte_val;
+                                len + 1
+                            },
+                            _ -> len
+                        };
+                        blocks? read_string_literal(state, file, cursor, next_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_token(
+        state: @mutable AuditState,
+        file_path: @[u8],
+        cursor: @mutable ScannerCursor,
+        tok_kind: u8,
+        tok_len: u64,
+        is_build_manifest: bool,
+        root_slot: u64,
+        mark_compiler_imported: bool
+    )
+        terminates?
+    {
+        let safe_len: u64 = match tok_len <= MAX_TOKEN_TEXT {
+            true -> tok_len,
+            _ -> MAX_TOKEN_TEXT
+        };
+        mutable tok_copy: [u8; 512];
+        let tok_copied_len: u64 = copy_to_buffer(@mutable tok_copy[..], @state.token_buf[0..safe_len]);
+        let tok_slice: @[u8] = @tok_copy[0..tok_copied_len];
+        let prev_source: bool = cursor.last_was_source;
+        let prev_product: bool = cursor.last_was_build_product;
+        let prev_colon2: bool = cursor.last_was_colon2;
+        let prev_dot: bool = cursor.last_was_dot;
+
+        cursor.last_was_source = false;
+        cursor.last_was_build_product = false;
+        cursor.last_was_colon2 = false;
+        cursor.last_was_dot = false;
+
+        dispatch_token(
+            state,
+            file_path,
+            cursor,
+            tok_kind,
+            safe_len,
+            tok_slice,
+            is_build_manifest,
+            root_slot,
+            mark_compiler_imported,
+            prev_source,
+            prev_product,
+            prev_colon2,
+            prev_dot
+        );
+    }
+
+    machine dispatch_token(
+        state: @mutable AuditState,
+        file_path: @[u8],
+        cursor: @mutable ScannerCursor,
+        tok_kind: u8,
+        safe_len: u64,
+        tok_slice: @[u8],
+        is_build_manifest: bool,
+        root_slot: u64,
+        mark_compiler_imported: bool,
+        prev_source: bool,
+        prev_product: bool,
+        prev_colon2: bool,
+        prev_dot: bool
+    )
+        terminates?
+    {
+        transition {
+            tok_kind == TOK_COLON2 -> {
+                cursor.last_was_source = prev_source;
+                cursor.last_was_build_product = prev_product;
+                cursor.last_was_colon2 = true;
+            },
+            tok_kind == TOK_RBRACE -> {
+                cursor.pending_kind = KIND_NONE;
+            },
+            tok_kind == TOK_SEMI -> {
+                cursor.pending_kind = KIND_NONE;
+            },
+            tok_kind == TOK_OTHER -> {
+                match safe_len == 1 && state.token_buf[0] == 46u8 {
+                    true -> {
+                        cursor.last_was_dot = true;
+                    },
+                    _ -> {}
+                };
+            },
+            tok_kind == TOK_IDENT -> process_ident_token(tok_slice, cursor, is_build_manifest, prev_source, prev_product, prev_colon2, prev_dot),
+            tok_kind == TOK_STRING -> {
+                match is_build_manifest && cursor.pending_kind != KIND_NONE {
+                    true -> {
+                        let kind: u8 = cursor.pending_kind;
+                        cursor.pending_kind = KIND_NONE;
+                        handle_build_string(state, file_path, root_slot, kind, tok_slice, mark_compiler_imported);
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine process_ident_token(
+        tok_slice: @[u8],
+        cursor: @mutable ScannerCursor,
+        is_build_manifest: bool,
+        prev_source: bool,
+        prev_product: bool,
+        prev_colon2: bool,
+        prev_dot: bool
+    )
+        terminates?
+    {
+        transition {
+            bytes_equal(tok_slice, "use") && !prev_colon2 && !prev_dot -> {
+                cursor.expect_use_target = true;
+            },
+            is_build_manifest && bytes_equal(tok_slice, "Source") -> {
+                cursor.last_was_source = true;
+            },
+            is_build_manifest && bytes_equal(tok_slice, "BuildProduct") -> {
+                cursor.last_was_build_product = true;
+            },
+            is_build_manifest && prev_source && prev_colon2 && bytes_equal(tok_slice, "Path") -> {
+                cursor.pending_kind = KIND_SOURCE_PATH;
+            },
+            is_build_manifest && prev_source && prev_colon2 && bytes_equal(tok_slice, "Bundled") -> {
+                cursor.pending_kind = KIND_SOURCE_BUNDLED;
+            },
+            is_build_manifest && prev_product && prev_colon2 && bytes_equal(tok_slice, "Package") -> {
+                cursor.pending_kind = KIND_PRODUCT_PACKAGE;
+            },
+            is_build_manifest && prev_product && prev_colon2 && bytes_equal(tok_slice, "Application") -> {
+                cursor.pending_kind = KIND_PRODUCT_APP;
+            },
+            is_build_manifest && prev_product && prev_colon2 && bytes_equal(tok_slice, "InterpretedBuild") -> {
+                cursor.pending_kind = KIND_INTERPRETED_BUILD;
+            },
+            _ -> {}
+        }
+    }
+
+    machine handle_build_string(
+        state: @mutable AuditState,
+        file_path: @[u8],
+        root_slot: u64,
+        kind: u8,
+        str_val: @[u8],
+        mark_compiler_imported: bool
+    )
+        terminates?
+    {
+        transition {
+            kind == KIND_SOURCE_PATH -> {
+                mutable base_buf: [u8; 512];
+                mutable joined_buf: [u8; 512];
+                let base_len: u64 = parent_dir_of(file_path, @mutable base_buf);
+                match base_len <= 512 {
+                    true -> {
+                        let joined_len: u64 = join_and_normalize_path(@base_buf[0..base_len], str_val, @mutable joined_buf);
+                        enqueue_build_root(state, @joined_buf[0..joined_len], mark_compiler_imported);
+                    },
+                    _ -> {}
+                };
+            },
+            kind == KIND_PRODUCT_PACKAGE -> set_root_alias(state, root_slot, str_val),
+            kind == KIND_PRODUCT_APP -> set_root_alias(state, root_slot, str_val),
+            kind == KIND_INTERPRETED_BUILD -> {
+                mutable base_buf: [u8; 512];
+                mutable joined_buf: [u8; 512];
+                let base_len: u64 = parent_dir_of(file_path, @mutable base_buf);
+                match base_len <= 512 {
+                    true -> {
+                        let joined_len: u64 = join_and_normalize_path(@base_buf[0..base_len], str_val, @mutable joined_buf);
+                        enqueue_source_file(state, @joined_buf[0..joined_len], root_slot);
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine set_root_alias(
+        state: @mutable AuditState,
+        root_slot: u64,
+        alias_name: @[u8]
+    )
+        terminates?
+    {
+        transition root_slot < MAX_ROOT_PACKAGES {
+            true -> {
+                mutable off: u32 = 0u32;
+                mutable len: u16 = 0u16;
+                let ok: bool = intern_pool_bytes(state, alias_name, @mutable off, @mutable len);
+                match ok {
+                    true -> {
+                        state.root_alias_off[root_slot] = off;
+                        state.root_alias_len[root_slot] = len;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine handle_use_target(
+        state: @mutable AuditState,
+        target: @[u8],
+        root_slot: u64
+    )
+        terminates?
+    {
+        transition target.length > 0 && target [0] == 123u8 {
+            true -> handle_aliased_use(state, target),
+            _ -> handle_relative_use(state, target, root_slot)
+        }
+    }
+
+    machine handle_aliased_use(
+        state: @mutable AuditState,
+        target: @[u8]
+    )
+        terminates?
+    {
+        transition target.length >= 4 && target.length <= 512 {
+            true -> handle_valid_aliased_use(state, target),
+            _ -> {}
+        }
+
+        machine handle_valid_aliased_use(
+            state: @mutable AuditState,
+            target: @[u8]
+        )
+            requires target.length >= 4 && target.length <= 512
+            terminates?
+        {
+            let close_pos: u64 = find_rbrace(target, 1);
+            transition close_pos > 1 && close_pos + 1 < target.length && target [close_pos + 1] == 47u8 {
+                true -> {
+                    let alias: @[u8] = @target [1..close_pos];
+                    let subpath: @[u8] = @target [close_pos + 2..target.length];
+                    let is_stdlib: bool = bytes_equal(alias, "omega") || bytes_equal(alias, "system") || bytes_equal(alias, "core") || bytes_equal(
+                        alias,
+                        "allocation"
+                    ) || bytes_equal(alias, "allocation_bump") || bytes_equal(alias, "arch");
+                    transition is_stdlib {
+                        true -> {},
+                        _ -> {
+                            let target_root: u64 = find_root_by_alias(state, alias);
+                            transition target_root < MAX_ROOT_PACKAGES {
+                                true -> {
+                                    let off: u64 = state.root_dir_off[target_root] as u64;
+                                    let len: u64 = state.root_dir_len[target_root] as u64;
+                                    match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                                        true -> {
+                                            let end_off: u64 = off + len;
+                                            match off <= end_off && end_off <= MAX_PATH_POOL {
+                                                true -> {
+                                                    mutable root_copy: [u8; 512];
+                                                    mutable joined_copy: [u8; 512];
+                                                    let copied_len: u64 = copy_to_buffer(@mutable root_copy[..], @state.path_pool[off..end_off]);
+                                                    match copied_len <= 512 {
+                                                        true -> {
+                                                            let full_len: u64 = join_and_normalize_path(
+                                                                @root_copy[0..copied_len],
+                                                                subpath,
+                                                                @mutable joined_copy
+                                                            );
+                                                            match full_len <= 512 {
+                                                                true -> enqueue_source_file(state, @joined_copy[0..full_len], target_root),
+                                                                _ -> {}
+                                                            };
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {
+                                    match state.unresolved_use_count < 1000000 {
+                                        true -> {
+                                            state.unresolved_use_count = state.unresolved_use_count + 1;
+                                        },
+                                        _ -> {}
+                                    };
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {}
+            }
+        }
+
+        machine find_rbrace(
+            target: @[u8],
+            pos: u64
+        ) -> u64
+            requires pos <= target.length
+            ensures result <= target.length
+            terminates?
+        {
+            transition pos < target.length {
+                true -> {
+                    transition target [pos] == 125u8 {
+                        true -> pos,
+                        _ -> find_rbrace(target, pos + 1)
+                    }
+                },
+                _ -> target.length
+            }
+        }
+    }
+
+    machine handle_relative_use(
+        state: @mutable AuditState,
+        target: @[u8],
+        root_slot: u64
+    )
+        terminates?
+    {
+        transition root_slot < MAX_ROOT_PACKAGES {
+            true -> {
+                let off: u64 = state.root_dir_off[root_slot] as u64;
+                let len: u64 = state.root_dir_len[root_slot] as u64;
+                match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                    true -> {
+                        mutable root_copy: [u8; 512];
+                        mutable joined_copy: [u8; 512];
+                        let copied_len: u64 = copy_to_buffer(@mutable root_copy[..], @state.path_pool[off..off + len]);
+                        match copied_len <= 512 {
+                            true -> {
+                                let full_len: u64 = join_and_normalize_path(@root_copy[0..copied_len], target, @mutable joined_copy);
+                                match full_len <= 512 {
+                                    true -> enqueue_source_file(state, @joined_copy[0..full_len], root_slot),
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine drain_build_queue(
+    state: @mutable AuditState,
+    mark_compiler_imported: bool
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition state.build_queue_head < state.build_queue_tail && !state.overflow_error {
+        true -> {
+            let q_slot: u64 = state.build_queue_head;
+            state.build_queue_head = q_slot + 1;
+            let root_slot: u64 = match q_slot < MAX_ROOT_PACKAGES {
+                true -> state.build_queue[q_slot] as u64,
+                _ -> MAX_ROOT_PACKAGES
+            };
+            match root_slot < MAX_ROOT_PACKAGES {
+                true -> {
+                    let off: u64 = state.root_dir_off[root_slot] as u64;
+                    let len: u64 = state.root_dir_len[root_slot] as u64;
+                    match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                        true -> {
+                            mutable dir_copy: [u8; 512];
+                            mutable build_copy: [u8; 512];
+                            let dir_len: u64 = copy_to_buffer(@mutable dir_copy[..], @state.path_pool[off..off + len]);
+                            match dir_len <= 512 {
+                                true -> {
+                                    let build_len: u64 = join_and_normalize_path(@dir_copy[0..dir_len], "build.omg", @mutable build_copy);
+                                    match build_len <= 512 {
+                                        true -> blocks? scan_omg_file(state, @build_copy[0..build_len], true, root_slot, false, mark_compiler_imported),
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            blocks? drain_build_queue(state, mark_compiler_imported)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_file_queue(
+    state: @mutable AuditState,
+    closure_kind: u8
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition state.file_queue_head < state.file_queue_tail && !state.overflow_error {
+        true -> {
+            let fq_slot: u64 = state.file_queue_head;
+            state.file_queue_head = fq_slot + 1;
+            match fq_slot < MAX_FILE_QUEUE {
+                true -> {
+                    let off: u64 = state.file_queue_off[fq_slot] as u64;
+                    let len: u64 = state.file_queue_len[fq_slot] as u64;
+                    let root_slot: u64 = state.file_queue_root[fq_slot] as u64;
+                    match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                        true -> {
+                            mutable file_copy: [u8; 512];
+                            let file_len: u64 = copy_to_buffer(@mutable file_copy[..], @state.path_pool[off..off + len]);
+                            match file_len <= 512 {
+                                true -> {
+                                    let file_slice: @[u8] = @file_copy[0..file_len];
+                                    let is_manifest: bool = bytes_ends_with(file_slice, "/build.omg") || bytes_ends_with(file_slice, "/product.omg");
+                                    let pkg_slot: u64 = find_longest_enclosing_package(state, file_slice);
+                                    match pkg_slot < MAX_PACKAGES {
+                                        true -> {
+                                            let bit: u8 = match closure_kind == CLOSURE_PROD_MAIN {
+                                                true -> FLAG_REL_USE_MAIN,
+                                                _ ->
+                                                    match closure_kind == CLOSURE_PRODUCT_SELF_TESTS {
+                                                        true -> FLAG_SELF_TESTS_USE,
+                                                        _ -> FLAG_SUBSYSTEM_TESTS_USE
+                                                    }
+                                            };
+                                            state.pkg_flags[pkg_slot] = state.pkg_flags[pkg_slot] | bit;
+                                        },
+                                        _ -> {}
+                                    };
+                                    blocks? scan_omg_file(state, file_slice, is_manifest, root_slot, true, false);
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            blocks? drain_file_queue(state, closure_kind)
+        },
+        _ -> {}
+    }
+}
+
+machine is_in_prod_files(
+    state: @AuditState,
+    file_path: @[u8]
+) -> bool
+    terminates?
+{
+    check_prod(state, file_path, 0)
+
+    machine check_prod(
+        state: @AuditState,
+        file_path: @[u8],
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < state.prod_file_count && index < MAX_PROD_FILES {
+            true -> {
+                let off: u64 = state.prod_file_off[index] as u64;
+                let len: u64 = state.prod_file_len[index] as u64;
+                transition pool_slice_equals(state, off, len, file_path) {
+                    true -> true,
+                    _ -> check_prod(state, file_path, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine is_in_self_test_files(
+    state: @AuditState,
+    file_path: @[u8]
+) -> bool
+    terminates?
+{
+    check_self(state, file_path, 0)
+
+    machine check_self(
+        state: @AuditState,
+        file_path: @[u8],
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < state.self_test_file_count && index < MAX_PROD_FILES {
+            true -> {
+                let off: u64 = state.self_test_file_off[index] as u64;
+                let len: u64 = state.self_test_file_len[index] as u64;
+                transition pool_slice_equals(state, off, len, file_path) {
+                    true -> true,
+                    _ -> check_self(state, file_path, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine snapshot_prod_files(
+    state: @mutable AuditState
+)
+    terminates?
+{
+    copy_prod(state, 0);
+
+    machine copy_prod(
+        state: @mutable AuditState,
+        index: u64
+    )
+        terminates?
+    {
+        transition index < state.visited_file_count && index < MAX_VISITED_FILES {
+            true -> {
+                let off: u64 = state.visited_file_off[index] as u64;
+                let len: u64 = state.visited_file_len[index] as u64;
+                match state.prod_file_count < MAX_PROD_FILES {
+                    true -> {
+                        let slot: u64 = state.prod_file_count;
+                        state.prod_file_off[slot] = off as u32;
+                        state.prod_file_len[slot] = len as u16;
+                        state.prod_file_count = slot + 1;
+                    },
+                    _ -> {
+                        state.overflow_error = true;
+                    }
+                };
+                copy_prod(state, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine print_test_only_compiler_files(
+    state: @mutable AuditState,
+    header: @[u8],
+    record_into_self_tests: bool,
+    exclude_self_tests: bool
+)
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    |console|::Console::write_line(header);
+    walk_visited(state, record_into_self_tests, exclude_self_tests, 0, 0);
+
+    machine walk_visited(
+        state: @mutable AuditState,
+        record_into_self_tests: bool,
+        exclude_self_tests: bool,
+        index: u64,
+        count: u64
+    )
+        reaches |proc_auth|::StandardOutput
+        terminates?
+    {
+        transition index < state.visited_file_count && index < MAX_VISITED_FILES {
+            true -> {
+                let off: u64 = state.visited_file_off[index] as u64;
+                let len: u64 = state.visited_file_len[index] as u64;
+                let next_count: u64 = match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                    true -> {
+                        let end_off: u64 = off + len;
+                        match off <= end_off && end_off <= MAX_PATH_POOL {
+                            true -> {
+                                mutable path_copy: [u8; 512];
+                                let copied: u64 = copy_to_buffer(@mutable path_copy[..], @state.path_pool[off..end_off]);
+                                let path_slice: @[u8] = @path_copy[0..copied];
+                                let is_compiler: bool = bytes_starts_with(path_slice, "source/subsystems/compiler/");
+                                let in_prod: bool = is_in_prod_files(state, path_slice);
+                                let in_self: bool = match exclude_self_tests {
+                                    true -> is_in_self_test_files(state, path_slice),
+                                    _ -> false
+                                };
+                                match is_compiler && !in_prod && !in_self {
+                                    true -> {
+                                        match record_into_self_tests {
+                                            true -> {
+                                                match state.self_test_file_count < MAX_PROD_FILES {
+                                                    true -> {
+                                                        let s_slot: u64 = state.self_test_file_count;
+                                                        state.self_test_file_off[s_slot] = off as u32;
+                                                        state.self_test_file_len[s_slot] = len as u16;
+                                                        state.self_test_file_count = s_slot + 1;
+                                                    },
+                                                    _ -> {}
+                                                };
+                                            },
+                                            _ -> {}
+                                        };
+                                        mutable line: [u8; 512];
+                                        let pos0: u64 = append_bytes(@mutable line[..], 0, "  - ");
+                                        let pos1: u64 = append_bytes(@mutable line[..], pos0, path_slice);
+                                        let safe_len: u64 = match pos1 <= 512 {
+                                            true -> pos1,
+                                            _ -> 512
+                                        };
+                                        |console|::Console::write_line(@line[0..safe_len]);
+                                        match count < MAX_VISITED_FILES {
+                                            true -> count + 1,
+                                            _ -> count
+                                        }
+                                    },
+                                    _ -> count
+                                }
+                            },
+                            _ -> count
+                        }
+                    },
+                    _ -> count
+                };
+                walk_visited(state, record_into_self_tests, exclude_self_tests, index + 1, next_count)
+            },
+            _ -> {
+                write_label_count("  count=", count, @mutable state.line_buf);
+            }
+        }
+    }
+}
+
+machine enqueue_all_imported_compiler_builds(
+    state: @mutable AuditState
+)
+    terminates?
+{
+    enqueue_step(state, 0);
+
+    machine enqueue_step(
+        state: @mutable AuditState,
+        index: u64
+    )
+        terminates?
+    {
+        transition index < state.root_count && index < MAX_ROOT_PACKAGES {
+            true -> {
+                let off: u64 = state.root_dir_off[index] as u64;
+                let len: u64 = state.root_dir_len[index] as u64;
+                match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off && len <= MAX_PATH_TEXT {
+                    true -> {
+                        let end_off: u64 = off + len;
+                        match off <= end_off && end_off <= MAX_PATH_POOL {
+                            true -> {
+                                mutable dir_copy: [u8; 512];
+                                mutable build_copy: [u8; 512];
+                                let dir_len: u64 = copy_to_buffer(@mutable dir_copy[..], @state.path_pool[off..end_off]);
+                                let is_comp: bool = bytes_starts_with(@dir_copy[0..dir_len], "source/subsystems/compiler");
+                                match is_comp {
+                                    true -> {
+                                        let build_len: u64 = join_and_normalize_path(@dir_copy[0..dir_len], "build.omg", @mutable build_copy);
+                                        enqueue_source_file(state, @build_copy[0..build_len], index);
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                enqueue_step(state, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine reset_file_traversal(
+    state: @mutable AuditState
+)
+    terminates?
+{
+    state.file_queue_head = 0;
+    state.file_queue_tail = 0;
+    state.visited_file_count = 0;
+    state.unresolved_use_count = 0;
+}
+
+machine print_matching_packages(
+    state: @mutable AuditState,
+    header: @[u8],
+    required_mask: u8,
+    excluded_mask: u8
+)
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    |console|::Console::write_line(header);
+    walk_pkgs(state, required_mask, excluded_mask, 0, 0);
+
+    machine walk_pkgs(
+        state: @mutable AuditState,
+        required_mask: u8,
+        excluded_mask: u8,
+        index: u64,
+        match_count: u64
+    )
+        reaches |proc_auth|::StandardOutput
+        terminates?
+    {
+        transition index < state.pkg_count && index < MAX_PACKAGES {
+            true -> {
+                let flags: u8 = state.pkg_flags[index];
+                let ok_req: bool = (flags & required_mask) == required_mask;
+                let ok_exc: bool = (flags & excluded_mask) == 0u8;
+                let next_count: u64 = match ok_req && ok_exc {
+                    true -> {
+                        let off: u64 = state.pkg_dir_off[index] as u64;
+                        let len: u64 = state.pkg_dir_len[index] as u64;
+                        match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off {
+                            true -> {
+                                mutable line: [u8; 512];
+                                let pos0: u64 = append_bytes(@mutable line[..], 0, "  - ");
+                                let pos1: u64 = append_bytes(@mutable line[..], pos0, @state.path_pool[off..off + len]);
+                                let safe_len: u64 = match pos1 <= 512 {
+                                    true -> pos1,
+                                    _ -> 512
+                                };
+                                |console|::Console::write_line(@line[0..safe_len]);
+                            },
+                            _ -> {}
+                        };
+                        match match_count < MAX_PACKAGES {
+                            true -> match_count + 1,
+                            _ -> match_count
+                        }
+                    },
+                    _ -> match_count
+                };
+                walk_pkgs(state, required_mask, excluded_mask, index + 1, next_count)
+            },
+            _ -> {
+                write_label_count("  count=", match_count, @mutable state.line_buf);
+            }
+        }
+    }
+}
+
+machine count_matching_packages(
+    state: @AuditState,
+    required_mask: u8,
+    excluded_mask: u8
+) -> u64
+    terminates?
+{
+    count_step(state, required_mask, excluded_mask, 0, 0)
+
+    machine count_step(
+        state: @AuditState,
+        required_mask: u8,
+        excluded_mask: u8,
+        index: u64,
+        total: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < state.pkg_count && index < MAX_PACKAGES {
+            true -> {
+                let flags: u8 = state.pkg_flags[index];
+                let matched: bool = (flags & required_mask) == required_mask && (flags & excluded_mask) == 0u8;
+                let next_total: u64 = match matched && total < MAX_PACKAGES {
+                    true -> total + 1,
+                    _ -> total
+                };
+                count_step(state, required_mask, excluded_mask, index + 1, next_total)
+            },
+            _ -> total
+        }
+    }
+}
+
+machine report_subsystem_family(
+    state: @mutable AuditState,
+    family_name: @[u8],
+    prefix_path: @[u8],
+    exact_match_only: bool
+)
+    reaches |proc_auth|::StandardOutput
+    terminates?
+{
+    mutable total: u64 = 0;
+    mutable imported: u64 = 0;
+    mutable rel_main: u64 = 0;
+    mutable self_tests_only: u64 = 0;
+    mutable subsys_tests_only: u64 = 0;
+    mutable unreachable: u64 = 0;
+
+    tally_step(
+        state,
+        prefix_path,
+        exact_match_only,
+        0,
+        @mutable total,
+        @mutable imported,
+        @mutable rel_main,
+        @mutable self_tests_only,
+        @mutable subsys_tests_only,
+        @mutable unreachable
+    );
+    let pos0: u64 = append_bytes(@mutable state.line_buf[..], 0, "FAMILY ");
+    let pos1: u64 = append_bytes(@mutable state.line_buf[..], pos0, family_name);
+    let pos2: u64 = append_bytes(@mutable state.line_buf[..], pos1, ": total=");
+    let pos3: u64 = append_u64_decimal(@mutable state.line_buf[..], pos2, total);
+    let pos4: u64 = append_bytes(@mutable state.line_buf[..], pos3, " imported=");
+    let pos5: u64 = append_u64_decimal(@mutable state.line_buf[..], pos4, imported);
+    let pos6: u64 = append_bytes(@mutable state.line_buf[..], pos5, " rel_main=");
+    let pos7: u64 = append_u64_decimal(@mutable state.line_buf[..], pos6, rel_main);
+    let pos8: u64 = append_bytes(@mutable state.line_buf[..], pos7, " self_tests_only=");
+    let pos9: u64 = append_u64_decimal(@mutable state.line_buf[..], pos8, self_tests_only);
+    let pos10: u64 = append_bytes(@mutable state.line_buf[..], pos9, " subsys_tests_only=");
+    let pos11: u64 = append_u64_decimal(@mutable state.line_buf[..], pos10, subsys_tests_only);
+    let pos12: u64 = append_bytes(@mutable state.line_buf[..], pos11, " completely_unreachable=");
+    let pos13: u64 = append_u64_decimal(@mutable state.line_buf[..], pos12, unreachable);
+    let safe_len: u64 = match pos13 <= 512 {
+        true -> pos13,
+        _ -> 512
+    };
+    |console|::Console::write_line(@state.line_buf[0..safe_len]);
+
+    machine tally_step(
+        state: @AuditState,
+        prefix_path: @[u8],
+        exact_match_only: bool,
+        index: u64,
+        total: @mutable u64,
+        imported: @mutable u64,
+        rel_main: @mutable u64,
+        self_tests_only: @mutable u64,
+        subsys_tests_only: @mutable u64,
+        unreachable: @mutable u64
+    )
+        terminates?
+    {
+        transition index < state.pkg_count && index < MAX_PACKAGES {
+            true -> {
+                let off: u64 = state.pkg_dir_off[index] as u64;
+                let len: u64 = state.pkg_dir_len[index] as u64;
+                let matches: bool = match off <= MAX_PATH_POOL && len <= MAX_PATH_POOL - off {
+                    true -> {
+                        let pkg_path: @[u8] = @state.path_pool[off..off + len];
+                        match exact_match_only {
+                            true -> bytes_equal(pkg_path, prefix_path),
+                            _ -> path_has_dir_prefix(pkg_path, prefix_path)
+                        }
+                    },
+                    _ -> false
+                };
+                match matches && $total < 1000000 && $imported < 1000000 && $rel_main < 1000000 && $self_tests_only < 1000000 && $subsys_tests_only < 1000000
+                        && $unreachable < 1000000 {
+                    true -> tally_matched(state.pkg_flags[index], total, imported, rel_main, self_tests_only, subsys_tests_only, unreachable),
+                    _ -> {}
+                };
+                tally_step(state, prefix_path, exact_match_only, index + 1, total, imported, rel_main, self_tests_only, subsys_tests_only, unreachable)
+            },
+            _ -> {}
+        }
+    }
+
+    machine tally_matched(
+        flags: u8,
+        total: @mutable u64,
+        imported: @mutable u64,
+        rel_main: @mutable u64,
+        self_tests_only: @mutable u64,
+        subsys_tests_only: @mutable u64,
+        unreachable: @mutable u64
+    )
+        requires $total < 1000000
+            && $imported < 1000000
+            && $rel_main < 1000000
+            && $self_tests_only < 1000000
+            && $subsys_tests_only < 1000000
+            && $unreachable < 1000000
+        terminates?
+    {
+        $total = $total + 1;
+        transition {
+            (flags & FLAG_IMPORTED_PRODUCT) != 0u8 -> {
+                $imported = $imported + 1;
+            },
+            (flags & FLAG_REL_USE_MAIN) != 0u8 -> {
+                $rel_main = $rel_main + 1;
+            },
+            (flags & FLAG_SELF_TESTS_USE) != 0u8 -> {
+                $self_tests_only = $self_tests_only + 1;
+            },
+            (flags & FLAG_SUBSYSTEM_TESTS_USE) != 0u8 -> {
+                $subsys_tests_only = $subsys_tests_only + 1;
+            },
+            _ -> {
+                $unreachable = $unreachable + 1;
+            }
+        }
+    }
+}
+
+machine run_audit(
+    state: @mutable AuditState
+)
+    blocks?
+    reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    terminates?
+{
+    |console|::Console::write_line("=== Mark IV Phase 1 Reachability & Classification Audit ===");
+
+    // 1. Discover all `build.omg` packages under `source/subsystems/compiler`.
+    blocks? enumerate_compiler_packages(state);
+
+    // 2. Traverse `source/application/build.omg` -> `product.omg` -> transitive `build.omg` deps.
+    let app_slot: u64 = ensure_root_package(state, "source/application");
+    blocks? scan_omg_file(state, "source/application/build.omg", true, app_slot, false, true);
+    blocks? scan_omg_file(state, "source/application/product.omg", true, app_slot, false, true);
+    reset_file_traversal(state);
+    blocks? drain_build_queue(state, true);
+
+    let imported_count: u64 = count_matching_packages(state, FLAG_IMPORTED_PRODUCT, 0u8);
+
+    // 3. Production `use` closure from `source/application/main.omg` and `cli/live_native_provider.omg`.
+    reset_file_traversal(state);
+    enqueue_source_file(state, "source/application/main.omg", app_slot);
+    enqueue_source_file(state, "source/application/cli/live_native_provider.omg", app_slot);
+    blocks? drain_file_queue(state, CLOSURE_PROD_MAIN);
+    let prod_files: u64 = state.visited_file_count;
+    let prod_unresolved: u64 = state.unresolved_use_count;
+    snapshot_prod_files(state);
+
+    // 4. Full `product.omg` `use` closure (including `self_tests/*.omg` and `app_test_fixtures.omg`).
+    reset_file_traversal(state);
+    enqueue_source_file(state, "source/application/product.omg", app_slot);
+    blocks? drain_file_queue(state, CLOSURE_PRODUCT_SELF_TESTS);
+    let self_test_files: u64 = state.visited_file_count;
+    |console|::Console::write_line("");
+    print_test_only_compiler_files(state, "COMPILER .OMG FILES REACHED ONLY BY product.omg self_tests:", true, false);
+
+    // 5. Subsystem `--tests` `use` closures across all imported compiler `build.omg` packages.
+    reset_file_traversal(state);
+    enqueue_all_imported_compiler_builds(state);
+    blocks? drain_file_queue(state, CLOSURE_SUBSYSTEM_TESTS);
+    let subsys_test_files: u64 = state.visited_file_count;
+    |console|::Console::write_line("");
+    print_test_only_compiler_files(state, "COMPILER .OMG FILES REACHED ONLY BY IMPORTED SUBSYSTEM build.omg --tests:", false, true);
+    |console|::Console::write_line("");
+
+    let rel_main_only: u64 = count_matching_packages(state, FLAG_REL_USE_MAIN, FLAG_IMPORTED_PRODUCT);
+    let self_tests_only: u64 = count_matching_packages(state, FLAG_SELF_TESTS_USE, FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN);
+    let subsys_tests_only: u64 = count_matching_packages(state, FLAG_SUBSYSTEM_TESTS_USE, FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN | FLAG_SELF_TESTS_USE);
+    let completely_unreachable: u64 = count_matching_packages(
+        state,
+        0u8,
+        FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN | FLAG_SELF_TESTS_USE | FLAG_SUBSYSTEM_TESTS_USE
+    );
+    let phase0_style_unreachable: u64 = count_matching_packages(state, 0u8, FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN);
+
+    mutable print_buf: [u8; 512];
+    write_label_count("total_compiler_build_omg_packages=", state.pkg_count, @mutable print_buf);
+    write_label_count("total_compiler_omg_files=", state.compiler_omg_files, @mutable print_buf);
+    write_label_count("transitive_build_roots_total=", state.root_count, @mutable print_buf);
+    write_label_count("imported_compiler_packages=", imported_count, @mutable print_buf);
+    write_label_count("reached_via_relative_use_main_only=", rel_main_only, @mutable print_buf);
+    write_label_count("phase0_unreachable_from_main=", phase0_style_unreachable, @mutable print_buf);
+    write_label_count("reached_only_via_product_self_tests=", self_tests_only, @mutable print_buf);
+    write_label_count("reached_only_via_subsystem_build_tests=", subsys_tests_only, @mutable print_buf);
+    write_label_count("completely_unreachable_safe_to_retire=", completely_unreachable, @mutable print_buf);
+    write_label_count("prod_main_use_closure_files=", prod_files, @mutable print_buf);
+    write_label_count("prod_unresolved_use_count=", prod_unresolved, @mutable print_buf);
+    write_label_count("product_self_tests_use_closure_files=", self_test_files, @mutable print_buf);
+    write_label_count("subsystem_tests_use_closure_files=", subsys_test_files, @mutable print_buf);
+    let overflow_num: u64 = match
+    state.overflow_error {
+        true -> 1, _ -> 0
+    }
+    ;
+    write_label_count("overflow_error=", overflow_num, @mutable print_buf);
+
+    |console|::Console::write_line("");
+    print_matching_packages(state, "IMPORTED COMPILER PACKAGES:", FLAG_IMPORTED_PRODUCT, 0u8);
+    |console|::Console::write_line("");
+    print_matching_packages(state, "REACHED VIA RELATIVE USE FROM main.omg:", FLAG_REL_USE_MAIN, FLAG_IMPORTED_PRODUCT);
+    |console|::Console::write_line("");
+    print_matching_packages(state, "REACHED ONLY VIA product.omg self_tests:", FLAG_SELF_TESTS_USE, FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN);
+    |console|::Console::write_line("");
+    print_matching_packages(
+        state,
+        "REACHED ONLY VIA SUBSYSTEM build.omg --tests:",
+        FLAG_SUBSYSTEM_TESTS_USE,
+        FLAG_IMPORTED_PRODUCT | FLAG_REL_USE_MAIN | FLAG_SELF_TESTS_USE
+    );
+
+    |console|::Console::write_line("");
+    |console|::Console::write_line("SUBSYSTEM FAMILY BREAKDOWN:");
+    report_subsystem_family(state, "build", "source/subsystems/compiler/build", false);
+    report_subsystem_family(state, "facade", "source/subsystems/compiler/facade", false);
+    report_subsystem_family(state, "foundation", "source/subsystems/compiler/foundation", false);
+    report_subsystem_family(state, "math-kernel", "source/subsystems/compiler/math-kernel", false);
+    report_subsystem_family(state, "psi", "source/subsystems/compiler/psi", false);
+    report_subsystem_family(state, "source-to-psi/compile_time_invocations", "source/subsystems/compiler/source-to-psi/compile_time_invocations", false);
+    report_subsystem_family(state, "source-to-psi/driver", "source/subsystems/compiler/source-to-psi/driver", false);
+    report_subsystem_family(state, "source-to-psi/pipeline/00_ingest", "source/subsystems/compiler/source-to-psi/pipeline/00_ingest", false);
+    report_subsystem_family(state, "source-to-psi/pipeline/01_analyze", "source/subsystems/compiler/source-to-psi/pipeline/01_analyze", false);
+    report_subsystem_family(state, "source-to-psi/pipeline/02_lower", "source/subsystems/compiler/source-to-psi/pipeline/02_lower", false);
+    report_subsystem_family(state, "source-to-psi/pipeline/03_check", "source/subsystems/compiler/source-to-psi/pipeline/03_check", false);
+    report_subsystem_family(state, "source-to-psi/representations", "source/subsystems/compiler/source-to-psi/representations", false);
+    report_subsystem_family(state, "source-to-psi (root)", "source/subsystems/compiler/source-to-psi", true);
+    report_subsystem_family(state, "psi-to-native/driver", "source/subsystems/compiler/psi-to-native/driver", false);
+    report_subsystem_family(state, "psi-to-native/targets", "source/subsystems/compiler/psi-to-native/targets", false);
+    report_subsystem_family(state, "psi-to-native/pipeline/00_admit", "source/subsystems/compiler/psi-to-native/pipeline/00_admit", false);
+    report_subsystem_family(state, "psi-to-native/pipeline/01_select", "source/subsystems/compiler/psi-to-native/pipeline/01_select", false);
+    report_subsystem_family(state, "psi-to-native/pipeline/02_allocate", "source/subsystems/compiler/psi-to-native/pipeline/02_allocate", false);
+    report_subsystem_family(state, "psi-to-native/pipeline/03_emit", "source/subsystems/compiler/psi-to-native/pipeline/03_emit", false);
+    report_subsystem_family(state, "psi-to-native/representations", "source/subsystems/compiler/psi-to-native/representations", false);
+    report_subsystem_family(state, "psi-to-native/verification", "source/subsystems/compiler/psi-to-native/verification", false);
+    report_subsystem_family(state, "psi-to-native/wasm", "source/subsystems/compiler/psi-to-native/wasm", false);
+    report_subsystem_family(state, "psi-to-native (root)", "source/subsystems/compiler/psi-to-native", true);
+    report_subsystem_family(state, "mark4_phase0_repro", "source/subsystems/compiler/mark4_phase0_repro", false);
+    report_subsystem_family(state, "mark4_adversarial_tests", "source/subsystems/compiler/mark4_adversarial_tests", false);
+}
+
+public machine entry_start()
+    blocks?
+    reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    terminates?
+{
+    mutable state: AuditState;
+    blocks? run_audit(@mutable state);
+}

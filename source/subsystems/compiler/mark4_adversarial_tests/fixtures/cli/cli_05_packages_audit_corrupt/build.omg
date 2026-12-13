@@ -1,0 +1,7 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_05_packages_audit_corrupt" };
+}

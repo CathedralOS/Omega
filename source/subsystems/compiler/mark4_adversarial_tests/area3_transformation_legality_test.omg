@@ -1,0 +1,313 @@
+/*
+Mark IV Area 3 — Transformation Legality & Behavioral Equivalence Adversarial Suite
+
+Independently derived expectations from `wiki/spec/build/optimizations.md`,
+`wiki/drafts/designs/mark4/transformation_semantics.md`, and
+`wiki/drafts/designs/mark4/independent_review.md` (IV-C, IV-E, T, G, K).
+
+Tests assert SPEC-REQUIRED behavior (so unfixed baseline defects FAIL here):
+  1. GVN/DCE must relocate ALL operand roles (`OP_FFMA.arg0/arg1/imm`,
+     `OP_SELECT.arg0/arg1/imm`, `OP_CAST` use counting) without leaving dangling
+     `OP_NOP` references or over-decrementing live values.
+  2. LICM must synchronize `field_borrows[]` (and `restored_at`) when shifting
+     instructions, and MUST NOT hoist trapping operations before their guard.
+  3. Value-corrupting rewrites (`a +% 1 -> a +% 2`) pass type/safety checks alone
+     and require independent semantic/value equivalence checking to reject.
+  4. Mid-edit capacity exhaustion / invalid edit invariants must leave no half-edited
+     dangling state visible.
+  5. Loop-edge progress invalidation: mutating an SCC call edge from `EDGE_STRICT`
+     to `EDGE_PRESERVE` must fail closed on termination verification (never stale cache).
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use test_helpers.omg as helpers;
+
+public trait Area3TransformationLegalityTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data Area3TestFn = machine() crashes? Trap;
+
+public machine with_area3_runner<const Test: Area3TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+// -----------------------------------------------------------------------------
+// A3-1: GVN/DCE operand relocation across OP_FFMA, OP_SELECT, and OP_CAST
+// -----------------------------------------------------------------------------
+machine a3_gvn_dce_ffma_select_cast()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    mutable stats: |popt|::PsiOptStats;
+    mutable alias_map: [u16; 1024];
+
+    // Case A: OP_FFMA all 3 operands (arg0, arg1, imm) must be relocated when GVN eliminates dup_sum.
+    // (Baseline defect: `psi_opt.omg:359-372` omits OP_FFMA arg0/arg1 -> FAILS at baseline.)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let p0: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let pv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p0, 0, 0);
+    let first_sum: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0);
+    let dup_sum: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0);
+    let ffma_res: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_FFMA, |psi|::TY_U64, dup_sum, dup_sum, dup_sum);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, ffma_res, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+
+    |popt|::opt_pass_gvn_buf(@mutable ir, @mutable stats, @mutable alias_map[..]);
+    |helpers|::require_true(stats.gvn_eliminated >= 1u32 && ir.insts[3].op == |psi|::OP_NOP);
+    |helpers|::require_true(ir.insts[4].arg0 == first_sum && ir.insts[4].arg1 == first_sum && ir.insts[4].imm == first_sum);
+
+    // Case B: OP_SELECT with GVN-eliminated arg0 (cond), arg1 (true), imm (false).
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let pb: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let xv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, pb, 0, 0);
+    let c1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, xv, xv, 0);
+    let c2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, xv, xv, 0);
+    let s1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, xv, xv, 0);
+    let s2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, xv, xv, 0);
+    let sel_res: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_SELECT, |psi|::TY_U64, c2, s2, s2);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, sel_res, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+
+    |popt|::opt_pass_gvn_buf(@mutable ir, @mutable stats, @mutable alias_map[..]);
+    |helpers|::require_true(ir.insts[3].op == |psi|::OP_NOP && ir.insts[5].op == |psi|::OP_NOP);
+    |helpers|::require_true(ir.insts[6].arg0 == c1 && ir.insts[6].arg1 == s1 && ir.insts[6].imm == s1);
+
+    // Case C: Dead OP_CAST whose `arg1` field happens to hold a non-zero integer matching a live ValId
+    // MUST NOT decrement `uses[live_val]` under DCE and falsely kill the live instruction!
+    // (Baseline defect: `psi_opt.omg:2597` decrements `ins.arg1` for OP_CAST -> FAILS at baseline!)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let pc: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let v_read: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, pc, 0, 0); // ValId 1
+    let v_live: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, v_read, v_read, 0); // ValId 2 (used once by OP_RETURN)
+    let _dead_cast: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CAST, |psi|::TY_U64, v_read, v_live, 0); // dead OP_CAST with arg1=2
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v_live, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    mutable uses_buf: [u16; 1024];
+    |popt|::opt_pass_dead_pure_buf(@mutable ir, @mutable stats, @mutable uses_buf[..]);
+    |helpers|::require_true(ir.insts[3].op == |psi|::OP_NOP); // dead OP_CAST eliminated
+    |helpers|::require_true(ir.insts[2].op == |psi|::OP_ADD_WRAP); // live v_live MUST survive!
+}
+
+// -----------------------------------------------------------------------------
+// A3-2: LICM must sync field_borrows[] and refuse hoisting trapping ops past guard
+// -----------------------------------------------------------------------------
+machine a3_licm_field_borrows_and_guard()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    mutable stats: |popt|::PsiOptStats;
+    mutable inv_flags: [u8; 1024];
+
+    // Case A: Hoisting past OP_BORROW must shift ir.field_borrows[] and update restored_at!
+    // (Baseline defect: `psi_opt.omg:3375` shifts insts[] without field_borrows[] -> FAILS at baseline.)
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let param_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let cond_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_BOOL, |psi|::TY_NONE, 0u8, 2, 1);
+    let pv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, param_p, 0, 0);
+    let cv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_BOOL, cond_p, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    let _bv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BORROW, |psi|::TY_U64, param_p, 0, 0);
+    let hv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cv, 2, 3);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, hv, 0, 0);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 3, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+    ir.field_borrows[4] = |psi|::FieldBorrow {
+        carrier: |psi|::TY_U64,
+        view_place: 1u16,
+        domains: 7u64,
+        restored_at: 7u16
+    };
+
+    |popt|::opt_pass_licm_buf(@mutable ir, @mutable stats, @mutable inv_flags[..]);
+    |helpers|::require_true(stats.licm_hoisted >= 1u32);
+    |helpers|::require_true(ir.insts[5].op == |psi|::OP_BORROW);
+    |helpers|::require_true(ir.field_borrows[5].domains == 7u64 && ir.field_borrows[4].domains == 0u64);
+
+    // Case B: Trapping operation (`OP_DIV_TRAP` / `OP_ADD_TRAP`) inside a guarded loop body
+    // MUST NOT be hoisted into the preheader before the loop guard!
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let xp: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let dp: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    // Block 1 (preheader): insts 1..=4
+    let xv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, xp, 0, 0);
+    let dv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, dp, 0, 0);
+    let z0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    // Block 2 (header guard): insts 5..=6: if d != 0 goto body(3) else exit(4)
+    let nz: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_NEQ, |psi|::TY_BOOL, dv, z0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, nz, 3, 4);
+    // Block 3 (guarded loop body): insts 7..=8: OP_DIV_TRAP(x, d), jump header(2)
+    let _q: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, xv, dv, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    // Block 4 (exit): inst 9
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, z0, 0, 0);
+    ir.block_count = 4;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    ir.blocks[2] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 2, term_inst: 8 };
+    ir.blocks[4] = |psi|::Block { first_inst: 9, inst_count: 1, term_inst: 9 };
+
+    |popt|::opt_pass_licm_buf(@mutable ir, @mutable stats, @mutable inv_flags[..]);
+    // Preheader must still have 4 insts and OP_DIV_TRAP must remain inside guarded block 3!
+    |helpers|::require_true(ir.blocks[1].inst_count == 4 && ir.insts[7].op == |psi|::OP_DIV_TRAP);
+}
+
+// -----------------------------------------------------------------------------
+// A3-3: Value-corrupting rewrite (`a +% 1 -> a +% 2`) defeats Stage-06 check alone
+// -----------------------------------------------------------------------------
+machine a3_value_corrupting_rewrite_detection()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir_orig: |psi|::TerminalMachine;
+    mutable ir_mut: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+
+    // Original: `10 +% 1` (`OP_ADD_WRAP` requires `TY_U64_WRAP` in Stage 06)
+    |psi|::reset_terminal_machine(@mutable ir_orig);
+    ir_orig.ok = true;
+    ir_orig.decl_id = 1;
+    ir_orig.ret_type = |psi|::TY_U64_WRAP;
+    let a1: u64 = |helpers|::emit_val_op(@mutable ir_orig, |psi|::OP_CONST_INT, |psi|::TY_U64_WRAP, 0, 0, 10);
+    let k1: u64 = |helpers|::emit_val_op(@mutable ir_orig, |psi|::OP_CONST_INT, |psi|::TY_U64_WRAP, 0, 0, 1);
+    let s1: u64 = |helpers|::emit_val_op(@mutable ir_orig, |psi|::OP_ADD_WRAP, |psi|::TY_U64_WRAP, a1, k1, 0);
+    _ = |helpers|::emit_void_op(@mutable ir_orig, |psi|::OP_RETURN, |psi|::TY_U64_WRAP, 0, s1, 0, 0);
+    ir_orig.block_count = 1;
+    ir_orig.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    // Mutated: `10 +% 2` (`OP_ADD_WRAP`)
+    |psi|::reset_terminal_machine(@mutable ir_mut);
+    ir_mut.ok = true;
+    ir_mut.decl_id = 1;
+    ir_mut.ret_type = |psi|::TY_U64_WRAP;
+    let a2: u64 = |helpers|::emit_val_op(@mutable ir_mut, |psi|::OP_CONST_INT, |psi|::TY_U64_WRAP, 0, 0, 10);
+    let k2: u64 = |helpers|::emit_val_op(@mutable ir_mut, |psi|::OP_CONST_INT, |psi|::TY_U64_WRAP, 0, 0, 2);
+    let s2: u64 = |helpers|::emit_val_op(@mutable ir_mut, |psi|::OP_ADD_WRAP, |psi|::TY_U64_WRAP, a2, k2, 0);
+    _ = |helpers|::emit_void_op(@mutable ir_mut, |psi|::OP_RETURN, |psi|::TY_U64_WRAP, 0, s2, 0, 0);
+    ir_mut.block_count = 1;
+    ir_mut.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    // Prove Stage-06 alone accepts BOTH original and value-corrupted mutation!
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir_orig, @mutable cs));
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir_mut, @mutable cs));
+
+    // Independent behavioral equivalence check via constant folding detects 11 != 12!
+    mutable st1: |popt|::PsiOptStats;
+    mutable st2: |popt|::PsiOptStats;
+    mutable ic: [u8; 1024];
+    mutable cv: [u64; 1024];
+    |popt|::opt_pass_sccp_buf(@mutable ir_orig, @mutable st1, @mutable ic[..], @mutable cv[..]);
+    let orig_val: u64 = match s1 < |psi|::MAX_VALS {
+        true -> cv[s1],
+        _ -> 0
+    };
+    |popt|::opt_pass_sccp_buf(@mutable ir_mut, @mutable st2, @mutable ic[..], @mutable cv[..]);
+    let mut_val: u64 = match s2 < |psi|::MAX_VALS {
+        true -> cv[s2],
+        _ -> 0
+    };
+    |helpers|::require_true(orig_val == 11 && mut_val == 12 && orig_val != mut_val);
+}
+
+// -----------------------------------------------------------------------------
+// A3-4: Mid-edit capacity failure rollback / invariant consistency
+// -----------------------------------------------------------------------------
+machine a3_mid_edit_capacity_rollback()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    mutable stats: |popt|::PsiOptStats;
+    mutable inv_flags: [u8; 1024];
+
+    // Construct loop with `ir.contract_group_count = 1` (unsupported optional LICM edit condition)
+    // and verify LICM declines atomically with 0 partial changes to blocks, insts, or defs.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    ir.contract_group_count = 1;
+    let p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let c: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_BOOL, |psi|::TY_NONE, 0u8, 2, 1);
+    let pv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, p, 0, 0);
+    let cv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_BOOL, c, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    let hv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, pv, pv, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cv, 2, 3);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, hv, 0, 0);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    ir.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 2, term_inst: 5 };
+    ir.blocks[3] = |psi|::Block { first_inst: 6, inst_count: 1, term_inst: 6 };
+
+    |popt|::opt_pass_licm_buf(@mutable ir, @mutable stats, @mutable inv_flags[..]);
+    |helpers|::require_true(stats.licm_hoisted == 0u32);
+    |helpers|::require_true(ir.blocks[1].inst_count == 3 && ir.blocks[2].first_inst == 4 && ir.insts[4].op == |psi|::OP_ADD_WRAP);
+    |helpers|::require_true(hv < |psi|::MAX_VALS && ir.vals[hv].def_inst == 4);
+}
+
+// -----------------------------------------------------------------------------
+// A3-5: Loop-edge progress invalidation (EDGE_STRICT -> EDGE_PRESERVE)
+// -----------------------------------------------------------------------------
+machine a3_loop_edge_progress_invalidation()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    prog.term.dirty = 1;
+    prog.term.scc_count = 1;
+    prog.term.scc_size[1] = 2;
+    prog.term.scc_id[1] = 1;
+    prog.term.scc_id[2] = 1;
+    prog.term.has_terminates[1] = |ptab|::TERM_PROMISED | |ptab|::TERM_HAS_MEASURE;
+    prog.term.has_terminates[2] = |ptab|::TERM_PROMISED | |ptab|::TERM_HAS_MEASURE;
+
+    // Edge 1: 1 -> 2 (STRICT), Edge 2: 2 -> 1 (PRESERVE). No preserving cycle => valid!
+    |pops|::append_call_edge(@mutable prog.term, 1, 2, 1, |ptab|::EDGE_STRICT);
+    |pops|::append_call_edge(@mutable prog.term, 2, 1, 2, |ptab|::EDGE_PRESERVE);
+    prog.term.edge_count = 2u16;
+    |helpers|::require_true(|chk|::verify_program_termination(@mutable prog, @mutable cs));
+
+    // Edit loop edge 1 -> 2 from EDGE_STRICT to EDGE_PRESERVE, forming a preserving cycle 1 -> 2 -> 1.
+    // Replay termination check MUST invalidate the previous passing verdict and fail with CHK_TERM_NO_DECREASE!
+    prog.term.edge_status[1] = |ptab|::EDGE_PRESERVE;
+    |helpers|::require_true(!|chk|::verify_program_termination(@mutable prog, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}

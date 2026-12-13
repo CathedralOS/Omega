@@ -1,0 +1,36 @@
+use {omega}/build/dependency.omg;
+use area1_identity_contracts_test.omg as area1;
+use area2_checker_soundness_test.omg as area2;
+use area3_transformation_legality_test.omg as area3;
+use area4_native_validator_test.omg as area4;
+use area5_memory_lifetime_test.omg as area5;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "mark4_adversarial_tests" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/identities/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/machines/effect-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/callable-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/authorization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/settings" }));
+
+    _ = builder.tests.group::<|area1|::Area1IdentityContractTests::run, |area1|::with_area1_runner>();
+    _ = builder.tests.group::<|area2|::Area2CheckerSoundnessTests::run, |area2|::with_area2_runner>();
+    _ = builder.tests.group::<|area3|::Area3TransformationLegalityTests::run, |area3|::with_area3_runner>();
+    _ = builder.tests.group::<|area4|::Area4NativeValidatorTests::run, |area4|::with_area4_runner>();
+    _ = builder.tests.group::<|area5|::Area5MemoryLifetimeTests::run, |area5|::with_area5_runner>();
+}

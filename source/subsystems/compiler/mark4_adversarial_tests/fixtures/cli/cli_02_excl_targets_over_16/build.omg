@@ -1,0 +1,33 @@
+use {omega}/build/dependency.omg;
+use main.omg as app;
+use services.omg as svc;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "cli_02_excl_targets_over_16" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system);
+    Build::exclude_service::<|svc|::Svc01>(builder);
+    Build::exclude_service::<|svc|::Svc02>(builder);
+    Build::exclude_service::<|svc|::Svc03>(builder);
+    Build::exclude_service::<|svc|::Svc04>(builder);
+    Build::exclude_service::<|svc|::Svc05>(builder);
+    Build::exclude_service::<|svc|::Svc06>(builder);
+    Build::exclude_service::<|svc|::Svc07>(builder);
+    Build::exclude_service::<|svc|::Svc08>(builder);
+    Build::exclude_service::<|svc|::Svc09>(builder);
+    Build::exclude_service::<|svc|::Svc10>(builder);
+    Build::exclude_service::<|svc|::Svc11>(builder);
+    Build::exclude_service::<|svc|::Svc12>(builder);
+    Build::exclude_service::<|svc|::Svc13>(builder);
+    Build::exclude_service::<|svc|::Svc14>(builder);
+    Build::exclude_service::<|svc|::Svc15>(builder);
+    Build::exclude_service::<|svc|::Svc16>(builder);
+    Build::exclude_service::<|svc|::Svc17>(builder);
+    Build::exclude_service::<|svc|::Svc18>(builder);
+    Build::select_provider::<|svc|::Svc18, |svc|::Svc18Impl>(builder, windows_x86_64);
+    Build::select_provider::<|svc|::Svc18, |svc|::Svc18Impl>(builder, linux_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}

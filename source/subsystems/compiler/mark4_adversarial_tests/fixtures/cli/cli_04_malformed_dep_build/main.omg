@@ -1,0 +1,6 @@
+use {cli_04_dep}/mod.omg as dep_mod;
+
+public machine main() {
+    let value: u64 = |dep_mod|::ok();
+    _ = value;
+}
