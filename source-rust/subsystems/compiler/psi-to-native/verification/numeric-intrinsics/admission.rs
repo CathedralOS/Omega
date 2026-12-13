@@ -17,6 +17,7 @@ pub struct AdmittedTerminalIntrinsics {
         semantic_vocabulary::BoundaryMachineId,
         NearestIeeeFloatArithmeticRealization,
     )>,
+    operations_sorted: bool,
 }
 
 impl AdmittedTerminalIntrinsics {
@@ -41,8 +42,23 @@ impl AdmittedTerminalIntrinsics {
         Ok(&self.operations)
     }
 
+    pub(crate) fn find_operation_index(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<usize> {
+        if self.operations_sorted {
+            self.operations
+                .binary_search_by_key(&boundary, |(slot, _)| *slot)
+                .ok()
+        } else {
+            self.operations
+                .iter()
+                .position(|(slot, _)| *slot == boundary)
+        }
+    }
+
     pub fn realizes(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
-        self.operations.iter().any(|(slot, _)| *slot == boundary)
+        self.find_operation_index(boundary).is_some()
     }
 }
 
@@ -59,7 +75,11 @@ pub fn admit_terminal_intrinsics<'selection>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid),
         ]
     })?;
-    let mut operations = Vec::with_capacity(demanded.len());
+    let mut operations: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        NearestIeeeFloatArithmeticRealization,
+    )> = Vec::with_capacity(demanded.len());
+    let mut operations_sorted = true;
     provider_correspondence::intrinsic_selection::visit_selected_intrinsics(
         selected,
         provenance,
@@ -118,7 +138,22 @@ pub fn admit_terminal_intrinsics<'selection>(
             }
             let realization = signature::float_arithmetic_signature(realization, boundary, module)
                 .map_err(|reason| refuse(&reason))?;
-            if operations.iter().any(|(slot, _)| *slot == boundary.id) {
+            if operations_sorted {
+                if let Some(&(last_slot, _)) = operations.last() {
+                    if boundary.id == last_slot {
+                        return Err(refuse("has competing selected executions"));
+                    }
+                    if boundary.id < last_slot {
+                        if operations
+                            .binary_search_by_key(&boundary.id, |(slot, _)| *slot)
+                            .is_ok()
+                        {
+                            return Err(refuse("has competing selected executions"));
+                        }
+                        operations_sorted = false;
+                    }
+                }
+            } else if operations.iter().any(|(slot, _)| *slot == boundary.id) {
                 return Err(refuse("has competing selected executions"));
             }
             operations.push((boundary.id, realization));
@@ -128,6 +163,7 @@ pub fn admit_terminal_intrinsics<'selection>(
     Ok(AdmittedTerminalIntrinsics {
         terminal: artifact.custody_identity(),
         operations,
+        operations_sorted,
     })
 }
 

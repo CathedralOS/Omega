@@ -14,6 +14,7 @@ fn intrinsic_slots_are_lent_only_to_the_execution_that_selected_them() {
     let selected = AdmittedTerminalIntrinsics {
         terminal: execution(1),
         operations: Vec::new(),
+        operations_sorted: true,
     };
     assert_eq!(selected.operations_for(&execution(1)), Ok(&[][..]));
     assert_eq!(
@@ -223,4 +224,52 @@ fn const_catalog_realization_covers_conversions_and_rejects_non_catalog_widths()
         ),
         None
     );
+}
+
+#[test]
+fn admitted_operations_realizes_sorted_and_unsorted() {
+    let execution =
+        terminal_codec::TerminalExecutionIdentity::portable(terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+        });
+    let realization = NearestIeeeFloatArithmeticRealization {
+        operation: target_vocabulary::IeeeFloatArithmeticOperation::Add,
+        format: semantic_vocabulary::IeeeFloatFormat::Binary64,
+        x86_scalar_fma: None,
+    };
+    let slot_a = semantic_vocabulary::BoundaryMachineId::new(2).unwrap();
+    let slot_b = semantic_vocabulary::BoundaryMachineId::new(5).unwrap();
+    let slot_c = semantic_vocabulary::BoundaryMachineId::new(11).unwrap();
+    let slot_missing = semantic_vocabulary::BoundaryMachineId::new(6).unwrap();
+
+    let sorted = AdmittedTerminalIntrinsics {
+        terminal: execution.clone(),
+        operations: vec![
+            (slot_a, realization),
+            (slot_b, realization),
+            (slot_c, realization),
+        ],
+        operations_sorted: true,
+    };
+    assert!(sorted.realizes(slot_a));
+    assert!(sorted.realizes(slot_b));
+    assert!(sorted.realizes(slot_c));
+    assert!(!sorted.realizes(slot_missing));
+    assert_eq!(sorted.find_operation_index(slot_b), Some(1));
+
+    let unsorted = AdmittedTerminalIntrinsics {
+        terminal: execution,
+        operations: vec![
+            (slot_c, realization),
+            (slot_a, realization),
+            (slot_b, realization),
+        ],
+        operations_sorted: false,
+    };
+    assert!(unsorted.realizes(slot_a));
+    assert!(unsorted.realizes(slot_b));
+    assert!(unsorted.realizes(slot_c));
+    assert!(!unsorted.realizes(slot_missing));
+    assert_eq!(unsorted.find_operation_index(slot_b), Some(2));
 }

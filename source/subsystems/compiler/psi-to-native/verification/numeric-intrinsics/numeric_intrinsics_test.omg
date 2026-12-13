@@ -21,8 +21,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -353,4 +352,157 @@ machine test_deployed_fma_requires_exact_features()
     require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, absent).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
     require_true(|dir|::deployed_fma(|dir|::PROFILE_WINDOWS_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
     require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_ARM64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_NOT_X86_PROFILE);
+}
+
+machine test_sorted_admission_selection_and_schema_lookups()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+{
+    // 1. Sorted and unsorted AdmittedOperation record/merge/realizes paths.
+    mutable ops: [|adm|::AdmittedOperation; 6] = [
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
+    ];
+    mutable count: u64 = 0u64;
+    mutable is_sorted: bool = true;
+    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
+    require_true(r_fma.some && r_muladd.some);
+
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(is_sorted && count == 3u64 && |adm|::operations_are_sorted(@ops[..], 3u64));
+    require_true(|adm|::realizes_boundary_sorted(@ops[..], 3u64, 20u64) && !|adm|::realizes_boundary_sorted(@ops[..], 3u64, 25u64));
+    // Duplicate rejected via O(1) tail and O(log N) interior probe.
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_muladd.value) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |adm|::ADMIT_OK);
+    // Out-of-order insert flips is_sorted to false and preserves duplicate rejection.
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(!is_sorted && count == 4u64 && !|adm|::operations_are_sorted(@ops[..], 4u64));
+    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+
+    // 2. Sorted external_providers (> 4) and sorted retained_requirements (> 4) exercise O(log E) and O(log K) paths.
+    let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 2u64, realizations_count: 2u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
+    let rows_two: [|sel|::SelectedRowOwnerView; 2] = [
+        |sel|::SelectedRowOwnerView {
+            plan_index: 0u64,
+            is_compiler_intrinsic: true,
+            requirement_id: 20u64,
+            has_realization: true,
+            realization_empty: false,
+            realization_id: 902u64,
+            has_sealed_supply: false,
+            sealed_requirement_id: 0u64,
+            sealed_package_id: 0u64,
+            sealed_owner_id: 0u64
+        },
+        |sel|::SelectedRowOwnerView {
+            plan_index: 0u64,
+            is_compiler_intrinsic: true,
+            requirement_id: 50u64,
+            has_realization: true,
+            realization_empty: false,
+            realization_id: 905u64,
+            has_sealed_supply: false,
+            sealed_requirement_id: 0u64,
+            sealed_package_id: 0u64,
+            sealed_owner_id: 0u64
+        }
+    ];
+    let sorted_ext: [|sel|::ExternalProviderRow; 5] = [
+        |sel|::ExternalProviderRow {
+            matches_plan_index: 0u64,
+            matches_requirement_id: 10u64,
+            realization_id: 901u64,
+            owner_id: 500u64
+        },
+        |sel|::ExternalProviderRow {
+            matches_plan_index: 0u64,
+            matches_requirement_id: 20u64,
+            realization_id: 902u64,
+            owner_id: 500u64
+        },
+        |sel|::ExternalProviderRow {
+            matches_plan_index: 0u64,
+            matches_requirement_id: 30u64,
+            realization_id: 903u64,
+            owner_id: 500u64
+        },
+        |sel|::ExternalProviderRow {
+            matches_plan_index: 0u64,
+            matches_requirement_id: 40u64,
+            realization_id: 904u64,
+            owner_id: 500u64
+        },
+        |sel|::ExternalProviderRow {
+            matches_plan_index: 0u64,
+            matches_requirement_id: 50u64,
+            realization_id: 905u64,
+            owner_id: 500u64
+        }
+    ];
+    let sorted_ret: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext[..], @sorted_ret[..]) == |sel|::SEL_OK);
+
+    // Wrong owner on sorted bucket rejected.
+    mutable sorted_ext_bad: [|sel|::ExternalProviderRow; 5] = sorted_ext;
+    sorted_ext_bad[4u64].owner_id = 999u64;
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext_bad[..], @sorted_ret[..]) == |sel|::SEL_ERR_WRONG_DECLARING_OWNER);
+
+    // Missing retained requirement caught via O(log K) binary search over sorted_ret.
+    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @empty_ext[..], @sorted_ret[..]) == |sel|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
+
+    // 3. Sorted schema contract matching rejects missing and duplicate rows/methods.
+    let sorted_p_rows: [|sig|::PlanRowContract; 3] = [
+        |sig|::PlanRowContract { requirement_id: 10u64, declared_requirement_id: 1u64 },
+        |sig|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 },
+        |sig|::PlanRowContract { requirement_id: 200u64, declared_requirement_id: 20u64 }
+    ];
+    let sorted_s_methods: [|sig|::SchemaMethodContract; 3] = [
+        |sig|::SchemaMethodContract {
+            requirement_id: 1u64,
+            completion: |sig|::COMPLETION_NORMAL_RETURN,
+            terminates_guarantee: true,
+            termination_premises_empty: true,
+            memberships_valid: true
+        },
+        |sig|::SchemaMethodContract {
+            requirement_id: 10u64,
+            completion: |sig|::COMPLETION_NORMAL_RETURN,
+            terminates_guarantee: true,
+            termination_premises_empty: true,
+            memberships_valid: true
+        },
+        |sig|::SchemaMethodContract {
+            requirement_id: 20u64,
+            completion: |sig|::COMPLETION_OTHER,
+            terminates_guarantee: false,
+            termination_premises_empty: true,
+            memberships_valid: true
+        }
+    ];
+    require_true(|sig|::boundary_contract_matches_selected_schema_sorted(
+        |sig|::COMPLETION_NORMAL_RETURN,
+        true,
+        @sorted_p_rows[..],
+        @sorted_s_methods[..],
+        100u64
+    ));
+    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(
+        |sig|::COMPLETION_NORMAL_RETURN,
+        true,
+        @sorted_p_rows[..],
+        @sorted_s_methods[..],
+        999u64
+    ));
+    let dup_p_rows: [|sig|::PlanRowContract; 2] = [sorted_p_rows[1u64], sorted_p_rows[1u64]];
+    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(|sig|::COMPLETION_NORMAL_RETURN, true, @dup_p_rows[..], @sorted_s_methods[..], 100u64));
 }

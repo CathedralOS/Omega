@@ -53,6 +53,29 @@ pub(crate) fn validate_retained_provider_owners(
     facts: &build_providers::selections::SelectedProviderPlanFacts,
     retained: &[&str],
 ) -> Result<(), String> {
+    let total_rows: usize = facts.plans().iter().map(|plan| plan.rows.len()).sum();
+    let external_index: Option<Vec<(&str, &str, usize)>> =
+        (external_providers.len() > 8 && total_rows > 1).then(|| {
+            let mut rows: Vec<(&str, &str, usize)> = external_providers
+                .iter()
+                .enumerate()
+                .filter_map(|(provider_index, candidate)| {
+                    if candidate.numeric_intrinsic.is_none()
+                        || candidate.binding
+                            != semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+                    {
+                        return None;
+                    }
+                    let requirement_text = identities.text(candidate.requirement_identity)?;
+                    let callable_text = identities.text(candidate.realization.callable)?;
+                    Some((requirement_text, callable_text, provider_index))
+                })
+                .collect();
+            if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.0, row.1)) {
+                rows.sort_unstable_by_key(|row| (row.0, row.1));
+            }
+            rows
+        });
     let requires_declaration =
         |plan: &ProviderPlan, row: &build_providers::plans::ProviderPlanRow| {
             !retained.is_empty()
@@ -99,28 +122,54 @@ pub(crate) fn validate_retained_provider_owners(
             {
                 return Err("selected sealed realization has another public requirement".into());
             }
-            let mut found = false;
-            for candidate in external_providers
-                .iter()
-                .filter(|candidate| {
-                    matches_external_selection(candidate, identities, selected, row, machine)
-                        && realization.as_ref().is_none_or(|realization| {
-                            identities.text(candidate.realization.machine.identity())
-                                == Some(realization.as_str())
-                        })
-                })
-                .chain(sealed)
-            {
-                found = true;
+            let check_candidate = |candidate: &terminal_psi::ExternalProviderConformance| {
                 let owner = candidate
                     .provider
                     .as_ref()
                     .and_then(|provider| identities.text(provider.declaration.identity()));
                 if owner != selected.provider_declaration.as_deref() {
                     return Err(
-                        "selected external provider has a different exact declaring owner".into(),
+                        "selected external provider has a different exact declaring owner"
+                            .to_owned(),
                     );
                 }
+                Ok(())
+            };
+            let mut found = false;
+            if let Some(indexed) = &external_index {
+                let requirement_text = selected.identities.text(row.requirement_identity);
+                let key = (requirement_text, machine.as_str());
+                let start = indexed.partition_point(|entry| (entry.0, entry.1) < key);
+                for &(entry_req, entry_callable, provider_index) in &indexed[start..] {
+                    if (entry_req, entry_callable) != key {
+                        break;
+                    }
+                    let candidate = &external_providers[provider_index];
+                    if matches_external_selection(candidate, identities, selected, row, machine)
+                        && realization.as_ref().is_none_or(|realization| {
+                            identities.text(candidate.realization.machine.identity())
+                                == Some(realization.as_str())
+                        })
+                    {
+                        found = true;
+                        check_candidate(candidate)?;
+                    }
+                }
+            } else {
+                for candidate in external_providers.iter().filter(|candidate| {
+                    matches_external_selection(candidate, identities, selected, row, machine)
+                        && realization.as_ref().is_none_or(|realization| {
+                            identities.text(candidate.realization.machine.identity())
+                                == Some(realization.as_str())
+                        })
+                }) {
+                    found = true;
+                    check_candidate(candidate)?;
+                }
+            }
+            if let Some(supply) = sealed {
+                found = true;
+                check_candidate(supply)?;
             }
             if realization.is_some() && !found && requires_declaration(selected, row) {
                 return Err(format!(
