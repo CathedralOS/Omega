@@ -335,8 +335,8 @@ machine is_ws(
 
 data ScanStep [copy] {
     next_pos: u64;
-    kind: u8;
     err_pos: u64;
+    kind: u8;
     ok: bool;
 }
 
@@ -887,14 +887,14 @@ data ModelState [copy] {
     pos: u64;
     tok_cnt: u64;
     cmt_cnt: u64;
+    nl_prev_code: u64;
+    nl_last_trivia: u64;
+    err_pos: u64;
     pend_lead_start: u32;
     pend_lead_len: u32;
     pend_inl_start: u32;
     pend_inl_len: u32;
-    nl_prev_code: u64;
-    nl_last_trivia: u64;
     saw_trivia: bool;
-    err_pos: u64;
     err_code: u8;
     ok: bool;
 }
@@ -1288,11 +1288,9 @@ public machine build_token_model(
                         mark_pipe_alias_part(tokens, tok_cnt - 2);
                         mark_pipe_alias_part(tokens, tok_cnt - 1);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         ModelState {
             pos: t_end,
