@@ -206,6 +206,102 @@ public machine check_boundary_retained_custody(
     }
 }
 
+// Run only after the executable declaration walk has drained. Reusing its
+// specialization cache leaves existing roots unchanged. Fresh declarations,
+// including callees discovered while checking them, are proof obligations.
+public machine check_finite_types(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    mono_table: @mutable |mcor|::MonoTable,
+    tokens: @mutable |lex|::TokenStream,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    let original: u64 = program.decl_count;
+    transition original < |arena|::MAX_DECLS && queue(source, program, mono_table, 1, original) {
+        true -> prove(source, program, providers, mono_table, tokens, body, state, original + 1),
+        _ -> {
+            state.ok = false;
+            state.err_kind = match mono_table.err_code != 0 {
+                true -> mono_table.err_code,
+                _ -> |arena|::CHK_TYPE_EQ_FAILED
+            };
+            state.err_pos = mono_table.err_pos;
+            state.err_inst = 0;
+            false
+        }
+    }
+
+    machine queue(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono_table: @mutable |mcor|::MonoTable,
+        declaration: u64,
+        original: u64
+    ) -> bool
+        terminates?
+    {
+        transition declaration <= original && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let definition: |ptab|::Decl = program.decls[declaration];
+                let template: bool = definition.kind == |arena|::DECL_MACHINE && definition.mono_origin_decl == 0 && (definition.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+                    && (definition.flags & |arena|::FLAG_HAS_BODY) != 0 && decl_is_user_pkg(program, definition);
+                transition !template || |mono|::queue_finite_types(source, program, mono_table, declaration) {
+                    true -> queue(source, program, mono_table, declaration + 1, original),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine prove(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        providers: @|ptab|::ProviderTable,
+        mono_table: @mutable |mcor|::MonoTable,
+        tokens: @mutable |lex|::TokenStream,
+        body: @mutable |psi|::TerminalMachine,
+        state: @mutable |cst|::CheckState,
+        declaration: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            declaration > program.decl_count -> true,
+            declaration < |arena|::MAX_DECLS -> {
+                let required: bool = selects_body(program, declaration, false);
+                program.proof_only[declaration] = true;
+                let checked: bool = !required || (lower_with_return_origins(source, program, mono_table, providers, declaration, tokens, body, state)
+                    && |chk|::check_machine_prov(program, providers, body, state));
+                transition checked {
+                    true -> prove(source, program, providers, mono_table, tokens, body, state, declaration + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine check_finite_types_empty(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono_table: @mutable |mcor|::MonoTable,
+    tokens: @mutable |lex|::TokenStream,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+    check_finite_types(source, program, @providers, mono_table, tokens, body, state)
+}
+
 machine check_program_with_stats(
     src: @[u8],
     project: bool,
@@ -224,7 +320,7 @@ machine check_program_with_stats(
     transition {
         !check_boundary_retained_custody(src, prog, cs) -> false,
         prog.has_atomic_types -> {
-            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, prov, ir, cs);
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, prov, ir, cs, true);
             ok && |chk|::verify_program_termination(prog, cs)
         },
         _ -> walk(src, project, ts, prog, prov, @mutable mt, 1, ir, cs, disable_opt, stats)
@@ -247,7 +343,10 @@ machine check_program_with_stats(
         let declaration_index: u64 = did as u64;
         transition declaration_index <= prog.decl_count && declaration_index < |arena|::MAX_DECLS {
             true -> step(src, project, ts, prog, prov, mt, declaration_index, ir, cs, disable_opt, stats),
-            _ -> |chk|::verify_program_termination(prog, cs)
+            _ -> {
+                let proved: bool = check_finite_types(src, prog, prov, mt, ts, ir, cs);
+                proved && |chk|::verify_program_termination(prog, cs)
+            }
         }
     }
     machine step(
@@ -341,7 +440,7 @@ machine check_program_collecting(
         prog.has_atomic_types -> {
             mutable empty_prov: |ptab|::ProviderTable;
             |arena|::reset_providers(@mutable empty_prov, 1);
-            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, @empty_prov, ir, cs);
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, @empty_prov, ir, cs, true);
             let term_ok: bool = ok && |chk|::verify_program_termination(prog, cs);
             match !term_ok {
                 true -> {
@@ -372,7 +471,7 @@ machine check_program_collecting(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, project, ts, prog, mt, did, ir, cs, log),
-            _ -> finish(prog, cs, log)
+            _ -> finish(src, prog, mt, ts, ir, cs, log)
         }
     }
     machine step(
@@ -403,13 +502,17 @@ machine check_program_collecting(
         walk(src, project, ts, prog, mt, did + 1, ir, cs, log)
     }
     machine finish(
+        src: @[u8],
         prog: @mutable |pops|::ProgramArena,
+        mt: @mutable |mcor|::MonoTable,
+        ts: @mutable |lex|::TokenStream,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         log: @mutable |cst|::CheckRefusalLog
     ) -> bool
         terminates?
     {
-        let term_ok: bool = |chk|::verify_program_termination(prog, cs);
+        let term_ok: bool = check_finite_types_empty(src, prog, mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs);
         match !term_ok {
             true -> {
                 let code: u8 = match cs.err_kind != |cst|::CHK_OK {
@@ -1199,14 +1302,16 @@ machine private_progress(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
+    cs: @mutable |cst|::CheckState,
+    final_walk: bool
 ) -> bool
     terminates?
 {
     mutable bodies: |progress|::Bodies;
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, efid, ens, enl, project, ts, prog, prov, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    let checked: bool = walk(src, efid, ens, enl, project, ts, prog, prov, ir, cs, @mutable bodies, @mutable mt, 1, 0);
+    checked && (!final_walk || check_finite_types(src, prog, prov, @mutable mt, ts, ir, cs))
     machine walk(
         src: @[u8],
         efid: u64,
@@ -1307,7 +1412,7 @@ public machine prepare_private_progress_prov(
 {
     prog.private_progress_checked = false;
     prog.private_image.root = 0;
-    let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, project, ts, prog, prov, ir, cs);
+    let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, project, ts, prog, prov, ir, cs, false);
     prog.private_progress_checked = prog.has_atomic_types && ok && prog.private_image.root != 0;
     ok
 }
@@ -1450,8 +1555,8 @@ public machine selects_body(
     terminates?
 {
     let d: |ptab|::Decl = prog.decls[did];
-    d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && !decl_is_generic_tpl(prog, did) && (!project || d.mono_origin_decl != 0
-        || decl_is_user_pkg(prog, d) || decl_reachable_from_user(prog, did))
+    !prog.proof_only[did] && d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && !decl_is_generic_tpl(prog, did) && (!project
+        || d.mono_origin_decl != 0 || decl_is_user_pkg(prog, d) || decl_reachable_from_user(prog, did))
 }
 
 data BuildConstEnv [copy] {

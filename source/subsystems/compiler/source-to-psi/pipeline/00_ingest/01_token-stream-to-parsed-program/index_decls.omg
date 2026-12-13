@@ -3326,7 +3326,7 @@ machine scan_contracts_ex(
                     sat_edge_start: se_s,
                     sat_edge_len: se_l
                 },
-            cc < 32 && rc < 32 && grp < 8 && cur < 4092 ->
+            cc < 32 && rc < |arena|::MAX_REQS && grp < 8 && cur < 4092 ->
                 step(src, ts, cur, k, cur_kind, is_refinement, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, term, se_s, se_l, prog),
             _ -> err_cs(prog, |icor|::tok_start(ts, cur))
         }
@@ -3374,7 +3374,7 @@ machine scan_contracts_ex(
         se_l: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> |icor|::ContractScanResult
-        requires cc < 32, rc < 32, grp < 8, cur < 4092
+        requires cc < 32, rc < |arena|::MAX_REQS, grp < 8, cur < 4092
         terminates?
     {
         let r: |icor|::ContractStepRes = step_contract_token(
@@ -3395,7 +3395,7 @@ machine scan_contracts_ex(
             se_l,
             prog
         );
-        transition r.next_tok > cur && r.add_req <= 16 && r.add_con <= 1 && r.add_grp <= 1 {
+        transition r.next_tok > cur && r.add_req < |arena|::MAX_REQS - rc && r.add_con <= 1 && r.add_grp <= 1 {
             true ->
                 walk(
                     src,

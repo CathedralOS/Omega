@@ -807,6 +807,7 @@ public machine push_decl(
     {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
+        prog.proof_only[next] = false;
         prog.fixed_data_layout[next] = false;
         prog.decl_proof_flags[next] = 0;
         prog.first_child_start[next] = 0;
