@@ -78,6 +78,87 @@ public machine test_windows_alignment_and_extents()
     require_true(ext_frag.status == |rsg|::EXTENT_FRAGMENTED_OK);
 }
 
+public machine test_symbolic_layout_checks_live_edges_after_backedges()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    mutable nodes: [|rsg|::TypeNodeRow; 4];
+    nodes[0].kind = |rsg|::TYPE_SUM;
+    nodes[0].edge_len = 5;
+    nodes[1].kind = |rsg|::TYPE_FIXED_ARRAY;
+    nodes[1].element_node = 0;
+    nodes[2].kind = |rsg|::TYPE_DESCRIPTOR_CARRIER;
+    nodes[2].element_node = 3;
+    nodes[3].kind = |rsg|::TYPE_SYMBOLIC_LEAF;
+    mutable edges: [|rsg|::TypeEdgeRow; 5];
+    edges[0].child_node = 1;
+    edges[1].child_node = 2;
+    edges[2].child_node = 3;
+    edges[2].is_erased = true;
+    edges[3].child_node = 1;
+    edges[4].child_node = 2;
+
+    // Five edges, but only two simultaneous frames. Reuse the scratch.
+    mutable marks: [u64; 4];
+    mutable stack: [u64; 2];
+    mutable cursors: [u64; 2];
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    require_true(marks[0] == 2 && marks[1] == 2 && marks[2] == 2 && marks[3] == 0);
+    edges[4].is_symbolic_scalar = true;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    edges[4].is_erased = true;
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    edges[2].is_erased = false;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    edges[2].is_erased = true;
+    nodes[1].symbolic_length = true;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    nodes[1].symbolic_length = false;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..4], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..1], @mutable cursors[..1]));
+    nodes[0].edge_start = |rsg|::U64_MAX;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    // Slot zero must also work as a previously unseen child.
+    nodes[0].kind = |rsg|::TYPE_SYMBOLIC_LEAF;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 1, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    nodes[0].kind = |rsg|::TYPE_CONCRETE_LEAF;
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 1, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+}
+
+public machine test_symbolic_layout_handles_deep_arrays()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    mutable nodes: [|rsg|::TypeNodeRow; 300];
+    fill(@mutable nodes[..], 0);
+    mutable edges: [|rsg|::TypeEdgeRow; 1];
+    mutable marks: [u64; 300];
+    mutable stack: [u64; 300];
+    mutable cursors: [u64; 300];
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..0], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    nodes[299].element_node = 0;
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..0], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+    nodes[299].kind = |rsg|::TYPE_SYMBOLIC_LEAF;
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..0], 0, @mutable marks[..], @mutable stack[..], @mutable cursors[..]));
+
+    machine fill(
+        nodes: @mutable [|rsg|::TypeNodeRow],
+        index: u64
+    )
+        requires index <= nodes.length
+        terminates by nodes.length - index
+    {
+        match index < nodes.length {
+            true -> {
+                nodes[index].kind = |rsg|::TYPE_FIXED_ARRAY;
+                nodes[index].element_node = index + 1u64;
+                fill(nodes, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_sum_init_symbolic_and_geometry()
     satisfies ReferenceStorageGeometryTests::run
     crashes? Trap

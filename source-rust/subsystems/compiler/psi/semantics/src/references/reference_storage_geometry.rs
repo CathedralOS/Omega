@@ -1911,14 +1911,31 @@ where
 /// or symbolic integer width). Pointer and view descriptors have fixed
 /// descriptor geometry independent of their pointee or element type.
 pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralTypeId) -> bool {
-    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
-    layout_is_symbolic_indexed(&type_index, root)
+    // Published catalogs are ordered. Only unfinished, unordered catalogs
+    // need the index to preserve first-match lookup for duplicate identities.
+    if !types.is_sorted_by_key(|declaration| declaration.id) {
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        return layout_is_symbolic_indexed(&index, root);
+    }
+    symbolic_layout_by(types, root, |identity| {
+        terminal_psi::types::structural_type_position(types, identity)
+    })
 }
 
 pub(crate) fn layout_is_symbolic_indexed(
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
 ) -> bool {
+    symbolic_layout_by(types.types(), root, |identity| types.position(identity))
+}
+
+fn symbolic_layout_by(
+    declarations: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    position: impl Fn(StructuralTypeId) -> Option<usize>,
+) -> bool {
+    use crate::slot_worklist::SlotWorklist;
+
     fn scalar_is_symbolic(scalar: ScalarType) -> bool {
         matches!(
             scalar,
@@ -1926,91 +1943,67 @@ pub(crate) fn layout_is_symbolic_indexed(
         )
     }
 
-    fn visit(
-        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
-        current: StructuralTypeId,
-        active: &mut arena::IdSet<StructuralTypeId>,
-        verified_concrete: &mut arena::IdSet<StructuralTypeId>,
-    ) -> bool {
-        if verified_concrete.contains(current) || !active.insert(current) {
+    // Only reachability matters. A backedge cannot introduce a parameter
+    // on its own, and each live field still contributes its own scalar width.
+    let Some(root_slot) = position(root) else {
+        return true;
+    };
+    let enqueue = |pending: &mut SlotWorklist, identity| {
+        let Some(slot) = position(identity) else {
             return false;
-        }
-        let Some(declaration) = types.find(current) else {
-            active.remove(current);
-            return true;
         };
-        let symbolic = match &declaration.shape {
+        if slot != root_slot {
+            pending.enqueue_slot(slot);
+        }
+        true
+    };
+    let mut pending = SlotWorklist::default();
+    let mut slot = root_slot;
+    loop {
+        let shape = &declarations[slot].shape;
+        match shape {
             StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
-                true
+                return true;
             }
-            StructuralTypeShape::PrimitiveScalar(scalar) => scalar_is_symbolic(*scalar),
+            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                if scalar_is_symbolic(*scalar) {
+                    return true;
+                }
+            }
+            StructuralTypeShape::FixedArray { element, length } => {
+                if matches!(length, terminal_psi::ArrayExtent::Parameter { .. })
+                    || !enqueue(&mut pending, *element)
+                {
+                    return true;
+                }
+            }
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                for field in shape.fields().filter(|field| !field.relevance.is_erased()) {
+                    match field.field_type {
+                        StructuralFieldType::Scalar(scalar) if scalar_is_symbolic(scalar) => {
+                            return true;
+                        }
+                        StructuralFieldType::Structural(child) if !enqueue(&mut pending, child) => {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             StructuralTypeShape::Reference { .. }
             | StructuralTypeShape::ElementView { .. }
             | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::AtomicCell(_) => false,
-            StructuralTypeShape::FixedArray { element, length } => {
-                matches!(length, terminal_psi::ArrayExtent::Parameter { .. })
-                    || visit(types, *element, active, verified_concrete)
-            }
-            StructuralTypeShape::Record { fields, .. } => fields
-                .iter()
-                .filter(|field| !field.relevance.is_erased())
-                .any(|field| match field.field_type {
-                    StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                    StructuralFieldType::Structural(child) => {
-                        visit(types, child, active, verified_concrete)
-                    }
-                    _ => false,
-                }),
-            StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
-                case.fields
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                    .any(|field| match field.field_type {
-                        StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                        StructuralFieldType::Structural(child) => {
-                            visit(types, child, active, verified_concrete)
-                        }
-                        _ => false,
-                    })
-            }),
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                fields
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                    .any(|field| match field.field_type {
-                        StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                        StructuralFieldType::Structural(child) => {
-                            visit(types, child, active, verified_concrete)
-                        }
-                        _ => false,
-                    })
-                    || cases.iter().any(|case| {
-                        case.fields
-                            .iter()
-                            .filter(|field| !field.relevance.is_erased())
-                            .any(|field| match field.field_type {
-                                StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                                StructuralFieldType::Structural(child) => {
-                                    visit(types, child, active, verified_concrete)
-                                }
-                                _ => false,
-                            })
-                    })
-            }
-            StructuralTypeShape::Opaque => false,
-        };
-        active.remove(current);
-        if !symbolic {
-            verified_concrete.insert(current);
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::Opaque => {}
         }
-        symbolic
+        let Some(next) = pending.pop() else {
+            return false;
+        };
+        slot = next;
     }
-
-    let mut active = arena::IdSet::new();
-    let mut verified_concrete = arena::IdSet::new();
-    visit(types, root, &mut active, &mut verified_concrete)
 }
 
 #[cfg(test)]
@@ -2045,6 +2038,86 @@ mod audit_tests {
             nominal_cleanup: None,
             scalar_restriction: None,
         }
+    }
+
+    fn check_symbolic_layout(
+        types: &[StructuralTypeDeclaration],
+        root: StructuralTypeId,
+        expected: bool,
+    ) {
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        assert_eq!(layout_is_symbolic(types, root), expected);
+        assert_eq!(layout_is_symbolic_indexed(&index, root), expected);
+    }
+
+    #[test]
+    fn symbolic_layout_handles_deep_arrays_and_sparse_backedges() {
+        let depth = 4096;
+        let distant = (1u64 << 48) + 1;
+        let array = |element| StructuralTypeShape::FixedArray {
+            element: id(element),
+            length: terminal_psi::ArrayExtent::Literal(1),
+        };
+        let mut types: Vec<_> = (1..=depth)
+            .map(|identity| {
+                decl(
+                    identity,
+                    array(if identity == depth {
+                        distant
+                    } else {
+                        identity + 1
+                    }),
+                )
+            })
+            .collect();
+        check_symbolic_layout(&types, id(1), true);
+        types.push(decl(distant, array(1)));
+        check_symbolic_layout(&types, id(1), false);
+        types.last_mut().unwrap().shape = StructuralTypeShape::TypeParameter;
+        check_symbolic_layout(&types, id(1), true);
+    }
+
+    #[test]
+    fn symbolic_layout_checks_case_fields_after_repeated_children() {
+        let field = |ordinal: u32, field_type, relevance| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(ordinal)).unwrap(),
+            identity: TerminalIdentityIndex(ordinal),
+            field_type,
+            relevance,
+            storage: None,
+        };
+        let child = StructuralFieldType::Structural(id(2));
+        let width = StructuralFieldType::Scalar(ScalarType::Integer(IntegerType::parameterized(
+            IntegerSign::Unsigned,
+            WidthParameter {
+                owner: MachineId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+            },
+        )));
+        let mut types = [
+            decl(2, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            decl(
+                1,
+                StructuralTypeShape::Mixed {
+                    fields: vec![field(1, child.clone(), BindingRelevance::Relevant)],
+                    cases: vec![terminal_psi::StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(1),
+                        fields: vec![
+                            field(2, child, BindingRelevance::Relevant),
+                            field(3, width, BindingRelevance::Erased),
+                        ],
+                    }],
+                },
+            ),
+            decl(2, StructuralTypeShape::TypeParameter),
+        ];
+        check_symbolic_layout(&types, id(1), false);
+        types[1].shape.fields_mut().last().unwrap().relevance = BindingRelevance::Relevant;
+        check_symbolic_layout(&types, id(1), true);
     }
 
     #[test]
