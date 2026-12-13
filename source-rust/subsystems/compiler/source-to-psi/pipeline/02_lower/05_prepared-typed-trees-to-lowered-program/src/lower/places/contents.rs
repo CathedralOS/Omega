@@ -33,12 +33,33 @@ struct Observation {
 
 #[derive(Default)]
 struct ElementDemands {
-    /// Indices into `ordered`, sorted by `(record, segments, scalar_type)`.
-    by_key: Vec<usize>,
+    /// Open-addressed index into `ordered`, keyed by `(record, segments, scalar_type)`.
+    /// Empty while `ordered.len() <= INLINE_LIMIT` so small demand sets allocate no slot table.
+    slots: Vec<Option<usize>>,
     ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>,
 }
 
 impl ElementDemands {
+    const INLINE_LIMIT: usize = 16;
+
+    fn hash_key(record: StructuralTypeId, segments: &[Segment], scalar_type: ScalarType) -> usize {
+        arena::BuildIndexHasher.hash_one((record, segments, scalar_type)) as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (demand_index, (record, _, segments, scalar_type)) in self.ordered.iter().enumerate() {
+            let mut slot_index =
+                Self::hash_key(*record, segments.as_slice(), *scalar_type) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(demand_index);
+        }
+        self.slots = next_slots;
+    }
+
     fn retain(
         &mut self,
         record: StructuralTypeId,
@@ -46,14 +67,41 @@ impl ElementDemands {
         segments: Vec<Segment>,
         scalar_type: ScalarType,
     ) {
-        let lookup = self.by_key.binary_search_by(|&index| {
-            let entry = &self.ordered[index];
-            (entry.0, entry.2.as_slice(), entry.3).cmp(&(record, segments.as_slice(), scalar_type))
-        });
-        if let Err(insert_at) = lookup {
-            let index = self.ordered.len();
+        if self.slots.is_empty() {
+            if self
+                .ordered
+                .iter()
+                .any(|entry| entry.0 == record && entry.2 == segments && entry.3 == scalar_type)
+            {
+                return;
+            }
             self.ordered.push((record, root, segments, scalar_type));
-            self.by_key.insert(insert_at, index);
+            if self.ordered.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return;
+        }
+        if (self.ordered.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_key(record, segments.as_slice(), scalar_type) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(demand_index) => {
+                    let entry = &self.ordered[demand_index];
+                    if entry.0 == record && entry.2 == segments && entry.3 == scalar_type {
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let demand_index = self.ordered.len();
+                    self.ordered.push((record, root, segments, scalar_type));
+                    self.slots[slot_index] = Some(demand_index);
+                    return;
+                }
+            }
         }
     }
 
@@ -2032,5 +2080,46 @@ mod tests {
                 (other_record, other_root, path, integer(32)),
             ]
         );
+    }
+
+    #[test]
+    fn element_demands_spill_to_open_table_preserving_order_and_first_root() {
+        let record = StructuralTypeId::new(1).unwrap();
+        let mut demands = ElementDemands::default();
+        for element_index in (0u64..80u64).rev() {
+            let root = PlaceId::new(element_index + 1).unwrap();
+            demands.retain(
+                record,
+                root,
+                vec![Segment::Referent, Segment::FixedIndex(element_index)],
+                integer(32),
+            );
+        }
+        assert!(!demands.slots.is_empty());
+        assert_eq!(demands.ordered.len(), 80);
+
+        // Re-requesting existing paths with different roots keeps the first root and count.
+        for element_index in 0u64..80u64 {
+            demands.retain(
+                record,
+                PlaceId::new(500 + element_index).unwrap(),
+                vec![Segment::Referent, Segment::FixedIndex(element_index)],
+                integer(32),
+            );
+        }
+        assert_eq!(demands.ordered.len(), 80);
+        // Insertion order is strictly preserved (descending 79..=0) with original roots.
+        for (position, (stored_record, stored_root, stored_segments, stored_scalar)) in
+            demands.into_ordered().into_iter().enumerate()
+        {
+            let expected_index = 79u64 - position as u64;
+            assert_eq!(stored_record, record);
+            assert_eq!(stored_root, PlaceId::new(expected_index + 1).unwrap());
+            assert_eq!(
+                stored_segments,
+                vec![Segment::Referent, Segment::FixedIndex(expected_index)]
+            );
+            assert_eq!(stored_scalar, integer(32));
+        }
     }
 }
