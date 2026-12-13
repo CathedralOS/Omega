@@ -119,8 +119,7 @@ machine compute_within_rules_pass(
     terminates by term_count - pos
 {
     match pos < term_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let t: TermDef = terms[pos];
             let lhs_ok: bool = match t.lhs_term < pos {
@@ -526,8 +525,7 @@ machine zero_seen(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             seen[pos] = false;
             zero_seen(seen, pos + 1u64, len)
@@ -700,11 +698,96 @@ machine copy_u64_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[pos] = src[pos];
             copy_u64_slice(src, dst, pos + 1u64, len)
+        }
+    }
+}
+
+public data AxiomLiteralEquation [copy] {
+    subject_id: u64;
+    is_integer_literal: bool;
+}
+
+// 1:1 port of `build_literal_landing_table` in `proofs/prove/arithmetic/ranges.rs`:
+// scans `axioms[0..axiom_count]` once, recording the earliest axiom index that
+// equates each subject to an integer literal (`INVALID_VAL` when absent).
+public machine build_earliest_literal_landings(
+    axioms: @[AxiomLiteralEquation],
+    axiom_count: u64,
+    earliest_by_subject: @mutable [u64]
+)
+    requires axiom_count <= axioms.length
+{
+    let subject_count: u64 = earliest_by_subject.length;
+    fill_invalid(earliest_by_subject, 0u64, subject_count);
+    scan_axioms(axioms, axiom_count, 0u64, earliest_by_subject)
+
+    machine fill_invalid(
+        table: @mutable [u64],
+        slot_index: u64,
+        slot_count: u64
+    )
+        requires slot_count <= table.length && slot_index <= slot_count
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            false -> {},
+            true -> {
+                table[slot_index] = INVALID_VAL;
+                fill_invalid(table, slot_index + 1u64, slot_count)
+            }
+        }
+    }
+
+    machine scan_axioms(
+        axioms: @[AxiomLiteralEquation],
+        axiom_count: u64,
+        axiom_index: u64,
+        earliest_by_subject: @mutable [u64]
+    )
+        requires axiom_count <= axioms.length && axiom_index <= axiom_count
+        terminates by axiom_count - axiom_index
+    {
+        transition axiom_index < axiom_count {
+            false -> {},
+            true -> {
+                let row: AxiomLiteralEquation = axioms[axiom_index];
+                match row.is_integer_literal && row.subject_id < earliest_by_subject.length {
+                    true ->
+                        match earliest_by_subject[row.subject_id] == INVALID_VAL {
+                            true -> {
+                                earliest_by_subject[row.subject_id] = axiom_index;
+                            },
+                            false -> {}
+                        },
+                    false -> {}
+                };
+                scan_axioms(axioms, axiom_count, axiom_index + 1u64, earliest_by_subject)
+            }
+        }
+    }
+}
+
+// 1:1 port of `lookup_literal_landing` in `proofs/prove/arithmetic/ranges.rs`:
+// returns the earliest literal-landing axiom index strictly before `before_axiom`
+// in O(1), or `INVALID_VAL` if `before_axiom` is out of bounds or no earlier landing exists.
+public machine lookup_literal_landing(
+    earliest_by_subject: @[u64],
+    axiom_count: u64,
+    subject_id: u64,
+    before_axiom: u64
+) -> u64 {
+    match before_axiom == 0u64 || before_axiom > axiom_count || subject_id >= earliest_by_subject.length {
+        true -> INVALID_VAL,
+        false -> {
+            let earliest: u64 = earliest_by_subject[subject_id];
+            match earliest < before_axiom {
+                true -> earliest,
+                false -> INVALID_VAL
+            }
         }
     }
 }
