@@ -579,7 +579,7 @@ public machine evaluate(
                     let operand: NamedOperand = named_operand(src, ts, prog, state.owner, prior, i, end_i);
                     let name: u64 = operand.name;
                     let qualifier: u64 = operand.qualifier;
-                    transition name > 0 && name >= i && name < end_i {
+                    transition name > 0 && name < end_i {
                         true -> {
                             let cid: u64 = operand.declaration;
                             state.requires_binding = state.requires_binding || qualifier != 0;
@@ -591,7 +591,11 @@ public machine evaluate(
                                 },
                                 cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
                                     record_declaration(src, prog.decls[cid], vn, state);
-                                    evaluate(src, ts, prog, prior, name + 1, end_i, false, state, vn + 1, on)
+                                    let next: u64 = name + 1;
+                                    transition next > i && next <= end_i {
+                                        true -> evaluate(src, ts, prog, prior, next, end_i, false, state, vn + 1, on),
+                                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
+                                    }
                                 },
                                 _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: name }
                             }
