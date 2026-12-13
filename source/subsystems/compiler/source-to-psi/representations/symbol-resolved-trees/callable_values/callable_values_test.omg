@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -92,4 +91,27 @@ public machine test_visited_expression_dedup()
     require_true(!r3.inserted && r3.new_len == 2u64);
     let r4: |cv|::VisitedInsertResult = |cv|::insert_visited_expression(@mutable visited[..], r3.new_len, k3);
     require_true(r4.inserted && r4.new_len == 3u64);
+}
+
+public machine test_visited_expression_open_set()
+    satisfies CallableValuesTests::run
+    crashes? Trap
+{
+    let zero: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 0u64, arena_index: 0u32, generation: 0u32 };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keys: [|cv|::VisitedExpressionKey; 8] = [zero, zero, zero, zero, zero, zero, zero, zero];
+    let k1: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 1u64, arena_index: 5u32, generation: 1u32 };
+    let k2: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 0u64, arena_index: 9u32, generation: 1u32 };
+    let k3: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 1u64, arena_index: 5u32, generation: 2u32 };
+
+    let r1: |cv|::VisitedInsertResult = |cv|::insert_visited_expression_open(@mutable occupied[..], @mutable keys[..], 8u64, 0u64, k1);
+    require_true(r1.inserted && r1.new_len == 1u64);
+    let r2: |cv|::VisitedInsertResult = |cv|::insert_visited_expression_open(@mutable occupied[..], @mutable keys[..], 8u64, r1.new_len, k2);
+    require_true(r2.inserted && r2.new_len == 2u64);
+    let r3: |cv|::VisitedInsertResult = |cv|::insert_visited_expression_open(@mutable occupied[..], @mutable keys[..], 8u64, r2.new_len, k1);
+    require_true(!r3.inserted && r3.new_len == 2u64);
+    let r4: |cv|::VisitedInsertResult = |cv|::insert_visited_expression_open(@mutable occupied[..], @mutable keys[..], 8u64, r3.new_len, k3);
+    require_true(r4.inserted && r4.new_len == 3u64);
+    let r5: |cv|::VisitedInsertResult = |cv|::insert_visited_expression_open(@mutable occupied[..], @mutable keys[..], 8u64, r4.new_len, k3);
+    require_true(!r5.inserted && r5.new_len == 3u64);
 }
