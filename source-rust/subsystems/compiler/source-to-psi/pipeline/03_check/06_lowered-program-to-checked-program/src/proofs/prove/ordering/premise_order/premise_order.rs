@@ -10,10 +10,10 @@ pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
 
 use super::super::Direction;
 use super::super::{IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};
-use crate::known::ValueRows;
+use crate::known::{ValueFamily, ValueRows};
 use bignum::BigInt;
 use offset::{Edge, Relation, Subject};
-use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType};
+use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType, ValueId};
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy)]
@@ -160,13 +160,100 @@ struct DirEdge {
     ordinary: bool,
 }
 
+/// Flat two-pass CSR adjacency list keyed by `ValueFamily` slot (with rare
+/// sorted overflow fallback). Backports `proofs/ordering/premise_order.omg`'s
+/// `out_offsets`/`out_edges` and `in_offsets`/`in_edges` layout to Rust,
+/// eliminating per-value heap `Vec<DirEdge>` allocations in `OrderGraph`.
+struct DirEdgeCsr {
+    offsets: Vec<u32>,
+    edges: Vec<DirEdge>,
+    overflow: Vec<(ValueId, Vec<DirEdge>)>,
+}
+
+impl DirEdgeCsr {
+    fn push_overflow(overflow: &mut Vec<(ValueId, Vec<DirEdge>)>, value: ValueId, edge: DirEdge) {
+        let pos = match overflow.binary_search_by_key(&value, |(id, _)| *id) {
+            Ok(pos) => pos,
+            Err(pos) => {
+                overflow.insert(pos, (value, Vec::new()));
+                pos
+            }
+        };
+        overflow[pos].1.push(edge);
+    }
+
+    fn from_member_edges(
+        member_count: usize,
+        raw: Vec<(usize, DirEdge)>,
+        overflow: Vec<(ValueId, Vec<DirEdge>)>,
+    ) -> Self {
+        if raw.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                edges: Vec::new(),
+                overflow,
+            };
+        }
+        let mut offsets = vec![0u32; member_count + 1];
+        for &(slot, _) in &raw {
+            offsets[slot + 1] += 1;
+        }
+        for slot in 0..member_count {
+            offsets[slot + 1] += offsets[slot];
+        }
+        let total = offsets[member_count] as usize;
+        let placeholder = DirEdge {
+            neighbor: Subject::Zero,
+            weight: Weight::ZERO,
+            fact_index: 0,
+            reverse: false,
+            ordinary: false,
+        };
+        let mut edges = vec![placeholder; total];
+        let mut write_cursors = offsets[..member_count].to_vec();
+        for (slot, edge) in raw {
+            let write_pos = write_cursors[slot] as usize;
+            edges[write_pos] = edge;
+            write_cursors[slot] += 1;
+        }
+        Self {
+            offsets,
+            edges,
+            overflow,
+        }
+    }
+
+    fn get(&self, family: &ValueFamily, value: ValueId) -> &[DirEdge] {
+        if !family.contains_in_namespace(value) {
+            return &[];
+        }
+        if let Some(slot) = family.index(value) {
+            if self.offsets.is_empty() {
+                return &[];
+            }
+            let start = self.offsets[slot] as usize;
+            let end = self.offsets[slot + 1] as usize;
+            return &self.edges[start..end];
+        }
+        if self.overflow.is_empty() {
+            return &[];
+        }
+        self.overflow
+            .binary_search_by_key(&value, |(id, _)| *id)
+            .ok()
+            .map(|pos| self.overflow[pos].1.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
 /// Pre-parsed difference-constraint adjacency lists built lazily once per
 /// `Prover`. Avoids re-parsing `Edge::of` and `ScalarTerm::operands` on every
 /// Bellman-Ford visit, and supports meet-at-zero queries without fanning out
 /// from `Subject::Zero` into unrelated values.
 pub(in crate::proofs::prove) struct OrderGraph {
-    outgoing: ValueRows<Vec<DirEdge>>,
-    incoming: ValueRows<Vec<DirEdge>>,
+    family: ValueFamily,
+    outgoing: DirEdgeCsr,
+    incoming: DirEdgeCsr,
     zero_outgoing: Vec<DirEdge>,
     positive_starts: Vec<Subject>,
     active_subjects: Vec<Subject>,
@@ -175,14 +262,14 @@ pub(in crate::proofs::prove) struct OrderGraph {
 impl OrderGraph {
     fn outgoing(&self, subject: Subject) -> &[DirEdge] {
         match subject {
-            Subject::Value(id, _) => self.outgoing.get(id).map_or(&[], Vec::as_slice),
+            Subject::Value(id, _) => self.outgoing.get(&self.family, id),
             Subject::Zero => &self.zero_outgoing,
         }
     }
 
     fn incoming(&self, subject: Subject) -> &[DirEdge] {
         match subject {
-            Subject::Value(id, _) => self.incoming.get(id).map_or(&[], Vec::as_slice),
+            Subject::Value(id, _) => self.incoming.get(&self.family, id),
             Subject::Zero => &[],
         }
     }
@@ -286,10 +373,28 @@ impl Prover<'_> {
     }
 
     fn build_order_graph(&self) -> OrderGraph {
-        let mut outgoing = self.definitions.like(Vec::new());
-        let mut incoming = self.definitions.like(Vec::new());
+        let family = self.definitions.family().clone();
+        let member_count = family.len();
+        let mut raw_outgoing: Vec<(usize, DirEdge)> = Vec::new();
+        let mut overflow_outgoing: Vec<(ValueId, Vec<DirEdge>)> = Vec::new();
+        let mut raw_incoming: Vec<(usize, DirEdge)> = Vec::new();
+        let mut overflow_incoming: Vec<(ValueId, Vec<DirEdge>)> = Vec::new();
         let mut zero_outgoing = Vec::new();
         let mut positive_starts = Vec::new();
+
+        let push_directed = |raw: &mut Vec<(usize, DirEdge)>,
+                             overflow: &mut Vec<(ValueId, Vec<DirEdge>)>,
+                             id: ValueId,
+                             edge: DirEdge| {
+            if !family.contains_in_namespace(id) {
+                return;
+            }
+            if let Some(slot) = family.index(id) {
+                raw.push((slot, edge));
+            } else {
+                DirEdgeCsr::push_overflow(overflow, id, edge);
+            }
+        };
 
         for (index, fact) in self.facts.iter().enumerate() {
             let prop = fact.proposition();
@@ -321,22 +426,23 @@ impl Prover<'_> {
             };
             match edge.left.subject {
                 Subject::Value(id, _) => {
-                    if let Some(list) = outgoing.get_mut(id) {
-                        list.push(fwd);
-                    }
+                    push_directed(&mut raw_outgoing, &mut overflow_outgoing, id, fwd);
                 }
                 Subject::Zero => zero_outgoing.push(fwd),
             }
-            if let Subject::Value(id, _) = edge.right.subject
-                && let Some(list) = incoming.get_mut(id)
-            {
-                list.push(DirEdge {
-                    neighbor: edge.left.subject,
-                    weight: req.clone(),
-                    fact_index: index,
-                    reverse: false,
-                    ordinary,
-                });
+            if let Subject::Value(id, _) = edge.right.subject {
+                push_directed(
+                    &mut raw_incoming,
+                    &mut overflow_incoming,
+                    id,
+                    DirEdge {
+                        neighbor: edge.left.subject,
+                        weight: req.clone(),
+                        fact_index: index,
+                        reverse: false,
+                        ordinary,
+                    },
+                );
             }
             if edge.relation == Relation::Equal {
                 let neg = req.negate();
@@ -349,22 +455,23 @@ impl Prover<'_> {
                 };
                 match edge.right.subject {
                     Subject::Value(id, _) => {
-                        if let Some(list) = outgoing.get_mut(id) {
-                            list.push(bwd);
-                        }
+                        push_directed(&mut raw_outgoing, &mut overflow_outgoing, id, bwd);
                     }
                     Subject::Zero => zero_outgoing.push(bwd),
                 }
-                if let Subject::Value(id, _) = edge.left.subject
-                    && let Some(list) = incoming.get_mut(id)
-                {
-                    list.push(DirEdge {
-                        neighbor: edge.right.subject,
-                        weight: neg,
-                        fact_index: index,
-                        reverse: true,
-                        ordinary,
-                    });
+                if let Subject::Value(id, _) = edge.left.subject {
+                    push_directed(
+                        &mut raw_incoming,
+                        &mut overflow_incoming,
+                        id,
+                        DirEdge {
+                            neighbor: edge.right.subject,
+                            weight: neg,
+                            fact_index: index,
+                            reverse: true,
+                            ordinary,
+                        },
+                    );
                 }
             }
         }
@@ -379,8 +486,9 @@ impl Prover<'_> {
             .collect();
 
         OrderGraph {
-            outgoing,
-            incoming,
+            outgoing: DirEdgeCsr::from_member_edges(member_count, raw_outgoing, overflow_outgoing),
+            incoming: DirEdgeCsr::from_member_edges(member_count, raw_incoming, overflow_incoming),
+            family,
             zero_outgoing,
             positive_starts,
             active_subjects,
@@ -983,6 +1091,76 @@ pub(in crate::proofs::prove) fn math_order(
         Proposition::IntegerMathLessThan(left, right) => Some((true, left, right)),
         Proposition::IntegerMathLessOrEqual(left, right) => Some((false, left, right)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod csr_tests {
+    use super::{DirEdge, DirEdgeCsr, Subject, Weight};
+    use crate::known::{ProofValues, ValueFamily};
+    use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+
+    struct RangeValues(u64, usize);
+
+    impl ProofValues for RangeValues {
+        fn count(&self) -> usize {
+            self.1
+        }
+        fn identity(&self, position: usize) -> Option<ValueId> {
+            (position < self.1).then(|| ValueId::new(self.0 + position as u64).unwrap())
+        }
+        fn scalar_type(&self, _: ValueId) -> Option<ScalarType> {
+            None
+        }
+    }
+
+    fn named_bool(raw: u64) -> Proposition {
+        Proposition::Equal(
+            ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        )
+    }
+
+    fn dir_edge(fact_index: usize, weight: i128) -> DirEdge {
+        DirEdge {
+            neighbor: Subject::Zero,
+            weight: Weight::Small(weight),
+            fact_index,
+            reverse: false,
+            ordinary: true,
+        }
+    }
+
+    #[test]
+    fn dir_edge_csr_preserves_insertion_order_and_handles_empty_and_overflow() {
+        let props = [named_bool(1), named_bool(3)];
+        let family = ValueFamily::of(&RangeValues(1, 10), &props);
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+
+        let empty = DirEdgeCsr::from_member_edges(family.len(), Vec::new(), Vec::new());
+        assert!(empty.offsets.is_empty() && empty.edges.is_empty());
+        assert!(empty.get(&family, v1).is_empty());
+
+        let mut overflow = Vec::new();
+        DirEdgeCsr::push_overflow(&mut overflow, v2, dir_edge(9, -3));
+
+        let csr = DirEdgeCsr::from_member_edges(
+            family.len(),
+            vec![
+                (0, dir_edge(1, 2)),
+                (1, dir_edge(2, 4)),
+                (0, dir_edge(5, 7)),
+            ],
+            overflow,
+        );
+        let v1_facts: Vec<usize> = csr.get(&family, v1).iter().map(|e| e.fact_index).collect();
+        let v2_facts: Vec<usize> = csr.get(&family, v2).iter().map(|e| e.fact_index).collect();
+        let v3_facts: Vec<usize> = csr.get(&family, v3).iter().map(|e| e.fact_index).collect();
+        assert_eq!(v1_facts, vec![1, 5]);
+        assert_eq!(v2_facts, vec![9]);
+        assert_eq!(v3_facts, vec![2]);
     }
 }
 
