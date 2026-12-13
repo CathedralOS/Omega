@@ -236,8 +236,7 @@ public machine solve_reachable_callables(
                 out_unresolved[idx] = false;
                 clear_outputs(n, out_selected, out_unresolved, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -409,8 +408,7 @@ public machine solve_reachable_callables(
                                             true -> {
                                                 formal_ceiling[callee] = true;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                 }
                         };
@@ -851,8 +849,7 @@ public machine solve_reachable_callables(
         terminates by sites.length - idx
     {
         transition idx < sites.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let s: CallSiteDesc = sites[idx];
                 match s.caller < MAX_MACHINES && (reached_mask & bit_u64(s.caller)) != 0u64 {
@@ -869,12 +866,10 @@ public machine solve_reachable_callables(
                                     true -> {
                                         out_unresolved[idx] = s.constructed_mask == 0u64;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 finalize_sites(sites, reached_mask, formal_desc, formal_inputs, formal_ceiling, out_unresolved, idx + 1u64)
             }
@@ -925,8 +920,7 @@ public machine push_incoming_edge_intrusive(
                                 next_edge: new_node_id
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 }
             };
@@ -972,6 +966,104 @@ public machine collect_incoming_edges_intrusive(
                         let node: IncomingEdgeNode = edge_nodes[node_index];
                         out_invocations[written_count] = node.invocation_index;
                         walk_edges(node.next_edge, remaining_steps - 1u64, edge_nodes, out_invocations, written_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data DirtyQueueCounts [copy] {
+    site_queue_len: u64;
+    input_queue_len: u64;
+}
+
+// 1:1 port of `ReachedSolver::enqueue_dirty_site` / `enqueue_dirty_input`:
+// pushes `slot_id` into `queue_out` at `queue_len` only when `in_queue[slot_id]`
+// is false, providing O(1) deduplicated dirty-worklist insertion.
+public machine enqueue_dirty_slot(
+    slot_id: u32,
+    queue_len: u64,
+    queue_out: @mutable [u32],
+    in_queue: @mutable [bool]
+) -> u64
+    requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
+    ensures result <= queue_out.length
+{
+    let slot_index: u64 = slot_id as u64;
+    match slot_index < in_queue.length && queue_len < queue_out.length {
+        false -> queue_len,
+        true ->
+            match in_queue[slot_index] {
+                true -> queue_len,
+                false -> {
+                    in_queue[slot_index] = true;
+                    queue_out[queue_len] = slot_id;
+                    queue_len + 1u64
+                }
+            }
+    }
+}
+
+// 1:1 port of `ReachedSolver::notify_input_changed`:
+// walks the dependent dynamic sites and dependent formal inputs of a changed
+// formal input and enqueues only unqueued dependents into their dirty queues.
+public machine notify_input_dependents_intrusive(
+    formal_input_id: u64,
+    max_steps: u64,
+    dep_site_head: @[u32],
+    dep_site_nodes: @[IncomingEdgeNode],
+    dep_input_head: @[u32],
+    dep_input_nodes: @[IncomingEdgeNode],
+    site_queue: @mutable [u32],
+    site_in_queue: @mutable [bool],
+    site_queue_len: u64,
+    input_queue: @mutable [u32],
+    input_in_queue: @mutable [bool],
+    input_queue_len: u64
+) -> DirtyQueueCounts
+    requires max_steps <= 1048576u64
+        && site_queue_len <= site_queue.length
+        && site_queue.length <= 1048576u64
+        && input_queue_len <= input_queue.length
+        && input_queue.length <= 1048576u64
+    ensures result.site_queue_len <= site_queue.length && result.input_queue_len <= input_queue.length
+{
+    let next_site_len: u64 = match formal_input_id < dep_site_head.length {
+        false -> site_queue_len,
+        true -> walk_and_enqueue(dep_site_head[formal_input_id], max_steps, dep_site_nodes, site_queue, site_in_queue, site_queue_len)
+    };
+    let next_input_len: u64 = match formal_input_id < dep_input_head.length {
+        false -> input_queue_len,
+        true -> walk_and_enqueue(dep_input_head[formal_input_id], max_steps, dep_input_nodes, input_queue, input_in_queue, input_queue_len)
+    };
+    DirtyQueueCounts {
+        site_queue_len: next_site_len,
+        input_queue_len: next_input_len
+    }
+
+    machine walk_and_enqueue(
+        edge_cursor: u32,
+        remaining_steps: u64,
+        nodes: @[IncomingEdgeNode],
+        queue_out: @mutable [u32],
+        in_queue: @mutable [bool],
+        queue_len: u64
+    ) -> u64
+        requires remaining_steps <= 1048576u64 && queue_len <= queue_out.length && queue_out.length <= 1048576u64
+        ensures result <= queue_out.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
+            false -> queue_len,
+            true -> {
+                let node_index: u64 = edge_cursor as u64;
+                match node_index < nodes.length {
+                    false -> queue_len,
+                    true -> {
+                        let node: IncomingEdgeNode = nodes[node_index];
+                        let updated_len: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
+                        walk_and_enqueue(node.next_edge, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_len)
                     }
                 }
             }
