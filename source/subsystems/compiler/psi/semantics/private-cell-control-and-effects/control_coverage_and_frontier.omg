@@ -245,3 +245,249 @@ public machine frontier_queue_decision(
         }
     }
 }
+
+// =========================================================================
+// 1:1 port of `control.rs::VisitedCoordinateSet` (hash-prefiltered open set)
+// =========================================================================
+
+public const VISITED_COORD_INLINE_LIMIT: u64 = 16u64;
+public const VISITED_COORD_MAX_ENTRIES: u64 = 64u64;
+public const VISITED_COORD_SLOT_COUNT: u64 = 128u64;
+const VISITED_COORD_SLOT_MASK: u64 = 127u64;
+
+public data VisitedCoordinateKey [copy] {
+    head_frame: FramePos;
+    stack_depth: u64;
+    step_tag: u64;
+}
+
+public data VisitedCoordinateSet [copy] {
+    hashes: [u64; 64];
+    entries: [VisitedCoordinateKey; 64];
+    entry_count: u64;
+    slots: [u16; 128];
+    promoted: bool;
+}
+
+public machine visited_coordinate_set_new(
+) -> VisitedCoordinateSet {
+    zero_value::<VisitedCoordinateSet>()
+}
+
+machine coordinate_key_eq(
+    left: VisitedCoordinateKey,
+    right: VisitedCoordinateKey
+) -> bool {
+    left.stack_depth == right.stack_depth && left.step_tag == right.step_tag && frame_pos_cmp(left.head_frame, right.head_frame) == CMP_EQ
+}
+
+machine hash_coordinate_key(
+    key: VisitedCoordinateKey
+) -> u64 {
+    let m_lo: u64 = key.head_frame.machine_id & 4294967295u64;
+    let r_lo: u64 = key.head_frame.block_rank & 4294967295u64;
+    let op_lo: u64 = key.head_frame.operation & 4294967295u64;
+    let d_lo: u64 = key.stack_depth & 4294967295u64;
+    let s_lo: u64 = key.step_tag & 4294967295u64;
+    let combined: u64 = (m_lo * 2654435761u64) ^ (r_lo * 2246822519u64) ^ (op_lo * 3266489917u64) ^ (d_lo * 668265263u64) ^ (s_lo * 374761393u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine visited_coord_scan_inline(
+    hashes: @[u64],
+    entries: @[VisitedCoordinateKey],
+    entry_count: u64,
+    hash_value: u64,
+    key: VisitedCoordinateKey,
+    position: u64
+) -> bool
+    requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> false,
+        false ->
+            match hashes[position] == hash_value && coordinate_key_eq(entries[position], key) {
+                true -> true,
+                false -> visited_coord_scan_inline(hashes, entries, entry_count, hash_value, key, position + 1u64)
+            }
+    }
+}
+
+machine visited_coord_probe_slot(
+    hashes: @[u64],
+    entries: @[VisitedCoordinateKey],
+    slots: @[u16],
+    hash_value: u64,
+    key: VisitedCoordinateKey,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < VISITED_COORD_SLOT_COUNT && slots.length == VISITED_COORD_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> VISITED_COORD_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < hashes.length && entry_index < entries.length && hashes[entry_index] == hash_value && coordinate_key_eq(
+                            entries[entry_index],
+                            key
+                        ) {
+                        true -> slot_position,
+                        false ->
+                            visited_coord_probe_slot(
+                                hashes,
+                                entries,
+                                slots,
+                                hash_value,
+                                key,
+                                (slot_position + 1u64) & VISITED_COORD_SLOT_MASK,
+                                remaining_probes - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visited_coord_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < VISITED_COORD_MAX_ENTRIES && slot_position < VISITED_COORD_SLOT_COUNT && slots.length == VISITED_COORD_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> visited_coord_place_slot(slots, entry_index, (slot_position + 1u64) & VISITED_COORD_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine visited_coord_promote_loop(
+    set: @mutable VisitedCoordinateSet,
+    entry_index: u64
+)
+    requires entry_index <= set.entry_count && set.entry_count <= VISITED_COORD_MAX_ENTRIES
+    terminates by set.entry_count - entry_index
+{
+    transition entry_index == set.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = set.hashes[entry_index] & VISITED_COORD_SLOT_MASK;
+            visited_coord_place_slot(@mutable set.slots[..], entry_index, start_slot, VISITED_COORD_SLOT_COUNT);
+            visited_coord_promote_loop(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine visited_coordinate_set_contains(
+    set: @VisitedCoordinateSet,
+    key: VisitedCoordinateKey
+) -> bool {
+    match set.entry_count > VISITED_COORD_MAX_ENTRIES {
+        true -> false,
+        false -> {
+            let hash_value: u64 = hash_coordinate_key(key);
+            match !set.promoted {
+                true -> visited_coord_scan_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, key, 0u64),
+                false -> {
+                    let start_slot: u64 = hash_value & VISITED_COORD_SLOT_MASK;
+                    let slot: u64 = visited_coord_probe_slot(
+                        @set.hashes[..],
+                        @set.entries[..],
+                        @set.slots[..],
+                        hash_value,
+                        key,
+                        start_slot,
+                        VISITED_COORD_SLOT_COUNT
+                    );
+                    match slot < VISITED_COORD_SLOT_COUNT {
+                        true -> set.slots[slot] != 0u16,
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine visited_coordinate_set_insert(
+    set: @mutable VisitedCoordinateSet,
+    key: VisitedCoordinateKey
+) -> bool {
+    match set.entry_count > VISITED_COORD_MAX_ENTRIES {
+        true -> false,
+        false -> {
+            let hash_value: u64 = hash_coordinate_key(key);
+            match !set.promoted {
+                true ->
+                    match visited_coord_scan_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, key, 0u64) {
+                        true -> false,
+                        false ->
+                            match set.entry_count < VISITED_COORD_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = set.entry_count;
+                                    set.hashes[entry_index] = hash_value;
+                                    set.entries[entry_index] = key;
+                                    set.entry_count = entry_index + 1u64;
+                                    match set.entry_count > VISITED_COORD_INLINE_LIMIT {
+                                        true -> {
+                                            set.promoted = true;
+                                            visited_coord_promote_loop(set, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    },
+                false -> {
+                    let start_slot: u64 = hash_value & VISITED_COORD_SLOT_MASK;
+                    let slot: u64 = visited_coord_probe_slot(
+                        @set.hashes[..],
+                        @set.entries[..],
+                        @set.slots[..],
+                        hash_value,
+                        key,
+                        start_slot,
+                        VISITED_COORD_SLOT_COUNT
+                    );
+                    match slot < VISITED_COORD_SLOT_COUNT {
+                        false -> false,
+                        true ->
+                            match set.slots[slot] != 0u16 {
+                                true -> false,
+                                false ->
+                                    match set.entry_count < VISITED_COORD_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = set.entry_count;
+                                            set.hashes[entry_index] = hash_value;
+                                            set.entries[entry_index] = key;
+                                            set.entry_count = entry_index + 1u64;
+                                            set.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

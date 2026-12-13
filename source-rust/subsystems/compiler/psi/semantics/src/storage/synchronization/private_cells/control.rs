@@ -9,6 +9,106 @@ use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+/// Tracks returned arm indices for a forked execution. Forks up to 64 arms
+/// stay inline in a single bitmask without heap allocation (matching Omega
+/// `control_coverage_and_frontier.omg`), falling back to a sorted vector for
+/// larger sums.
+#[derive(Clone)]
+pub(super) enum ReturnedArms {
+    Inline(u64),
+    Overflow(Vec<usize>),
+}
+
+impl ReturnedArms {
+    fn single(arm: usize) -> Self {
+        if arm < u64::BITS as usize {
+            Self::Inline(1u64 << arm)
+        } else {
+            Self::Overflow(vec![arm])
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Inline(bits) => bits.count_ones() as usize,
+            Self::Overflow(arms) => arms.len(),
+        }
+    }
+
+    fn inline_to_sorted_vec(mut bits: u64) -> Vec<usize> {
+        let mut arms = Vec::with_capacity(bits.count_ones() as usize);
+        while bits != 0 {
+            let arm = bits.trailing_zeros() as usize;
+            arms.push(arm);
+            bits &= bits - 1;
+        }
+        arms
+    }
+
+    fn merge_sorted_vecs(left: &mut Vec<usize>, right: &[usize]) {
+        if right.is_empty() {
+            return;
+        }
+        if left.is_empty() {
+            left.extend_from_slice(right);
+            return;
+        }
+        if right.len() == 1 {
+            let arm = right[0];
+            if let Err(position) = find_sorted_slot_by(left, |existing| existing.cmp(&arm)) {
+                if position == left.len() {
+                    left.push(arm);
+                } else {
+                    left.insert(position, arm);
+                }
+            }
+            return;
+        }
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        let mut left_index = 0;
+        let mut right_index = 0;
+        while left_index < left.len() && right_index < right.len() {
+            match left[left_index].cmp(&right[right_index]) {
+                Ordering::Less => {
+                    merged.push(left[left_index]);
+                    left_index += 1;
+                }
+                Ordering::Greater => {
+                    merged.push(right[right_index]);
+                    right_index += 1;
+                }
+                Ordering::Equal => {
+                    merged.push(left[left_index]);
+                    left_index += 1;
+                    right_index += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&left[left_index..]);
+        merged.extend_from_slice(&right[right_index..]);
+        *left = merged;
+    }
+
+    fn join(&mut self, other: Self) {
+        match (self, other) {
+            (Self::Inline(left), Self::Inline(right)) => *left |= right,
+            (Self::Overflow(left), Self::Overflow(right)) => Self::merge_sorted_vecs(left, &right),
+            (Self::Overflow(left), Self::Inline(right)) => {
+                let expanded = Self::inline_to_sorted_vec(right);
+                Self::merge_sorted_vecs(left, &expanded);
+            }
+            (slot @ Self::Inline(_), Self::Overflow(right)) => {
+                let Self::Inline(left_bits) = *slot else {
+                    unreachable!()
+                };
+                let mut expanded = Self::inline_to_sorted_vec(left_bits);
+                Self::merge_sorted_vecs(&mut expanded, &right);
+                *slot = Self::Overflow(expanded);
+            }
+        }
+    }
+}
+
 /// Reaching a common successor from every arm restores its predecessor's
 /// coverage, including a sum with more than two admitted cases.
 #[derive(Clone, Default)]
@@ -17,7 +117,7 @@ pub(super) enum Coverage {
     All,
     Arms {
         fork: Rc<(Coverage, usize)>,
-        returned: Vec<usize>,
+        returned: ReturnedArms,
     },
     Partial,
 }
@@ -33,16 +133,8 @@ impl Coverage {
                     returned: more,
                 },
             ) if Rc::ptr_eq(fork, &incoming) => {
-                for arm in more {
-                    if let Err(at) = find_sorted_slot(returned, &arm) {
-                        if at == returned.len() {
-                            returned.push(arm);
-                        } else {
-                            returned.insert(at, arm);
-                        }
-                    }
-                }
-                if returned.len() == fork.1 {
+                returned.join(more);
+                if returned.count() == fork.1 {
                     *self = fork.0.clone();
                 }
             }
@@ -72,7 +164,7 @@ impl Execution<'_> {
             let mut selected = self.clone();
             selected.coverage = Coverage::Arms {
                 fork: coverage.clone(),
-                returned: vec![arm],
+                returned: ReturnedArms::single(arm),
             };
             Rc::make_mut(selected.stack.last_mut().expect("a fork has a frame")).selected_arm =
                 Some(arm);
@@ -80,7 +172,7 @@ impl Execution<'_> {
         }
         self.coverage = Coverage::Arms {
             fork: coverage,
-            returned: vec![last_arm],
+            returned: ReturnedArms::single(last_arm),
         };
         Rc::make_mut(self.stack.last_mut().expect("a fork has a frame")).selected_arm =
             Some(last_arm);
@@ -138,7 +230,7 @@ impl Execution<'_> {
     }
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct FramePosition {
     machine: MachineId,
     block_rank: usize,
@@ -148,7 +240,7 @@ struct FramePosition {
     arrival: Option<EdgeId>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Hash)]
 struct Coordinate(Vec<FramePosition>, Rc<Vec<usize>>);
 
 impl Ord for Coordinate {
@@ -174,6 +266,100 @@ impl PartialOrd for Coordinate {
 }
 
 const MAX_LINEAR_BLOCK_VISITS: usize = 65_536;
+const VISITED_COORDINATE_INLINE_LIMIT: usize = 16;
+
+fn hash_coordinate(coordinate: &Coordinate) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(coordinate)
+}
+
+#[derive(Default)]
+struct VisitedCoordinateSet {
+    entries: Vec<(u64, Coordinate)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedCoordinateSet {
+    fn contains(&self, coordinate: &Coordinate) -> bool {
+        let hash = hash_coordinate(coordinate);
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .any(|(entry_hash, entry)| *entry_hash == hash && entry == coordinate);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, entry) = &self.entries[entry_index];
+                    if *entry_hash == hash && entry == coordinate {
+                        return true;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => return false,
+            }
+        }
+    }
+
+    fn insert(&mut self, coordinate: Coordinate) -> bool {
+        let hash = hash_coordinate(&coordinate);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, entry)| *entry_hash == hash && entry == &coordinate)
+            {
+                return false;
+            }
+            self.entries.push((hash, coordinate));
+            if self.entries.len() > VISITED_COORDINATE_INLINE_LIMIT {
+                self.rebuild_slots((VISITED_COORDINATE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, entry) = &self.entries[entry_index];
+                    if *entry_hash == hash && entry == &coordinate {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, coordinate));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Frontier<'m> {
@@ -182,7 +368,7 @@ pub(super) struct Frontier<'m> {
     ranks: Facts<MachineId, Facts<BlockId, usize>>,
     /// Sorted descending by `Coordinate` so popping the smallest coordinate is O(1).
     pending: Vec<(Coordinate, Execution<'m>)>,
-    visited: Vec<Coordinate>,
+    visited: VisitedCoordinateSet,
 }
 
 impl<'m> Frontier<'m> {
@@ -225,7 +411,7 @@ impl<'m> Frontier<'m> {
             });
         }
         let key = Coordinate(coordinates, path.memory.step_alternatives.clone());
-        if find_sorted_slot(&self.visited, &key).is_ok() {
+        if self.visited.contains(&key) {
             return Err(path);
         }
         match find_sorted_slot_by(&self.pending, |(existing, _)| key.cmp(existing)) {
@@ -241,19 +427,9 @@ impl<'m> Frontier<'m> {
             return self.linear.take();
         }
         let (key, path) = self.pending.pop()?;
-        if let Err(index) = find_sorted_slot(&self.visited, &key) {
-            if index == self.visited.len() {
-                self.visited.push(key);
-            } else {
-                self.visited.insert(index, key);
-            }
-        }
+        self.visited.insert(key);
         Some(path)
     }
-}
-
-fn find_sorted_slot<T: Ord>(sorted: &[T], target: &T) -> Result<usize, usize> {
-    find_sorted_slot_by(sorted, |existing| existing.cmp(target))
 }
 
 fn find_sorted_slot_by<T>(
@@ -280,5 +456,79 @@ fn find_sorted_slot_by<T>(
     match sorted[1..last_index].binary_search_by(cmp) {
         Ok(offset) => Ok(1 + offset),
         Err(offset) => Err(1 + offset),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Coordinate, Coverage, FramePosition, ReturnedArms, VisitedCoordinateSet};
+    use semantic_vocabulary::MachineId;
+    use std::rc::Rc;
+
+    #[test]
+    fn coverage_join_inline_bitmask_and_overflow_merge() {
+        let fork = Rc::new((Coverage::All, 3));
+        let mut left = Coverage::Arms {
+            fork: fork.clone(),
+            returned: ReturnedArms::single(0),
+        };
+        left.join(Coverage::Arms {
+            fork: fork.clone(),
+            returned: ReturnedArms::single(2),
+        });
+        assert!(matches!(left, Coverage::Arms { .. }));
+        left.join(Coverage::Arms {
+            fork,
+            returned: ReturnedArms::single(1),
+        });
+        assert!(matches!(left, Coverage::All));
+
+        let large_fork = Rc::new((Coverage::All, 66));
+        let mut combined = Coverage::Arms {
+            fork: large_fork.clone(),
+            returned: ReturnedArms::single(0),
+        };
+        for arm in 1..65 {
+            combined.join(Coverage::Arms {
+                fork: large_fork.clone(),
+                returned: ReturnedArms::single(arm),
+            });
+            assert!(matches!(combined, Coverage::Arms { .. }));
+        }
+        combined.join(Coverage::Arms {
+            fork: large_fork,
+            returned: ReturnedArms::single(65),
+        });
+        assert!(matches!(combined, Coverage::All));
+    }
+
+    #[test]
+    fn visited_coordinate_set_promotes_past_inline_threshold() {
+        let mut visited = VisitedCoordinateSet::default();
+        let make_coordinate = |step: usize| {
+            Coordinate(
+                vec![FramePosition {
+                    machine: MachineId::new((step as u64 % 7) + 1).unwrap(),
+                    block_rank: step % 5,
+                    operation: step,
+                    cleanup: 0,
+                    arm: Some(step % 3),
+                    arrival: None,
+                }],
+                Rc::new(vec![step % 4]),
+            )
+        };
+        for step in 0..48 {
+            let coordinate = make_coordinate(step);
+            assert!(!visited.contains(&coordinate));
+            assert!(visited.insert(coordinate));
+            assert!(visited.contains(&make_coordinate(step)));
+            assert!(!visited.insert(make_coordinate(step)));
+        }
+        assert!(visited.slots.is_some());
+        for step in 0..48 {
+            assert!(visited.contains(&make_coordinate(step)));
+        }
+        assert!(!visited.contains(&make_coordinate(999)));
     }
 }
