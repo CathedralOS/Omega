@@ -276,50 +276,101 @@ public machine names_requirement(
     }
 }
 
-machine shift_selection_key_right(
+machine sift_down_selection_keys(
     keys: @mutable [SelectionDeclarationKey],
-    insert_position: u64,
-    key_value: SelectionDeclarationKey
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_position < keys.length
-    terminates by insert_position
+    requires heap_length <= keys.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match insert_position == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            keys[0u64] = key_value;
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_key: SelectionDeclarationKey = keys[previous_index];
-            match compare_selection_key(previous_key, key_value) == ORDER_GREATER {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < keys.length {
+                false -> {},
                 true -> {
-                    keys[insert_position] = previous_key;
-                    shift_selection_key_right(keys, previous_index, key_value)
-                },
-                false -> {
-                    keys[insert_position] = key_value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match compare_selection_key(keys[left_child], keys[root_index]) == ORDER_GREATER {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < keys.length {
+                        true ->
+                            match compare_selection_key(keys[right_child], keys[largest_with_left]) == ORDER_GREATER {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SelectionDeclarationKey = keys[root_index];
+                            keys[root_index] = keys[largest_index];
+                            keys[largest_index] = saved_root;
+                            sift_down_selection_keys(keys, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_selection_keys_loop(
+machine build_selection_keys_heap(
     keys: @mutable [SelectionDeclarationKey],
-    key_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= keys.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_selection_keys(keys, heap_length, root_index, 64u64);
+            build_selection_keys_heap(keys, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_selection_keys_heap(
+    keys: @mutable [SelectionDeclarationKey],
+    heap_length: u64
+)
+    requires heap_length <= keys.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_key: SelectionDeclarationKey = keys[0u64];
+            keys[0u64] = keys[last_index];
+            keys[last_index] = top_key;
+            sift_down_selection_keys(keys, last_index, 0u64, 64u64);
+            extract_selection_keys_heap(keys, last_index)
+        }
+    }
+}
+
+machine sort_selection_keys_heapsort(
+    keys: @mutable [SelectionDeclarationKey],
+    key_count: u64
 )
     requires key_count <= keys.length
-    requires current_index <= key_count
-    terminates by key_count - current_index
 {
-    match current_index < key_count {
+    match key_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let current_key: SelectionDeclarationKey = keys[current_index];
-            shift_selection_key_right(keys, current_index, current_key);
-            sort_selection_keys_loop(keys, key_count, current_index + 1u64)
+            build_selection_keys_heap(keys, key_count, key_count / 2u64);
+            extract_selection_keys_heap(keys, key_count);
         }
     }
 }
@@ -384,9 +435,8 @@ machine sort_and_dedup_selection_keys(
         true -> key_count,
         false -> {
             match is_sorted_selection_keys_loop(keys, key_count, 1u64) {
-                true -> {
-                },
-                false -> sort_selection_keys_loop(keys, key_count, 1u64)
+                true -> {},
+                false -> sort_selection_keys_heapsort(keys, key_count)
             };
             dedup_selection_keys_loop(keys, key_count, 1u64, 1u64)
         }
@@ -594,50 +644,101 @@ machine requirement_selected_in_keys(
     }
 }
 
-machine shift_u64_right(
+machine sift_down_u64(
     values: @mutable [u64],
-    insert_position: u64,
-    value: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_position < values.length
-    terminates by insert_position
+    requires heap_length <= values.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match insert_position == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            values[0u64] = value;
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_value: u64 = values[previous_index];
-            match previous_value > value {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < values.length {
+                false -> {},
                 true -> {
-                    values[insert_position] = previous_value;
-                    shift_u64_right(values, previous_index, value)
-                },
-                false -> {
-                    values[insert_position] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match values[root_index] < values[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < values.length {
+                        true ->
+                            match values[largest_with_left] < values[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[largest_index];
+                            values[largest_index] = saved_root;
+                            sift_down_u64(values, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_loop(
+machine build_u64_heap(
     values: @mutable [u64],
-    value_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= values.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(values, heap_length, root_index, 64u64);
+            build_u64_heap(values, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    values: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= values.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, last_index, 0u64, 64u64);
+            extract_u64_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    value_count: u64
 )
     requires value_count <= values.length
-    requires current_index <= value_count
-    terminates by value_count - current_index
 {
-    match current_index < value_count {
+    match value_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let current_value: u64 = values[current_index];
-            shift_u64_right(values, current_index, current_value);
-            sort_u64_loop(values, value_count, current_index + 1u64)
+            build_u64_heap(values, value_count, value_count / 2u64);
+            extract_u64_heap(values, value_count);
         }
     }
 }
@@ -776,9 +877,8 @@ public machine explicit_build_requirements(
                         true -> raw_boundary_count,
                         false -> {
                             match is_sorted_u64_loop(out_boundaries, raw_boundary_count, 1u64) {
-                                true -> {
-                                },
-                                false -> sort_u64_loop(out_boundaries, raw_boundary_count, 1u64)
+                                true -> {},
+                                false -> sort_u64_heapsort(out_boundaries, raw_boundary_count)
                             };
                             dedup_u64_loop(out_boundaries, raw_boundary_count, 1u64, 1u64)
                         }
