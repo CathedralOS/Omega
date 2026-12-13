@@ -4316,6 +4316,29 @@ machine check_unsigned_distance_endpoints(
     require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_exact_unsigned_order(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let distance: @[u8] = "machine next(a:u64,n:u64) -> u64 requires a < n ensures result <= n, n - result < n - a { a + 1 }";
+    require_true(compile_and_check_mono(distance, ts, prog, mono, ir, cs));
+    let common: @[u8] = "machine bump(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 < result { 2 * x + 2 }";
+    require_true(compile_and_check_mono(common, ts, prog, mono, ir, cs));
+    let equal: @[u8] = "machine same(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 <= result { 2 * x + 1 }";
+    require_true(compile_and_check_mono(equal, ts, prog, mono, ir, cs));
+    let strict: @[u8] = "machine same(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 < result { 2 * x + 1 }";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let reversed: @[u8] = "machine next(a:u64,n:u64) -> u64 requires a < n ensures result <= n, n - a < n - result { a + 1 }";
+    require_true(!compile_and_check_mono(reversed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_polynomial_rank_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

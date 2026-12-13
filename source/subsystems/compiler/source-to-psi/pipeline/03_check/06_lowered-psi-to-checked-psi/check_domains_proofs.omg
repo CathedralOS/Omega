@@ -3824,6 +3824,7 @@ machine proves_product_premise(
 
 // Use current operand facts for an order computed before a branch refinement.
 machine proves_live_integer_order(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     value: u64,
@@ -3831,10 +3832,11 @@ machine proves_live_integer_order(
 ) -> bool {
     let def: u64 = |psi|::defining_inst(ir, value, before);
     transition def > 0 && def < |psi|::MAX_INSTS && (ir.insts[def].op == |psi|::OP_CMP_LE || ir.insts[def].op == |psi|::OP_CMP_LT) {
-        true -> prove_order(ir, cs, ir.insts[def], def),
+        true -> prove_order(prog, ir, cs, ir.insts[def], def),
         _ -> false
     }
     machine prove_order(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         cmp: |psi|::Inst,
@@ -3842,8 +3844,15 @@ machine proves_live_integer_order(
     ) -> bool {
         let hi: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg0, before, false);
         let lo: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg1, before, true);
-        (hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (cmp.op == |psi|::OP_CMP_LE && |cint|::sm_eq(hi.val, lo.val)))) || (cmp.op == |psi|::OP_CMP_LE
-            && same_entry_slice_length(ir, cs, cmp.arg0, cmp.arg1, before))
+        let inclusive: bool = cmp.op == |psi|::OP_CMP_LE;
+        transition {
+            hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (inclusive && |cint|::sm_eq(hi.val, lo.val))) -> true,
+            inclusive && same_entry_slice_length(ir, cs, cmp.arg0, cmp.arg1, before) -> true,
+            _ -> {
+                let order: u8 = polynomial_order(prog, ir, cs, cmp.arg1, cmp.arg0, before);
+                order == |arena|::EDGE_STRICT || (inclusive && order == |arena|::EDGE_PRESERVE)
+            }
+        }
     }
     machine same_entry_slice_length(
         ir: @|psi|::TerminalMachine,
@@ -4017,7 +4026,7 @@ public machine check_assert_inst(
             _ -> failure
         };
         transition {
-            proof_assertion_holds(ir, ins, idx, cs) -> true,
+            proof_assertion_holds(prog, ir, ins, idx, cs) -> true,
             ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && natural_identity(ir, ins.arg1, idx) -> {
                 mutable expansion: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
                 let proved: bool = proves_poly_eq(prog, ir, ins.arg1, idx, true, @mutable expansion);
@@ -4459,7 +4468,7 @@ public machine check_assert_inst(
                         ir,
                         cs,
                         cv
-                    ) || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
+                    ) || proves_live_integer_order(prog, ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
                         || (is_req && proves_product_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
                         ir,
                         cs,
@@ -6486,25 +6495,24 @@ machine difference_rank_step(
     }
 }
 
-// Cancel shared terms in the exact difference between entry and successor.
-// A zero difference preserves this component and leaves cycle progress to
-// the existing lexicographic and SCC checks.
-machine polynomial_rank_step(
+// A positive upper - lower establishes strict order. Zero permits
+// equality only. Both assertions and rank steps need the same evidence.
+machine polynomial_order(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
-    entry: u64,
-    next: u64,
+    upper: u64,
+    lower: u64,
     before: u64
 ) -> u8 {
-    let carrier: u16 = match entry > 0 && entry < |psi|::MAX_VALS && |cpoly|::exact_unsigned_carrier(ir.vals[entry].type_id) {
-        true -> ir.vals[entry].type_id,
+    let carrier: u16 = match upper > 0 && upper < |psi|::MAX_VALS && |cpoly|::exact_unsigned_carrier(ir.vals[upper].type_id) {
+        true -> ir.vals[upper].type_id,
         _ -> |psi|::TY_NONE
     };
-    let left: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, entry, before, carrier);
+    let left: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, upper, before, carrier);
     transition left.status == |polynomial|::POLY_OK {
         true -> {
-            let right: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, next, before, carrier);
+            let right: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, lower, before, carrier);
             transition right.status == |polynomial|::POLY_OK {
                 true -> {
                     let delta: |polynomial|::ConstDiffResult = |polynomial|::poly_constant_difference(left.form, right.form);
@@ -6634,7 +6642,7 @@ public machine check_rank_check_inst(
                             // need not be equality. Look for a strict delta before advancing
                             // to the next component or closing a preserving SCC edge.
                             _ -> {
-                                let delta: u8 = polynomial_rank_step(prog, ir, cs, ev, nv, idx);
+                                let delta: u8 = polynomial_order(prog, ir, cs, ev, nv, idx);
                                 transition {
                                     delta == |arena|::EDGE_STRICT -> finish_strict(eid, cs),
                                     delta == |arena|::EDGE_PRESERVE || difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) ->
@@ -7790,13 +7798,14 @@ machine proves_entry_identity(
 }
 
 machine proof_assertion_holds(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
 ) -> bool {
     let val_ok: bool = ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && chk_bool_val(cs, ins.arg1);
-    cs.blk_dead != 0 || val_ok || proves_live_integer_order(ir, cs, ins.arg1, idx) || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(
+    cs.blk_dead != 0 || val_ok || proves_live_integer_order(prog, ir, cs, ins.arg1, idx) || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(
         ir,
         cs,
         ins.arg1,
