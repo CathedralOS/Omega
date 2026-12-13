@@ -80,7 +80,8 @@ fn trace(fields: &[&str], problem: &Problem, output: &mut impl Write) {
     assert_eq!(vertices.len(), candidates.len());
     let mut roots = vertices.clone();
     let edges = pairs(fields[4]);
-    let position = |id| vertices.iter().position(|&entry| entry == id).unwrap();
+    let vertex_lookup = structure::VertexIdLookup::from_ids(&vertices);
+    let position = |id| vertex_lookup.get(id).unwrap();
     let links = fields[5]
         .split_whitespace()
         .map(|pair| ("tie", pair))
@@ -110,18 +111,12 @@ fn trace(fields: &[&str], problem: &Problem, output: &mut impl Write) {
                 }
             }
         }
-        let mut ids = Vec::new();
+        let mut id_lookup = structure::VertexIdLookup::new();
         let mapping: Vec<_> = roots
             .iter()
-            .map(|&root| {
-                if let Some(index) = ids.iter().position(|&entry| entry == root) {
-                    index
-                } else {
-                    ids.push(root);
-                    ids.len() - 1
-                }
-            })
+            .map(|&root| id_lookup.get_or_insert(root))
             .collect();
+        let ids = id_lookup.into_ids();
         let remap = |rows: &[(usize, usize)]| {
             rows.iter()
                 .map(|&(left, right)| (mapping[position(left)], mapping[position(right)]))
@@ -202,7 +197,8 @@ fn factor_graphs(fields: &[&str], problem: &Problem, output: &mut impl Write) {
         .split_whitespace()
         .map(|id| id.parse::<usize>().unwrap())
         .collect::<Vec<_>>();
-    let position = |id| ids.iter().position(|&entry| entry == id).unwrap();
+    let id_lookup = structure::VertexIdLookup::from_ids(&ids);
+    let position = |id| id_lookup.get(id).unwrap();
     let links = fields[5]
         .split_whitespace()
         .chain(fields[6].split_whitespace())
@@ -405,10 +401,7 @@ fn every_recorded_path_yields_its_induced_cycle() {
         assert_eq!(before.lift(&cycle, path[0], path[size - 1]), path);
         edges.last_mut().unwrap().1 = 0;
         let after = Graph::new(path[..size - 1].to_vec(), &edges);
-        let witness = cycle
-            .iter()
-            .map(|id| after.ids.iter().position(|item| item == id).unwrap())
-            .collect();
+        let witness = cycle.iter().map(|&id| after.index_of(id)).collect();
         assert!(after.check(&Certificate::Hole(witness)));
     }
 }

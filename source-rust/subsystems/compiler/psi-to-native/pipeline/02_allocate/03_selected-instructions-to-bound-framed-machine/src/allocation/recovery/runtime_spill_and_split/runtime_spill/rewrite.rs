@@ -470,15 +470,247 @@ pub(crate) fn apply_runtime_spills_batch(
     Ok(transformed)
 }
 
-fn slot_entries_mut<T>(
-    entries: &mut Vec<(LocalStorageSlotId, Vec<T>)>,
-    slot: LocalStorageSlotId,
-) -> &mut Vec<T> {
-    if let Some(pos) = entries.iter().position(|(existing, _)| *existing == slot) {
-        return &mut entries[pos].1;
+const INLINE_SLOT_ENTRY_LIMIT: usize = 16;
+
+struct SlotEntryTable<T> {
+    entries: Vec<(LocalStorageSlotId, Vec<T>)>,
+    buckets: Vec<Option<usize>>,
+}
+
+impl<T> SlotEntryTable<T> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
     }
-    entries.push((slot, Vec::new()));
-    &mut entries.last_mut().unwrap().1
+
+    fn slot_hash(slot: LocalStorageSlotId) -> usize {
+        use std::hash::{Hash, Hasher};
+
+        struct FnvHasher(u64);
+        impl Hasher for FnvHasher {
+            fn finish(&self) -> u64 {
+                self.0
+            }
+            fn write(&mut self, bytes: &[u8]) {
+                for &byte in bytes {
+                    self.0 ^= u64::from(byte);
+                    self.0 = self.0.wrapping_mul(0x0000_0100_0000_01B3);
+                }
+            }
+        }
+        let mut hasher = FnvHasher(0xCBF2_9CE4_8422_2325);
+        slot.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+
+    fn position(&self, slot: LocalStorageSlotId) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == slot);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut probe = Self::slot_hash(slot) & mask;
+        while let Some(entry_index) = self.buckets[probe] {
+            if self.entries[entry_index].0 == slot {
+                return Some(entry_index);
+            }
+            probe = (probe + 1) & mask;
+        }
+        None
+    }
+
+    fn rebuild_buckets(&mut self, table_size: usize) {
+        self.buckets.clear();
+        self.buckets.resize(table_size, None);
+        let mask = table_size - 1;
+        for (entry_index, (slot, _)) in self.entries.iter().enumerate() {
+            let mut probe = Self::slot_hash(*slot) & mask;
+            while self.buckets[probe].is_some() {
+                probe = (probe + 1) & mask;
+            }
+            self.buckets[probe] = Some(entry_index);
+        }
+    }
+
+    fn entry_mut(&mut self, slot: LocalStorageSlotId) -> &mut Vec<T> {
+        if let Some(pos) = self.position(slot) {
+            return &mut self.entries[pos].1;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((slot, Vec::new()));
+        if self.buckets.is_empty() {
+            if self.entries.len() > INLINE_SLOT_ENTRY_LIMIT {
+                self.rebuild_buckets((self.entries.len() * 2).next_power_of_two());
+            }
+        } else {
+            if self.entries.len() * 2 >= self.buckets.len() {
+                self.rebuild_buckets(self.buckets.len() * 2);
+            } else {
+                let mask = self.buckets.len() - 1;
+                let mut probe = Self::slot_hash(slot) & mask;
+                while self.buckets[probe].is_some() {
+                    probe = (probe + 1) & mask;
+                }
+                self.buckets[probe] = Some(entry_index);
+            }
+        }
+        &mut self.entries[entry_index].1
+    }
+
+    fn get(&self, slot: LocalStorageSlotId) -> &[T] {
+        self.position(slot)
+            .map(|pos| self.entries[pos].1.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+struct UseReloadLookup {
+    entries: Vec<(
+        selected_instructions::SelectedInstructionId,
+        VirtualRegisterId,
+    )>,
+    buckets: Vec<Option<usize>>,
+}
+
+impl UseReloadLookup {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn id_hash(id: selected_instructions::SelectedInstructionId) -> usize {
+        (id.0 as usize).wrapping_mul(0x9E37_79B9_7F4A_7C15usize) >> 16
+    }
+
+    fn rebuild_buckets(&mut self, table_size: usize) {
+        self.buckets.clear();
+        self.buckets.resize(table_size, None);
+        let mask = table_size - 1;
+        for (entry_index, &(id, _)) in self.entries.iter().enumerate() {
+            let mut probe = Self::id_hash(id) & mask;
+            while self.buckets[probe].is_some() {
+                probe = (probe + 1) & mask;
+            }
+            self.buckets[probe] = Some(entry_index);
+        }
+    }
+
+    fn record_if_new(
+        &mut self,
+        id: selected_instructions::SelectedInstructionId,
+        reloaded: VirtualRegisterId,
+    ) {
+        if self
+            .entries
+            .last()
+            .is_some_and(|&(last_id, _)| last_id == id)
+        {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((id, reloaded));
+        if self.buckets.is_empty() {
+            if self.entries.len() > INLINE_SLOT_ENTRY_LIMIT {
+                self.rebuild_buckets((self.entries.len() * 2).next_power_of_two());
+            }
+        } else if self.entries.len() * 2 >= self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len() * 2);
+        } else {
+            let mask = self.buckets.len() - 1;
+            let mut probe = Self::id_hash(id) & mask;
+            while self.buckets[probe].is_some() {
+                probe = (probe + 1) & mask;
+            }
+            self.buckets[probe] = Some(entry_index);
+        }
+    }
+
+    fn get(&self, id: selected_instructions::SelectedInstructionId) -> Option<VirtualRegisterId> {
+        if self.buckets.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|&&(existing, _)| existing == id)
+                .map(|&(_, reg)| reg);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut probe = Self::id_hash(id) & mask;
+        while let Some(entry_index) = self.buckets[probe] {
+            let (existing, reg) = self.entries[entry_index];
+            if existing == id {
+                return Some(reg);
+            }
+            probe = (probe + 1) & mask;
+        }
+        None
+    }
+}
+
+struct BlockStructuralUseIndex {
+    offsets: Vec<usize>,
+    indices: Vec<usize>,
+    needs_use_reloads: Vec<bool>,
+}
+
+impl BlockStructuralUseIndex {
+    fn build(admitted: &RuntimeSpillDerivation<'_>) -> Self {
+        let block_count = admitted.block_count;
+        let structural_uses = &admitted.structural_uses;
+        if structural_uses.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                indices: Vec::new(),
+                needs_use_reloads: Vec::new(),
+            };
+        }
+        let mut offsets = vec![0usize; block_count + 1];
+        let mut needs_use_reloads = vec![false; block_count];
+        for pending in structural_uses {
+            if pending.block < block_count {
+                offsets[pending.block + 1] += 1;
+                if !pending.dedicated_reload {
+                    needs_use_reloads[pending.block] = true;
+                }
+            }
+        }
+        for block_index in 0..block_count {
+            offsets[block_index + 1] += offsets[block_index];
+        }
+        let mut cursors = offsets[..block_count].to_vec();
+        let mut indices = vec![0usize; offsets[block_count]];
+        for (use_index, pending) in structural_uses.iter().enumerate() {
+            if pending.block < block_count {
+                let slot = cursors[pending.block];
+                indices[slot] = use_index;
+                cursors[pending.block] = slot + 1;
+            }
+        }
+        Self {
+            offsets,
+            indices,
+            needs_use_reloads,
+        }
+    }
+
+    fn needs_use_reloads(&self, block_index: usize) -> bool {
+        self.needs_use_reloads
+            .get(block_index)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    fn indices_for_block(&self, block_index: usize) -> &[usize] {
+        if self.offsets.is_empty() || block_index + 1 >= self.offsets.len() {
+            return &[];
+        }
+        &self.indices[self.offsets[block_index]..self.offsets[block_index + 1]]
+    }
 }
 
 /// Apply an already-derived runtime spill in place on an owned
@@ -491,14 +723,10 @@ pub(crate) fn apply_runtime_spill(
     admitted: RuntimeSpillDerivation<'_>,
 ) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeSpillError> {
     let private_slot = admitted.assignment.private;
-    let mut reused_boundaries: Vec<(
-        LocalStorageSlotId,
-        Vec<selected_instructions::SelectedInstructionId>,
-    )> = Vec::new();
-    let mut reused_reloads: Vec<(
-        LocalStorageSlotId,
-        Vec<(usize, selected_instructions::SelectedInstructionId)>,
-    )> = Vec::new();
+    let mut reused_boundaries: SlotEntryTable<selected_instructions::SelectedInstructionId> =
+        SlotEntryTable::new();
+    let mut reused_reloads: SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)> =
+        SlotEntryTable::new();
     transformed
         .functions
         .function_parts_mut(
@@ -547,28 +775,76 @@ pub(crate) fn apply_runtime_spill(
                         ));
                     }
                 }
+                let self_pass_by_block = if admitted.self_pass_edges.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut table = vec![None; admitted.block_count];
+                    for (edge_index, edge) in admitted.self_pass_edges.iter().enumerate() {
+                        if edge.block_index < table.len() && table[edge.block_index].is_none() {
+                            table[edge.block_index] = Some(edge_index);
+                        }
+                    }
+                    table
+                };
+                let block_has_elision = if allow_same_slot_elision
+                    && !admitted.assignment.elided_instructions.is_empty()
+                {
+                    let mut flags = vec![false; admitted.block_count];
+                    for &(block, _) in &admitted.assignment.elided_instructions {
+                        if block < flags.len() {
+                            flags[block] = true;
+                        }
+                    }
+                    flags
+                } else {
+                    Vec::new()
+                };
+                let block_has_preheader = if preheader_reloads.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut flags = vec![false; admitted.block_count];
+                    for &(preheader, _, _) in &preheader_reloads {
+                        if preheader < flags.len() {
+                            flags[preheader] = true;
+                        }
+                    }
+                    flags
+                };
+                let block_has_definition = if admitted.definitions.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut flags = vec![false; admitted.block_count];
+                    for definition in &admitted.definitions {
+                        if definition.block_index < flags.len() {
+                            flags[definition.block_index] = true;
+                        }
+                    }
+                    flags
+                };
+                let structural_use_index = BlockStructuralUseIndex::build(&admitted);
                 for block_index in 0..admitted.block_count {
-                    let self_pass = admitted
-                        .self_pass_edges
-                        .iter()
-                        .find(|edge| edge.block_index == block_index);
-                    let has_block_elision = allow_same_slot_elision
-                        && admitted
-                            .assignment
-                            .elided_instructions
-                            .iter()
-                            .any(|&(b, _)| b == block_index);
-                    let has_preheader_hoist = preheader_reloads
-                        .iter()
-                        .any(|(preheader, _, _)| *preheader == block_index);
+                    let self_pass = self_pass_by_block
+                        .get(block_index)
+                        .copied()
+                        .flatten()
+                        .map(|edge_index| &admitted.self_pass_edges[edge_index]);
+                    let has_block_elision = block_has_elision
+                        .get(block_index)
+                        .copied()
+                        .unwrap_or(false);
+                    let has_preheader_hoist = block_has_preheader
+                        .get(block_index)
+                        .copied()
+                        .unwrap_or(false);
+                    let has_definition = block_has_definition
+                        .get(block_index)
+                        .copied()
+                        .unwrap_or(false);
                     if self_pass.is_none()
                         && !has_block_elision
                         && !has_preheader_hoist
                         && admitted.use_blocks.binary_search(&block_index).is_err()
-                        && !admitted
-                            .definitions
-                            .iter()
-                            .any(|definition| definition.block_index == block_index)
+                        && !has_definition
                     {
                         continue;
                     }
@@ -580,14 +856,8 @@ pub(crate) fn apply_runtime_spill(
                         .unwrap_or(false);
                     let shared = admitted.shared_reload[block_index];
                     let mut open_reload = None;
-                    let needs_use_reloads = admitted
-                        .structural_uses
-                        .iter()
-                        .any(|pending| pending.block == block_index && !pending.dedicated_reload);
-                    let mut use_reloads: Vec<(
-                        selected_instructions::SelectedInstructionId,
-                        VirtualRegisterId,
-                    )> = Vec::new();
+                    let needs_use_reloads = structural_use_index.needs_use_reloads(block_index);
+                    let mut use_reloads = UseReloadLookup::new();
                     let (block_id, old_instructions, mut terminator) =
                         blocks.take_block_contents(block_index);
                     let terminator_id = super::control(&terminator).0.id;
@@ -635,7 +905,7 @@ pub(crate) fn apply_runtime_spill(
                         }
                         let (registers, sequence) = store.into_streams();
                         if store_slot != private_slot {
-                            let entry = slot_entries_mut(&mut reused_boundaries, store_slot);
+                            let entry = reused_boundaries.entry_mut(store_slot);
                             for emitted in &sequence {
                                 entry.push(emitted.id);
                             }
@@ -775,11 +1045,9 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                slot_entries_mut(
-                                                    &mut reused_boundaries,
-                                                    store_slot,
-                                                )
-                                                .push(boundary_id);
+                                                reused_boundaries
+                                                    .entry_mut(store_slot)
+                                                    .push(boundary_id);
                                             }
                                         }
                                     }
@@ -837,15 +1105,12 @@ pub(crate) fn apply_runtime_spill(
                                     )?;
                                     if load_slot != private_slot && instructions.len() > before_len
                                     {
-                                        slot_entries_mut(&mut reused_reloads, load_slot)
+                                        reused_reloads
+                                            .entry_mut(load_slot)
                                             .push((block_index, instructions[before_len].id));
                                     }
-                                    if needs_use_reloads
-                                        && use_reloads
-                                            .last()
-                                            .is_none_or(|&(id, _)| id != original_id)
-                                    {
-                                        use_reloads.push((original_id, reloaded));
+                                    if needs_use_reloads {
+                                        use_reloads.record_if_new(original_id, reloaded);
                                     }
                                     operand.virtual_register = reloaded;
                                 }
@@ -878,11 +1143,9 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                slot_entries_mut(
-                                                    &mut reused_boundaries,
-                                                    store_slot,
-                                                )
-                                                .push(boundary_id);
+                                                reused_boundaries
+                                                    .entry_mut(store_slot)
+                                                    .push(boundary_id);
                                             }
                                             continue;
                                         }
@@ -907,11 +1170,9 @@ pub(crate) fn apply_runtime_spill(
                                                     .last()
                                                     .map(|inst| inst.id)
                                                     .unwrap_or(terminator_id);
-                                                slot_entries_mut(
-                                                    &mut reused_boundaries,
-                                                    store_slot,
-                                                )
-                                                .push(boundary_id);
+                                                reused_boundaries
+                                                    .entry_mut(store_slot)
+                                                    .push(boundary_id);
                                             }
                                             continue;
                                         }
@@ -924,10 +1185,7 @@ pub(crate) fn apply_runtime_spill(
                                         )?;
                                         let (registers, sequence) = store.into_streams();
                                         if store_slot != private_slot {
-                                            let entry = slot_entries_mut(
-                                                &mut reused_boundaries,
-                                                store_slot,
-                                            );
+                                            let entry = reused_boundaries.entry_mut(store_slot);
                                             for emitted in &sequence {
                                                 entry.push(emitted.id);
                                             }
@@ -1013,7 +1271,8 @@ pub(crate) fn apply_runtime_spill(
                             let before_len = instructions.len();
                             instructions.extend(std::mem::take(sequence));
                             if *load_slot != private_slot && instructions.len() > before_len {
-                                slot_entries_mut(&mut reused_reloads, *load_slot)
+                                reused_reloads
+                                    .entry_mut(*load_slot)
                                     .push((block_index, instructions[before_len].id));
                             }
                         }
@@ -1045,7 +1304,8 @@ pub(crate) fn apply_runtime_spill(
                                 &mut next_register,
                             )?;
                             if load_slot != private_slot && instructions.len() > before_len {
-                                slot_entries_mut(&mut reused_reloads, load_slot)
+                                reused_reloads
+                                    .entry_mut(load_slot)
                                     .push((block_index, instructions[before_len].id));
                             }
                             Ok(reloaded)
@@ -1161,13 +1421,17 @@ pub(crate) fn apply_runtime_spill(
                             {
                                 continue;
                             }
-                            let Some(pending) = admitted.structural_uses.iter().find(|pending| {
-                                pending.block == block_index
-                                    && Some(pending.edge) == successor.psi_edge
-                                    && pending.place == binding.semantic.argument.place
-                                    && pending.source_byte_offset == *source_byte_offset
-                                    && pending.byte_size == byte_size
-                            }) else {
+                            let Some(pending) = structural_use_index
+                                .indices_for_block(block_index)
+                                .iter()
+                                .map(|&use_index| &admitted.structural_uses[use_index])
+                                .find(|pending| {
+                                    Some(pending.edge) == successor.psi_edge
+                                        && pending.place == binding.semantic.argument.place
+                                        && pending.source_byte_offset == *source_byte_offset
+                                        && pending.byte_size == byte_size
+                                })
+                            else {
                                 return Err(RuntimeSpillError::SourceMismatch);
                             };
                             let reloaded = if pending.dedicated_reload {
@@ -1178,9 +1442,7 @@ pub(crate) fn apply_runtime_spill(
                                     .iter()
                                     .try_fold(None, |found: Option<VirtualRegisterId>, load| {
                                         let named = use_reloads
-                                            .iter()
-                                            .find(|&&(id, _)| id == *load)
-                                            .map(|&(_, reg)| reg)
+                                            .get(*load)
                                             .ok_or(RuntimeSpillError::SourceMismatch)?;
                                         match found {
                                             None => Ok(Some(named)),
@@ -1224,12 +1486,8 @@ pub(crate) fn apply_runtime_spill(
                 Ok(())
             },
         )?;
-    for (slot, reloads) in &reused_reloads {
-        let boundaries = reused_boundaries
-            .iter()
-            .find(|(existing, _)| existing == slot)
-            .map(|(_, entries)| entries.as_slice())
-            .unwrap_or(&[]);
+    for (slot, reloads) in &reused_reloads.entries {
+        let boundaries = reused_boundaries.get(*slot);
         crate::allocation::verify_spill_reload_not_clobbered(
             &transformed.functions[function_index],
             *slot,
@@ -1239,4 +1497,55 @@ pub(crate) fn apply_runtime_spill(
         .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
     }
     Ok(transformed)
+}
+
+#[cfg(test)]
+mod rewrite_lookup_tests {
+    use super::{SlotEntryTable, UseReloadLookup};
+    use selected_instructions::{LocalStorageSlotId, SelectedInstructionId, VirtualRegisterId};
+
+    #[test]
+    fn slot_entry_table_promotes_past_inline_threshold_and_preserves_entries() {
+        let mut table: SlotEntryTable<u32> = SlotEntryTable::new();
+        for slot_raw in 0u32..40 {
+            let slot = LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(slot_raw * 3 + 1),
+            };
+            table.entry_mut(slot).push(slot_raw);
+            table.entry_mut(slot).push(slot_raw + 100);
+        }
+        assert!(!table.buckets.is_empty());
+        for slot_raw in 0u32..40 {
+            let slot = LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(slot_raw * 3 + 1),
+            };
+            assert_eq!(table.get(slot), &[slot_raw, slot_raw + 100]);
+        }
+        assert!(
+            table
+                .get(LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(9999),
+                })
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn use_reload_lookup_promotes_and_dedups_consecutive_instruction_ids() {
+        let mut lookup = UseReloadLookup::new();
+        for raw in 0u32..36 {
+            let inst_id = SelectedInstructionId(raw * 5 + 2);
+            let reg = VirtualRegisterId(raw + 10);
+            lookup.record_if_new(inst_id, reg);
+            lookup.record_if_new(inst_id, VirtualRegisterId(raw + 999));
+        }
+        assert!(!lookup.buckets.is_empty());
+        for raw in 0u32..36 {
+            assert_eq!(
+                lookup.get(SelectedInstructionId(raw * 5 + 2)),
+                Some(VirtualRegisterId(raw + 10))
+            );
+        }
+        assert_eq!(lookup.get(SelectedInstructionId(8888)), None);
+    }
 }
