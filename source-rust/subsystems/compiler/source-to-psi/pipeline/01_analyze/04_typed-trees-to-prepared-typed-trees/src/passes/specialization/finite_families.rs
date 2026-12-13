@@ -230,6 +230,79 @@ impl<T> ContractTable<T> {
     }
 }
 
+#[inline]
+fn identity_key_hash(bytes: &[u8]) -> u64 {
+    let mut hash = (bytes.len() as u64) ^ 0x9E37_79B9_7F4A_7C15u64;
+    for &byte in bytes {
+        let low = byte as u64;
+        let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7) ^ (hash >> 11) ^ (low << 13) ^ low;
+        hash = mixed ^ (mixed >> 31);
+    }
+    hash ^ (hash >> 33) ^ (hash >> 16)
+}
+
+/// Open-addressed power-of-two linear-probing index mapping canonical
+/// finite-family identity strings to `LoweredRecord` indices in O(1) amortized
+/// time without heap allocation when no finite families are lowered.
+#[derive(Default)]
+struct IdentityRecordIndex {
+    entries: Vec<(u64, String, usize)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl IdentityRecordIndex {
+    fn lookup(&self, key: &str) -> Result<usize, u64> {
+        let key_hash = identity_key_hash(key.as_bytes());
+        if self.slots.is_empty() {
+            return Err(key_hash);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => return Err(key_hash),
+                Some(entry_index) => {
+                    let (existing_hash, existing_key, record_index) = &self.entries[entry_index];
+                    if *existing_hash == key_hash && existing_key == key {
+                        return Ok(*record_index);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn insert_with_hash(&mut self, key_hash: u64, key: String, record_index: usize) {
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, record_index));
+        if self.slots.is_empty() {
+            self.rehash(8);
+        } else if self.entries.len() * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some(entry_index);
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.slots.drain(..).flatten() {
+            let key_hash = self.entries[entry_index].0;
+            let mut slot_index = (key_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+}
+
 /// Lower every finite-family callable contract, `MachineValue`, and call site
 /// in `program` into ordinary closed callable descriptor records and dispatch
 /// machines. Runs after specialization finishes so generic bodies have already
@@ -243,7 +316,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // so nested finite-family contracts cloned while instantiating row
     // contracts are also discovered and mapped to the same descriptor record.
     let mut records: Vec<LoweredRecord> = Vec::new();
-    let mut by_identity: Vec<(String, usize)> = Vec::new();
+    let mut by_identity = IdentityRecordIndex::default();
     let mut lowered: ContractTable<LoweredFamily> = ContractTable::default();
     let mut family_counter = 0usize;
     let mut visited = 0usize;
@@ -316,12 +389,10 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         .ok()
                 }
             };
-            let identity_lookup = identity_key.as_deref().map(|key| {
-                by_identity.binary_search_by(|(existing_key, _)| existing_key.as_str().cmp(key))
-            });
+            let identity_lookup = identity_key.as_deref().map(|key| by_identity.lookup(key));
             let record_index =
-                if let Some(Ok(slot)) = identity_lookup {
-                    by_identity[slot].1
+                if let Some(Ok(existing_record_index)) = identity_lookup {
+                    existing_record_index
                 } else {
                     let row_contracts =
                         if free_lifetimes.is_empty() {
@@ -415,8 +486,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         field_names,
                         row_contracts,
                     });
-                    if let (Some(key), Some(Err(slot))) = (identity_key, identity_lookup) {
-                        by_identity.insert(slot, (key, index));
+                    if let (Some(key), Some(Err(key_hash))) = (identity_key, identity_lookup) {
+                        by_identity.insert_with_hash(key_hash, key, index);
                     }
                     index
                 };
@@ -1252,5 +1323,27 @@ mod tests {
             },
         );
         assert_eq!(callable_contract_of(&table, cycle_head), None);
+    }
+
+    #[test]
+    fn identity_record_index_deduplicates_and_rehashes_cleanly() {
+        let mut index = super::IdentityRecordIndex::default();
+        let hash_a = index.lookup("family_a").unwrap_err();
+        index.insert_with_hash(hash_a, "family_a".to_owned(), 0);
+        let hash_b = index.lookup("family_b").unwrap_err();
+        index.insert_with_hash(hash_b, "family_b".to_owned(), 1);
+        assert_eq!(index.lookup("family_a"), Ok(0));
+        assert_eq!(index.lookup("family_b"), Ok(1));
+
+        for i in 2..26usize {
+            let key = format!("family_{i}");
+            let h = index.lookup(&key).unwrap_err();
+            index.insert_with_hash(h, key.clone(), i);
+            assert_eq!(index.lookup(&key), Ok(i));
+        }
+        assert!(index.slots.len() >= 64);
+        assert_eq!(index.lookup("family_a"), Ok(0));
+        assert_eq!(index.lookup("family_b"), Ok(1));
+        assert!(index.lookup("missing").is_err());
     }
 }

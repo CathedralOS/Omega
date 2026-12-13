@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -440,4 +439,27 @@ public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
     assert_true(!|dl|::can_rewrite_machine_value_entry(false, true, true));
     assert_true(!|dl|::can_rewrite_machine_value_entry(true, false, true));
     assert_true(!|dl|::can_rewrite_machine_value_entry(true, true, false));
+}
+
+public machine test_identity_record_pool_open_addressed_dedup()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let identities: [u64; 6] = [100u64, 200u64, 100u64, 300u64, 200u64, 100u64];
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable slot_keys: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable slot_records: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out_indices: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
+        @identities[..],
+        @mutable occupied[..],
+        @mutable slot_keys[..],
+        @mutable slot_records[..],
+        8u64,
+        @mutable out_indices[..]
+    );
+    assert_true(summary.unique_records == 3u64 && summary.reused_hits == 3u64);
+    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
+    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32 && out_indices[5u64] == 0u32);
 }
