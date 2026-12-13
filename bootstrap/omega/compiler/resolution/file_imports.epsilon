@@ -147,12 +147,42 @@ machine OmegaScalarCompiler::file_import_named(
     }
 }
 
+// Directory validation visits imports in source order. Only a contiguous
+// prefix of exact file targets is retained. Larger programs continue with
+// ordinary package lookup for every import beyond the retained prefix.
+machine OmegaScalarCompiler::bind_import(@mutable self, owner: i32, index: i32, unit: i32) {
+    let row: i32 = self.construction.units[owner].import_count + index;
+    transition (row == self.construction.bound_imports) && (row < 16384) {
+        true -> retain(row)
+        _ -> return
+    }
+    machine retain(row: i32) {
+        self.construction.import_targets[row] = unit;
+        self.construction.bound_imports = row + 1;
+    }
+}
+
+machine OmegaScalarCompiler::import_target(@mutable self, source: @[u8], owner: i32, index: i32) -> i32 {
+    transition (self.construction.active == 1) && (self.names.active == 1) &&
+        (owner == self.parser.unit_index) && (owner >= 0) && (owner < self.parser.sources.unit_count) {
+        true -> directory(self.construction.units[owner].import_count + index)
+        _ -> resolve()
+    }
+    machine directory(row: i32) {
+        transition row < self.construction.bound_imports {
+            true -> return self.construction.import_targets[row]
+            _ -> resolve()
+        }
+    }
+    machine resolve() { return self.imported_file(source, self.parser.uses[index], owner); }
+}
+
 machine OmegaScalarCompiler::file_declaration(
     @mutable self, source: @[u8], owner: i32, alias: OmegaRelativeSpan, member: OmegaRelativeSpan, kind: OmegaDeclarationKind
 ) -> i32 {
     let index: i32 = self.file_import_named(source, owner, alias);
     transition index >= 0 {
-        true -> target(self.imported_file(source, self.parser.uses[index], owner))
+        true -> target(self.import_target(source, owner, index))
         _ -> return -1
     }
     machine target(unit: i32) {

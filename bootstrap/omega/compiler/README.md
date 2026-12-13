@@ -351,7 +351,12 @@ out of the nested element range.
 
 The directory retains imports with the rest of each file's syntax. The
 ordinary resolver checks the whole file, including aliases on either side
-of a declaration. A subsequent visit reuses the original spans.
+of a declaration. During Product validation each import gets an ordinal
+from its file's first import and its local row. The first 16,384 resolved
+targets stay available for subsequent visits in the same invocation.
+The resolver still checks visibility and the declaration name at each
+use. Later imports, pooled syntax and Build lookups resolve their file
+through the ordinary package graph. Each new directory starts empty.
 
 Build lookup and Product parsing validate each demanded source while
 following imports. Once every queued unit passes, the first parse reads
