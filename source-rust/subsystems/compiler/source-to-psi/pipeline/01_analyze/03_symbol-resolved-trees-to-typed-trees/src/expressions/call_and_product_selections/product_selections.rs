@@ -218,9 +218,8 @@ pub(crate) fn request(
             })?;
         let requirement = typed.type_reference_table.type_symbol(reference);
         if !source
-            .traits
-            .iter()
-            .any(|definition| definition.symbol == requirement && definition.is_boundary)
+            .trait_definition(requirement)
+            .is_some_and(|definition| definition.is_boundary)
         {
             return Err(Diagnostic::error(
                 "Build selection requires an exact boundary service in the supplied Build sources",
@@ -232,10 +231,52 @@ pub(crate) fn request(
     } else {
         None
     };
+    const OCCURRENCE_INLINE_LIMIT: usize = 16;
+    let occurrence_slots = if occurrences.len() > OCCURRENCE_INLINE_LIMIT {
+        use std::hash::BuildHasher;
+        let capacity = occurrences
+            .len()
+            .saturating_mul(2)
+            .max(OCCURRENCE_INLINE_LIMIT * 2)
+            .next_power_of_two();
+        let mask = capacity - 1;
+        let mut slots = vec![None; capacity];
+        for (occurrence_index, &occurrence) in occurrences.iter().enumerate() {
+            let mut slot_position = (arena::BuildIndexHasher.hash_one(occurrence) as usize) & mask;
+            loop {
+                match slots[slot_position] {
+                    Some(existing_index) if occurrences[existing_index] == occurrence => break,
+                    Some(_) => slot_position = (slot_position + 1) & mask,
+                    None => {
+                        slots[slot_position] = Some(occurrence_index);
+                        break;
+                    }
+                }
+            }
+        }
+        slots
+    } else {
+        Vec::new()
+    };
+    let contains_occurrence = |target| {
+        if occurrence_slots.is_empty() {
+            return occurrences.contains(&target);
+        }
+        use std::hash::BuildHasher;
+        let mask = occurrence_slots.len() - 1;
+        let mut slot_position = (arena::BuildIndexHasher.hash_one(target) as usize) & mask;
+        while let Some(existing_index) = occurrence_slots[slot_position] {
+            if occurrences[existing_index] == target {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    };
     let mut inputs = Vec::new();
     for (position, operand) in operands.iter().enumerate() {
         if let Some(occurrence) = operand.authored_selection {
-            if !occurrences.contains(&occurrence) {
+            if !contains_occurrence(occurrence) {
                 return Err(Diagnostic::error(
                     "Build static input belongs to another original call",
                 )

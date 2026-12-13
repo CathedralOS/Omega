@@ -56,18 +56,17 @@ pub(crate) fn open_cohort(
             state,
             source,
             names: &names,
-            facts: LiveOpenings {
-                names: program
+            facts: LiveOpenings::with_names(
+                program
                     .state_parameters(state)
                     .iter()
                     .filter(|formal| !names.for_binding(formal.symbol).is_empty())
                     .map(|formal| formal.symbol)
                     .collect(),
-                ..LiveOpenings::default()
-            },
+            ),
             copies: copies::CopyHistory::default(),
             version: 0,
-            active: Vec::new(),
+            active: ActiveExpressionStack::default(),
         };
         scope.statements(program, state.statement_nodes)?;
     }
@@ -165,6 +164,106 @@ impl NamedOpenings {
     }
 }
 
+const ACTIVE_EXPR_INLINE_THRESHOLD: usize = 16;
+
+fn expr_handle_hash(handle: ExpressionHandle) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(handle) as usize
+}
+
+#[derive(Default)]
+struct ActiveExpressionStack {
+    stack: Vec<ExpressionHandle>,
+    slots: Vec<Option<ExpressionHandle>>,
+}
+
+impl ActiveExpressionStack {
+    fn place_slot(slots: &mut [Option<ExpressionHandle>], handle: ExpressionHandle) {
+        let mask = slots.len() - 1;
+        let mut slot_position = expr_handle_hash(handle) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(handle);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for &handle in &self.stack {
+            Self::place_slot(&mut slots, handle);
+        }
+        self.slots = slots;
+    }
+
+    fn contains(&self, handle: ExpressionHandle) -> bool {
+        if self.slots.is_empty() {
+            return self.stack.contains(&handle);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = expr_handle_hash(handle) & mask;
+        while let Some(existing) = self.slots[slot_position] {
+            if existing == handle {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    }
+
+    fn push(&mut self, handle: ExpressionHandle) {
+        self.stack.push(handle);
+        let active_count = self.stack.len();
+        if active_count <= ACTIVE_EXPR_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = active_count
+                .saturating_mul(2)
+                .max(ACTIVE_EXPR_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+        } else if active_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+        } else {
+            Self::place_slot(&mut self.slots, handle);
+        }
+    }
+
+    fn pop(&mut self) {
+        let Some(removed) = self.stack.pop() else {
+            return;
+        };
+        if self.slots.is_empty() {
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = expr_handle_hash(removed) & mask;
+        while let Some(existing) = self.slots[slot_position] {
+            if existing == removed {
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        if self.slots[slot_position].is_none() {
+            return;
+        }
+        let mut empty_position = slot_position;
+        let mut probe_position = (slot_position + 1) & mask;
+        while let Some(candidate) = self.slots[probe_position] {
+            let home_position = expr_handle_hash(candidate) & mask;
+            let dist_from_home = probe_position.wrapping_sub(home_position) & mask;
+            let dist_to_empty = probe_position.wrapping_sub(empty_position) & mask;
+            if dist_from_home >= dist_to_empty {
+                self.slots[empty_position] = Some(candidate);
+                empty_position = probe_position;
+            }
+            probe_position = (probe_position + 1) & mask;
+        }
+        self.slots[empty_position] = None;
+    }
+}
+
 struct OpeningScope<'a> {
     state: &'a State,
     source: &'a resolved::SymbolResolvedTrees,
@@ -172,7 +271,7 @@ struct OpeningScope<'a> {
     facts: LiveOpenings,
     copies: copies::CopyHistory,
     version: u32,
-    active: Vec<ExpressionHandle>,
+    active: ActiveExpressionStack,
 }
 
 impl OpeningScope<'_> {
@@ -215,9 +314,8 @@ impl OpeningScope<'_> {
                 })
         };
         self.facts
-            .openings
-            .retain(|&handle| survives(&program.package_opening(handle).subject));
-        self.facts.names.retain(|&symbol| {
+            .retain_openings(|&handle| survives(&program.package_opening(handle).subject));
+        self.facts.retain_names(|&symbol| {
             let subject = bound_subject(symbol);
             spared == Some(&subject)
                 || written
@@ -279,10 +377,8 @@ impl OpeningScope<'_> {
                 };
                 local.type_reference = ty;
             }
-            if let Some(local) = named_local
-                && !self.facts.names.contains(&local)
-            {
-                self.facts.names.push(local);
+            if let Some(local) = named_local {
+                self.facts.insert_name(local);
             }
             // All copied fields of a literal are read before the assignment.
             // A write or call inside its initializer can change an earlier input.
@@ -312,7 +408,7 @@ impl OpeningScope<'_> {
         if !expression.is_valid() {
             return Ok(());
         }
-        if self.active.contains(&expression) {
+        if self.active.contains(expression) {
             return Err(
                 Diagnostic::error("cyclic expression while opening a package")
                     .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid),
@@ -395,7 +491,7 @@ impl OpeningScope<'_> {
         let PackageSubjectRoot::Binding(owner) = subject.root else {
             return None;
         };
-        if !subject.steps.is_empty() || !self.facts.names.contains(&owner) {
+        if !subject.steps.is_empty() || !self.facts.contains_name(owner) {
             return None;
         }
         let data = self.source.data_definition_by_symbol(declaration)?;
@@ -509,17 +605,14 @@ impl OpeningScope<'_> {
                 || opening.declaration != declaration
                 || opening.state != state.symbol
                 || !self.same_subject(program, opening, &subject)
-                || (opening.storage_version != self.version
-                    && !self.facts.openings.contains(&handle))
+                || (opening.storage_version != self.version && !self.facts.contains_opening(handle))
             {
                 return Err(Diagnostic::error(
                     "one projected value is used under incompatible package openings",
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid));
             }
-            if !self.facts.openings.contains(&handle) {
-                self.facts.openings.push(handle);
-            }
+            self.facts.insert_opening(handle);
             return Ok(());
         }
         let opening = if let Some(handle) = self.facts.openings.iter().copied().find(|handle| {
@@ -589,7 +682,7 @@ impl OpeningScope<'_> {
                 storage_version: self.version,
                 witnesses,
             });
-            self.facts.openings.push(handle);
+            self.facts.insert_opening(handle);
             handle
         };
         substitutions.extend_from_slice(&program.package_opening(opening).witnesses);
@@ -1122,5 +1215,41 @@ machine observe(items: @mutable [Pair; 2], other: @mutable Pair) {
             p.package_opening(e.opening).storage_version,
             p.package_opening(g.opening).storage_version
         );
+    }
+
+    #[test]
+    fn live_openings_and_active_stack_promote_past_inline_threshold() {
+        let mut left = LiveOpenings::default();
+        let mut right = LiveOpenings::default();
+        let mut active = ActiveExpressionStack::default();
+        for ordinal in 0..40u32 {
+            let opening = PackageOpeningHandle::from_parts(ordinal, 1);
+            let symbol = SymbolHandle::from_parts(ordinal, 1);
+            let expr = ExpressionHandle::from_parts(ordinal, 1);
+            left.insert_opening(opening);
+            left.insert_name(symbol);
+            if ordinal.is_multiple_of(2) {
+                right.insert_opening(opening);
+                right.insert_name(symbol);
+            }
+            active.push(expr);
+            assert!(active.contains(expr));
+        }
+        let mut history = copies::CopyHistory::default();
+        left.retain_common(&right, &mut history);
+        assert_eq!(left.openings.len(), 20);
+        assert_eq!(left.names.len(), 20);
+        for ordinal in 0..40u32 {
+            let opening = PackageOpeningHandle::from_parts(ordinal, 1);
+            let symbol = SymbolHandle::from_parts(ordinal, 1);
+            assert_eq!(left.contains_opening(opening), ordinal.is_multiple_of(2));
+            assert_eq!(left.contains_name(symbol), ordinal.is_multiple_of(2));
+        }
+        for ordinal in (0..40u32).rev() {
+            let expr = ExpressionHandle::from_parts(ordinal, 1);
+            assert!(active.contains(expr));
+            active.pop();
+            assert!(!active.contains(expr));
+        }
     }
 }

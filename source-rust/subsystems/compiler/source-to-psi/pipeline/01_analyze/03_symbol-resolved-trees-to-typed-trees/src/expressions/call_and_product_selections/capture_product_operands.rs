@@ -41,9 +41,9 @@ pub(crate) fn capture(
         graph: ProductStaticOperandGraph::default(),
         inputs: Vec::new(),
         argument_ordinal,
-        expressions: Vec::new(),
-        captures: Vec::new(),
-        active: Vec::new(),
+        expressions: SmallHandleMap::default(),
+        captures: SmallHandleMap::default(),
+        active: SmallActiveHandleStack::default(),
     };
     capture.graph.root = capture.operand(argument, occurrences, descriptor)?;
     Ok(Captured {
@@ -51,6 +51,189 @@ pub(crate) fn capture(
         inputs: capture.inputs,
     })
 }
+
+const CAPTURE_INLINE_THRESHOLD: usize = 16;
+
+fn hash_key<K: std::hash::Hash>(key: &K) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+struct SmallHandleMap<K, V> {
+    entries: Vec<(K, V)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<K, V> Default for SmallHandleMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash, V: Copy> SmallHandleMap<K, V> {
+    fn place_slot(slots: &mut [Option<usize>], key: K, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = hash_key(&key) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, &(key, _)) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, key, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn get(&self, key: K) -> Option<V> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|(existing, _)| *existing == key)
+                .map(|(_, value)| *value);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = hash_key(&key) & mask;
+        while let Some(entry_index) = self.slots[slot_position] {
+            let (existing, value) = self.entries[entry_index];
+            if existing == key {
+                return Some(value);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        let entry_index = self.entries.len();
+        self.entries.push((key, value));
+        let entry_count = self.entries.len();
+        if entry_count <= CAPTURE_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = entry_count
+                .saturating_mul(2)
+                .max(CAPTURE_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+        } else if entry_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+        } else {
+            Self::place_slot(&mut self.slots, key, entry_index);
+        }
+    }
+}
+
+struct SmallActiveHandleStack<K> {
+    stack: Vec<K>,
+    slots: Vec<Option<K>>,
+}
+
+impl<K> Default for SmallActiveHandleStack<K> {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> SmallActiveHandleStack<K> {
+    fn place_slot(slots: &mut [Option<K>], key: K) {
+        let mask = slots.len() - 1;
+        let mut slot_position = hash_key(&key) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(key);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for &key in &self.stack {
+            Self::place_slot(&mut slots, key);
+        }
+        self.slots = slots;
+    }
+
+    fn contains(&self, key: K) -> bool {
+        if self.slots.is_empty() {
+            return self.stack.contains(&key);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = hash_key(&key) & mask;
+        while let Some(existing) = self.slots[slot_position] {
+            if existing == key {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    }
+
+    fn push(&mut self, key: K) {
+        self.stack.push(key);
+        let active_count = self.stack.len();
+        if active_count <= CAPTURE_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = active_count
+                .saturating_mul(2)
+                .max(CAPTURE_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+        } else if active_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+        } else {
+            Self::place_slot(&mut self.slots, key);
+        }
+    }
+
+    fn pop(&mut self) {
+        let Some(removed) = self.stack.pop() else {
+            return;
+        };
+        if self.slots.is_empty() {
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = hash_key(&removed) & mask;
+        while let Some(existing) = self.slots[slot_position] {
+            if existing == removed {
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        if self.slots[slot_position].is_none() {
+            return;
+        }
+        let mut empty_position = slot_position;
+        let mut probe_position = (slot_position + 1) & mask;
+        while let Some(candidate) = self.slots[probe_position] {
+            let home_position = hash_key(&candidate) & mask;
+            let dist_from_home = probe_position.wrapping_sub(home_position) & mask;
+            let dist_to_empty = probe_position.wrapping_sub(empty_position) & mask;
+            if dist_from_home >= dist_to_empty {
+                self.slots[empty_position] = Some(candidate);
+                empty_position = probe_position;
+            }
+            probe_position = (probe_position + 1) & mask;
+        }
+        self.slots[empty_position] = None;
+    }
+}
+
 struct Capture<'a> {
     source: &'a SymbolResolvedTrees,
     typed: &'a mut crate::source_state::TypedTrees,
@@ -58,15 +241,11 @@ struct Capture<'a> {
     graph: ProductStaticOperandGraph,
     inputs: Vec<crate::source_state::expression::BuildSelectionInput>,
     argument_ordinal: u32,
-    expressions: Vec<(
-        source_expression::ExpressionHandle,
-        Handle<ProductOperandExpression>,
-    )>,
-    captures: Vec<(
-        Handle<source_expression::MatchSubjectCapture>,
-        Handle<ProductMatchSubject>,
-    )>,
-    active: Vec<source_expression::ExpressionHandle>,
+    expressions:
+        SmallHandleMap<source_expression::ExpressionHandle, Handle<ProductOperandExpression>>,
+    captures:
+        SmallHandleMap<Handle<source_expression::MatchSubjectCapture>, Handle<ProductMatchSubject>>,
+    active: SmallActiveHandleStack<source_expression::ExpressionHandle>,
 }
 impl Capture<'_> {
     fn retain_coordinate(
@@ -442,12 +621,8 @@ impl Capture<'_> {
         &mut self,
         capture: Handle<source_expression::MatchSubjectCapture>,
     ) -> Result<Handle<ProductMatchSubject>, Diagnostic> {
-        if let Some((_, value)) = self
-            .captures
-            .iter()
-            .find(|(original, _)| *original == capture)
-        {
-            return Ok(*value);
+        if let Some(value) = self.captures.get(capture) {
+            return Ok(value);
         }
         let subject = resolved_expressions(self.source)
             .match_subject(capture)
@@ -457,7 +632,7 @@ impl Capture<'_> {
             .graph
             .match_subjects
             .insert(ProductMatchSubject { subject });
-        self.captures.push((capture, value));
+        self.captures.insert(capture, value);
         Ok(value)
     }
     fn expression_selections(
@@ -509,16 +684,12 @@ impl Capture<'_> {
         if !expression.is_valid() {
             return Ok(Handle::invalid());
         }
-        if let Some((_, value)) = self
-            .expressions
-            .iter()
-            .find(|(original, _)| *original == expression)
-        {
-            return Ok(*value);
+        if let Some(value) = self.expressions.get(expression) {
+            return Ok(value);
         }
         let source = self.source;
         let span = source.tables.bodies.expressions.source_span(expression);
-        if self.active.contains(&expression) {
+        if self.active.contains(expression) {
             return Err(Diagnostic::error(
                 "designated static operand has a cyclic source expression",
             )
@@ -722,7 +893,7 @@ impl Capture<'_> {
             kind,
         });
         self.active.pop();
-        self.expressions.push((expression, value));
+        self.expressions.insert(expression, value);
         Ok(value)
     }
     fn pattern(
@@ -807,5 +978,35 @@ fn binary(value: source_expression::BinaryOperator) -> ProductBinaryOperator {
         Source::ShiftLeft => ProductBinaryOperator::ShiftLeft,
         Source::ShiftRight => ProductBinaryOperator::ShiftRight,
         Source::Subtract => ProductBinaryOperator::Subtract,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_handle_map_and_active_stack_promote_and_remove_cleanly() {
+        let mut map: SmallHandleMap<u32, u64> = SmallHandleMap::default();
+        let mut stack: SmallActiveHandleStack<u32> = SmallActiveHandleStack::default();
+        for key in 0..48u32 {
+            assert_eq!(map.get(key), None);
+            map.insert(key, u64::from(key) * 3);
+            assert_eq!(map.get(key), Some(u64::from(key) * 3));
+            assert!(!stack.contains(key));
+            stack.push(key);
+            assert!(stack.contains(key));
+        }
+        assert!(!map.slots.is_empty());
+        assert!(!stack.slots.is_empty());
+        for key in 0..48u32 {
+            assert_eq!(map.get(key), Some(u64::from(key) * 3));
+        }
+        for key in (0..48u32).rev() {
+            assert!(stack.contains(key));
+            stack.pop();
+            assert!(!stack.contains(key));
+        }
+        assert!(!stack.contains(99));
     }
 }
