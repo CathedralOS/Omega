@@ -11,8 +11,7 @@ machine expect_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

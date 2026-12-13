@@ -17,8 +17,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

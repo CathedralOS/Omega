@@ -28,8 +28,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

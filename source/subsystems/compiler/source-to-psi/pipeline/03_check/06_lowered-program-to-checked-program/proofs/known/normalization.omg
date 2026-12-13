@@ -80,8 +80,7 @@ machine init_result_rows(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             rows[pos] = ResultRow {
                 present: false,
@@ -123,8 +122,7 @@ machine inherit_declared_loop(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             let old: u64 = parent_declaration(child_meta, parent_meta, pos);
             match old < parent_facts.length {
@@ -135,12 +133,10 @@ machine inherit_declared_loop(
                         true -> {
                             child_facts[pos] = FactSlot { prop_id: cf.prop_id, cache_id: pf.cache_id };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, pos + 1u64, len)
         }

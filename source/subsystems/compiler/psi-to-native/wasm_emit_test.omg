@@ -951,8 +951,7 @@ public machine emit_float_sample_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -1153,8 +1152,7 @@ public machine emit_act_coro_sample_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -1523,8 +1521,7 @@ public machine emit_slice_wire_bits_sample_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -1678,8 +1675,7 @@ public machine emit_wasi_writeline_sample_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -1722,8 +1718,7 @@ public machine emit_p2_lib_12params_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 
@@ -1998,8 +1993,7 @@ public machine emit_over_64k_to_buf(
             res.ok = false;
             res.err_code = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }

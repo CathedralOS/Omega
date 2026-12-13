@@ -46,12 +46,10 @@ public machine decision_arms(
                                             ok = true;
                                             remaining = second.expr_id;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         }
                     };
@@ -115,15 +113,13 @@ machine chain_loop(
                 true -> {
                     $branches = $branches + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             match $path_len < 1000u64 {
                 true -> {
                     $path_len = $path_len + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             let next_idx: u64 = idx + 1u64;
             match (next_idx >= op_count) || (next_idx >= 8u64) {
@@ -140,8 +136,7 @@ machine chain_loop(
                                 true -> {
                                     $blocks = $blocks + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             chain_loop(operands, op_count, required, next_idx, blocks, branches, path_len, selected_emitted)
                         }

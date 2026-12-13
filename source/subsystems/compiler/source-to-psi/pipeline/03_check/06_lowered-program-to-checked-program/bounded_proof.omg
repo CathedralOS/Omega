@@ -409,8 +409,7 @@ public machine reset_cex_table(
                 tbl.witness[i] = 0;
                 clr(tbl, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -632,8 +631,7 @@ public machine bind_default_trait_args(
                 out.ok = true;
                 out.err_code = |cst|::CHK_OK;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         $out
     }

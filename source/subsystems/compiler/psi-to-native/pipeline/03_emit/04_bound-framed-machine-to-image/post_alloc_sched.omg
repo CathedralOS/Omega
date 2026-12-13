@@ -706,8 +706,7 @@ public machine schedule_region(
                 init_row(edge_lat, i, 0u64, n);
                 init_edges(edge_lat, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -725,8 +724,7 @@ public machine schedule_region(
                 edge_lat[i * 64u64 + j] = NO_EDGE;
                 init_row(edge_lat, i, j + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -745,8 +743,7 @@ public machine schedule_region(
                 build_dag_j(insns, n, i, i + 1u64, insns[i], |lp|::mask_zero(), edge_lat, in_deg);
                 build_dag(insns, n, i + 1u64, edge_lat, in_deg)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -799,8 +796,7 @@ public machine schedule_region(
                 record_edge(has_dep, i, j, lat3, edge_lat, in_deg);
                 build_dag_j(insns, n, i, j + 1u64, a, |lp|::mask_or(modified_between, b.writes), edge_lat, in_deg)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -823,8 +819,7 @@ public machine schedule_region(
                     _ -> 64u64
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -846,8 +841,7 @@ public machine schedule_region(
                 height[i] = h;
                 compute_heights(insns, n, i, edge_lat, height)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -891,8 +885,7 @@ public machine schedule_region(
     {
         transition step_idx < n {
             true -> step_emit(n, step_idx, cycle, edge_lat, in_deg, height, earliest, scheduled, order_out),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -922,8 +915,7 @@ public machine schedule_region(
                 release_succs(chosen, 0u64, n, issue, edge_lat, in_deg, earliest);
                 emit_list(n, step_idx + 1u64, next_cycle, edge_lat, in_deg, height, earliest, scheduled, order_out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -987,8 +979,7 @@ public machine schedule_region(
                 update_one(w != NO_EDGE, j, issue, w, in_deg, earliest);
                 release_succs(chosen, j + 1u64, n, issue, edge_lat, in_deg, earliest)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1015,8 +1006,7 @@ public machine schedule_region(
                     _ -> 0u64
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1153,8 +1143,7 @@ public machine optimize_a64_block_in_buffer(
                 update_fix(out, f, old_pos, new_pos);
                 shift_fixups_at(out, fix_end, old_pos, new_pos, f + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1170,8 +1159,7 @@ public machine optimize_a64_block_in_buffer(
             true -> {
                 out.fixups[f].patch_pos = new_pos as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1583,8 +1571,7 @@ public machine optimize_x64_region_spans(
                 dst[dst_base + i] = src[i];
                 copy_back(dst, src, dst_base, i + 1u64, len)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -171,8 +171,7 @@ public machine validate_refinement_clause(
                                                     true -> {
                                                         seen_names[seen_len] = clause.requirement_name_id;
                                                     },
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 };
                                                 RefinementCheckResult {
                                                     status: REFINE_OK,

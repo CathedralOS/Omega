@@ -611,8 +611,7 @@ public machine emit_copied_inst(
         true -> {
             set_flag_and_def(ir, id, ins, flags);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     id
 
@@ -629,8 +628,7 @@ public machine emit_copied_inst(
             true -> {
                 upd_def(ir, ins.dst, id);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -656,8 +654,7 @@ public machine nop_block_range(
     };
     transition first <= |psi|::MAX_INSTS {
         true -> loop_nop(ir, first, end_excl),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine loop_nop(
@@ -673,8 +670,7 @@ public machine nop_block_range(
                 step(ir, i);
                 loop_nop(ir, i + 1, end_excl)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -702,8 +698,7 @@ public machine eliminate_block(
 ) {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> do_elim(ir, blk_id),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_elim(
         ir: @mutable |psi|::TerminalMachine,

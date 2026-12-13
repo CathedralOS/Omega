@@ -166,8 +166,7 @@ machine shift_identity_rows_right_loop(
     terminates by cursor_index - insert_slot
 {
     match cursor_index > insert_slot {
-        false -> {
-        },
+        false -> {},
         true -> {
             entries[cursor_index] = entries[cursor_index - 1u64];
             shift_identity_rows_right_loop(entries, insert_slot, cursor_index - 1u64)

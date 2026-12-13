@@ -143,8 +143,7 @@ machine ts_shift_right(
             tbl.rows[cur] = tbl.rows[cur - 1u64];
             ts_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

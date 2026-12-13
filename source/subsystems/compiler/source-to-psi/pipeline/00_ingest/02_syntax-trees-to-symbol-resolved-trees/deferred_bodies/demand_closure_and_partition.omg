@@ -87,8 +87,7 @@ machine write_u32_checked(
         true -> {
             buf[index] = value;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

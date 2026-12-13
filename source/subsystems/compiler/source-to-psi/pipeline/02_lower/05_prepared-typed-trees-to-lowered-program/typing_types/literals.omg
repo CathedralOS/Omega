@@ -109,8 +109,7 @@ machine zero_anon_visited(
     terminates by 16u64 - idx
 {
     match idx < 16u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             visited[idx] = 0u64;
             zero_anon_visited(visited, idx + 1u64)

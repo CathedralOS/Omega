@@ -454,8 +454,7 @@ machine drain_type_arg_inference(
     terminates by 1048577u64 * (64u64 - seen_len) + depth
 {
     transition depth == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let top: u64 = depth - 1u64;
             let pair: TypePairWork = stack[top];
@@ -466,8 +465,7 @@ machine drain_type_arg_inference(
                 true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, seen_formal, seen_concrete, seen_len, top),
                 false -> {
                     transition seen_len < 64u64 {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             seen_formal[seen_len] = pair.formal;
                             seen_concrete[seen_len] = pair.concrete;
@@ -543,8 +541,7 @@ machine drain_type_arg_inference(
                                         next_seen,
                                         next_depth
                                     ),
-                                false -> {
-                                }
+                                false -> {}
                             }
                         }
                     }
@@ -568,8 +565,7 @@ public machine infer_declared_type_arguments_iterative(
     requires param_symbols.length == substitutions.length
 {
     transition work_stack.length == 0u64 || work_stack.length > 1048576u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             mutable seen_formal: [u32; 64];
             mutable seen_concrete: [u32; 64];

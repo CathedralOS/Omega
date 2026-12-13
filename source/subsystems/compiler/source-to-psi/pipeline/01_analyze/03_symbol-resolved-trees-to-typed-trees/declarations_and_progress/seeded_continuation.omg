@@ -140,8 +140,7 @@ machine clear_matched_flags(
     terminates by flags.length - cursor
 {
     transition cursor == flags.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             flags[cursor] = false;
             clear_matched_flags(flags, cursor + 1u64)

@@ -142,8 +142,7 @@ machine cs_shift_right(
             set.regs[cur] = set.regs[cur - 1u64];
             cs_shift_right(set, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -228,8 +227,7 @@ machine cs_union_loop(
             _ = clobber_insert(dst, pool, src.regs[i]);
             cs_union_loop(dst, src, pool, i + 1u64, len)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -245,8 +243,7 @@ public machine clobber_union_from(
         true -> {
             cs_union_loop(dst, src, pool, 0u64, len);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

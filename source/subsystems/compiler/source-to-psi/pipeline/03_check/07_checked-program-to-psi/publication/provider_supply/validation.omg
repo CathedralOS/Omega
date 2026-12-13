@@ -372,8 +372,7 @@ machine sort_selection_keys_in_place(
         false -> keys.length
     };
     transition bounded_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> insertion_step(keys, bounded_count, 1u64)
     }
     machine insertion_step(
@@ -385,8 +384,7 @@ machine sort_selection_keys_in_place(
         terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: SelectionDeclarationKey = buffer[position];
                 shift_and_place(buffer, candidate, position);
@@ -407,8 +405,7 @@ machine sort_selection_keys_in_place(
                     true -> {
                         buffer[slot_index] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -496,8 +493,7 @@ public machine sort_and_dedup_u32_in_place(
         terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: u32 = buffer[position];
                 shift_u32(buffer, candidate, position);
@@ -518,8 +514,7 @@ public machine sort_and_dedup_u32_in_place(
                     true -> {
                         buffer[slot_index] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -875,8 +870,7 @@ public machine build_generated_accessor_bitmap(
         terminates by bitmap.length - slot_index
     {
         transition slot_index >= bitmap.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 bitmap[slot_index] = false;
                 clear_bitmap(bitmap, slot_index + 1u64)
@@ -892,16 +886,14 @@ public machine build_generated_accessor_bitmap(
         terminates by boundaries.length - operation_index
     {
         transition operation_index >= boundaries.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let boundary_slot: u64 = boundaries[operation_index] as u64;
                 match boundary_slot < bitmap.length {
                     true -> {
                         bitmap[boundary_slot] = true;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 mark_boundaries(boundaries, operation_index + 1u64, bitmap)
             }

@@ -49,8 +49,7 @@ public machine reset_pe64_arm64(
     img.dirty_end = 0;
     transition lim > 0 {
         true -> do_zero(img, lim),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_zero(
         img: @mutable Pe64Arm64Image,
@@ -72,8 +71,7 @@ public machine reset_pe64_arm64(
     {
         transition i < end_i {
             true -> step64(img, i, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step64(
@@ -150,8 +148,7 @@ public machine reset_pe64_arm64(
         img.bytes[i + 63] = 0;
         transition i + 64 < end_i && i + 64 <= |pe64|::PE64_LEGACY_CODE_CAP {
             true -> step64(img, i + 64, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -218,8 +215,7 @@ machine copy_slice(
     {
         transition i < src.length && dst_pos < |pe64|::PE64_IMAGE_SIZE && i < |pe64|::PE64_IMAGE_SIZE - dst_pos {
             true -> step(img, dst_pos, src, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -332,8 +328,7 @@ machine copy_code_pe(
 {
     transition i < out.len && i < 65512 {
         true -> step(img, out, i),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step(
         img: @mutable Pe64Arm64Image,
@@ -599,8 +594,7 @@ public machine emit_pe64_arm64_debug(
     {
         transition i < out.len && i < 63464 {
             true -> step_c(img, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c(
             img: @mutable Pe64Arm64Image,

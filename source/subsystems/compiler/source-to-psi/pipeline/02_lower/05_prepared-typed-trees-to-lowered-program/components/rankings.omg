@@ -112,8 +112,7 @@ public machine compute_forwarded_inputs(
         true -> raw_count,
         false -> {
             match is_non_decreasing(@out[0u64..raw_count], 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     sort_raw(out, raw_count, 1u64);
                 }
@@ -203,8 +202,7 @@ public machine compute_forwarded_inputs(
                 insert_forwarded_sorted(out, i, item);
                 sort_raw(out, count, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

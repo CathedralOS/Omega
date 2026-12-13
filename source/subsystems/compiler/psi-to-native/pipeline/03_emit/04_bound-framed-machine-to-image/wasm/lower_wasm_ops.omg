@@ -104,8 +104,7 @@ public machine push_name_pool(
             true -> {
                 wprog.name_pool[idx] = s[i];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         copy_n(wprog, off, s, s_len, i + 1)
     }
@@ -496,15 +495,13 @@ public machine prepare_wasm_imports_and_exports(
                 wprog.has_atomics = true;
                 wprog.has_shared_mem = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match inst.op >= 98 && inst.op <= 106 {
             true -> {
                 wprog.has_simd = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> scan_insts(src, prog, ir, wprog, i + 1),
@@ -529,8 +526,7 @@ machine wasi_p1_mod_name(
     {
         transition i < 22 && i < src.length {
             true -> step_c22(dst, src, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c22(
             dst: @mutable [u8; 22],

@@ -420,8 +420,7 @@ machine sort_reads_by_expr(
 {
     transition count > 1u64 {
         true -> outer(buf, count, 1u64),
-        false -> {
-        }
+        false -> {}
     }
     machine outer(
         buf: @mutable [DefaultRead],
@@ -439,8 +438,7 @@ machine sort_reads_by_expr(
                 sift(buf, key, i);
                 outer(buf, count, i + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
     machine sift(
@@ -473,8 +471,7 @@ machine sort_reads_by_member_binder(
 {
     transition count > 1u64 {
         true -> outer(buf, count, 1u64),
-        false -> {
-        }
+        false -> {}
     }
     machine outer(
         buf: @mutable [DefaultRead],
@@ -492,8 +489,7 @@ machine sort_reads_by_member_binder(
                 sift(buf, key, i);
                 outer(buf, count, i + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
     machine sift(
@@ -787,8 +783,7 @@ public machine collect_default_reads(
             true -> deduped,
             false -> {
                 match check_sorted_member_binder(@out_reads[..], deduped.count, 0u64) {
-                    true -> {
-                    },
+                    true -> {},
                     false -> {
                         sort_reads_by_member_binder(out_reads, deduped.count);
                     }

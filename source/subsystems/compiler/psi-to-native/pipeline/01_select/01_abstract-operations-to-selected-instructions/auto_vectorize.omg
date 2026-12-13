@@ -227,8 +227,7 @@ machine reset_analysis(
                 st.in_loop_blk[i] = 0u8;
                 zero_blks(st, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -247,8 +246,7 @@ machine reset_analysis(
                 st.dag_of[i] = 0u8;
                 zero_vals(st, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -268,8 +266,7 @@ machine reset_analysis(
                 st.dag_val[i] = 0u16;
                 zero_dag(st, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -647,8 +644,7 @@ machine collect_loop_defs(
                             true -> {
                                 st.val_in_loop[ins.dst] = 1u8;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         scan_def_insts(ir, st, first, cnt, off + 1u64)
                     }
@@ -974,8 +970,7 @@ machine analyze_body_chain(
                             true -> {
                                 st.is_const_one[ins.dst] = 1u8;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         AV_REJ_NONE
                     },
@@ -1323,8 +1318,7 @@ machine emit_av_val(
         true -> {
             ir.inst_flags[iid] = 0u8;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     v
 }
@@ -1344,8 +1338,7 @@ machine emit_av_void(
         true -> {
             ir.inst_flags[iid] = 0u8;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     iid
 }
@@ -1428,8 +1421,7 @@ machine transform_vectorizable_loop(
                     src_tok: mut_jmp.src_tok
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         // 3. Emit new `hdr_blk`: iv0 = OP_READ(iv_place); lim0 = ...; lt = iv0 < lim0; branch(lt, vec_guard, scalar_hdr).

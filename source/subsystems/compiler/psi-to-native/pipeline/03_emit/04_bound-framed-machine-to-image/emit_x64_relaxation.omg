@@ -245,8 +245,7 @@ machine shift(
     terminates by end - src
 {
     transition {
-        saved == 0 || src == end -> {
-        },
+        saved == 0 || src == end -> {},
         _ -> {
             out.bytes[src - saved] = out.bytes[src];
             shift(out, src + 1, end, saved)

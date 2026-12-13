@@ -306,8 +306,7 @@ public machine update_subphase(
                 last_reported_ms: s.last_reported_ms
             };
         },
-        false -> {
-        }
+        false -> {}
     };
     SubphaseTracker {
         subphase_id: new_subphase_id,
@@ -489,8 +488,7 @@ machine insert_top_step(
                 true -> {
                     top[cur] = item;
                 },
-                false -> {
-                }
+                false -> {}
             }
     }
 }

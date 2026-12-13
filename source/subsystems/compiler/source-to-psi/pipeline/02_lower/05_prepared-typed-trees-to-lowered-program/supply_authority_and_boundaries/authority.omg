@@ -297,8 +297,7 @@ machine push_fields_rep_loop(
                     pending[cur] = fields[idx];
                     $sp = cur + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_fields_rep_loop(fields, count, idx + 1u64, pending, sp)
         },
@@ -331,8 +330,7 @@ machine step_rep_read(
                                     visited[vc] = v.record_id;
                                     $visited_count = vc + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match v.record_id >= 16u64 {
                                 true -> auth_ok(),
@@ -353,8 +351,7 @@ machine step_rep_read(
                                                             pending[cur] = rec.element_value;
                                                             $sp = cur + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     auth_ok()
                                                 },
@@ -561,8 +558,7 @@ machine push_zero_fields_loop(
                     pending[cur] = ZeroItem { value: fields[idx], contained: true };
                     $sp = cur + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_zero_fields_loop(fields, count, idx + 1u64, pending, sp)
         },
@@ -620,12 +616,10 @@ machine step_missing_zero(
                                                                                     pending[cur] = ZeroItem { value: rec.element_value, contained: false };
                                                                                     $sp = cur + 1u64;
                                                                                 },
-                                                                                false -> {
-                                                                                }
+                                                                                false -> {}
                                                                             };
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     auth_ok()
                                                                 },

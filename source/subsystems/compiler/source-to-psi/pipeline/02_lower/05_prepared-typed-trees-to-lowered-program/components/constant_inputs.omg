@@ -110,13 +110,11 @@ public machine verify_cycle_invariant_const(
                     true -> {
                         selected[m] = UNSELECTED_SLOT;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 clear_members(members, selected, count, pos + 1u64, end_pos)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

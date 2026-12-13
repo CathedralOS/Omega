@@ -45,12 +45,10 @@ public machine mark_inner_cast_entries(
                             true -> {
                                 is_inner[op_idx] = true;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 walk(sites, is_inner, idx + 1u64, outer_count)
             }

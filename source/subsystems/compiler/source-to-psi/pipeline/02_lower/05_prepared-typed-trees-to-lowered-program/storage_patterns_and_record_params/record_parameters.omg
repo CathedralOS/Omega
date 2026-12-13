@@ -158,8 +158,7 @@ machine step_merge_trait_req(
                                     app_ids[mc] = row.application_id;
                                     $merged_count = mc + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         }

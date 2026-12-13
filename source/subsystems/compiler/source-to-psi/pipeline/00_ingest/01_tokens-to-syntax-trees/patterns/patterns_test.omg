@@ -59,8 +59,7 @@ machine push_tok(
             st.starts[token_index + 1u64] = end;
             st.token_len = token_index + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

@@ -375,8 +375,7 @@ public machine substitute_region(
                 true -> {
                     $sub_calls = cur_sub + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             let idx: u64 = find_bound_region_loop(bound, bound_count, 0u64, region.id);
             match idx < 8u64 {
@@ -410,8 +409,7 @@ public machine unify_single_region(
                         true -> {
                             $unify_calls = cur_unify + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let cur: u64 = $bound_count;
                     let idx: u64 = find_bound_region_loop(@$bound, cur, 0u64, declared.id);
@@ -523,8 +521,7 @@ public machine step_read_call_argument(
                         true -> {
                             $lender_count = cur_lender + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     true
                 },
@@ -535,8 +532,7 @@ public machine step_read_call_argument(
                 true -> {
                     $runtime_actual_count = cur_actual + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             true
         }
@@ -702,8 +698,7 @@ public machine assign_caller_chosen_lifetimes_loop(
                         true -> {
                             $next_fresh_var = var_id + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     bound[cur] = RegionBinding {
                         formal: param,

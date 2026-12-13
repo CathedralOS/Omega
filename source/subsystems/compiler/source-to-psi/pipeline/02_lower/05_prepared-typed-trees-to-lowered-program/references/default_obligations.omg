@@ -135,8 +135,7 @@ machine copy_segments_step(
                 true -> {
                     dst[offset] = src[src_start + offset];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_segments_step(src, src_start, count, offset + 1u64, dst)
         }

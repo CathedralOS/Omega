@@ -336,8 +336,7 @@ machine remap_ids_loop(
     terminates by ids.length - idx
 {
     match idx < ids.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             ids[idx] = lookup_remap(remap, ids[idx], 0u64);
             remap_ids_loop(ids, remap, idx + 1u64)
@@ -351,8 +350,7 @@ public machine remap_bound_value_ids(
     remap: @[RemapEntry]
 ) {
     match ids.length == 0u64 || remap.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> remap_ids_loop(ids, remap, 0u64)
     }
 }

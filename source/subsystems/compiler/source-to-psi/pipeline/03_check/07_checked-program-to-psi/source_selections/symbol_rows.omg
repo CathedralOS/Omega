@@ -105,8 +105,7 @@ public machine clear_symbol_row_positions(
         terminates by slots.length - slot_index
     {
         transition slot_index >= slots.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 slots[slot_index] = NO_ROW;
                 clear_loop(slots, slot_index + 1u64)

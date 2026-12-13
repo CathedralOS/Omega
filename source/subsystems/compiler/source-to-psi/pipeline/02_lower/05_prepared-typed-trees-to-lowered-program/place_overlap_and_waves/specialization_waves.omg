@@ -403,8 +403,7 @@ public machine insert_template_commitment(
         terminates by write_index - stop_index
     {
         transition write_index <= stop_index {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let prev: u64 = write_index - 1u64;
                 entries[write_index] = entries[prev];

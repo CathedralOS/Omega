@@ -430,8 +430,7 @@ machine mark_header_worklist_step(
                                         true -> {
                                             marked[node_id] = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let node: TypeRefNode = nodes[node_id];
                                     let p1: u64 = push_if_present(pending, top_idx, node.has_primary, node.primary_child);

@@ -27,8 +27,7 @@ machine require_true(
         true -> {
             crash Trap;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

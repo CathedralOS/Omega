@@ -153,8 +153,7 @@ public machine requires_const_initializer_evaluation(
         terminates by 16u64 - idx
     {
         transition idx == 16u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 bm[idx] = 0u64;
                 zero_bitmap_16(bm, idx + 1u64)
@@ -250,8 +249,7 @@ machine clear_bitmap(
     terminates by bitmap.length - word_index
 {
     transition word_index >= bitmap.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             bitmap[word_index] = 0u64;
             clear_bitmap(bitmap, word_index + 1u64)

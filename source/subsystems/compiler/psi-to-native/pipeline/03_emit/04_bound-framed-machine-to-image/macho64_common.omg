@@ -202,8 +202,7 @@ public machine reset_macho64_bytes(
     ) {
         transition i < lim && i <= 81856 {
             true -> step64(bytes, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step64(
@@ -280,8 +279,7 @@ public machine reset_macho64_bytes(
         bytes[i + 63] = 0;
         transition i + 64 < lim && i + 64 <= 81856 {
             true -> step64(bytes, i + 64, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -351,8 +349,7 @@ public machine copy_str_buf(
 ) {
     transition dst_pos < 81920u64 {
         true -> walk(buf, dst_pos, 81920u64 - dst_pos, src, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         buf: @mutable [u8; 81920],
@@ -369,8 +366,7 @@ public machine copy_str_buf(
                 buf[dst_pos + i] = src[i];
                 walk(buf, dst_pos, limit, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -386,8 +382,7 @@ public machine copy_code_macho_buf(
 {
     transition i < out_len && i < MACHO64_MAX_CODE {
         true -> step(buf, out_bytes, out_len, i),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step(
         buf: @mutable [u8; 81920],
@@ -505,8 +500,7 @@ machine sha256_compress(
         st.w[i] = sum as - |numeric_policy|::Wrapping;
         transition i + 1 < 64 {
             true -> expand_w(st, i + 1),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rounds(
@@ -605,8 +599,7 @@ machine sha256_page_buf(
     {
         transition i < 15 {
             true -> step_z(st, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -632,8 +625,7 @@ machine sha256_page_buf(
     {
         transition blk < 64 {
             true -> step_blk(buf, st, base, blk),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_blk(
@@ -2227,8 +2219,7 @@ machine sha256_4pages_slice(
     {
         transition blk < 64 {
             true -> step_b(p0, p1, p2, p3, st, wb, k4, mask, blk),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2452,8 +2443,7 @@ public machine hash_active_pages_buf(
         let p3: u64 = pages[i + 3];
         match p0 < 16 && p1 < 16 && p2 < 16 && p3 < 16 {
             true -> sha256_4pages_buf(buf, p0, p1, p2, p3, k4),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> batch4(buf, pages, cnt, i + 4, k4)
@@ -2470,8 +2460,7 @@ public machine hash_active_pages_buf(
     {
         transition i < cnt && i < 16 {
             true -> do_one(buf, pages, cnt, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_one(
@@ -2486,8 +2475,7 @@ public machine hash_active_pages_buf(
         let p: u64 = pages[i];
         match p < 16 {
             true -> sha256_page_buf(buf, p * 4096, 65656 + p * 32),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> run_scalar(buf, pages, cnt, i + 1)
@@ -3037,8 +3025,7 @@ public machine verify_macho64_buf_page_sig(
     {
         transition i < 15 {
             true -> step_z(st, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -3064,8 +3051,7 @@ public machine verify_macho64_buf_page_sig(
     {
         transition blk < 64 {
             true -> step_b(buf, st, base, blk),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_b(
@@ -3770,8 +3756,7 @@ public machine lookup_macho_export_trie(
             true -> {
                 let ch: u8 = trie_u8(buf, base + p);
                 transition ch == 0 {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> {
                         let np: u64 = mc.npos;
                         let ok: bool = mc.matched && np < name.length && name[np] == ch;
@@ -3785,8 +3770,7 @@ public machine lookup_macho_export_trie(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine finish_edge(
@@ -3914,8 +3898,7 @@ public machine sha256_slice_page(
     {
         transition i < 15 {
             true -> step_z(st, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -3941,8 +3924,7 @@ public machine sha256_slice_page(
     {
         transition blk < 64 {
             true -> step_b(src, st, base, blk),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_b(
@@ -3960,8 +3942,7 @@ public machine sha256_slice_page(
                 load_w16(src, st, off);
                 sha256_compress(st);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> hash_blks(src, st, base, blk + 1)

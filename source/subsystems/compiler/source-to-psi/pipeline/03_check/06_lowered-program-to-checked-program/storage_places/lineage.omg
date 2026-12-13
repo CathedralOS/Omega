@@ -366,13 +366,11 @@ machine reverse_segments_step(
     terminates by hi - lo
 {
     match lo < hi {
-        false -> {
-        },
+        false -> {},
         true -> {
             let back: u64 = hi - 1u64;
             match lo < back && back - (lo + 1u64) < hi - lo {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let tmp: Segment = out[lo];
                     out[lo] = out[back];
@@ -1330,8 +1328,7 @@ machine zero_u64_slice(
     terminates by end - at
 {
     match at < end {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[at] = 0u64;
             zero_u64_slice(buf, at + 1u64, end)
@@ -1441,8 +1438,7 @@ machine boundaries_pass1(
                                                 true -> {
                                                     call_content_counts[row.after_call] = cur_cc + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             boundaries_pass1(
                                                 origins,
@@ -1544,8 +1540,7 @@ machine boundaries_pass1(
                                                         true -> {
                                                             call_case_counts[row.after_call] = cur_ck + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     boundaries_pass1(
                                                         origins,
@@ -1647,8 +1642,7 @@ machine boundaries_pass2(
     terminates by origins.length - idx
 {
     match idx < origins.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let row: BoundaryOrigin = origins[idx];
             match row.kind == ORIGIN_STORAGE_CONTENT && row.has_after && row.after_call < op_count {
@@ -1659,8 +1653,7 @@ machine boundaries_pass2(
                             call_contents[pos] = CallContent { place: row.place, value_id: idx };
                             call_content_cursors[row.after_call] = pos + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 false -> {
@@ -1672,12 +1665,10 @@ machine boundaries_pass2(
                                     call_cases[pos] = CaseName { place: row.place, case_id: row.case_id, value_id: idx };
                                     call_case_cursors[row.after_call] = pos + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 }
             };

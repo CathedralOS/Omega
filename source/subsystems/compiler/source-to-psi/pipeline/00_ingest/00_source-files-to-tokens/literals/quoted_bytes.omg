@@ -32,8 +32,7 @@ machine push_decoded(
             out.bytes[n] = b;
             out.len = n + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

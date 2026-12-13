@@ -204,8 +204,7 @@ machine step_check_lift_arg(
                                 false -> {
                                     $define_order_ok = false;
                                 },
-                                true -> {
-                                }
+                                true -> {}
                             };
                             let f: LiftFormalSpec = input.formals[arg.formal_slot];
                             match f.entry == inner {
@@ -222,8 +221,7 @@ machine step_check_lift_arg(
                                                 true -> {
                                                     $class_params = cp + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             let dc: u64 = $distinct_count;
                                             match dc < 4u64 && !u64_in_slice4_loop(@$distinct_classes, dc, arg.formal_slot, 0u64) {
@@ -231,8 +229,7 @@ machine step_check_lift_arg(
                                                     distinct_classes[dc] = arg.formal_slot;
                                                     $distinct_count = dc + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             true
                                         }

@@ -1010,8 +1010,7 @@ public machine dedup_keep_last_targets(
         true -> count,
         false -> {
             match targets_sorted_loop(@rows[..], count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     _ = sort_targets_stable_loop(rows, count, 1u64);
                 }

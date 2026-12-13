@@ -190,8 +190,7 @@ machine copy_premises_loop(
     terminates by len - pos
 {
     match pos >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_start + pos] = src[pos];
             copy_premises_loop(src, dst, dst_start, len, pos + 1u64)

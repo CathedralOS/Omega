@@ -90,8 +90,7 @@ machine intern_id(
         true -> {
             table.intern_calls = table.intern_calls + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     };
     raw
 }
@@ -355,8 +354,7 @@ machine publish_callback_arg(
                                                 true -> {
                                                     $entry_machine = row.machine_id;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             $out_arg = ClosedReachArg {
                                                 kind: 3u64,
@@ -482,14 +480,12 @@ machine complete_boundaries_loop(
                                                     };
                                                     $caller_entry_count = c + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match shape_err != 0u64 {
                                 true -> shape_err,
@@ -543,8 +539,7 @@ public machine complete_callbacks(
                     _ = sort_contracts_insertion(contracts, contract_count, 1u64);
                     $did_sort_contracts = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             complete_boundaries_loop(boundaries, boundary_count, @$contracts, contract_count, interner, caller_entries, caller_entry_count, 0u64)
         }

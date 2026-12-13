@@ -119,16 +119,14 @@ machine check_equivalence_loop(
                                                         true -> {
                                                             $next_stmt = lifted_stmt + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     out.statements[slot] = lifted_stmt;
                                                     match out.pointwise_count < 10u64 {
                                                         true -> {
                                                             out.pointwise_count = out.pointwise_count + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
                                                 false -> {
@@ -137,8 +135,7 @@ machine check_equivalence_loop(
                                                         true -> {
                                                             out.refusals_formatted = out.refusals_formatted + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 }
                                             };

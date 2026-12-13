@@ -115,8 +115,7 @@ machine insert_sorted_unique_u32(
                 buf[pos] = buf[prev];
                 shift_right(buf, prev, slot)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -305,8 +304,7 @@ machine copy_u32_slice(
             dst[i] = src[i];
             copy_u32_slice(src, dst, count, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

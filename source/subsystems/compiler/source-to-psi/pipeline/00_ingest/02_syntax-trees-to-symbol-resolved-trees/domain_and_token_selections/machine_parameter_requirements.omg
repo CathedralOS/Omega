@@ -116,8 +116,7 @@ machine clear_visited_bitmap(
     terminates by visited_bitmap.length - word_index
 {
     transition word_index >= visited_bitmap.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             visited_bitmap[word_index] = 0u64;
             clear_visited_bitmap(visited_bitmap, word_index + 1u64)
@@ -147,8 +146,7 @@ machine visited_bitmap_mark(
         true -> {
             visited_bitmap[word_index] = visited_bitmap[word_index] | (1u64 << bit_offset);
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -416,8 +414,7 @@ public machine normalize_nominal_machine_parameter_requirements(
                             target_requirement_name_hash: existing.target_requirement_name_hash
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 apply_replacements(target_parameters, replacements, replacement_index + 1u64, replacement_count)
             }
@@ -607,8 +604,7 @@ public machine normalize_trait_machine_requirement_arguments(
                             target_requirement_name_hash: existing.target_requirement_name_hash
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 apply_argument_updates(target_arguments, replacements, replacement_index + 1u64, replacement_count)
             }

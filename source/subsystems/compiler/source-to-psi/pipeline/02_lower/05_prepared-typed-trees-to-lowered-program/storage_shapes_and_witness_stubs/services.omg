@@ -328,8 +328,7 @@ public machine lower_invocations(
                             out_len = dedup_targets_8(@mutable targets, out_len, 1u64, 1u64);
                             sorted = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     InvocationsResult {
                         error_code: 0u64,

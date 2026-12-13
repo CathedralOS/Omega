@@ -176,26 +176,22 @@ machine scan_arms_for_case_loop(
                         true -> {
                             $matches_found = m + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match a.is_value_target {
                         false -> {
                             $bad_target = true;
                         },
-                        true -> {
-                        }
+                        true -> {}
                     };
                     match a.has_condition {
                         true -> {
                             $has_cond = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_arms_for_case_loop(arms, arm_count, target_case, matches_found, bad_target, has_cond, idx + 1u64)
         },
@@ -490,8 +486,7 @@ machine enqueue_callees_loop(
                     queue[qlen] = callee;
                     $queue_len = qlen + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             enqueue_callees_loop(spec, queue, queue_len, idx + 1u64)
         },
@@ -536,8 +531,7 @@ machine step_mutual_reach(
                                 true -> {
                                     $data_lookups = cur_lookups + mem.data_lookups;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match mem.found || spec.is_helper {
                                 false -> true,
@@ -550,8 +544,7 @@ machine step_mutual_reach(
                                             reached_subjects[rlen] = mem.subject_slot;
                                             $reached_len = rlen + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     _ = enqueue_callees_loop(@spec, queue, queue_len, 0u64);
                                     true
@@ -650,8 +643,7 @@ machine scan_origin_callees_loop(
                             seen[slen] = callee;
                             $seen_len = slen + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     scan_origin_callees_loop(spec, origin_id, seen, seen_len, found, ci + 1u64)
                 }
@@ -790,8 +782,7 @@ machine step_filter_mutual_group(
                                                     seen_members[cur_count] = mem;
                                                     $entry_count = cur_count + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             true
                                         }
@@ -944,8 +935,7 @@ machine validate_mutual_laws_loop(
                 true -> {
                     $origin_present = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             let m_idx: u64 = find_machine_index_loop(machines, machine_count, entry.machine_id, 0u64);
             match m_idx < 8u64 && machines[m_idx].ensures_count == 1u64 && !machines[m_idx].satisfies_requirement {
@@ -962,12 +952,10 @@ machine validate_mutual_laws_loop(
                                 true -> {
                                     $assigned_count = ac + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     validate_mutual_laws_loop(
                         machines,

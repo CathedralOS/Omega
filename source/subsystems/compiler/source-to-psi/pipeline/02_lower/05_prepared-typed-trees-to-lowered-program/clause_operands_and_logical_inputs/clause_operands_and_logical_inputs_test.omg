@@ -36,8 +36,7 @@ public machine test_formal_operand_and_envelope_rules()
     // Rigid by-value formal resolves as Formal operand.
     let r0: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 10u64, 100u64, true, false, false);
     match (r0.status == |op|::op_ok()) && (r0.position == 0u64) && (r0.emitted_kind == |op|::operand_formal()) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -47,8 +46,7 @@ public machine test_formal_operand_and_envelope_rules()
     let r1: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 11u64, 200u64, false, false, true);
     let r2: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 12u64, 200u64, false, false, true);
     match (r1.status == |op|::op_ok()) && (r1.emitted_kind == |op|::operand_input()) && (r2.status == |op|::op_unserved()) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -80,8 +78,7 @@ public machine test_formal_operand_and_envelope_rules()
         has_machine_arguments: false
     });
     match (env_ok == |op|::op_ok()) && (env_bad == |op|::op_reject()) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -98,8 +95,7 @@ public machine test_struct_literal_and_applied_op_dedup()
     mutable out_terms: [u64; 8];
     let lit_ok: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
     match (lit_ok.status == |op|::op_ok()) && (lit_ok.filled_count == 2u64) && (out_terms[0u64] == 33u64) && (out_terms[1u64] == 44u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -109,8 +105,7 @@ public machine test_struct_literal_and_applied_op_dedup()
     authored[1u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 55u64 };
     let lit_dup: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
     match (lit_dup.status == |op|::op_reject()) && (lit_dup.error_code == 11u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -130,8 +125,7 @@ public machine test_struct_literal_and_applied_op_dedup()
     let d1: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
     let d2: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
     match d1.inserted && !d2.inserted && (d2.total_count == 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -174,8 +168,7 @@ public machine test_logical_subject_path_and_domain_validation()
         true
     );
     match res.found && (res.formal == 2u64) && res.mutable_reference && !res.matched_exact_leaf {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -221,8 +214,7 @@ public machine test_logical_subject_path_and_domain_validation()
         1u64
     );
     match (cyc.status == |inp|::inp_reject()) && (nom_ok.status == |inp|::inp_ok()) && nom_ok.is_nominal {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -250,8 +242,7 @@ public machine test_projected_arrival_validation()
     let v_bad: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms, 3u64, @proj_bad, 2u64);
 
     match (v_ok.status == |inp|::inp_ok()) && (v_ok.matched_count == 2u64) && (v_bad.status == |inp|::inp_foreign_identity()) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

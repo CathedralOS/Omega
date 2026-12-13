@@ -505,8 +505,7 @@ public machine step_callable_application_arg(
                         true -> {
                             $witness_count = cur_w + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     cb_ok()
                 },
@@ -519,8 +518,7 @@ public machine step_callable_application_arg(
                                 true -> {
                                     $binding_count = cur_b + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             cb_ok()
                         }
@@ -613,8 +611,7 @@ public machine step_record_member(
                 true -> {
                     $binding_count = cur + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             cb_ok()
         },

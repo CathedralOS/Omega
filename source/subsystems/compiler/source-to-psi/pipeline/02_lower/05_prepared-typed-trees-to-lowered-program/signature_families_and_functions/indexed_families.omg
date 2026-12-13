@@ -403,8 +403,7 @@ machine step_declare_case(
                                                 true -> {
                                                     $total_data_inputs = cur_inputs + payload_data;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             out_cases[cur] = FamilyDeclaredCase {
                                                 payload_count: c.payload_count,
@@ -540,8 +539,7 @@ machine step_evidence_construction(
                                         true -> {
                                             $emitted = cur_emitted + case_terms.constraint_count;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     true
                                 }
@@ -666,20 +664,17 @@ machine step_cited_children_loop(
                                         true -> {
                                             $vocab_loads = vl + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                true -> {
-                                }
+                                true -> {}
                             };
                             let db: u64 = $descent_bounds;
                             match db < 10000u64 {
                                 true -> {
                                     $descent_bounds = db + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             step_cited_children_loop(dec_case, thm_case, rank_index, index_count, descent_bounds, vocab_loaded, vocab_loads, status, cur + 1u64)
                         }
@@ -722,24 +717,20 @@ machine step_family_theorem_case(
                                 true -> {
                                     $vocab_loads = vl + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        true -> {
-                        }
+                        true -> {}
                     };
                     let nb: u64 = $natural_bounds;
                     match nb < 10000u64 && case_unsigned < 10000u64 {
                         true -> {
                             $natural_bounds = nb + case_unsigned;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             match theorem.rank_kind == rank_index() {
                 true ->

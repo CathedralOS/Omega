@@ -239,8 +239,7 @@ public machine scan_leaves_for_path_loop(
                         true -> {
                             $leaf_mutable = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     true
                 },
@@ -252,8 +251,7 @@ public machine scan_leaves_for_path_loop(
                                 true -> {
                                     $leaf_mutable = true;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         },

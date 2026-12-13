@@ -229,8 +229,7 @@ public machine lookup_cached_generated_definition(
                                     deferred_formula_handle: SPECIALIZATION_ABSENT
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         GeneratedDefinitionLookupOutcome {
                             found: true,

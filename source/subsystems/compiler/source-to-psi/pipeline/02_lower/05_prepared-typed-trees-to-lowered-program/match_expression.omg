@@ -207,8 +207,7 @@ machine finish_arm(
                     frame.result_type = value.type_id;
                     frame.result_place = |leaf|::alloc_match_res_place(source, program, value.type_id, element, pos, body);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let place: u64 = frame.result_place;
             let ty: u16 = frame.result_type;
@@ -217,8 +216,7 @@ machine finish_arm(
                 true -> {
                     _ = |psi|::fail_machine_kind(body, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let stored: u64 = match compatible {
                 true -> |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: place, arg0: value.val_id, src_tok: pos,.. }, pos),

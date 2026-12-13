@@ -185,8 +185,7 @@ public machine admit_value_ranges(
                 out.has_return_range = true;
                 out.return_range = ret_r.value;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         apply_entry_assumes(ir, out);
         true
@@ -205,8 +204,7 @@ public machine admit_value_ranges(
                 step_param(ir, pid, out);
                 seed_params(ir, pid + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -226,12 +224,10 @@ public machine admit_value_ranges(
                     true -> {
                         _ = |vr|::machine_ranges_push_param(out, pid, opt_r.value);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -254,8 +250,7 @@ public machine admit_value_ranges(
         };
         match n > 0 && n <= 32 {
             true -> |vr|::apply_constraints(out, @cbuf[0..n]),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

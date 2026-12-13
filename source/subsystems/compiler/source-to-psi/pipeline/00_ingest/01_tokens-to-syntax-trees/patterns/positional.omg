@@ -299,8 +299,7 @@ public machine parse_positional_pattern(
     let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
     transition open_pos < limit && open_pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_PAREN {
         true -> parse_components(stream, src, open_pos + 1u64, limit, 0u64, false, out),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine parse_components(

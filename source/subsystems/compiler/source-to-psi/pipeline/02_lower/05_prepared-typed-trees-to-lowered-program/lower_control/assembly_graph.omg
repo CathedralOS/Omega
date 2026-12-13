@@ -1033,8 +1033,7 @@ machine zero_case_group_buf_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[slot_index] = 0u64;
             zero_case_group_buf_loop(buf, limit, slot_index + 1u64)
@@ -1052,8 +1051,7 @@ machine fill_distinct_case_csr_loop(
     terminates by arm_count - arm_index
 {
     transition arm_index >= arm_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             group_positions[arm_index] = arm_index;
             group_offsets[arm_index + 1u64] = arm_index + 1u64;
@@ -1077,8 +1075,7 @@ machine count_case_arm_groups_loop(
     terminates by arm_count - arm_index
 {
     transition arm_index >= arm_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let group_slot: u64 = find_case_group_loop(unique_cases, unique_count, arm_cases[arm_index], 0u64);
             arm_groups[arm_index] = group_slot;
@@ -1086,8 +1083,7 @@ machine count_case_arm_groups_loop(
                 true -> {
                     group_offsets[group_slot + 1u64] = group_offsets[group_slot + 1u64] +% 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_case_arm_groups_loop(arm_cases, arm_count, unique_cases, unique_count, arm_groups, group_offsets, arm_index + 1u64)
         }
@@ -1105,8 +1101,7 @@ machine prefix_sum_case_groups_loop(
     terminates by unique_count - group_index
 {
     transition group_index >= unique_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let next_slot: u64 = group_index + 1u64;
             write_cursors[group_index] = running_total;
@@ -1130,8 +1125,7 @@ machine scatter_case_arm_positions_loop(
     terminates by arm_count - arm_index
 {
     transition arm_index >= arm_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let group_slot: u64 = arm_groups[arm_index];
             match group_slot < unique_count && group_slot < write_cursors.length {
@@ -1142,12 +1136,10 @@ machine scatter_case_arm_positions_loop(
                             group_positions[write_index] = arm_index;
                             write_cursors[group_slot] = write_index +% 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_case_arm_positions_loop(arm_count, unique_count, arm_groups, write_cursors, group_positions, arm_index + 1u64)
         }

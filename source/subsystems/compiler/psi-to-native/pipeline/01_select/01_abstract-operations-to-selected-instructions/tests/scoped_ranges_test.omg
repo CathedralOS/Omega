@@ -106,8 +106,7 @@ machine emit_raw(
         true -> {
             ir.inst_flags[id] = 0u8;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     id
 }
@@ -155,12 +154,10 @@ machine set_block(
                 true -> {
                     ir.block_count = b;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

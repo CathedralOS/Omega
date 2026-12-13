@@ -79,8 +79,7 @@ machine sort_desc_blocks(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let val: WitnessItem = arr[idx];
             insert_desc_blocks(arr, idx, val);
@@ -144,15 +143,13 @@ public machine partition_witness_schedule(
         true -> {
             sort_desc_blocks(small, 1u64, part.small_count);
         },
-        false -> {
-        }
+        false -> {}
     };
     match part.large_count > 1u64 {
         true -> {
             sort_desc_blocks(large, 1u64, part.large_count);
         },
-        false -> {
-        }
+        false -> {}
     };
     part
 }
@@ -302,8 +299,7 @@ machine zero_carried_offsets_step(
     terminates by limit - offset_index
 {
     match offset_index < limit {
-        false -> {
-        },
+        false -> {},
         true -> {
             carried_offsets[offset_index] = 0u64;
             zero_carried_offsets_step(offset_index + 1u64, limit, carried_offsets)

@@ -84,8 +84,7 @@ public machine emit_body_with_plan_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -126,8 +125,7 @@ public machine emit_body_with_ready_plan_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -223,8 +221,7 @@ public machine emit_body_with_stats(
     };
     match ok {
         true -> |pir|::pipeline_stats_record_emit(stats, delta),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -270,8 +267,7 @@ public machine copy_output_to_slab_view(
             let ok: bool = |slab|::out_view_append_slice(view, bytes, @out.bytes[..], out.len);
             match ok {
                 true -> |pir|::pipeline_stats_record_alloc(stats, out.len, view.len),
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         }

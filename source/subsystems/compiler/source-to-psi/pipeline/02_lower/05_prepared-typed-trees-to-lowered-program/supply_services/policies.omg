@@ -142,8 +142,7 @@ machine shift_right(
     terminates by cursor - position
 {
     transition cursor > position {
-        false -> {
-        },
+        false -> {},
         true -> {
             destination[cursor] = destination[cursor - 1u64];
             shift_right(destination, position, cursor - 1u64)
@@ -219,8 +218,7 @@ machine merge_staged(
     terminates by end - cursor
 {
     transition cursor < end && cursor > 0u64 && destination[cursor] < destination[cursor - 1u64] {
-        false -> {
-        },
+        false -> {},
         true -> {
             let value: u64 = destination[cursor];
             let position: u64 = lower_bound(@destination[0u64..cursor], start, cursor, value);

@@ -13,8 +13,7 @@ machine assert_equal_u32(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -28,8 +27,7 @@ machine assert_equal_u64(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -42,8 +40,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

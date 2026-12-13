@@ -174,8 +174,7 @@ public machine activation_backing_record(
                         true -> {
                             cache.next_record_id = row + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     _ = shift_backings_right(cache, lk.pos, cur_len);
                     cache.entries[lk.pos] = BackingEntry { bound: bound, record_id: row };

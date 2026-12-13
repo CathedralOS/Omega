@@ -1305,8 +1305,7 @@ machine compute_asm_cfg_order(
                 reg.topo[i] = post[pcnt - 1 - i];
                 copy_rev(reg, post, pcnt, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2592,8 +2591,7 @@ machine setup_cycle_header(
         true -> {
             ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |psi|::BLK_ASM_CYCLE_HEADER;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let old_hav_em: u8 = ir.erased_mode;
     ir.erased_mode = |psi|::INST_ERASED;

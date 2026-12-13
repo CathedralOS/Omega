@@ -190,8 +190,7 @@ machine step_formation_stack(
                                 true -> {
                                     $retained = r + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         },

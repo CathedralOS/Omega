@@ -191,8 +191,7 @@ public machine lower_wasm_function(
         };
         match ws.coro_active && ok_rel {
             true -> map_coro_park_disps(ws, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         transition !ok_rel {
             true -> {
@@ -223,8 +222,7 @@ public machine lower_wasm_function(
         {
             transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
                 true -> step_blk(ir, ws, b),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_blk(
@@ -252,8 +250,7 @@ public machine lower_wasm_function(
         {
             transition k < cnt && k < 4096 && first < |psi|::MAX_INSTS && k < |psi|::MAX_INSTS - first {
                 true -> chk_bi(ir, ws, b, first, cnt, k),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_bi(
@@ -278,8 +275,7 @@ public machine lower_wasm_function(
                     ws.coro_park_inst[pidx] = iid;
                     ws.coro_park_disp[pidx] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_bi(ir, ws, b, first, cnt, k + 1)
@@ -296,8 +292,7 @@ public machine lower_wasm_function(
     {
         transition k <= ws.coro_park_count && k < 32 {
             true -> step_md(ws, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_md(
             ws: @mutable WasmLowerWorkspace,
@@ -447,8 +442,7 @@ public machine lower_wasm_function(
                     true -> {
                         wprog.main_decl_id = did32;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -614,8 +608,7 @@ public machine lower_wasm_function(
         {
             transition k <= ir.inst_count && k < |psi|::MAX_INSTS {
                 true -> chk_at(ir, ws, k),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_at(
@@ -634,16 +627,14 @@ public machine lower_wasm_function(
                 true -> {
                     ws.place_addr_taken[p] = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (inst.op == |psi|::OP_ACT_CLAIM || inst.op == |psi|::OP_EXTENT_SPLIT || inst.op == |psi|::OP_EXTENT_MERGE) && inst.dst >= 1
                     && inst.dst < 128 {
                 true -> {
                     ws.place_addr_taken[inst.dst] = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> scan_at(ir, ws, k + 1)
@@ -701,12 +692,10 @@ public machine lower_wasm_function(
                                     ft.params[pc + 1] = addr_ty;
                                     ft.param_count = pc + 2;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match force_mem {
                         true -> {
@@ -741,8 +730,7 @@ public machine lower_wasm_function(
                                 true -> {
                                     ws.frame_size = off + sz;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
                         _ -> {
@@ -768,8 +756,7 @@ public machine lower_wasm_function(
     {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_apl(ir, ws, pid),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_apl(
             ir: @|psi|::TerminalMachine,
@@ -784,8 +771,7 @@ public machine lower_wasm_function(
                     let pty: u8 = ws.place_val_ty[pid];
                     ws.place_loc[pid] = alloc_local(ws, pty);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> assign_place_locals(ir, ws, pid + 1)
@@ -804,8 +790,7 @@ public machine lower_wasm_function(
     {
         transition vid <= ir.val_count && vid < 1024 {
             true -> step_avl(ir, ws, is_m64, vid),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_avl(
             ir: @|psi|::TerminalMachine,
@@ -2603,8 +2588,7 @@ public machine lower_wasm_function(
         {
             transition k < cnt && k < 16 && base < 512 && (k as u64) < 512 - base {
                 true -> step_fp(ir, ws, base, cnt, ft, k),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_fp(
                 ir: @|psi|::TerminalMachine,

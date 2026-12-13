@@ -164,8 +164,7 @@ machine av_emit_raw(
         true -> {
             ir.inst_flags[id] = 0u8;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     id
 }
@@ -213,12 +212,10 @@ machine av_set_block(
                 true -> {
                     ir.block_count = b;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -554,8 +551,7 @@ machine t5_negative_recurrence_stride_call_and_policy(
                 src_tok: 0u64
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let c_call: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
     av_require_true(c_call.loops_vectorized == 0u32);

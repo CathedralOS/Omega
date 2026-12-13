@@ -123,8 +123,7 @@ machine record_non_zero_cell(
 {
     let k: u64 = out.non_zero_write_count;
     transition {
-        cell_in_non_zero(out, cell, 0) -> {
-        },
+        cell_in_non_zero(out, cell, 0) -> {},
         k < 64 -> {
             out.non_zero_written_cells[k] = cell;
             out.non_zero_write_count = k + 1;
@@ -168,8 +167,7 @@ machine record_must_write(
                 true -> {
                     out.must_write_count = k + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
         false -> {
@@ -261,8 +259,7 @@ public machine extract_terminal_machine_sync(
         terminates by 1024u64 - i
     {
         transition i > ir.inst_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 scan_inst_one(ir, sc, out, i);
                 scan_insts(ir, sc, out, i + 1)
@@ -290,8 +287,7 @@ public machine extract_terminal_machine_sync(
                                 sc.const_known[inst.dst] = true;
                                 sc.const_val[inst.dst] = inst.imm;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     71 -> {
@@ -300,8 +296,7 @@ public machine extract_terminal_machine_sync(
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = false;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     72 -> {
@@ -310,8 +305,7 @@ public machine extract_terminal_machine_sync(
                             true -> {
                                 record_non_zero_cell(out, inst.arg0);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     73 -> {
@@ -321,15 +315,13 @@ public machine extract_terminal_machine_sync(
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = is_zero;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match !is_zero && inst.arg0 > 0 {
                             true -> {
                                 record_non_zero_cell(out, inst.arg0);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     75 -> {
@@ -340,15 +332,13 @@ public machine extract_terminal_machine_sync(
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = is_and_zero;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match !is_and_zero && inst.arg0 > 0 {
                             true -> {
                                 record_non_zero_cell(out, inst.arg0);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     22 -> {
@@ -367,14 +357,12 @@ public machine extract_terminal_machine_sync(
                                                 sc.masked_mask[inst.dst] = sc.const_val[inst.arg0];
                                                 sc.masked_consumed[inst.dst] = sc.atomic_consumed[inst.arg1];
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                     }
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     9 -> {
@@ -390,19 +378,16 @@ public machine extract_terminal_machine_sync(
                                 sc.pred_val[inst.dst] = |sm|::negate_predicate(sc.pred_val[inst.arg0]);
                                 sc.pred_consumed[inst.dst] = sc.pred_consumed[inst.arg0];
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     57 -> {
                         out.may_crash = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -444,14 +429,12 @@ public machine extract_terminal_machine_sync(
                                 };
                                 sc.pred_consumed[dst] = sc.atomic_consumed[lhs];
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -520,8 +503,7 @@ public machine extract_terminal_machine_sync(
         terminates by 128u64 - b
     {
         transition b > ir.block_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 scan_block_one(ir, sc, participant, out, b);
                 scan_blocks(ir, sc, participant, out, b + 1)
@@ -572,8 +554,7 @@ public machine extract_terminal_machine_sync(
                                     true -> {
                                         record_wait(out, participant, sc.pred_cell[cond], sc.pred_val[cond]);
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 let ccell: u64 = match has_pred {
                                     true -> sc.pred_cell[cond],
@@ -588,10 +569,8 @@ public machine extract_terminal_machine_sync(
                             }
                         };
                     },
-                    6 -> {
-                    },
-                    57 -> {
-                    },
+                    6 -> {},
+                    57 -> {},
                     _ -> {
                         out.incomplete = true;
                     }
@@ -618,8 +597,7 @@ public machine extract_terminal_machine_sync(
         terminates by 128u64 - steps
     {
         transition b == 0 || b > ir.block_count || steps >= ir.block_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let blk: |psi|::Block = ir.blocks[b];
                 let start_i: u64 = match blk.first_inst <= 1023 {
@@ -639,12 +617,10 @@ public machine extract_terminal_machine_sync(
                             6 -> {
                                 out.handler_returns = true;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -699,8 +675,7 @@ public machine extract_terminal_machine_sync(
                     true -> {
                         record_must_write(out, participant, inst.arg0, eff);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             73 -> {
@@ -712,8 +687,7 @@ public machine extract_terminal_machine_sync(
                     true -> {
                         record_must_write(out, participant, inst.arg0, eff);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             75 -> {
@@ -735,12 +709,10 @@ public machine extract_terminal_machine_sync(
                     true -> {
                         record_must_write(out, participant, inst.arg0, eff);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -754,16 +726,14 @@ public machine extract_terminal_machine_sync(
         terminates by 512u64 - ei
     {
         transition ei >= out.masked_cfg.edge_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let cell: u64 = sc.edge_consumed_cell[ei];
                 match cell > 0 && cell_in_non_zero(out, cell, 0) {
                     true -> {
                         out.masked_cfg.edges[ei].consumed_wake_edge = false;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_rearmed_consumed_edges(out, sc, ei + 1)
             }
@@ -817,8 +787,7 @@ public machine verify_interrupt_work_pair(
         terminates by 64u64 - i
     {
         transition i >= work_sum.wait_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 ws.waits[i] = work_sum.waits[i];
                 copy_waits(work_sum, ws, i + 1)
@@ -836,8 +805,7 @@ public machine verify_interrupt_work_pair(
         terminates by 64u64 - i
     {
         transition i >= handler_sum.must_write_count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 ws.initial_writes[i] = handler_sum.must_writes[i];
                 copy_writes(handler_sum, ws, i + 1)

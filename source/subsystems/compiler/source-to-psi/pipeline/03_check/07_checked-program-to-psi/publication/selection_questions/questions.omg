@@ -182,8 +182,7 @@ public machine build_requirement_selections(
         true -> {
             sort_outer(entries, entry_count, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     dedup_and_verify(entries, entry_count, 0u64, 0u64)
 
@@ -200,15 +199,13 @@ public machine build_requirement_selections(
                     true -> {
                         buffer[0u64] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
                 let previous_slot: u64 = insert_slot - 1u64;
                 transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let previous: RequirementSelectionEntry = buffer[previous_slot];
                         transition requirement_key_is_less(candidate, previous) {
@@ -235,8 +232,7 @@ public machine build_requirement_selections(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: RequirementSelectionEntry = buffer[sort_index];
                 shift_down(buffer, sort_index, candidate);
@@ -638,8 +634,7 @@ public machine build_cleanup_bindings(
                         true -> {
                             sort_bindings(bindings_out, collected.binding_count, 1u64);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let duplicate_found: bool = match collected.binding_count > 1u64 && bindings_out.length > 1u64 {
                         true -> has_duplicate_carrier(bindings_out, collected.binding_count, 1u64),
@@ -715,15 +710,13 @@ public machine build_cleanup_bindings(
                     true -> {
                         buffer[0u64] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
                 let previous_slot: u64 = insert_slot - 1u64;
                 transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let previous: CleanupBindingRow = buffer[previous_slot];
                         transition previous.carrier_structural_type_id > candidate.carrier_structural_type_id {
@@ -750,8 +743,7 @@ public machine build_cleanup_bindings(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: CleanupBindingRow = buffer[sort_index];
                 shift_binding(buffer, sort_index, candidate);
@@ -897,15 +889,13 @@ public machine verify_build_sites_unique(
                     true -> {
                         buffer[0u64] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
                 let previous_slot: u64 = insert_slot - 1u64;
                 transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let previous: BuildSiteKeyRow = buffer[previous_slot];
                         transition build_site_key_is_less(candidate, previous) {
@@ -932,8 +922,7 @@ public machine verify_build_sites_unique(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: BuildSiteKeyRow = buffer[sort_index];
                 shift_site(buffer, sort_index, candidate);

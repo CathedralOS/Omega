@@ -180,28 +180,24 @@ machine append_arrival_reads_loop(
                         true -> {
                             join.next_block_id = obs_block + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     join.arrival_blocks[idx] = obs_block;
                     match $splits_done < 1000u64 {
                         true -> {
                             $splits_done = $splits_done + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             let cur_args: u64 = join.arrival_jump_arg_counts[idx];
             match cur_args < 1000u64 {
                 true -> {
                     join.arrival_jump_arg_counts[idx] = cur_args + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             append_arrival_reads_loop(join, idx + 1u64, splits_done)
         }
@@ -258,15 +254,13 @@ public machine incoming_read(
                                 true -> {
                                     join.next_value_id = val_id + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match join.join_param_count < 1000u64 {
                                 true -> {
                                     join.join_param_count = join.join_param_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             IncomingReadResult {
                                 emitted: true,

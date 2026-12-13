@@ -53,8 +53,7 @@ public machine reset_elf64_arm64(
     ) {
         transition i < lim && i <= 65760 {
             true -> step32(img, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step32(
@@ -99,8 +98,7 @@ public machine reset_elf64_arm64(
         img.bytes[i + 31] = 0;
         transition i + 32 < lim && i + 32 <= 65760 {
             true -> step32(img, i + 32, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -191,8 +189,7 @@ machine copy_code(
 {
     transition i < out.len && i < |emit|::OUT_BUF_CAP {
         true -> step(img, out, i),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step(
         img: @mutable Elf64Arm64Image,
@@ -504,8 +501,7 @@ public machine emit_elf64_arm64_debug(
         {
             transition i < s.length && dst < 65792 && i < 65792 - dst {
                 true -> step(img, dst, s, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step(

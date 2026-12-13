@@ -93,8 +93,7 @@ public machine reset_unwind_table(
     ut.ok = true;
     match was_dirty {
         true -> zero_rows(ut, 0, n),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine zero_rows(
@@ -107,8 +106,7 @@ public machine reset_unwind_table(
     {
         transition i < lim && i < MAX_UNWIND_FNS {
             true -> step_z(ut, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -142,8 +140,7 @@ public machine reset_line_map(
     lm.ok = true;
     match was_dirty {
         true -> zero_rows(lm, 0, n),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine zero_rows(
@@ -156,8 +153,7 @@ public machine reset_line_map(
     {
         transition i < lim && i < 2048 {
             true -> step_z(lm, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(

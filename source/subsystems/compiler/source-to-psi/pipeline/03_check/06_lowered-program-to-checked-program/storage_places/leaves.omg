@@ -417,8 +417,7 @@ machine inline_dfs_step(
                                                 true -> {
                                                     memo[frame.owner_type] = MEMO_TRUE;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, true, steps_remaining - 1u64)
                                         },
@@ -431,8 +430,7 @@ machine inline_dfs_step(
                                                                 true -> {
                                                                     memo[frame.owner_type] = MEMO_TRUE;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             inline_dfs_step(
                                                                 decls,
@@ -511,8 +509,7 @@ machine inline_dfs_step(
                                                                         true -> {
                                                                             memo[frame.owner_type] = MEMO_TRUE;
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     inline_dfs_step(
                                                                         decls,
@@ -620,8 +617,7 @@ machine zero_memo(
     terminates by end - at
 {
     match at < end {
-        false -> {
-        },
+        false -> {},
         true -> {
             memo[at] = MEMO_UNKNOWN;
             zero_memo(memo, at + 1u64, end)

@@ -128,8 +128,7 @@ machine zero_u64_step(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u64;
             zero_u64_step(buf, idx + 1u64, count)
@@ -286,8 +285,7 @@ machine scatter_csr_step(
     terminates by edge_count - idx
 {
     match idx >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let row: EdgeRow = edges[idx];
             match row.source_block > 0u64 && row.source_block <= block_count && row.target_block > 0u64 && row.target_block <= block_count {
@@ -304,12 +302,10 @@ machine scatter_csr_step(
                             incoming_edges[p_pos] = idx + 1u64;
                             pred_cursor[t_slot] = p_pos + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_csr_step(idx + 1u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges)
         }
@@ -367,8 +363,7 @@ machine zero_u8_step(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u8;
             zero_u8_step(buf, idx + 1u64, count)
@@ -528,8 +523,7 @@ machine reverse_u64_prefix(
     requires count <= buf.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> reverse_u64_step(buf, 0u64, count - 1u64)
     }
 }
@@ -543,16 +537,14 @@ machine reverse_u64_step(
     terminates by right
 {
     match left >= right {
-        true -> {
-        },
+        true -> {},
         false -> {
             let tmp: u64 = buf[left];
             buf[left] = buf[right];
             buf[right] = tmp;
             match left + 1u64 < right {
                 true -> reverse_u64_step(buf, left + 1u64, right - 1u64),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -652,8 +644,7 @@ machine mark_reachable_step(
     terminates by budget
 {
     match sp == 0u64 || budget == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             match next_sp < pending.length {
@@ -669,12 +660,10 @@ machine mark_reachable_step(
                             };
                             mark_reachable_step(pushed_sp, budget - 1u64, block_count, succ_offsets, succ_targets, reachable, pending)
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -748,8 +737,7 @@ machine fill_u64_prefix(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = val;
             fill_u64_prefix(buf, idx + 1u64, count, val)
@@ -768,8 +756,7 @@ machine fill_u8_prefix(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = val;
             fill_u8_prefix(buf, idx + 1u64, count, val)
@@ -841,8 +828,7 @@ machine flood_unreachable_scc(
     terminates by budget
 {
     match sp == 0u64 || budget == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             match next_sp < pending.length {
@@ -858,12 +844,10 @@ machine flood_unreachable_scc(
                             };
                             flood_unreachable_scc(pushed_sp, budget - 1u64, comp_id, block_count, pred_offsets, pred_sources, reachable, components, pending)
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -929,8 +913,7 @@ machine clear_non_source_sccs(
     terminates by block_count - slot
 {
     match slot >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             match reachable[slot] == 0u8 {
                 true -> {
@@ -941,12 +924,10 @@ machine clear_non_source_sccs(
                         true -> {
                             check_pred_cross_comp(start, end, my_comp, block_count, pred_sources, reachable, components, source_comp);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             clear_non_source_sccs(slot + 1u64, block_count, comp_count, pred_offsets, pred_sources, reachable, components, source_comp)
         }
@@ -971,8 +952,7 @@ machine check_pred_cross_comp(
     terminates by end - idx
 {
     match idx >= end {
-        true -> {
-        },
+        true -> {},
         false -> {
             let src: u64 = pred_sources[idx];
             match src < block_count && src < reachable.length && src < components.length {
@@ -981,12 +961,10 @@ machine check_pred_cross_comp(
                         true -> {
                             source_comp[my_comp] = 0u8;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             check_pred_cross_comp(idx + 1u64, end, my_comp, block_count, pred_sources, reachable, components, source_comp)
         }
@@ -1065,14 +1043,12 @@ public machine cyclic_blocks(
 {
     zero_u8_prefix(out_cyclic, block_count);
     transition block_count == 0u64 || succ_offsets[block_count] == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             fill_rpo_rank(0u64, block_count, ordered, component_buf);
             let has_backedge: bool = scan_rpo_backedges(0u64, block_count, succ_offsets, succ_targets, @component_buf[..]);
             match has_backedge {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     zero_u8_prefix(assigned, block_count);
                     cyclic_blocks_step(
@@ -1106,16 +1082,14 @@ machine fill_rpo_rank(
     terminates by block_count - order_index
 {
     transition order_index >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let block_slot: u64 = ordered[order_index];
             match block_slot < rank_buf.length {
                 true -> {
                     rank_buf[block_slot] = order_index;
                 },
-                false -> {
-                }
+                false -> {}
             };
             fill_rpo_rank(order_index + 1u64, block_count, ordered, rank_buf)
         }
@@ -1207,8 +1181,7 @@ machine cyclic_blocks_step(
     terminates by block_count - idx
 {
     match idx >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let root: u64 = ordered[idx];
             match root < block_count && root < assigned.length && root < succ_offsets.length - 1u64 && component_buf.length > 0u64 && pending.length > 0u64 {
@@ -1234,16 +1207,13 @@ machine cyclic_blocks_step(
                                 true -> {
                                     mark_component_cyclic(0u64, comp_len, block_count, component_buf, out_cyclic);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             cyclic_blocks_step(
                 idx + 1u64,
@@ -1436,16 +1406,14 @@ machine mark_component_cyclic(
     terminates by comp_len - idx
 {
     match idx >= comp_len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let slot: u64 = component_buf[idx];
             match slot < block_count && slot < out_cyclic.length {
                 true -> {
                     out_cyclic[slot] = 1u8;
                 },
-                false -> {
-                }
+                false -> {}
             };
             mark_component_cyclic(idx + 1u64, comp_len, block_count, component_buf, out_cyclic)
         }

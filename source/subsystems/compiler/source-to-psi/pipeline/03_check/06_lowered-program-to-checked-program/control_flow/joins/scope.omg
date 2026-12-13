@@ -533,8 +533,7 @@ machine sort_u64_asc(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let val: u64 = arr[idx];
             insert_u64_asc(arr, idx, val);
@@ -595,8 +594,7 @@ machine flatten_connective_step(
                 true -> {
                     sort_u64_asc(flat, 1u64, f_len);
                 },
-                false -> {
-                }
+                false -> {}
             };
             let uniq: u64 = match f_len > 1u64 {
                 true -> dedup_u64_sorted(flat, 0u64, 0u64, f_len),

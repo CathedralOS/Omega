@@ -133,8 +133,7 @@ machine clear_visited_bools(
     terminates by visited.length - i
 {
     match i < visited.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             visited[i] = false;
             clear_visited_bools(visited, i + 1u64)

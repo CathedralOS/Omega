@@ -19,8 +19,7 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> {
-        },
+        true -> {},
         _ -> fail()
     }
     machine fail()
@@ -81,8 +80,7 @@ machine pressure_vectors(
                 _ -> pressure_vectors(ir, op, src0, src1, pk, remaining - 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -127,8 +125,7 @@ machine pressure_stores(
                 _ -> pressure_stores(ir, dest, offset, val + 1, last)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -145,8 +142,7 @@ machine finish_pressure_block(
         true -> {
             _ = |psi|::push_block(ir, |psi|::Block { first_inst: first, inst_count: term - first + 1, term_inst: term }, 0);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

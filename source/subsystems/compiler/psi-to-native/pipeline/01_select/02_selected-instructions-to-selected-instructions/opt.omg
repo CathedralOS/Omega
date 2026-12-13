@@ -118,8 +118,7 @@ public machine if_convert_diamonds(
                 preds[i] = 0;
                 clear_preds(preds, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine inc_pred(
@@ -128,8 +127,7 @@ public machine if_convert_diamonds(
     ) {
         transition tgt > 0 && tgt < 512 {
             true -> do_ip(preds, tgt),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_ip(
@@ -162,8 +160,7 @@ public machine if_convert_diamonds(
                 };
                 count_all_preds(ir, bi + 1, preds)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rec_term_preds(

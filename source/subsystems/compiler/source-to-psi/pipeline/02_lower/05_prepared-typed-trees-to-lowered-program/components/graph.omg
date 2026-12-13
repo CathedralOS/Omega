@@ -131,8 +131,7 @@ public machine build_reverse_csr(
                 buf[i] = 0u32;
                 zero_offsets(buf, i + 1u64, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -187,8 +186,7 @@ public machine build_reverse_csr(
                 caller_offsets[m + 1u64] = start +% delta;
                 prefix_sum(count, caller_offsets, next_slot, m + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -348,8 +346,7 @@ public machine discover_components(
                 machine_components[i] = INVALID_COMPONENT;
                 init_buffers(visited, machine_components, i + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -661,8 +658,7 @@ public machine discover_components(
                 scratch_slots[comp] = components[comp].member_start;
                 init_scatter_slots(components, scratch_slots, comp + 1u64, comp_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -715,8 +711,7 @@ public machine discover_components(
                                 members[dst] = node_id as u32;
                                 scratch_slots[comp] = (dst + 1u64) as u32;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         let meta: ComponentMeta = components[comp];
                         match !meta.cyclic {
@@ -735,19 +730,15 @@ public machine discover_components(
                                                     reaches_unranked_cycle: meta.reaches_unranked_cycle
                                                 };
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 }
                             },
-                            false -> {
-                            }
+                            false -> {}
                         }
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scatter_members_and_self_loops(
                     count,
@@ -762,8 +753,7 @@ public machine discover_components(
                     comp_count
                 )
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -951,13 +941,11 @@ public machine rank_components(
                             reaches_unranked_cycle: reaches
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 sweep(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components, comp)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1217,8 +1205,7 @@ machine mark_intrusive_rev_worklist(
     terminates by remaining_pops
 {
     transition remaining_pops == 0u64 || work_len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let node_slot: u64 = worklist[work_len - 1u64] as u64;
             let next_work_len: u64 = match node_slot < rev_heads.length {
@@ -1238,8 +1225,7 @@ public machine mark_backward_reachable_intrusive(
     worklist: @mutable [u32]
 ) {
     transition start_slot < reached.length && start_slot < 1000000u64 && worklist.length > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let pop_budget: u64 = reached.length;
             reached[start_slot] = true;

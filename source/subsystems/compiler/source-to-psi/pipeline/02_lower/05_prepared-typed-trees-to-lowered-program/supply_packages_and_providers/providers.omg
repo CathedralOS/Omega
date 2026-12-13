@@ -322,8 +322,7 @@ public machine select_native_provider(
                                     selected[cur] = machine_info.symbol;
                                     $selected_count = cur + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             prov_ok()
                         }
@@ -356,8 +355,7 @@ machine insert_u64_unique_loop(
                                 true -> {
                                     $count = cur + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         },
@@ -370,8 +368,7 @@ machine insert_u64_unique_loop(
                     arr[cur] = val;
                     $count = cur + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             true
         }
@@ -418,8 +415,7 @@ machine collect_conformance_services_loop(
                                 true -> {
                                     _ = insert_u64_unique_loop(reach, reach_count, svc, 0u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             collect_conformance_services_loop(machine_info, idx + 1u64, reach, reach_count)
                         }
@@ -619,16 +615,14 @@ machine prepare_machine_conformances_loop(
                                     row.has_boundary = true;
                                     row.boundary_id = bid_plus1 - 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match cur_rows < 8u64 {
                                 true -> {
                                     rows[cur_rows] = row;
                                     $row_count = cur_rows + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             prepare_machine_conformances_loop(m, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count)
                         }

@@ -139,8 +139,7 @@ machine write_slot_match_at(
         true -> {
             out_matches[index] = value;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

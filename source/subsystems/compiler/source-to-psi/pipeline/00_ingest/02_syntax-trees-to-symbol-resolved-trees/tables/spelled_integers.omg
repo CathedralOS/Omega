@@ -102,14 +102,12 @@ machine si_insert_sorted_unique(
                             si.carriers[len] = c;
                             si.carrier_len = len + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
                 _ -> {
                     transition carrier_eq(last, c) {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             let pos: u64 = find_pos(si, 0u64, len, c);
                             let dup: bool = match pos < len {
@@ -117,8 +115,7 @@ machine si_insert_sorted_unique(
                                 _ -> false
                             };
                             transition dup {
-                                true -> {
-                                },
+                                true -> {},
                                 _ -> {
                                     transition len < SI_MAX_CARRIERS && pos <= len {
                                         true -> {
@@ -126,8 +123,7 @@ machine si_insert_sorted_unique(
                                             si.carriers[pos] = c;
                                             si.carrier_len = len + 1u64;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 }
                             }
@@ -172,8 +168,7 @@ machine si_insert_sorted_unique(
                 s.carriers[cur] = s.carriers[cur - 1u64];
                 shift(s, p, cur - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -192,14 +187,12 @@ public machine si_record_name(
         _ -> SI_MAX_NAME_BYTES
     };
     transition lim == 0u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let b0: u8 = buf[0u64];
             // 'u' = 117, 'i' = 105
             transition b0 == 117u8 || b0 == 105u8 {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     transition lim == 1u64 {
                         true -> {
@@ -215,8 +208,7 @@ public machine si_record_name(
                                     };
                                     si_insert_sorted_unique(si, FixedIntCarrier { sign: sign, bits: bits })
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         }
                     }

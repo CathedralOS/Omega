@@ -2651,8 +2651,7 @@ public machine validate_opaque_representations(
                 q.fid[idx] = fid;
                 q.n = idx + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -2676,12 +2675,10 @@ public machine validate_opaque_representations(
                 q_push(q, s, seg_l, fid);
                 match c >= s && c < e && (e - (c + 1)) < (e - s) {
                     true -> push_csv(src, c + 1, e, fid, q),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2702,8 +2699,7 @@ public machine validate_opaque_representations(
                 q_push(q, m.type_start, m.type_len, fid);
                 push_members(prog, fid, first, cnt, k + 1, q)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2724,8 +2720,7 @@ public machine validate_opaque_representations(
                 push_members(prog, fid, v.first_field, v.field_count, 0, q);
                 push_variants(prog, fid, first, cnt, k + 1, q)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2891,8 +2886,7 @@ public machine validate_opaque_representations(
         let sp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, s, l);
         match sp.args_l > 0 && sp.args_s <= src.length && sp.args_l <= src.length - sp.args_s {
             true -> push_csv(src, sp.args_s, sp.args_s + sp.args_l, fid, q),
-            _ -> {
-            }
+            _ -> {}
         };
         let d_data: u64 = match sp.name_l > 0 {
             true -> |icor|::lookup_decl_qual_or_scoped(src, prog, fid, |arena|::DECL_DATA, sp.name_s, sp.name_l),

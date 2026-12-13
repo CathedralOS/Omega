@@ -246,16 +246,14 @@ machine sparse_visited_clear(
     terminates by touched_words.length - touched_index
 {
     transition touched_index < touched_count && touched_index < touched_words.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let word_slot: u64 = touched_words[touched_index] as u64;
             match word_slot < visited_words.length {
                 true -> {
                     visited_words[word_slot] = 0u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             sparse_visited_clear(visited_words, touched_words, touched_index + 1u64, touched_count)
         }

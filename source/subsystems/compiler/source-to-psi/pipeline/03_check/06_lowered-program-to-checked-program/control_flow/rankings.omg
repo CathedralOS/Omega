@@ -340,8 +340,7 @@ machine zero_u64(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u64;
             zero_u64(buf, idx + 1u64, count)
@@ -449,8 +448,7 @@ machine scatter_filtered_edges(
     terminates by edge_count - idx
 {
     match idx >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             match edge_mask[idx] != 0u8 {
                 true -> {
@@ -465,16 +463,13 @@ machine scatter_filtered_edges(
                                     out_targets[pos] = dst;
                                     out_cursor[src] = pos + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_filtered_edges(idx + 1u64, rank_count, rank_blocks, edge_count, edges, edge_mask, out_cursor, out_targets)
         }
@@ -741,8 +736,7 @@ machine apply_weak_downgrades(
     terminates by edge_count - idx
 {
     match idx >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             match weak_mask[idx] != 0u8 {
                 true -> {
@@ -755,8 +749,7 @@ machine apply_weak_downgrades(
                     };
                     edge_verdicts[idx] = EDGE_VERDICT_PROVED;
                 },
-                false -> {
-                }
+                false -> {}
             };
             apply_weak_downgrades(idx + 1u64, edge_count, weak_mask, edges, edge_verdicts)
         }
@@ -775,8 +768,7 @@ machine build_fixed_mask(
     terminates by edge_count - idx
 {
     match idx >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let keep: u8 = match work_mask[idx] != 0u8 && can_equal[idx] != 0u8 {
                 true -> 1u8,
@@ -802,15 +794,13 @@ machine mark_equal_circuit_refusals(
     terminates by edge_count - idx
 {
     match idx >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             match weak_mask[idx] != 0u8 && fixed_mask[idx] != 0u8 {
                 true -> {
                     edge_verdicts[idx] = EDGE_VERDICT_EQUAL_CIRCUIT;
                 },
-                false -> {
-                }
+                false -> {}
             };
             mark_equal_circuit_refusals(idx + 1u64, edge_count, weak_mask, fixed_mask, edge_verdicts)
         }

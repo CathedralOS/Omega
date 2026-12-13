@@ -14,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -156,8 +155,7 @@ machine check_unsigned_counts(
             require_true(got == expected);
             check_unsigned_counts(bits, value, count + 1u64, nodes, plan)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -204,8 +202,7 @@ machine check_signed_counts(
             require_true(got == expected);
             check_signed_counts(bits, value, count + 1u64, nodes, plan)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -226,8 +223,7 @@ machine check_signed_sample(
 {
     match value >= low && value <= high {
         true -> check_signed_counts(bits, value, 0u64, nodes, plan),
-        false -> {
-        }
+        false -> {}
     }
 }
 

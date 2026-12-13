@@ -211,8 +211,7 @@ public machine lower_paren_borrow_index(
         true -> {
             ir.borrowed_array_params[tmp_p] = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let st: u64 = match tmp_p > 0 {
         true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: tmp_p, arg0: vid, arg1: 0, imm: 0, src_tok: pos }, pos),
@@ -235,13 +234,11 @@ public machine lower_paren_borrow_index(
                 true -> {
                     _ = |lcon|::emit_mask_domain_preds(src, prog, strip_mask, |psi|::OP_ASSUME, self_v, pos, ir);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             ir.erased_mode = old_em;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let op: u8 = match is_sl {
         true -> |psi|::OP_SLICE_READ,
@@ -411,8 +408,7 @@ public machine spill_borrow_arr_field_index(
         true -> {
             ir.borrowed_array_params[tmp_p] = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let st: u64 = match tmp_p > 0 {
         true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: tmp_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
@@ -491,8 +487,7 @@ machine read_borrowed_array_element_field(
                     let read_instruction: u64 = ir.inst_count;
                     match access.val_id > 0 {
                         true -> |lcor|::stamp_inst_field(ir, read_instruction, field.field_idx, |psi|::ACC_OP_READ),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     access
                 },

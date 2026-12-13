@@ -641,12 +641,10 @@ public machine cursor_next(
                 true -> {
                     cur.tokens_yielded = cur.tokens_yielded + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     tok
 }

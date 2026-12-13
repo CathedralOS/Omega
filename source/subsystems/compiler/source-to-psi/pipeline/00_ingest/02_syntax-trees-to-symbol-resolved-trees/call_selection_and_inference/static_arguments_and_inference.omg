@@ -216,8 +216,7 @@ public machine bind_static_operand_chain(
         terminates by bitmap.length - word_index
     {
         transition word_index < bitmap.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap(bitmap, word_index + 1u64)
@@ -263,8 +262,7 @@ public machine bind_static_operand_chain(
                             true -> {
                                 active[word_index] = active[word_index] | bit_mask;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         let node: StaticOperandNode = operand_table[current_slot];
                         transition node.has_type_or_const_or_projection {
@@ -362,8 +360,7 @@ public machine infer_callable_parameters(
         terminates by bitmap.length - word_index
     {
         transition word_index < bitmap.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap(bitmap, word_index + 1u64)

@@ -134,20 +134,17 @@ public machine step_prefix_statement(
                                 true -> {
                                     $citation_clones = cur_clones + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let cur_cites: u64 = $citations_recorded;
                             match cur_cites < 1000000u64 {
                                 true -> {
                                     $citations_recorded = cur_cites + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match has_slot && valued {
                         true ->
@@ -159,8 +156,7 @@ public machine step_prefix_statement(
                                         true -> {
                                             $bound_written = cur_w + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     0u64
                                 },
@@ -311,8 +307,7 @@ public machine record_obligation_dedup(
                         true -> {
                             $next_entry_id = id + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     laws[cur] = LawRecord { owner: owner, statement_term: statement_term, entry_id: id };
                     $law_count = cur + 1u64;
@@ -372,8 +367,7 @@ public machine check_owed_premises_loop(
                         true -> {
                             $reused_held = cur_h + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match retained {
                         true -> {
@@ -382,12 +376,10 @@ public machine check_owed_premises_loop(
                                 true -> {
                                     $proofs = cur_p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     true
                 },
@@ -400,12 +392,10 @@ public machine check_owed_premises_loop(
                                 true -> {
                                     $new_obligations = cur_n + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match retained {
                         true -> {
@@ -414,12 +404,10 @@ public machine check_owed_premises_loop(
                                 true -> {
                                     $proofs = cur_p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     true
                 }

@@ -117,8 +117,7 @@ machine bitmap_mark(
         true -> {
             bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -519,8 +518,7 @@ public machine bind_evidence_forwarding_owners(
 ) {
     let total_forwardings: u64 = forwardings.length;
     transition first_forwarding_index >= total_forwardings {
-        true -> {
-        },
+        true -> {},
         false -> bind_step(machines, machine_states, requires_binding_hashes, sorted_conformance_aliases, forwardings, first_forwarding_index)
     }
 
@@ -536,8 +534,7 @@ public machine bind_evidence_forwarding_owners(
         terminates by rows.length - forwarding_index
     {
         transition forwarding_index == rows.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let forwarding: EvidenceForwardingRow = rows[forwarding_index];
                 let root_slot: u64 = forwarding.machine_root_index as u64;

@@ -173,7 +173,7 @@ machine test_lex_use_digit_components(
 ) -> bool {
     // Digit-prefixed directory/file components inside `use` paths must lex cleanly,
     // while identical tokens outside `use` paths must still fail as malformed integer literals.
-    let ok_src: [u8; 69] = "use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;";
+    let ok_src: [u8; 77] = "use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;";
     let bad_src: [u8; 17] = "let x = 03_check;";
     let r1: bool = |lex|::lex_slice(@ok_src[..], ts) && ts.ok && ts.tokens[1].kind == |lex|::TOK_USE && ts.tokens[4].kind == |lex|::TOK_IDENT
         && ts.tokens[4].len == 8 && ts.tokens[6].kind == |lex|::TOK_IDENT && ts.tokens[6].len == 10;

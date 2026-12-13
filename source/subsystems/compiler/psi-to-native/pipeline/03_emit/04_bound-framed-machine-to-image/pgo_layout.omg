@@ -535,8 +535,7 @@ public machine analyze_branch_weights(
             true -> {
                 arr[0u64] = 0u8;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -554,8 +553,7 @@ public machine analyze_branch_weights(
                 dst[i] = src[i];
                 copy_u8_arr(src, dst, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -587,8 +585,7 @@ public machine analyze_branch_weights(
                 extract_term(cfg, count, i, b, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall);
                 extract_blocks(cfg, count, i + 1u64, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -614,8 +611,7 @@ public machine analyze_branch_weights(
                         succ0[i] = dst;
                         succ_cnt[i] = 1u8;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
             2u8 -> {
@@ -623,8 +619,7 @@ public machine analyze_branch_weights(
                 let f: u64 = cfg_index_of(cfg, count, b.fall_block);
                 add_cond_succs(count, i, t, f, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -659,8 +654,7 @@ public machine analyze_branch_weights(
                 succ0[i] = f;
                 succ_cnt[i] = 1u8;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -693,12 +687,10 @@ public machine analyze_branch_weights(
                 let changed: bool = propagate_once(count, 1u64, false, succ_cnt, succ0, succ1, is_cold);
                 transition changed {
                     true -> propagate_cold_fixpoint(count, iter + 1u64, succ_cnt, succ0, succ1, is_cold),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -894,8 +886,7 @@ public machine analyze_branch_weights(
                 mark_one_loop(count, tail, header, succ_cnt, succ0, succ1, in_loop);
                 mark_natural_loops(count, back_cnt, bi + 1u64, back_src, back_dst, succ_cnt, succ0, succ1, in_loop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -920,12 +911,10 @@ public machine analyze_branch_weights(
                         q[0u64] = tail;
                         bfs_preds(count, header, 0u64, 1u64, succ_cnt, succ0, succ1, @mutable q, in_loop)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -953,8 +942,7 @@ public machine analyze_branch_weights(
                 };
                 bfs_preds(count, header, q_head + 1u64, next_tail, succ_cnt, succ0, succ1, q, in_loop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1038,8 +1026,7 @@ public machine analyze_branch_weights(
                 if_assign_one(cfg, count, src, sc >= 2u8, succ1[src], profile, is_cold, in_loop, back_src, back_dst, back_cnt, emp_has, emp_sum, out);
                 assign_edges(cfg, count, src + 1u64, profile, succ_cnt, succ0, succ1, is_cold, in_loop, back_src, back_dst, back_cnt, emp_has, emp_sum, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1084,8 +1071,7 @@ public machine analyze_branch_weights(
                 };
                 record_weight(out, src, dst, w)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1105,8 +1091,7 @@ public machine analyze_branch_weights(
                 out.edge_w[ec] = w;
                 out.edge_count = ec + 1u64;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1125,8 +1110,7 @@ public machine analyze_branch_weights(
                 set_emp_cold(blk, emp_has, emp_sum, is_cold);
                 apply_empirical_coldness(count, blk + 1u64, emp_has, emp_sum, is_cold)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1145,8 +1129,7 @@ public machine analyze_branch_weights(
                     _ -> 1u8
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1187,8 +1170,7 @@ machine init_identity_plan(
                 out.elide_jump[i] = 0u8;
                 fill(count, i + 1u64, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1317,8 +1299,7 @@ public machine compute_block_order(
                 arr[i] = NO_BLOCK;
                 init_none_u64(count, i + 1u64, arr)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1406,8 +1387,7 @@ public machine compute_block_order(
                 in_w[ic] = w;
                 counts[2u64] = ic + 1u64;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1681,12 +1661,10 @@ public machine compute_block_order(
                         try_commit_flip(count, src, taken, fall, following, preceding, out);
                         phase1_flips(cfg, weights, count, cc, iter + 1u64, cond_src, cond_taken, cond_fall, flip_used, following, preceding, out)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1818,12 +1796,10 @@ public machine compute_block_order(
                         preceding[taken] = src;
                         out.flipped_conditionals[src] = 1u8;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1853,12 +1829,10 @@ public machine compute_block_order(
                         try_merge_jump(weights, count, src, dst, following, preceding);
                         phase2_jumps(weights, count, jc, iter + 1u64, jmp_src, jmp_dst, jmp_used, following, preceding)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1922,12 +1896,10 @@ public machine compute_block_order(
                         following[src] = dst;
                         preceding[dst] = src;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1948,8 +1920,7 @@ public machine compute_block_order(
                 collect_one_head(weights, root, preceding, warm_heads, cold_heads, head_cnts);
                 collect_heads(weights, count, root + 1u64, preceding, warm_heads, cold_heads, head_cnts)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1973,8 +1944,7 @@ public machine compute_block_order(
                                 cold_heads[ci] = root;
                                 head_cnts[1u64] = ci + 1u64;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
                     _ -> {
@@ -1984,14 +1954,12 @@ public machine compute_block_order(
                                 warm_heads[wi] = root;
                                 head_cnts[0u64] = wi + 1u64;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2298,8 +2266,7 @@ public machine compute_block_order(
                 out.elide_jump[pos] = next_elide;
                 compute_elide_jumps(cfg, count, pos + 1u64, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

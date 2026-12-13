@@ -377,8 +377,7 @@ machine lookup_nibbles(
                 output.values[lane] = table.values[index];
                 gather(table, indices, output, lane + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

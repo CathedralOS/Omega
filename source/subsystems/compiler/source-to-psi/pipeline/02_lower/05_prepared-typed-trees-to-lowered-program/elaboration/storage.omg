@@ -387,8 +387,7 @@ machine update_rosters_step(
                         action_count: appended.out_cursor - edge_start
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             update_rosters_step(
                 edges,

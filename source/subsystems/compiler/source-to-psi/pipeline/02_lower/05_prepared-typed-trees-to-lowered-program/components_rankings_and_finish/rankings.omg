@@ -255,8 +255,7 @@ machine insert_forwarded_loop(
                     table.entries[end_idx] = ForwardedEntry { source_slot: source_slot, has_expr: true, expr_id: expr_id };
                     table.count = end_idx + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             true
         },
@@ -277,8 +276,7 @@ machine insert_forwarded_loop(
                                     table.entries[pos] = ForwardedEntry { source_slot: source_slot, has_expr: true, expr_id: expr_id };
                                     table.count = table.count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         },
@@ -366,12 +364,10 @@ machine forwarded_inputs_loop(
                             has_slot = true;
                             slot = place.a;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match has_slot && (slot < source.param_count) && (position < target.param_count) {
                 true -> {
@@ -384,16 +380,13 @@ machine forwarded_inputs_loop(
                                 true -> {
                                     _ = insert_forwarded_loop(table, slot, formal_id, 0u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             forwarded_inputs_loop(source, target, args, arg_count, arena, table, position + 1u64)
         }
@@ -413,8 +406,7 @@ public machine forwarded_inputs(
         true -> {
             _ = forwarded_inputs_loop(source, target, args, arg_count, arena, @mutable table, 0u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     table
 }
@@ -990,8 +982,7 @@ machine seed_pending_loop(
                     pending[p] = idx;
                     $pending_len = p + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             seed_pending_loop(graph, signatures, pending, pending_len, idx + 1u64)
         }
@@ -1045,15 +1036,13 @@ machine try_carry_one_forward(
                                     pending[p] = callee;
                                     $pending_len = p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match $carried_count < 1000u64 {
                                 true -> {
                                     $carried_count = $carried_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         }
@@ -1111,15 +1100,13 @@ machine try_carry_one_reverse(
                                     pending[p] = caller;
                                     $pending_len = p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match $carried_count < 1000u64 {
                                 true -> {
                                     $carried_count = $carried_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         }

@@ -103,8 +103,7 @@ machine fill_bound_lifetimes(
     terminates by tags.length - cursor
 {
     transition cursor == tags.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let orig: LifetimeIdentityRow = match cursor < retained.length {
                 true -> retained[cursor],
@@ -249,8 +248,7 @@ machine reverse_u32_prefix(
     terminates by right - left
 {
     transition (left + 1u64) >= right {
-        true -> {
-        },
+        true -> {},
         false -> {
             let hi: u64 = right - 1u64;
             let tmp: u32 = buf[left];

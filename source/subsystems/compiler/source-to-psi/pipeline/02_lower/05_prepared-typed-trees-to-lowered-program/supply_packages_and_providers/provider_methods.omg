@@ -325,8 +325,7 @@ machine collect_method_bodies_loop(
                                                             _ = insert_pair_sorted_loop(headers, bodies, cur, r.closed_req_symbol, r.instance);
                                                             $out_count = cur + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     collect_method_bodies_loop(
                                                         receipts,
@@ -493,12 +492,10 @@ machine bind_type_and_value_params_loop(
                                 true -> {
                                     $source_bindings = cur_s + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, idx + 1u64, type_bindings, source_bindings)
                 },
@@ -515,8 +512,7 @@ machine bind_type_and_value_params_loop(
                                         true -> {
                                             $type_bindings = cur_t + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match pr.has_named_ref {
                                         true -> {
@@ -525,12 +521,10 @@ machine bind_type_and_value_params_loop(
                                                 true -> {
                                                     $source_bindings = cur_s1 + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match has_tmpl {
                                         true -> {
@@ -542,8 +536,7 @@ machine bind_type_and_value_params_loop(
                                                         true -> {
                                                             $type_bindings = cur_t2 + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     match pr.has_named_ref {
                                                         true -> {
@@ -552,20 +545,16 @@ machine bind_type_and_value_params_loop(
                                                                 true -> {
                                                                     $source_bindings = cur_s2 + 1u64;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     bind_type_and_value_params_loop(
                                         pub_params,
@@ -615,12 +604,10 @@ machine check_callbacks_and_impls_loop(
                                                 true -> {
                                                     $conformances_emitted = cur_c + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
                                 }

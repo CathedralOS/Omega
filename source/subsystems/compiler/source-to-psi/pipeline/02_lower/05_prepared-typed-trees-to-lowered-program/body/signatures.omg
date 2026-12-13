@@ -280,8 +280,7 @@ machine number_erased_values(
                 true -> {
                     out_value_ids[index] = erased_base + offset + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             number_erased_values(formals, count, index + 1u64, erased_base, offset + width, out_value_ids)
         }

@@ -131,8 +131,7 @@ public machine classify_canonical_encoding(
         terminates by 16u64 - idx
     {
         transition idx == 16u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 bm[idx] = 0u64;
                 zero_bitmap_16(bm, idx + 1u64)

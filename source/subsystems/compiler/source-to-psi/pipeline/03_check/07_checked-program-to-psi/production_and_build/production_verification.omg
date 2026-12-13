@@ -620,8 +620,7 @@ machine sort_and_dedup_u32_slice(
         true -> {
             sort_outer(values, item_count, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     dedup_loop(values, item_count, 0u64, 0u64)
 
@@ -638,15 +637,13 @@ machine sort_and_dedup_u32_slice(
                     true -> {
                         slots[0u64] = candidate_value;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
                 let previous_slot: u64 = insert_slot - 1u64;
                 transition previous_slot < slots.length && insert_slot < slots.length {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let previous_value: u32 = slots[previous_slot];
                         transition previous_value > candidate_value {
@@ -673,8 +670,7 @@ machine sort_and_dedup_u32_slice(
         terminates by slots.length - sort_index
     {
         transition sort_index >= limit || sort_index >= slots.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate_value: u32 = slots[sort_index];
                 shift_down(slots, sort_index, candidate_value);
@@ -1217,8 +1213,7 @@ public machine classify_unsafe_services(
                             true -> {
                                 atoms_out[service_index] = matched_atom;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         let next_matched: u64 = match matched_atom != ABSENT_INDEX {
                             true -> matched_unsafe_count +% 1u64,

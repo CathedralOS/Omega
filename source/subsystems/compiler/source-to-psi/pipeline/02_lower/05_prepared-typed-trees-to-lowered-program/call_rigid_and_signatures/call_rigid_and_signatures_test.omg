@@ -40,8 +40,7 @@ public machine test_rigid_invocation_and_callable_params()
     let inv: |r|::StaticInvocation = |r|::normalize_static_invocation(raw);
     // Receiver was marked invalid, so receiver resolution must be gated off.
     match !inv.receiver_valid && (inv.receiver == 0u64) && !inv.conflicting_metadata {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -114,8 +113,7 @@ public machine test_rigid_invocation_and_callable_params()
     let res: |r|::RigidCallResult = |r|::evaluate_rigid_call(inv, ctx, @params, 2u64, app, @bindings, 2u64, @metas, 2u64, @mutable scope, @mutable scope_count);
     match (res.status == |r|::status_ok()) && (res.source_kind == |r|::rigid_source_static_param()) && (res.callee_id == 88u64) && res.has_static_reach_binding
             && (res.static_reach_binding == 3u64) && (res.scope_depth_restored == 1u64) && (res.supplied_type_count == 1u64) && (res.value_arg_count == 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -151,8 +149,7 @@ public machine test_rigid_invocation_and_callable_params()
         @mutable scope_count
     );
     match oob_res.status == |r|::status_foreign_identity() {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -176,8 +173,7 @@ public machine test_visibility_rules()
         callee_pkg: 0u64
     });
     match v_pub == |s|::vis_ok() {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -196,8 +192,7 @@ public machine test_visibility_rules()
         callee_pkg: 1u64
     });
     match v_iface == |s|::vis_violation_public_interface() {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -227,8 +222,7 @@ public machine test_visibility_rules()
         callee_pkg: 10u64
     });
     match (v_same == |s|::vis_ok()) && (v_cross == |s|::vis_violation_cross_package()) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -297,8 +291,7 @@ public machine test_signature_fast_path_and_lifetime_unification()
     );
     match (fast_res.status == |s|::call_ok()) && (fast_res.runtime_actual_count == 1u64) && (fast_res.lender_count == 1u64) && (fast_res.substitution_calls == 0u64)
             && (fast_res.unify_calls == 0u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -358,8 +351,7 @@ public machine test_signature_fast_path_and_lifetime_unification()
         |s|::Region { kind: |s|::region_none(), id: 0u64 }
     );
     match (cov_res.status == |s|::call_ok()) && (cov_res.bound_count == 2u64) && (cov_res.result_region.kind == |s|::region_var()) && (cov_res.result_region.id == 1000u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -394,8 +386,7 @@ public machine test_signature_fast_path_and_lifetime_unification()
         |s|::Region { kind: |s|::region_none(), id: 0u64 }
     );
     match (inv_res.status == |s|::call_reject_two_regions()) && (inv_res.fixed_count == 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -459,8 +450,7 @@ public machine test_const_array_extent_agreement()
         1u64
     );
     match param_ok && lit_ok && !lit_bad {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

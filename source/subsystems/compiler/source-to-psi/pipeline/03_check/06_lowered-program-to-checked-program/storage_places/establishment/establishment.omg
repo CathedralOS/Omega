@@ -414,8 +414,7 @@ machine check_owed_minted_step(
                                 true -> {
                                     _ = clear_bool_slice_step(named_scratch, op.owed_clause_count, 0u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let end: u64 = upper_bound_data_domain(
                                 data_domain_sorted,

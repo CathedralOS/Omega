@@ -2050,8 +2050,8 @@ machine x86_fallthrough_selection(
     prog.decls[1].kind = |arena|::DECL_MACHINE;
     |obuf|::reset_output(out);
     require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
-    require_true(middle >= 11 && middle <= 65530 && out.block_offsets[2] == middle - 9 && out.block_offsets[3] == out.block_offsets[2]
-        && out.bytes[middle - 11] == 117 && out.bytes[middle - 10] == 0);
+    require_true(middle >= 11 && middle <= 65530 && out.block_offsets[2] == middle - 9 && out.block_offsets[3] == out.block_offsets[2] && out.bytes[middle - 11] == 117
+        && out.bytes[middle - 10] == 0);
     |arena|::reset_program(prog);
     require_true(!prog.x86_elide_fallthrough && !prog.x86_thread_branches && !prog.x86_relax_branches);
 }

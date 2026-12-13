@@ -464,17 +464,14 @@ public machine record_float_branch(
         unequal -> {
             match known_float_zero(ir, b, cs) {
                 true -> mark_float_entry(ir, a, ENTRY_FLOAT_NE_ZERO, cs),
-                _ -> {
-                }
+                _ -> {}
             };
             match known_float_zero(ir, a, cs) {
                 true -> mark_float_entry(ir, b, ENTRY_FLOAT_NE_ZERO, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -536,8 +533,7 @@ machine mark_float_entry(
             && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[v].type_id && |psi|::is_float_type(ir.vals[v].type_id)
             && cs.val_known[v] == 1 {
         true -> mark_float_entry_slot(ir, v, pid, flag, cs),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -566,12 +562,10 @@ machine mark_float_entry_slot(
                     cs.place_val[s] = dst;
                     cs.val_flt_flags[dst] = cs.val_flt_flags[dst] | flag;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

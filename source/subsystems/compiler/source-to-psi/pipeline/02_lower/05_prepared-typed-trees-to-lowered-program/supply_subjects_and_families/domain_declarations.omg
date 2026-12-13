@@ -311,15 +311,13 @@ machine check_constituent(
                                                         true -> {
                                                             world.declared_instances = world.declared_instances + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     match world.declared_predicates < 1000u64 {
                                                         true -> {
                                                             world.declared_predicates = world.declared_predicates + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     0u64
                                                 }
@@ -451,8 +449,7 @@ machine visit_loop(
                                     world.forms[item.domain_index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
                                     world.admitted_mask = world.admitted_mask | bit_for_index(item.domain_index);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             visit_loop(world, stack, sp, root_symbol, steps_left - 1u64)
                         },
@@ -539,8 +536,7 @@ public machine subject_domain(
                                 true -> {
                                     world.stack_allocations = world.stack_allocations + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let blank: DomainWorkItem = DomainWorkItem { kind: 0u64, domain_index: 0u64, symbol: 0u64 };
                             mutable stack: [DomainWorkItem; 16] = [

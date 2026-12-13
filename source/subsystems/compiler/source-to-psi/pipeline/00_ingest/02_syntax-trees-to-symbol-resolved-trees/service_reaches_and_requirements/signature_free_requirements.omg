@@ -69,8 +69,7 @@ machine visited_bitmap_mark(
         true -> {
             bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

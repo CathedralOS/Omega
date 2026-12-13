@@ -136,8 +136,7 @@ machine shift_sym_decl_step(
                 true -> {
                     decls[0u64] = entry;
                 },
-                false -> {
-                }
+                false -> {}
             };
             0u64
         },
@@ -177,8 +176,7 @@ public machine sort_symbol_decls_step(
                     let e: SymbolDeclEntry = decls[idx];
                     _ = shift_sym_decl_step(decls, idx, e);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_symbol_decls_step(decls, count, idx + 1u64)
         }

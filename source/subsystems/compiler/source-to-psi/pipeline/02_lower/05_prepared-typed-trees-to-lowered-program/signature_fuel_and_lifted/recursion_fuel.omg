@@ -250,13 +250,11 @@ machine scan_unfolding_arms_loop(
                         true -> {
                             $match_count = c + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     $matched_idx = idx;
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_unfolding_arms_loop(arms, arm_count, target_case, match_count, matched_idx, idx + 1u64)
         },

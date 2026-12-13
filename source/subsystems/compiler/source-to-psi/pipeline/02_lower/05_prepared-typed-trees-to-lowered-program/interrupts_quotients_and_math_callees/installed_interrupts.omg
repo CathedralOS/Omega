@@ -188,8 +188,7 @@ machine collect_callbacks_loop(
                                                             };
                                                             reg.last_callback_count = out_idx + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     let next_ord: u64 = match ordinal < 1000u64 {
                                                         true -> ordinal + 1u64,
@@ -229,11 +228,9 @@ machine check_install_registrar(
                                         true -> {
                                             reg.arg_vecs_allocated = reg.arg_vecs_allocated + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match (spec.registrar_arg_count > 0u64) && !spec.registrar_args_ok {
                                 true -> 2u64,
@@ -293,8 +290,7 @@ public machine read_installed_interrupt(
                                                                         true -> {
                                                                             reg.installed_count = reg.installed_count + 1u64;
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     0u64
                                                                 }
@@ -331,8 +327,7 @@ public machine record_native_callback_boundary(
                                 true -> {
                                     reg.native_callback_boundary_count = reg.native_callback_boundary_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             0u64
                         }

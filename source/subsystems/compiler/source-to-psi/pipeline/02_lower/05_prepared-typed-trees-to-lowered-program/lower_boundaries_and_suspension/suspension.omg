@@ -76,8 +76,7 @@ machine scan_machine_ops(
                     };
                     $coord_count = crossing_id;
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_machine_ops(machine_row, machine_idx, op_idx + 1u64, callable_values_computed, coords, coord_count)
         }
@@ -262,8 +261,7 @@ public machine publish_crossings(
                     _ = sort_coords_insertion(@mutable coords, coord_count, 1u64);
                     sorted_plans = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             _ = copy_plan_outputs(@coords, coord_count, 0u64, @mutable plan_ops, @mutable plan_crossings);
             PublishCrossingsResult {

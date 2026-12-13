@@ -101,8 +101,7 @@ machine clear_expression_buckets_loop(
             buckets[bucket_index] = EMPTY_EXPRESSION_BUCKET;
             clear_expression_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

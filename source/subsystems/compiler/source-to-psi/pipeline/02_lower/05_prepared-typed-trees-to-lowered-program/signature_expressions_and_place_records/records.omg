@@ -165,8 +165,7 @@ public machine mint_fields_in_authored_order_loop(
                                 true -> {
                                     $minted_erased = cur_e + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             mint_fields_in_authored_order_loop(
                                 declared_symbols,
@@ -207,8 +206,7 @@ public machine mint_fields_in_authored_order_loop(
                                         true -> {
                                             $minted_declared = cur_d + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     mint_fields_in_authored_order_loop(
                                         declared_symbols,

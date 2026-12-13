@@ -125,13 +125,11 @@ machine applied_boundaries_loop(
                         true -> {
                             state.boundaries_read = state.boundaries_read + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     state.last_boundary_symbol = app.app_symbol;
                 },
-                false -> {
-                }
+                false -> {}
             };
             match idx < 7u64 {
                 true -> applied_boundaries_loop(state, requirement, idx + 1u64),

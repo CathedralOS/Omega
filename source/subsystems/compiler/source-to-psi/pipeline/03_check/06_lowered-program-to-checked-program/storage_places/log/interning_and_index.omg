@@ -125,8 +125,7 @@ machine clear_indexed_flags(
     terminates by indexed.length - idx
 {
     match idx < indexed.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             indexed[idx] = false;
             clear_indexed_flags(indexed, idx + 1u64)
@@ -352,8 +351,7 @@ machine reset_ranges_step(
     terminates by ranges.length - idx
 {
     match idx < ranges.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             ranges[idx] = BlockLogRange { start: 0u64, end: 0u64 };
             reset_ranges_step(ranges, idx + 1u64)
@@ -370,13 +368,11 @@ machine fill_ranges_step(
     terminates by log.length - idx
 {
     match idx < log.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let slot: u64 = log[idx].block_slot;
             match slot < ranges.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let cur: BlockLogRange = ranges[slot];
                     match cur.start == cur.end {

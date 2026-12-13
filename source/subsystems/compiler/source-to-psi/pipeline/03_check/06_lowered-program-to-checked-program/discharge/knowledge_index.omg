@@ -228,8 +228,7 @@ machine strict_dom_step(
     terminates by block_count - idx
 {
     match idx >= block_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let slot: u64 = preorder_slots[idx];
             match slot < block_count && slot < doms.length && slot < strict_dom_block_count.length && slot < strict_dom_edge_count.length {
@@ -264,27 +263,22 @@ machine strict_dom_step(
                                         true -> {
                                             strict_dom_block_count[slot] = p_bc + b_len;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match p_ec <= 18446744073709551615u64 - e_len {
                                         true -> {
                                             strict_dom_edge_count[slot] = p_ec + e_len;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             strict_dom_step(
                 idx + 1u64,
@@ -379,12 +373,10 @@ public machine build_cone_of_influence(
                                 def_reaches_constraint,
                                 work
                             ),
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             // 4. Filter `val_rows` into `cone_val_rows`.
             cone_val_row_offsets[0u64] = 0u64;
@@ -415,8 +407,7 @@ machine zero_u64(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u64;
             zero_u64(buf, idx + 1u64, count)
@@ -434,8 +425,7 @@ machine zero_u32(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u32;
             zero_u32(buf, idx + 1u64, count)
@@ -453,8 +443,7 @@ machine zero_u8(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u8;
             zero_u8(buf, idx + 1u64, count)
@@ -477,8 +466,7 @@ machine count_val_defs(
     terminates by row_count - row_idx
 {
     match row_idx >= row_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let def_v: u32 = row_def_dense[row_idx];
             match def_v != NO_DEF {
@@ -493,20 +481,16 @@ machine count_val_defs(
                                         true -> {
                                             val_def_offsets[dv + 1u64] = cur + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_val_defs(row_idx + 1u64, row_count, val_count, row_def_dense, val_def_offsets)
         }
@@ -559,8 +543,7 @@ machine scatter_val_defs(
     terminates by row_count - row_idx
 {
     match row_idx >= row_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let def_v: u32 = row_def_dense[row_idx];
             match def_v != NO_DEF {
@@ -574,16 +557,13 @@ machine scatter_val_defs(
                                     val_def_rows[pos] = row_idx as u32;
                                     val_def_cursor[dv] = pos + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_val_defs(row_idx + 1u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows)
         }
@@ -692,8 +672,7 @@ machine propagate_constraints(
     terminates by budget
 {
     match sp == 0u64 || budget == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             match next_sp < work.length {
@@ -734,12 +713,10 @@ machine propagate_constraints(
                                 work
                             )
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -1861,8 +1838,7 @@ machine sort_u32_insertion(
     requires count <= buf.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> sort_u32_outer(buf, 1u64, count)
     }
 }
@@ -1878,14 +1854,12 @@ machine sort_u32_outer(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: u32 = buf[idx];
             match buf[idx - 1u64] > key {
                 true -> sort_u32_inner(buf, idx, key),
-                false -> {
-                }
+                false -> {}
             };
             sort_u32_outer(buf, idx + 1u64, count)
         }

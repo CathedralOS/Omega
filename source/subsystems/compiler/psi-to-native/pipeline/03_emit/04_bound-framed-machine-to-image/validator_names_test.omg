@@ -16,8 +16,7 @@ public machine test_stage_validator_names()
     let roster: u64 = |validators|::parse_validator_name(@target [..]) | |validators|::parse_validator_name(@frame[..]);
     transition roster == |validators|::VAL_STAGE_ROSTER_ALL && roster == 48 && |validators|::VAL_ALL_BACKEND == 63 && |validators|::parse_validator_name(@retired[..]) == 0
             && |validators|::parse_validator_name(@legacy[..]) == 0 && |validators|::parse_validator_name(@target [0..28]) == 0 {
-        true -> {
-        },
+        true -> {},
         _ -> fail()
     }
     machine fail()

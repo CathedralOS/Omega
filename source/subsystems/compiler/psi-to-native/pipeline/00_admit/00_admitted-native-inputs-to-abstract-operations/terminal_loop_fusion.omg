@@ -126,8 +126,7 @@ machine add_pred(
 ) {
     transition dst > 0 && dst < |psi|::MAX_BLOCKS && src > 0 && src < |psi|::MAX_BLOCKS {
         true -> record(sc, dst, src),
-        _ -> {
-        }
+        _ -> {}
     }
     machine record(
         sc: @mutable LoopFusionScratch,
@@ -176,8 +175,7 @@ machine build_cfg_and_defs(
                 step(sc, b);
                 clear_blocks(sc, b + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step(
             sc: @mutable LoopFusionScratch,
@@ -205,8 +203,7 @@ machine build_cfg_and_defs(
                 step(sc, v);
                 clear_vals(sc, v + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step(
             sc: @mutable LoopFusionScratch,
@@ -231,8 +228,7 @@ machine build_cfg_and_defs(
                 step(sc, p);
                 init_places(sc, p + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step(
             sc: @mutable LoopFusionScratch,
@@ -257,8 +253,7 @@ machine build_cfg_and_defs(
                 step_blk(ir, sc, b);
                 scan_blocks(ir, sc, b + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_blk(
             ir: @|psi|::TerminalMachine,
@@ -273,8 +268,7 @@ machine build_cfg_and_defs(
                     scan_blk_insts(ir, sc, b, blk.first_inst, blk.first_inst + blk.inst_count);
                     record_term_preds(ir, sc, b, blk.term_inst);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -294,8 +288,7 @@ machine build_cfg_and_defs(
                 step_i(ir, sc, b, i);
                 scan_blk_insts(ir, sc, b, i + 1, end_excl)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_i(
             ir: @|psi|::TerminalMachine,
@@ -310,15 +303,13 @@ machine build_cfg_and_defs(
                 true -> {
                     set_val_blk(sc, ins.dst, b);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match ins.op == |psi|::OP_MAKE_SLICE && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_PLACES {
                 true -> {
                     set_place_root(sc, ins.arg1, ins.arg0);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -351,8 +342,7 @@ machine build_cfg_and_defs(
     ) {
         transition ti > 0 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
             true -> step_t(ir, sc, b, ti),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_t(
             ir: @|psi|::TerminalMachine,
@@ -369,8 +359,7 @@ machine build_cfg_and_defs(
                     add_pred(sc, term.arg1, b);
                     add_pred(sc, term.imm, b);
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -388,8 +377,7 @@ machine build_cfg_and_defs(
                 step_r(sc, p);
                 flatten_roots(sc, p + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_r(
             sc: @mutable LoopFusionScratch,
@@ -429,8 +417,7 @@ machine recognize_counted_loop(
 ) {
     transition h > 1 && h <= ir.block_count && h < |psi|::MAX_BLOCKS {
         true -> check_hdr(ir, sc, h),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine check_hdr(
@@ -443,8 +430,7 @@ machine recognize_counted_loop(
         let blk: |psi|::Block = ir.blocks[h];
         transition sc.pred_count[h] == 2u16 && blk.inst_count >= 2 && blk.term_inst > 0 && blk.term_inst <= ir.inst_count && blk.term_inst < |psi|::MAX_INSTS {
             true -> check_branch(ir, sc, h, blk.term_inst),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -472,8 +458,7 @@ machine recognize_counted_loop(
             && pre != h;
         transition shape_ok {
             true -> check_body_cfg(ir, sc, h, pre, b, e, cond),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -492,8 +477,7 @@ machine recognize_counted_loop(
         transition sc.pred_count[b] == 1u16 && (sc.pred0[b] as u64) == h && bblk.inst_count >= 2 && bblk.term_inst > 0 && bblk.term_inst <= ir.inst_count
                 && bblk.term_inst < |psi|::MAX_INSTS {
             true -> check_backedge(ir, sc, h, pre, b, e, cond, bblk.term_inst),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -512,8 +496,7 @@ machine recognize_counted_loop(
         let bterm: |psi|::Inst = ir.insts[bti];
         transition bterm.op == |psi|::OP_JUMP && bterm.arg0 == h && bterm.imm == |psi|::JUMP_NORMAL {
             true -> scan_header_ops(ir, sc, h, pre, b, e, cond),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -535,8 +518,7 @@ machine recognize_counted_loop(
         };
         transition hdr_pure && cond < |psi|::MAX_VALS {
             true -> extract_cmp(ir, sc, h, pre, b, e, cond),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -582,8 +564,7 @@ machine recognize_counted_loop(
         let cdi: u64 = ir.vals[cond].def_inst;
         transition cdi > 0 && cdi <= ir.inst_count && cdi < |psi|::MAX_INSTS && (sc.val_def_blk[cond] as u64) == h {
             true -> inspect_cmp(ir, sc, h, pre, b, e, cond, cdi),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -606,8 +587,7 @@ machine recognize_counted_loop(
                 && bound_val <= ir.val_count && bound_val < |psi|::MAX_VALS && iv_hdr_val != bound_val && (sc.val_def_blk[iv_hdr_val] as u64) == h
                 && (sc.val_def_blk[bound_val] as u64) != b {
             true -> inspect_iv_read(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -627,8 +607,7 @@ machine recognize_counted_loop(
         let rdi: u64 = ir.vals[iv_hdr_val].def_inst;
         transition rdi > 0 && rdi <= ir.inst_count && rdi < |psi|::MAX_INSTS {
             true -> inspect_iv_place(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, rdi),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -650,8 +629,7 @@ machine recognize_counted_loop(
         let iv_place: u64 = rins.arg0;
         transition rins.op == |psi|::OP_READ && iv_place > 0 && iv_place <= ir.place_count && iv_place < |psi|::MAX_PLACES {
             true -> inspect_body(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, iv_place),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -672,8 +650,7 @@ machine recognize_counted_loop(
         let iv_ty: u16 = ir.places[iv_place].type_id;
         transition |lfo|::is_int_iv_type(iv_ty) {
             true -> scan_body(ir, sc, h, pre, b, e, cond, iv_hdr_val, bound_val, iv_place, iv_ty),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -718,8 +695,7 @@ machine recognize_counted_loop(
                     _ -> 0u8
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1344,8 +1320,7 @@ machine clear_pair_scratch(
                 step_v(sc, v);
                 clear_v(sc, v + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_v(
             sc: @mutable LoopFusionScratch,
@@ -1371,8 +1346,7 @@ machine clear_pair_scratch(
                 step_i(sc, i);
                 clear_i(sc, i + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_i(
             sc: @mutable LoopFusionScratch,
@@ -1396,8 +1370,7 @@ machine clear_pair_scratch(
                 step_p(sc, p);
                 clear_p(sc, p + 1, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_p(
             sc: @mutable LoopFusionScratch,
@@ -1423,13 +1396,11 @@ machine mark_body_iv_vals(
         true -> {
             set_iv(is_iv, iv_hdr_val);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, iv_place, store_inst, is_iv),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine set_iv(
@@ -1452,8 +1423,7 @@ machine mark_body_iv_vals(
         let start_i: u64 = ir.blocks[blk_id].first_inst;
         transition start_i <= |psi|::MAX_INSTS {
             true -> scan(ir, start_i, store_inst, iv_place, is_iv),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine scan(
@@ -1471,8 +1441,7 @@ machine mark_body_iv_vals(
                 step(ir, i, iv_place, is_iv);
                 scan(ir, i + 1, end_excl, iv_place, is_iv)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1489,8 +1458,7 @@ machine mark_body_iv_vals(
             true -> {
                 set_iv(is_iv, ins.dst);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1605,8 +1573,7 @@ machine collect_b1_accesses(
             true -> {
                 update_last_write(ir, sc, root_u64, ik, val_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1795,8 +1762,7 @@ machine plan_b2_forwarding(
         true -> {
             set_remap(sc, iv2_hdr, iv1_hdr);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition b2 > 0 && b2 < |psi|::MAX_BLOCKS {
         true -> run_b2(ir, sc, b2, iv1_hdr, iv2_place, iv2_inc, iv2_store),
@@ -1961,8 +1927,7 @@ machine plan_b2_forwarding(
     ) {
         transition p > 0 && p < |psi|::MAX_PLACES {
             true -> do_kill(sc, p),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_kill(
             sc: @mutable LoopFusionScratch,
@@ -1975,8 +1940,7 @@ machine plan_b2_forwarding(
                 true -> {
                     clr(sc, root);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine clr(
@@ -2134,8 +2098,7 @@ machine find_fusable_pair(
                 recognize_counted_loop(ir, sc, b);
                 recognize_all(ir, sc, b + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine search_h1(
@@ -2291,23 +2254,20 @@ machine apply_fusion(
         true -> {
             rebuild_p1_with_hoists(ir, sc, p1);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b1 > 0 && b1 < |psi|::MAX_BLOCKS && b2 > 0 && b2 < |psi|::MAX_BLOCKS {
         true -> {
             rebuild_fused_b1(ir, sc, b1, b2, iv1_inc, iv1_store);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     redirect_h1_exit(ir, h1, e2);
     match bridge > 0 {
         true -> {
             |lfo|::eliminate_block(ir, bridge);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     |lfo|::eliminate_block(ir, h2);
     |lfo|::eliminate_block(ir, b2);
@@ -2325,8 +2285,7 @@ machine apply_fusion(
             true -> {
                 copy_range_verbatim(ir, old_p1.first_inst, old_p1.term_inst);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         copy_hoists(ir, sc, 0, sc.hoist_count as u64);
         let new_term: u64 = copy_single_inst(ir, old_p1.term_inst);
@@ -2354,8 +2313,7 @@ machine apply_fusion(
                 _ = copy_single_inst(ir, i);
                 copy_range_verbatim(ir, i + 1, end_excl)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_single_inst(
@@ -2391,8 +2349,7 @@ machine apply_fusion(
                 step_h(ir, sc, k);
                 copy_hoists(ir, sc, k + 1, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_h(
             ir: @mutable |psi|::TerminalMachine,
@@ -2421,15 +2378,13 @@ machine apply_fusion(
             true -> {
                 copy_b1_minus_iv(ir, old_b1.first_inst, old_b1.term_inst, iv1_inc, iv1_store);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match old_b2.first_inst <= |psi|::MAX_INSTS {
             true -> {
                 copy_b2_remapped(ir, sc, old_b2.first_inst, old_b2.term_inst);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         _ = copy_single_inst(ir, iv1_inc);
         _ = copy_single_inst(ir, iv1_store);
@@ -2461,13 +2416,11 @@ machine apply_fusion(
                     true -> {
                         _ = copy_single_inst(ir, i);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 copy_b1_minus_iv(ir, i + 1, end_excl, skip1, skip2)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_b2_remapped(
@@ -2484,8 +2437,7 @@ machine apply_fusion(
                 step_b2(ir, sc, i);
                 copy_b2_remapped(ir, sc, i + 1, end_excl)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_b2(
             ir: @mutable |psi|::TerminalMachine,
@@ -2500,8 +2452,7 @@ machine apply_fusion(
                     let fl: u8 = ir.inst_flags[i];
                     _ = |lfo|::emit_copied_inst(ir, remapped, fl);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -2517,8 +2468,7 @@ machine apply_fusion(
             true -> {
                 set_imm(ir, ti, e2);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         machine set_imm(
             ir: @mutable |psi|::TerminalMachine,

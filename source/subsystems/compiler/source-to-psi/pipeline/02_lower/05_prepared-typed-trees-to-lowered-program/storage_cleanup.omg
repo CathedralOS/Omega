@@ -78,8 +78,7 @@ public machine write_value(
         old > 0 && read < |psi|::MAX_INSTS -> {
             ir.inst_acc_op[read] = op;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let carrier: u16 = |psi|::strip_domains(prog, ty);
     let aggregate: bool = exchange && (|psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_ARRAY);
@@ -93,8 +92,7 @@ public machine write_value(
     };
     match field != |psi|::FIELD_WHOLE {
         true -> |lcor|::stamp_inst_field(ir, write, field, op),
-        _ -> {
-        }
+        _ -> {}
     };
     let displaced: u64 = match {
         write == 0 -> 0,
@@ -145,8 +143,7 @@ machine refills_loan(
                 let erased: bool = (ir.inst_flags[at] & |psi|::INST_ERASED) != 0;
                 let end: bool = ir.blocks[block].term_inst == at;
                 match {
-                    state == 0 || erased -> {
-                    },
+                    state == 0 || erased -> {},
                     end && op.op == |psi|::OP_JUMP -> join(incoming, op.arg0, state),
                     end && op.op == |psi|::OP_BRANCH -> {
                         join(incoming, op.arg1, state);
@@ -158,8 +155,7 @@ machine refills_loan(
                     op.op == |psi|::OP_DEREF_READ && op.arg0 == place && |psi|::deref_takes_owner(erased, ir.inst_acc_op[at], true, copy_kind == |arena|::COPY_COPY, copy_kind == |arena|::COPY_LINEAR) -> {
                         incoming[block] = VACANT;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let next: u64 = match end {
                     true -> block + 1,
@@ -180,8 +176,7 @@ machine refills_loan(
             true -> {
                 incoming[target] = incoming[target] | state;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -160,8 +160,7 @@ machine clear_bitmap(
     terminates by bitmap.length - word_index
 {
     transition word_index >= bitmap.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             bitmap[word_index] = 0u64;
             clear_bitmap(bitmap, word_index + 1u64)

@@ -159,8 +159,7 @@ machine dp_stable_sort(
             dp_insert_prefix(idx, i, edge);
             dp_stable_sort(idx, i + 1u64, len)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -173,15 +172,13 @@ public machine dp_finalize(
     transition len > 1u64 && len <= DP_MAX_ROWS {
         true -> {
             transition dp_is_domain_sorted(idx, 0u64, len) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     dp_stable_sort(idx, 1u64, len);
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

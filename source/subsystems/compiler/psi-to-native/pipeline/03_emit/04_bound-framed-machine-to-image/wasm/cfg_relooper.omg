@@ -183,8 +183,7 @@ machine reloop_terminal_machine_mode(
     {
         transition i < 256 {
             true -> step_cl(plan, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_cl(
             plan: @mutable WasmCfgPlan,
@@ -216,8 +215,7 @@ machine reloop_terminal_machine_mode(
     {
         transition i < arr.length && i < 256 {
             true -> step_z(arr, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_z(
             arr: @mutable [u8],
@@ -242,8 +240,7 @@ machine reloop_terminal_machine_mode(
     {
         transition b <= ir.block_count && b < 256 {
             true -> step_ex(ir, plan, b),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_ex(
             ir: @|psi|::TerminalMachine,
@@ -256,8 +253,7 @@ machine reloop_terminal_machine_mode(
             let tid: u64 = blk.term_inst;
             match tid >= 1 && tid <= ir.inst_count && tid < |psi|::MAX_INSTS {
                 true -> set_edge(ir, plan, b, tid),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> extract_cfg_edges(ir, plan, b + 1)
@@ -280,8 +276,7 @@ machine reloop_terminal_machine_mode(
                             plan.term_kind[b] = 1;
                             plan.succ0[b] = dst as u16;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
                 11 -> { // OP_BRANCH
@@ -325,8 +320,7 @@ machine reloop_terminal_machine_mode(
                 stk_ph[0] = 0;
                 sp = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         dfs_iter(plan, visited, po, po_cnt, @mutable stk_blk[..], @mutable stk_ph[..], @mutable sp, 0);
 
@@ -346,8 +340,7 @@ machine reloop_terminal_machine_mode(
             let cur_sp: u32 = $sp;
             transition cur_sp > 0 && steps < 2048 {
                 true -> dfs_step(plan, visited, po, po_cnt, sb, sph, sp, cur_sp - 1, steps),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine dfs_step(
@@ -365,8 +358,7 @@ machine reloop_terminal_machine_mode(
         {
             transition (top as u64) < sb.length && (top as u64) < sph.length {
                 true -> do_dfs_step(plan, visited, po, po_cnt, sb, sph, sp, top, steps),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine do_dfs_step(
@@ -400,8 +392,7 @@ machine reloop_terminal_machine_mode(
                                     sph[p0] = 0;
                                     $sp = p0 + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let p1: u32 = $sp;
                             match s1 >= 1 && (s1 as u64) < visited.length && visited[s1] == 0 && p1 < 255 && (p1 as u64) < sb.length && (p1 as u64) < sph.length {
@@ -410,8 +401,7 @@ machine reloop_terminal_machine_mode(
                                     sph[p1] = 0;
                                     $sp = p1 + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
                         _ -> {
@@ -426,8 +416,7 @@ machine reloop_terminal_machine_mode(
                             po[idx] = cur;
                             $po_cnt = idx + 1;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
@@ -470,8 +459,7 @@ machine reloop_terminal_machine_mode(
                 true -> {
                     plan.rpo_pos[b] = (i + 1) as u16;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> reverse_to_rpo(plan, po, po_cnt, i + 1)
@@ -574,8 +562,7 @@ machine reloop_terminal_machine_mode(
         {
             transition pass < 64 {
                 true -> step_id(plan, pass),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_id(
                 plan: @mutable WasmCfgPlan,
@@ -585,8 +572,7 @@ machine reloop_terminal_machine_mode(
             {
                 transition sweep_rpo(plan, 1, false) {
                     true -> iter_dom(plan, pass + 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -682,8 +668,7 @@ machine reloop_terminal_machine_mode(
         {
             transition sr < plan.rpo_count && sr < 256 {
                 true -> check_succs(plan, sr),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine check_succs(
@@ -701,8 +686,7 @@ machine reloop_terminal_machine_mode(
                     check_one_edge(plan, sr, s0);
                     check_one_edge(plan, sr, s1);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> scan_rpo(plan, sr + 1)
@@ -717,8 +701,7 @@ machine reloop_terminal_machine_mode(
         {
             transition dblk >= 1 && (dblk as u64) < 256 {
                 true -> chk_back(plan, sr, dblk as u64),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine chk_back(
@@ -744,14 +727,12 @@ machine reloop_terminal_machine_mode(
                                 true -> {
                                     plan.loop_end[dr0] = sr1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         }
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }

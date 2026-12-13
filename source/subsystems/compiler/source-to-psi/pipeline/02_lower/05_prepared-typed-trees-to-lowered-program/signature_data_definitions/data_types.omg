@@ -182,12 +182,10 @@ machine push_edges_loop(
                             reached[cur] = dst;
                             $reached_count = cur + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_edges_loop(graph, edges, edge_count, idx + 1u64, reached, reached_count)
         },
@@ -214,8 +212,7 @@ machine bfs_reached_loop(
                     let node: RecordGraphNode = graph[node_id];
                     _ = push_edges_loop(graph, @node.edges, node.edge_count, 0u64, reached, reached_count);
                 },
-                false -> {
-                }
+                false -> {}
             };
             bfs_reached_loop(graph, at + 1u64, reached, reached_count)
         }
@@ -295,12 +292,10 @@ machine filter_mutual_block_loop(
                             _ = insert_u64_sorted_loop(block, cur, other);
                             $block_count = cur + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             filter_mutual_block_loop(graph, record, reached, reached_count, idx + 1u64, block, block_count)
         },

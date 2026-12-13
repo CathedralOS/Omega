@@ -110,8 +110,7 @@ machine shift_key_step(
                 true -> {
                     keys[0u64] = k;
                 },
-                false -> {
-                }
+                false -> {}
             };
             0u64
         },
@@ -151,8 +150,7 @@ machine sort_keys_step(
                     let k: SymbolKey = keys[idx];
                     _ = shift_key_step(keys, idx, k);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_keys_step(keys, count, idx + 1u64)
         }
@@ -240,8 +238,7 @@ public machine build_lowered_symbols(
                 true -> {
                     _ = sort_keys_step(out_keys, collected.count, 1u64);
                 },
-                false -> {
-                }
+                false -> {}
             };
             let unique_count: u64 = dedup_keys_step(out_keys, collected.count, 0u64, 0u64);
             LoweredBuildResult {
@@ -322,8 +319,7 @@ machine shift_row_step(
                 true -> {
                     rows[0u64] = r;
                 },
-                false -> {
-                }
+                false -> {}
             };
             0u64
         },
@@ -363,8 +359,7 @@ machine sort_rows_step(
                     let r: ReferenceRow = rows[idx];
                     _ = shift_row_step(rows, idx, r);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_rows_step(rows, count, idx + 1u64)
         }
@@ -412,8 +407,7 @@ public machine normalize_reference_rows(
         true -> {
             _ = sort_rows_step(rows, count, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     let unique: u64 = dedup_rows_step(rows, count, 0u64, 0u64);
     BuildRowsResult { row_count: unique }
@@ -546,16 +540,13 @@ machine scan_unit_refs_step(
                                 true -> {
                                     found[pos] = true;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_unit_refs_step(refs, ref_start, ref_count, offset + 1u64, target_keys, target_count, target_mask, found)
         }
@@ -645,8 +636,7 @@ public machine targets_referenced_outside(
                         true -> {
                             _ = sort_keys_step(@mutable target_keys[..], collected.count, 1u64);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let unique_targets: u64 = dedup_keys_step(@mutable target_keys[..], collected.count, 0u64, 0u64);
                     mutable found: [bool; 64];

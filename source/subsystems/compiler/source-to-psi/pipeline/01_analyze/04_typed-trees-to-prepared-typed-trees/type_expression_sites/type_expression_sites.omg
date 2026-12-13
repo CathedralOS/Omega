@@ -50,8 +50,7 @@ machine clear_bool_flags_loop(
     terminates by flags.length - flag_index
 {
     transition flag_index < flags.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             flags[flag_index] = false;
             clear_bool_flags_loop(flags, flag_index + 1u64)

@@ -263,8 +263,7 @@ machine copy_block_refs(
                 dst.entries[i] = src.entries[i];
                 loop_cp(dst, src, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -289,8 +288,7 @@ machine copy_place_state(
                 dst.ranges[i] = src.ranges[i];
                 loop_cp(dst, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -332,8 +330,7 @@ machine upsert_ref(
     let n: u64 = br.count;
     match n <= SR_MAX_REFS {
         true -> scan_or_insert(br, vid, r, 0u64, n),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine scan_or_insert(
@@ -355,8 +352,7 @@ machine upsert_ref(
                             true -> {
                                 br.entries[i].range = tight.value;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ -> scan_or_insert(br, vid, r, i + 1u64, n)
@@ -367,8 +363,7 @@ machine upsert_ref(
                         br.entries[n] = RefEntry { val_id: vid, range: r };
                         br.count = n + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         }
     }
@@ -447,8 +442,7 @@ public machine reset_scoped_ranges(
                 out.def_has[i] = false;
                 clear_vals(out, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -464,8 +458,7 @@ public machine reset_scoped_ranges(
                 out.block_refs[b].count = 0u64;
                 clear_blks(out, b + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -497,8 +490,7 @@ machine reset_scratch(
                 clear_ps(@mutable sc.block_places[b], 0u64);
                 clear_b(sc, b + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -519,8 +511,7 @@ machine reset_scratch(
                 clear_ps(@mutable sc.edge_places[e], 0u64);
                 clear_e(sc, e + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -536,8 +527,7 @@ machine reset_scratch(
                 ps.has[k] = false;
                 clear_ps(ps, k + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -554,8 +544,7 @@ machine reset_scratch(
                 sc.place_aliased[p] = false;
                 clear_p(sc, p + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -590,24 +579,20 @@ machine scan_aliased_places(
                             true -> {
                                 sc.place_aliased[ins.arg0] = true;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match p_dst && ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES {
                             true -> {
                                 sc.place_aliased[ins.dst] = true;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(ir, sc, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -644,17 +629,14 @@ machine collect_tracked_places(
                                 sc.place_to_slot[pid] = slot as u8;
                                 sc.tracked_count = slot + 1u64;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(ir, sc, pid + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -699,8 +681,7 @@ machine build_cfg_edges(
                     }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -724,17 +705,14 @@ machine build_cfg_edges(
                                 add_edge(sc, b, ins.arg1, true, ins.arg0, true);
                                 add_edge(sc, b, ins.imm, true, ins.arg0, false);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_b(ir, sc, b + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -754,8 +732,7 @@ machine compute_rpo(
             sc.rpo_len = post_len;
             reverse_post(sc, 0u64, post_len);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine zero_state(
@@ -770,8 +747,7 @@ machine compute_rpo(
                 sc.rpo_state[i] = 0u8;
                 zero_state(sc, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -825,8 +801,7 @@ machine compute_rpo(
                             true -> {
                                 sc.rpo_state[node] = 2u8;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let nplen: u64 = match plen < SR_MAX_BLOCKS {
                             true -> {
@@ -856,8 +831,7 @@ machine compute_rpo(
                 sc.rpo[i] = sc.rpo_post[n - 1u64 - i];
                 reverse_post(sc, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -893,8 +867,7 @@ machine apply_edge_guard(
                 let nsp: u64 = step_guard(ir, out, cv, exp, sc, top);
                 work(ir, out, sc, nsp, steps + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1024,17 +997,14 @@ machine apply_edge_guard(
                 };
                 match pair.has_left && !|vr|::value_range_eq(pair.left, lr.value) {
                     true -> upsert_ref(refined, lv, pair.left),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match pair.has_right && !|vr|::value_range_eq(pair.right, rr.value) {
                     true -> upsert_ref(refined, rv, pair.right),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1166,12 +1136,10 @@ machine transfer_inst(
                             sc.tmp_cur_places.has[slot] = true;
                             sc.tmp_cur_places.ranges[slot] = stored;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             false
         },
@@ -1201,8 +1169,7 @@ machine transfer_inst(
                                 out.def_has[vid] = true;
                                 out.def_ranges[vid] = computed;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         changed
                     }
@@ -1763,13 +1730,11 @@ machine join_block_entry(
                         };
                         sc.tmp_pjoin.saw = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 scan_in(sc, b, slot, k + 1u64, ic)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1791,22 +1756,18 @@ machine join_block_entry(
                         let fn_cnt: u64 = sc.edge_refs[first_eslot].count;
                         match fn_cnt <= SR_MAX_REFS {
                             true -> intersect_edges(sc, out, b, first_eslot, widen_here, 0u64),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ch: bool = !block_refs_eq(@out.block_refs[b], @sc.tmp_join_refs);
         match ch {
             true -> copy_block_refs(@mutable out.block_refs[b], @sc.tmp_join_refs),
-            _ -> {
-            }
+            _ -> {}
         };
         ch
     }
@@ -1871,13 +1832,11 @@ machine join_block_entry(
                         sc.tmp_join_refs.entries[c] = RefEntry { val_id: e0.val_id, range: joined_r };
                         sc.tmp_join_refs.count = c + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 intersect_edges(sc, out, b, first_eslot, widen_here, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1912,17 +1871,14 @@ machine join_block_entry(
                                     }
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 check_other_edges(sc, b, first_eslot, vid, k + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2057,21 +2013,18 @@ machine run_rpo_pass(
         copy_block_refs(@mutable sc.tmp_refined, @sc.tmp_b_refs);
         match sc.out_has_guard[eslot] {
             true -> apply_edge_guard(ir, out, sc.out_guard_cond[eslot], sc.out_guard_exp[eslot], sc),
-            _ -> {
-            }
+            _ -> {}
         };
         prune_redundant_refs(out, @mutable sc.tmp_refined);
         let ch_r: bool = !block_refs_eq(@sc.edge_refs[eslot], @sc.tmp_refined);
         match ch_r {
             true -> copy_block_refs(@mutable sc.edge_refs[eslot], @sc.tmp_refined),
-            _ -> {
-            }
+            _ -> {}
         };
         let ch_p: bool = !place_state_eq(@sc.edge_places[eslot], @sc.tmp_cur_places, sc.tracked_count);
         match ch_p {
             true -> copy_place_state(@mutable sc.edge_places[eslot], @sc.tmp_cur_places),
-            _ -> {
-            }
+            _ -> {}
         };
         ch_r || ch_p
     }
@@ -2085,8 +2038,7 @@ public machine analyze_scoped_ranges(
 ) {
     reset_scoped_ranges(out);
     match !ir.ok || ir.block_count == 0u64 || ir.block_count >= SR_MAX_BLOCKS || ir.block_count >= |psi|::MAX_BLOCKS {
-        true -> {
-        },
+        true -> {},
         _ -> run_analysis(ir, ranges, out)
     };
 
@@ -2169,13 +2121,11 @@ public machine analyze_scoped_ranges(
                 sc.pass_narrow = true;
                 let ch: bool = run_rpo_pass(ir, ranges, sc, out);
                 match !ch {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> narrow_loop(ir, ranges, sc, out, iter + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2194,13 +2144,11 @@ public machine analyze_scoped_ranges(
                         out.block_refs[b].count = 0u64;
                         widen_slots(sc, b, 0u64);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 widen_all_headers(sc, out, b + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2218,8 +2166,7 @@ public machine analyze_scoped_ranges(
                 sc.block_places[b].ranges[s] = sc.tracked_carriers[s];
                 widen_slots(sc, b, s + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

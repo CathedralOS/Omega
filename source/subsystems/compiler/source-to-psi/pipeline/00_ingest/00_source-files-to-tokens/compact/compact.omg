@@ -345,8 +345,7 @@ public machine stream_push_string_literal(
                 stream.decoded_bytes[base_offset + byte_index] = bytes[byte_index];
                 copy_bytes(stream, base_offset, bytes, byte_length, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -360,8 +359,7 @@ public machine stream_finish(
             s.starts[n] = s.source_len;
             s.finished = true;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

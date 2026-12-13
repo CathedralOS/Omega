@@ -189,15 +189,13 @@ machine domain_tests_loop(
                                 true -> {
                                     summary.checked_count = summary.checked_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match t.has_application && (summary.formed_count < 10u64) {
                                 true -> {
                                     summary.formed_count = summary.formed_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match idx < 3u64 {
                                 true -> domain_tests_loop(tests, count, idx + 1u64, summary),

@@ -349,8 +349,7 @@ machine sort_companion_sites(
     site_count: u64
 ) {
     transition sites.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> sort_outer(sites, site_count, 1u64)
     }
 
@@ -367,15 +366,13 @@ machine sort_companion_sites(
                     true -> {
                         buffer[0u64] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
                 let previous_slot: u64 = insert_slot - 1u64;
                 transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let previous: BuildCompanionSite = buffer[previous_slot];
                         transition companion_site_is_less(candidate, previous) {
@@ -402,8 +399,7 @@ machine sort_companion_sites(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: BuildCompanionSite = buffer[sort_index];
                 shift_down(buffer, sort_index, candidate);

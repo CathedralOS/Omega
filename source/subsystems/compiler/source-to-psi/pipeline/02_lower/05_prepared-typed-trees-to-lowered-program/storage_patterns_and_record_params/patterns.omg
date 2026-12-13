@@ -411,8 +411,7 @@ machine step_literal_authored(
                                                 true -> {
                                                     $written = w + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             true
                                         }
@@ -461,8 +460,7 @@ machine fill_determined_erased_loop(
                 true -> {
                     erased_seen[idx] = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             fill_determined_erased_loop(determined, erased_count, erased_seen, idx + 1u64)
         },

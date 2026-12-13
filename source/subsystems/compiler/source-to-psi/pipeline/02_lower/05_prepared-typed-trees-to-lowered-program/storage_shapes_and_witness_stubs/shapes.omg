@@ -191,8 +191,7 @@ public machine record_roster_coverage(
                         true -> {
                             _ = sort_u64_8(@mutable declared, field_len, 1u64);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match (field_len > 1u64) && has_adjacent_dup_8(@declared, field_len, 0u64) {
                         true -> 2u64,

@@ -457,24 +457,21 @@ public machine validate_core_wasm_binary(
                 res.ok = false;
                 res.err_code = VERR_BAD_CODE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match res.ok && has_dc && dc_cnt != data_cnt {
             true -> {
                 res.ok = false;
                 res.err_code = VERR_BAD_CODE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match res.ok && req_free && res.import_count > 0 {
             true -> {
                 res.ok = false;
                 res.err_code = VERR_FREESTANDING_IMP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         res
     }
@@ -501,8 +498,7 @@ public machine validate_core_wasm_binary(
     {
         transition r.ok && r.pos < end && steps < 64 {
             true -> step_sec(b, end, expect_m64, req_free, r, meta, last_rank, table_cnt, global_cnt, has_dc, dc_cnt, data_cnt, code_cnt, res, steps),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_sec(
             b: @[u8],
@@ -591,8 +587,7 @@ public machine validate_core_wasm_binary(
                         true -> {
                             $last_rank = rank;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     mutable sr: ValReader = ValReader { pos: r.pos, limit: sec_end, err: VERR_NONE, ok: true };
                     let sec_ok: bool = val_one_sec(
@@ -729,8 +724,7 @@ public machine validate_core_wasm_binary(
                             _ -> 16u8
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let ok_p: bool = ok_hdr && check_valtypes_p(b, sr, meta, i, pc, 0);
                 let rc: u32 = match ok_p {
@@ -744,8 +738,7 @@ public machine validate_core_wasm_binary(
                             _ -> 4u8
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let ok_r: bool = ok_p && check_valtypes_r(b, sr, meta, i, rc, 0);
                 transition ok_r {
@@ -791,8 +784,7 @@ public machine validate_core_wasm_binary(
                     true -> {
                         meta.type_params[tidx * 16 + k] = vt;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition is_valid_valtype(vt) {
                     true -> check_valtypes_p(b, sr, meta, tidx, cnt, k + 1),
@@ -832,8 +824,7 @@ public machine validate_core_wasm_binary(
                     true -> {
                         meta.type_res[tidx] = vt;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition is_valid_valtype(vt) {
                     true -> check_valtypes_r(b, sr, meta, tidx, cnt, k + 1),
@@ -1005,8 +996,7 @@ public machine validate_core_wasm_binary(
                     true -> {
                         meta.func_tidx[fslot] = tidx;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition sr.ok && tidx < tcnt {
                     true -> walk_fn(b, sr, meta, imp_cnt, tcnt, cnt, i + 1),
@@ -1054,8 +1044,7 @@ public machine validate_core_wasm_binary(
                     true -> {
                         $table_cnt = $table_cnt + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition ok_l {
                     true -> walk_tb(b, sr, table_cnt, cnt, i + 1),
@@ -1247,8 +1236,7 @@ public machine validate_core_wasm_binary(
                         meta.global_ty[$global_cnt] = vt;
                         $global_cnt = $global_cnt + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition ok_init {
                     true -> walk_g(b, sr, meta, global_cnt, cnt, i + 1),
@@ -1844,8 +1832,7 @@ public machine validate_core_wasm_binary(
             {
                 transition k < pcnt && k < 16 && tidx < 64 {
                     true -> step_pl(meta, tidx, pcnt, cs, k),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
                 machine step_pl(
                     meta: @ValModMeta,
@@ -1863,8 +1850,7 @@ public machine validate_core_wasm_binary(
                             cs.locals_ty[lc] = meta.type_params[idx_p];
                             cs.local_cnt = lc + 1;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     copy_param_locals(meta, tidx, pcnt, cs, k + 1);
                 }
@@ -2030,8 +2016,7 @@ public machine validate_core_wasm_binary(
                                 true -> {
                                     cs.blk_poly[top_bd] = 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             ok_lbl
                         },
@@ -2048,8 +2033,7 @@ public machine validate_core_wasm_binary(
                                 true -> {
                                     cs.blk_poly[top_bd] = 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             ok_df
                         },
@@ -2062,8 +2046,7 @@ public machine validate_core_wasm_binary(
                                 true -> {
                                     cs.blk_poly[top_bd] = 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             ok_r
                         },
@@ -2602,8 +2585,7 @@ public machine validate_component_wasm_binary(
                 res.ok = false;
                 res.err_code = VERR_BAD_COMPONENT;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         res
     }
@@ -3129,8 +3111,7 @@ public machine validate_component_wasm_binary(
     {
         transition r.ok && r.pos < end && steps < 64 {
             true -> do_comp_sec(b, end, r, sp, res, steps),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_comp_sec(
             b: @[u8],
@@ -3170,8 +3151,7 @@ public machine validate_component_wasm_binary(
                                     res.err_code = VERR_BAD_COMPONENT;
                                     res.err_pos = sec_off;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         }
                     }
@@ -3198,15 +3178,13 @@ public machine validate_component_wasm_binary(
                         true -> {
                             sp.core_modules = sp.core_modules + 1;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match res.core_module_count < 256 {
                         true -> {
                             res.core_module_count = res.core_module_count + 1;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     res.type_count = cres.type_count;
                     res.import_count = cres.import_count;

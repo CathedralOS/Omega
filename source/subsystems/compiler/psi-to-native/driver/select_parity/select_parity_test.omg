@@ -94,8 +94,7 @@ machine emit_raw_inst(
         true -> {
             ir.inst_flags[id] = flags;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     id
 }

@@ -159,8 +159,7 @@ public machine normalize_domain_establishment_routes(
                             selected_policy_symbol: staged.policy_symbol
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 apply_staged_updates(target_domains, updates, update_index + 1u64, update_count)
             }

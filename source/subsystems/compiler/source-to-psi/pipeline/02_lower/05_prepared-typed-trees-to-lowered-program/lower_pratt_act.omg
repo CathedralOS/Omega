@@ -922,8 +922,7 @@ machine compute_act_demand(
                         true -> {
                             stk_best[sp - 1] = total;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     dfs(src, prog, sp - 1, vc, vis, stk_e, stk_best, stk_self, fuel - 1)
                 }
@@ -996,8 +995,7 @@ public machine maybe_register_task_plan(
     let is_tr: bool = |lcor|::span_eq(src, bd.name_start, bd.name_len, "TaskRuntime") && (|lcor|::span_eq(src, op_s, op_l, "start") || is_try);
     match is_tr {
         true -> reg_plan(src, prog, mono, is_try, args_s, args_e),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine reg_plan(
@@ -1048,8 +1046,7 @@ public machine maybe_register_task_plan(
                 let dem: ActDemand = compute_act_demand(src, prog, wdid, pkind);
                 _ = |pops|::push_act_plan(prog, wdid as u16, pkind, fl, dem.retained_bytes, dem.exec_bytes, dem.wcsu_bytes);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1717,8 +1714,7 @@ public machine lower_act_free_tf_call(
             true -> {
                 _ = |pops|::push_act_plan(prog, entry_did as u16, pkind, fl_cs, dem.retained_bytes, dem.exec_bytes, dem.wcsu_bytes);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         dem
         machine walk_p(
@@ -3140,8 +3136,7 @@ public machine lower_act_free_tf_call(
             true -> {
                 ir.val_elem_types[rb_v] = pay_ty;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition rb_v > 0 {
             true -> |lcor|::ExprResult { val_id: rb_v, type_id: b_ty, next_tok: l_er.next_tok + 1 },

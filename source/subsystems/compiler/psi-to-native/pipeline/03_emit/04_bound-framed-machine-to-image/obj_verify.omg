@@ -1416,8 +1416,7 @@ public machine run_backend_validators_full(
                     }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_INSTALLATION_ADMISSION) != 0 {
@@ -1442,8 +1441,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_INSTALLATION_ADMISSION;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_PROVIDER_ADMISSION) != 0 {
@@ -1468,8 +1466,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_PROVIDER_ADMISSION;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         match (mask & VAL_PROVIDER_CORRESPONDENCE) != 0 {
@@ -1494,8 +1491,7 @@ public machine run_backend_validators_full(
                         inapp = inapp | VAL_PROVIDER_CORRESPONDENCE;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
 
         BackendValidateReport {

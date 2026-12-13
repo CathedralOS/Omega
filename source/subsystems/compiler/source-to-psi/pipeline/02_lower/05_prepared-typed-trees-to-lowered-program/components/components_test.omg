@@ -14,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -198,8 +197,7 @@ public machine test_all_512_three_machine_graphs()
                 verify_three_node_graph(edges);
                 sweep_graphs(edges + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

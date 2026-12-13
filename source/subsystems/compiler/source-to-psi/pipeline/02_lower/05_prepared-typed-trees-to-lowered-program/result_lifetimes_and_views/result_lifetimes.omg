@@ -354,8 +354,7 @@ public machine path_push(
             out.seg_id[out.len] = id;
             out.len = out.len + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     };
     out
 }
@@ -419,8 +418,7 @@ machine rewrite_fixed_index_loop(
                     out.seg_kind[idx] = seg_all_elements();
                     out.seg_id[idx] = 0u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             rewrite_fixed_index_loop(out, idx + 1u64)
         },
@@ -571,12 +569,10 @@ machine append_erased_regions_loop(
                             members[cur] = MemberEntry { region: r, path: path, access: access_shared() };
                             $member_count = cur + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             append_erased_regions_loop(regions, limit, idx + 1u64, members_before, path, members, member_count)
         },
@@ -603,8 +599,7 @@ machine push_borrowing_opaque_members_loop(
                     members[cur] = MemberEntry { region: regions[idx], path: path, access: access_mutable() };
                     $member_count = cur + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_borrowing_opaque_members_loop(regions, count, idx + 1u64, path, members, member_count)
         },
@@ -627,16 +622,13 @@ machine shift_regions_tail(
                         true -> {
                             dst[2u64] = src[3u64];
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
-        false -> {
-        }
+        false -> {}
     };
     dst
 }
@@ -675,12 +667,10 @@ machine push_record_fields_rev_loop(
                                                 true -> {
                                                     fregs[1u64] = parent_regions[fstart + 1u64];
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     stack[cur_sp] = WorkFrame {
                                         is_erased_check: false,
@@ -693,12 +683,10 @@ machine push_record_fields_rev_loop(
                                     };
                                     $sp = cur_sp + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     push_record_fields_rev_loop(shape, seg_kind, base_path, parent_regions, parent_region_count, idx, stack, sp)
                 },
@@ -734,12 +722,10 @@ machine step_composite_frame(
                     };
                     $sp = nsp + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
-        false -> {
-        }
+        false -> {}
     };
     match k == shape_fixed_array() {
         true -> {
@@ -759,12 +745,10 @@ machine step_composite_frame(
                             };
                             $sp = nsp + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             rl_ok()
         },
@@ -788,14 +772,12 @@ machine step_composite_frame(
                                             };
                                             $member_count = mc + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     elem_regs = shift_regions_tail(@frame.regions, frame.region_count);
                                     elem_cnt = frame.region_count - 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let nsp: u64 = $sp;
                             match nsp < 16u64 {
@@ -811,8 +793,7 @@ machine step_composite_frame(
                                     };
                                     $sp = nsp + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             rl_ok()
                         }
@@ -888,8 +869,7 @@ machine step_one_frame(
                                                                     };
                                                                     $member_count = mc + 1u64;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             match frame.region_count > 1u64 {
                                                                 true -> {
@@ -907,12 +887,10 @@ machine step_one_frame(
                                                                             };
                                                                             $sp = nsp + 1u64;
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             rl_ok()
                                                         }
@@ -933,8 +911,7 @@ machine step_one_frame(
                                                                             };
                                                                             $member_count = mc + 1u64;
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     rl_ok()
                                                                 }

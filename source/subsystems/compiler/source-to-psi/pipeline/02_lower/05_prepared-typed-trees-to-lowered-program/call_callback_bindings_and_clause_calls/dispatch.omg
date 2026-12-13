@@ -399,12 +399,10 @@ public machine eval_guarded_chain_loop(
                                 true -> {
                                     $emitted = cur_e + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     disp_ok()
                 },
@@ -418,12 +416,10 @@ public machine eval_guarded_chain_loop(
                                 true -> {
                                     $enclosing_pushes = cur_p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match arm.guard_decision == guard_false() {
                         true -> eval_guarded_chain_loop(arms, arm_count, index + 1u64, closed_only, emitted, prior_negs, enclosing_pushes, definitely_taken),
@@ -435,8 +431,7 @@ public machine eval_guarded_chain_loop(
                                         true -> {
                                             $emitted = cur_e + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     $definitely_taken = true;
                                     disp_ok()
@@ -450,15 +445,13 @@ public machine eval_guarded_chain_loop(
                                                 true -> {
                                                     $emitted = cur_e + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match cur_negs < 1000000u64 {
                                                 true -> {
                                                     $prior_negs = cur_negs + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             eval_guarded_chain_loop(
                                                 arms,
@@ -534,8 +527,7 @@ public machine apply_sum_fallback_cases_loop(
                                 true -> {
                                     $enclosing_pushes = cur_p + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match arm.guard_decision == guard_false() {
                                 true -> true,
@@ -550,8 +542,7 @@ public machine apply_sum_fallback_cases_loop(
                                                 true -> {
                                                     case_failures[case_idx] = cur_f + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
@@ -575,8 +566,7 @@ public machine apply_sum_fallback_cases_loop(
                                         true -> {
                                             $emitted = cur_e + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     apply_sum_fallback_cases_loop(
                                         arm,
@@ -628,12 +618,10 @@ public machine eval_sum_arms_loop(
                                         true -> {
                                             $enclosing_pushes = cur_p + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let extra_skip: bool = arm.has_extra_cond && (arm.guard_decision == guard_false());
                             match extra_skip {
@@ -658,8 +646,7 @@ public machine eval_sum_arms_loop(
                                                 true -> {
                                                     $emitted = cur_e + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             let unconditional_case: bool = !arm.has_extra_cond || (arm.guard_decision == guard_true());
                                             match unconditional_case {
@@ -671,8 +658,7 @@ public machine eval_sum_arms_loop(
                                                         true -> {
                                                             case_failures[arm.case_index] = failures + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 }
                                             };
@@ -802,8 +788,7 @@ public machine eval_record_arms_loop(
                         true -> {
                             $emitted = cur_e + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     $exhaustive = true;
                     disp_ok()
@@ -820,12 +805,10 @@ public machine eval_record_arms_loop(
                                         true -> {
                                             $enclosing_pushes = cur_p + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match arm.guard_decision == guard_false() {
                                 true -> eval_record_arms_loop(arms, arm_count, index + 1u64, closed_only, prior_negs, emitted, enclosing_pushes, exhaustive),
@@ -837,8 +820,7 @@ public machine eval_record_arms_loop(
                                                 true -> {
                                                     $emitted = cur_e + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             $exhaustive = true;
                                             disp_ok()
@@ -852,15 +834,13 @@ public machine eval_record_arms_loop(
                                                         true -> {
                                                             $emitted = cur_e + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     match cur_negs < 1000000u64 {
                                                         true -> {
                                                             $prior_negs = cur_negs + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     eval_record_arms_loop(
                                                         arms,
@@ -951,8 +931,7 @@ public machine push_case_failure_intrusive(
                         true -> {
                             node_next[prev_slot] = node_id;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 }
             };

@@ -406,8 +406,7 @@ machine closure_worklist_step(
                                         true -> {
                                             visited[trait_idx] = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let node: TraitNode = traits[trait_idx];
                                     let next_seen: u64 = add_trait_reqs_step(node.trait_id, 0u64, node.req_count, seen, seen_len);

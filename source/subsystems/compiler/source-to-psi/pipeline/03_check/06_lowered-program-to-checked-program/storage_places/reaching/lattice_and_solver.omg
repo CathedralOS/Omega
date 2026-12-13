@@ -489,12 +489,10 @@ machine count_transfer_sources_step(
                         true -> {
                             offsets[next_slot] = offsets[next_slot] + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_transfer_sources_step(edges, edge_count, eq_count, offsets, index + 1u64)
         }
@@ -573,12 +571,10 @@ machine scatter_transfers_step(
                             csr_edges[pos] = e;
                             cursors[e.source] = pos + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, index + 1u64)
         }
@@ -802,12 +798,10 @@ machine retire_crossed_observation_seeds_step(
                                 boundary: eq.boundary
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             retire_crossed_observation_seeds_step(equations, eq_count, value_owner_blocks, crossed_entries, index + 1u64)
         }

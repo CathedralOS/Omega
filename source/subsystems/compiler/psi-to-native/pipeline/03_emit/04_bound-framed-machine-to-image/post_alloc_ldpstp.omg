@@ -1457,8 +1457,7 @@ machine pair_loads_and_stores(
     {
         transition j < limit && i < j {
             true -> step_j(words, valid, ctx, i, j, limit, len),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1500,8 +1499,7 @@ machine pair_loads_and_stores(
             2u8 -> {
                 ctx.changed = true;
             },
-            1u8 -> {
-            },
+            1u8 -> {},
             _ -> inner(words, valid, ctx, i, j + 1u64, limit, len)
         }
     }
@@ -1815,8 +1813,7 @@ machine fold_post_index(
     {
         transition j < limit && i < j {
             true -> step_j(words, valid, ctx, i, j, limit, len),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1858,8 +1855,7 @@ machine fold_post_index(
             2u8 -> {
                 ctx.changed = true;
             },
-            1u8 -> {
-            },
+            1u8 -> {},
             _ -> scan_add(words, valid, ctx, i, j + 1u64, limit, len)
         }
     }

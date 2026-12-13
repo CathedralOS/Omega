@@ -87,8 +87,7 @@ machine write_u32_at(
         true -> {
             buf[index] = value;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

@@ -222,8 +222,7 @@ public machine build_declared_boundary_index(
         terminates by table.length - slot_index
     {
         transition slot_index >= table.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 table[slot_index] = |validation|::NO_INDEX;
                 clear_table(table, slot_index + 1u64)
@@ -239,16 +238,14 @@ public machine build_declared_boundary_index(
         terminates by requirements.length - requirement_index
     {
         transition requirement_index >= requirements.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let boundary_slot: u64 = requirements[requirement_index].boundary_id as u64;
                 match boundary_slot < table.length {
                     true -> {
                         table[boundary_slot] = saturate_u64_to_u32(requirement_index);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 fill_table(requirements, requirement_index + 1u64, table)
             }
@@ -271,8 +268,7 @@ public machine build_declaration_boundary_index(
         terminates by table.length - slot_index
     {
         transition slot_index >= table.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 table[slot_index] = |validation|::NO_INDEX;
                 clear_table(table, slot_index + 1u64)
@@ -288,16 +284,14 @@ public machine build_declaration_boundary_index(
         terminates by declarations.length - declaration_index
     {
         transition declaration_index >= declarations.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let boundary_slot: u64 = declarations[declaration_index].boundary_id as u64;
                 match boundary_slot < table.length {
                     true -> {
                         table[boundary_slot] = saturate_u64_to_u32(declaration_index);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 fill_table(declarations, declaration_index + 1u64, table)
             }
@@ -403,8 +397,7 @@ machine sort_demanded_requirements_by_boundary(
         false -> rows.length
     };
     transition bounded_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> insertion_step(rows, bounded_count, 1u64)
     }
     machine insertion_step(
@@ -416,8 +409,7 @@ machine sort_demanded_requirements_by_boundary(
         terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: DemandedRequirementRow = buffer[position];
                 shift_row(buffer, candidate, position);
@@ -438,8 +430,7 @@ machine sort_demanded_requirements_by_boundary(
                     true -> {
                         buffer[slot_index] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -468,8 +459,7 @@ machine sort_demanded_numeric_by_boundary(
         false -> rows.length
     };
     transition bounded_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> insertion_step(rows, bounded_count, 1u64)
     }
     machine insertion_step(
@@ -481,8 +471,7 @@ machine sort_demanded_numeric_by_boundary(
         terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: DemandedNumericRow = buffer[position];
                 shift_row(buffer, candidate, position);
@@ -503,8 +492,7 @@ machine sort_demanded_numeric_by_boundary(
                     true -> {
                         buffer[slot_index] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -532,8 +520,7 @@ machine clear_bool_slice(
     terminates by flags.length - slot_index
 {
     transition slot_index >= flags.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             flags[slot_index] = false;
             clear_bool_slice(flags, slot_index + 1u64)
@@ -550,8 +537,7 @@ machine clear_u32_slice(
     terminates by values.length - slot_index
 {
     transition slot_index >= values.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             values[slot_index] = fill_value;
             clear_u32_slice(values, fill_value, slot_index + 1u64)
@@ -1047,8 +1033,7 @@ public machine prepare_target_supply(
                                             true -> {
                                                 scratch_resolved_machine_by_boundary[boundary_slot] = realization;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                         enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
                                     },
@@ -1182,8 +1167,7 @@ public machine prepare_target_supply(
                                             true -> {
                                                 scratch_resolved_machine_by_boundary[boundary_slot] = realization;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                         enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
                                     },
@@ -1997,8 +1981,7 @@ public machine collect_package_review_bindings(
         count: u64
     ) {
         transition indices.length <= 1u64 {
-            true -> {
-            },
+            true -> {},
             false -> insertion_step(requirements, indices, count, 1u64)
         }
         machine insertion_step(
@@ -2011,8 +1994,7 @@ public machine collect_package_review_bindings(
             terminates by buffer.length - position
         {
             transition position >= total || position >= buffer.length {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let candidate: u32 = buffer[position];
                     shift_index(reqs, buffer, candidate, position);
@@ -2034,8 +2016,7 @@ public machine collect_package_review_bindings(
                         true -> {
                             buffer[slot_index] = candidate;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
                 false -> {

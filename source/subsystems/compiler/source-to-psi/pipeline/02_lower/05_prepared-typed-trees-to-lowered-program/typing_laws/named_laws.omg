@@ -169,16 +169,14 @@ machine finalize_hypothesis_indices_loop(
     terminates by field_len - pos
 {
     match pos >= field_len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let raw: u64 = out_hypotheses[hyp_offset + pos];
             match raw != NO_HYPOTHESIS && raw < rec_count {
                 true -> {
                     out_hypotheses[hyp_offset + pos] = rec_count - 1u64 - raw;
                 },
-                false -> {
-                }
+                false -> {}
             };
             finalize_hypothesis_indices_loop(out_hypotheses, hyp_offset, field_len, pos + 1u64, rec_count)
         }
@@ -201,8 +199,7 @@ machine emit_case_operands_loop(
     terminates by payload_arity - pos
 {
     match pos >= payload_arity {
-        true -> {
-        },
+        true -> {},
         false -> {
             out_operands[op_start + pos] = arity - 1u64 - pos;
             emit_case_operands_loop(out_operands, op_start, payload_arity, arity, pos + 1u64)
@@ -280,8 +277,7 @@ machine build_named_cases_loop(
                                 true -> {
                                     finalize_hypothesis_indices_loop(out_hypotheses, hyp_cursor, desc.field_len, 0u64, rec_count);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match desc.field_len <= 18446744073709551614u64 - rec_count {
                                 false ->

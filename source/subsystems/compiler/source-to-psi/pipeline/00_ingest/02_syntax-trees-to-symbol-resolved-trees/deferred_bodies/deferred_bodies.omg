@@ -134,8 +134,7 @@ machine write_u8_at(
         true -> {
             buf[index] = value;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -148,8 +147,7 @@ machine write_u32_at(
         true -> {
             buf[index] = value;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

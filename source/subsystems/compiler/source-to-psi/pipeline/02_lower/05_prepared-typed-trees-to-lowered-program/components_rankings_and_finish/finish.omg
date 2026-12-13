@@ -65,12 +65,10 @@ machine add_symbols_capped(
                 true -> {
                     state.symbol_count = state.symbol_count + add;
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -79,13 +77,11 @@ machine read_next_closure_body(
     idx: u64
 ) {
     match idx < 8u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let next_id: u64 = idx + 1u64;
             match !state.bodies_present[idx] {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let want_stub: bool = state.is_up_to && (next_id > state.last_body) && state.can_stub[idx];
                     state.bodies_present[idx] = true;
@@ -96,8 +92,7 @@ machine read_next_closure_body(
                                 true -> {
                                     state.stubbed_bodies_count = state.stubbed_bodies_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
                         false -> {
@@ -107,26 +102,22 @@ machine read_next_closure_body(
                                         true -> {
                                             state.prepared_activation_reads = state.prepared_activation_reads + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match state.is_up_to && (state.stubbed_bodies_count > 0u64) {
                                         true -> {
                                             state.prepared_activation_stubbed_dependency = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match state.read_bodies_count < 1000u64 {
                                 true -> {
                                     state.read_bodies_count = state.read_bodies_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let discovered: u64 = state.extra_symbols_on_read[idx];
                             add_symbols_capped(state, discovered);
@@ -176,8 +167,7 @@ machine finish_inner_loop(
                                         true -> {
                                             state.predicates_calls = state.predicates_calls + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let pred_add: u64 = state.predicate_adds;
                                     state.predicate_adds = 0u64;
@@ -214,8 +204,7 @@ machine finish_outer_loop(
                         true -> {
                             state.outer_rounds_completed = state.outer_rounds_completed + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match state.outer_policy_rounds > 0u64 {
                         true -> {
@@ -224,8 +213,7 @@ machine finish_outer_loop(
                                 true -> {
                                     state.symbol_count = state.symbol_count + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             finish_outer_loop(state, allow_retry_without_stubs, outer_steps + 1u64)
                         },
@@ -424,12 +412,10 @@ machine clear_envelopes_loop(
                         true -> {
                             next_cleared = cleared + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             clear_envelopes_loop(envelopes, envelope_count, sorted_reqs, req_len, idx + 1u64, next_cleared)
         }
@@ -451,8 +437,7 @@ public machine clear_requirement_envelopes(
                 true -> {
                     _ = sort_u64_insertion(@mutable sorted, req_len, 1u64);
                 },
-                false -> {
-                }
+                false -> {}
             };
             clear_envelopes_loop(envelopes, envelope_count, @sorted, req_len, 0u64, 0u64)
         }
@@ -600,12 +585,10 @@ machine collect_interrupt_loop(
                             out_pairs[written] = InterruptInstallPair { boundary_id: row.boundary_id, work_id: work_id };
                             next_written = written + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             collect_interrupt_loop(boundaries, boundary_count, out_pairs, idx + 1u64, next_written)
         }
@@ -653,8 +636,7 @@ public machine with_provisional_provider_selections(
                     tables.provider_selections_count = selected_rows;
                     tables.provider_exports_count = selected_rows;
                 },
-                false -> {
-                }
+                false -> {}
             };
             tables.observed_selections_during_body = tables.provider_selections_count;
             tables.identities_count = saved_identities;

@@ -99,8 +99,7 @@ machine fill_unassigned(
         terminates by remaining
     {
         transition remaining > 0u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let idx: u64 = bound - remaining;
                 assignment[idx] = val;

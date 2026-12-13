@@ -78,8 +78,7 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
                 require_true(is_n == (code >= 96u8 && code < 120u8));
                 check_all(code + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

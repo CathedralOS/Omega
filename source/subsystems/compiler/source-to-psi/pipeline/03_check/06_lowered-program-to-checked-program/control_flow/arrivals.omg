@@ -173,8 +173,7 @@ machine copy_arrival_edges(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             out_edges[idx] = arrivals[idx].edge_id;
             copy_arrival_edges(idx + 1u64, count, arrivals, out_edges)
@@ -189,8 +188,7 @@ machine sort_u64_insertion(
     requires count <= buf.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> sort_u64_outer(buf, 1u64, count)
     }
 }
@@ -205,8 +203,7 @@ machine sort_u64_outer(
     terminates by count - idx
 {
     match idx >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: u64 = buf[idx];
             sort_u64_inner(buf, idx, key);

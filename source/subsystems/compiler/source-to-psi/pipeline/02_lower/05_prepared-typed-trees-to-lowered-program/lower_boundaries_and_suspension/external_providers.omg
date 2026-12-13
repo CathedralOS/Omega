@@ -57,8 +57,7 @@ machine publish_rows_loop(
                                                 true -> {
                                                     $toolchain_lookups = $toolchain_lookups + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match !has_toolchain_sources {
                                                 true -> {
@@ -69,14 +68,12 @@ machine publish_rows_loop(
                                                 }
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match owner_err != 0u64 {
                         true -> owner_err,
@@ -85,8 +82,7 @@ machine publish_rows_loop(
                                 true -> {
                                     $published = $published + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             publish_rows_loop(
                                 rows,

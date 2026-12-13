@@ -193,8 +193,7 @@ public machine sort_and_dedup_u32(
         true -> {
             sort_step(values, bounded_count, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     transition bounded_count <= 1u64 {
         true -> bounded_count,
@@ -209,8 +208,7 @@ public machine sort_and_dedup_u32(
         terminates by buffer.length - position
     {
         transition position >= count || position >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: u32 = buffer[position];
                 shift_slot(buffer, candidate, position);
@@ -231,8 +229,7 @@ public machine sort_and_dedup_u32(
                     true -> {
                         buffer[slot_index] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -359,8 +356,7 @@ public machine issue_entry_custody(
         terminates by flags.length - slot_index
     {
         transition slot_index >= flags.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 flags[slot_index] = false;
                 clear_flags(flags, slot_index + 1u64)
@@ -395,8 +391,7 @@ public machine issue_entry_custody(
                             true -> {
                                 seen_entries[declaration_slot] = true;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         let row_status: u8 = match !has_owners {
                             true -> CUSTODY_ERR_NO_OWNERS,
@@ -488,8 +483,7 @@ public machine compute_numeric_review_requirements(
         terminates by bitmap.length - slot_index
     {
         transition slot_index >= bitmap.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 bitmap[slot_index] = false;
                 clear_bitmap(bitmap, slot_index + 1u64)
@@ -516,8 +510,7 @@ public machine compute_numeric_review_requirements(
                             true -> {
                                 bitmap[slot] = true;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         counted +% 1u64
                     },
@@ -901,8 +894,7 @@ public machine admit_captured_execution(
             true -> {
                 sort_step(calls, bounded, 1u64);
             },
-            false -> {
-            }
+            false -> {}
         }
         machine sort_step(
             buffer: @mutable [CapturedCallKey],
@@ -913,8 +905,7 @@ public machine admit_captured_execution(
             terminates by buffer.length - position
         {
             transition position >= count || position >= buffer.length {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let candidate: CapturedCallKey = buffer[position];
                     shift_call(buffer, candidate, position);
@@ -935,8 +926,7 @@ public machine admit_captured_execution(
                         true -> {
                             buffer[slot_index] = candidate;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
                 false -> {

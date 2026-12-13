@@ -182,8 +182,7 @@ machine insert_lpt_job_step(
                 true -> {
                     jobs[cur] = key;
                 },
-                false -> {
-                }
+                false -> {}
             }
     }
 }
@@ -202,8 +201,7 @@ machine sort_lpt_jobs_step(
             insert_lpt_job_step(jobs, idx, key);
             sort_lpt_jobs_step(jobs, len, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -264,8 +262,7 @@ public machine schedule_lpt_jobs(
         true -> {
             sort_lpt_jobs_step(out_jobs, len, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     len
 }
@@ -313,8 +310,7 @@ machine insert_verdict_by_id_step(
                 true -> {
                     verdicts[cur] = key;
                 },
-                false -> {
-                }
+                false -> {}
             }
     }
 }
@@ -333,8 +329,7 @@ machine sort_verdicts_by_id_step(
             insert_verdict_by_id_step(verdicts, idx, key);
             sort_verdicts_by_id_step(verdicts, len, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -493,8 +488,7 @@ public machine execute_lpt_batch(
         true -> {
             sort_verdicts_by_id_step(out_verdicts, len, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     let total_steps: u64 = sum_search_steps_step(out_verdicts, len, 0u64, 0u64);
     select_first_refusal_step(out_verdicts, len, 0u64, total_steps, run_stats.executed_jobs, run_stats.skipped_jobs)
@@ -545,8 +539,7 @@ machine attach_sources_step(
                         requirement: cur.requirement
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             attach_sources_step(sources, idx + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
@@ -579,8 +572,7 @@ machine attach_requirements_step(
                         requirement: true
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             attach_requirements_step(requirements, idx + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
@@ -616,12 +608,10 @@ machine attach_carried_step(
                                 requirement: cur.requirement
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             attach_carried_step(carried, idx + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
