@@ -221,7 +221,7 @@ impl<'t> Program<'t> {
             };
             let value = self.expression(id, slots, *subject, None)?;
             if !matches!(value.result, Some(ValueType::Record(record, ..))
-                if self.self_containing.binary_search(&record).is_ok())
+                if self.self_containing.contains(record))
             {
                 return Err(reject_at(
                     id,

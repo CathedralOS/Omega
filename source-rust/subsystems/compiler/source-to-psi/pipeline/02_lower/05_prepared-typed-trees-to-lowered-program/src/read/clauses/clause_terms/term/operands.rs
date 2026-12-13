@@ -169,7 +169,7 @@ impl Program<'_> {
                 let ValueType::Record(record, ..) = constructed else {
                     return Err(identity("clause constructor of a scalar type"));
                 };
-                if self.self_containing.binary_search(&record).is_err() {
+                if !self.self_containing.contains(record) {
                     return Err(unavailable("clause constructor of data with storage"));
                 }
                 if expected.is_some_and(|expected| expected != constructed) {

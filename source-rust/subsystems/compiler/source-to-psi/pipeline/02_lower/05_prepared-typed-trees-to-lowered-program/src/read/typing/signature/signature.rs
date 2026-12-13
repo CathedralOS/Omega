@@ -265,7 +265,7 @@ impl Program<'_> {
                 }
             }
         }
-        for &record in &self.self_containing {
+        for record in self.self_containing.iter() {
             // Value-indexed data was already declared above.
             if self.families.iter().any(|family| family.record == record) {
                 continue;

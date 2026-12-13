@@ -965,7 +965,7 @@ impl<'p> Converter<'p, '_> {
         // of generic data has the same case symbols.
         let records = constructed
             .into_iter()
-            .chain(program.self_containing.iter().copied());
+            .chain(program.self_containing.iter());
         for record in records {
             let Some(source) = program.record_sources.get(record) else {
                 continue;
@@ -1225,8 +1225,7 @@ pub(super) mod test_support {
         };
         program.records.push(record);
         program.record_sources.push(source);
-        program.self_containing.push(nat_id);
-        program.self_containing.sort_unstable();
+        program.self_containing.insert(nat_id);
         nat_id
     }
 

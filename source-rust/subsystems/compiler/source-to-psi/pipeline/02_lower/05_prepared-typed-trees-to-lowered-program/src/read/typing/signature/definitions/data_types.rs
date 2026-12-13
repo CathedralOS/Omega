@@ -22,7 +22,7 @@ impl<'p> Converter<'p, '_> {
             .generic
             .iter()
             .any(|(symbol, _, _)| *symbol == source.declaration);
-        if program.self_containing.binary_search(&record).is_err() && !named_sum {
+        if !program.self_containing.contains(record) && !named_sum {
             if self.declaring.contains(&record) {
                 return Err(reject_signature(
                     id,
@@ -150,7 +150,7 @@ impl<'p> Converter<'p, '_> {
     ) {
         let program = self.program;
         if let ValueType::Record(record, ..) = ty {
-            if program.self_containing.binary_search(&record).is_ok() && !named.contains(&record) {
+            if program.self_containing.contains(record) && !named.contains(&record) {
                 named.push(record);
             }
             return;
