@@ -303,17 +303,13 @@ impl<'t> Program<'t> {
                             }))
                 })
                 .map(|parameter| parameter.symbol);
-            let mut known: Vec<(u32, u32)> = self
-                .generic_binders
-                .iter()
-                .map(|binder| (binder.arena_index(), binder.generation()))
-                .collect();
-            known.sort_unstable();
-            known.dedup();
+            let mut known =
+                arena::HandleSet::<symbols::Symbol>::with_capacity(self.generic_binders.len());
+            for &binder in &self.generic_binders {
+                known.insert(binder);
+            }
             for binder in binders {
-                let key = (binder.arena_index(), binder.generation());
-                if let Err(insert_at) = known.binary_search(&key) {
-                    known.insert(insert_at, key);
+                if known.insert(binder) {
                     self.generic_binders.push(binder);
                 }
             }
