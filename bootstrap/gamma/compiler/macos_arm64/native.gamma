@@ -212,8 +212,33 @@
         (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
     (i_ret (n_pop_lr (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1)))))
 
+; Labels 14..16 implement the shared value stack protocol. Each live slot
+; is a 16-byte value/tag pair, including the roots scanned by n_trace_pairs.
+; Register 246 is the next free byte offset. Check the exclusive end before
+; writing either word, and publish the new top after both words are stored.
+(def n_stack_push ((s Int)) Int
+  (let ((top Int (n_load_b (s_mark s 14) 246))
+        (next Int (i_field top 4 2432713035)) ; add x11, x10, #16
+        (end Int (i_field next 4 3533766668)) ; mov x12, #134217728
+        (test Int (i_field end 4 3943432575)) ; cmp x11, x12
+        (room Int (i_address (i_field test 4 1409286217) 2)) ; b.ls +8; bl stack overflow
+        (slot Int (i_field room 4 2332689034)) ; add x10, x20, x10
+        (value Int (i_field slot 4 2839556713)) ; ldp x9, x12, [x19]
+        (stored Int (i_field value 4 2835362121))) ; stp x9, x12, [x10]
+    (i_ret (i_field stored 4 4177779307)))) ; str x11, [x19, #1968]
+
+; Pop into virtual registers 0/1 or 2/3. The compiler only emits a pop
+; for an already evaluated operand, as in the shared e_pop_body.
+(def n_stack_pop ((s Int) (label Int) (value Int)) Int
+  (let ((top Int (n_load_b (s_mark s label) 246))
+        (prev Int (i_field top 4 3506454858)) ; sub x10, x10, #16
+        (slot Int (i_field (n_store_b prev 246) 4 2332689034)) ; add x10, x20, x10
+        (loaded Int (i_field slot 4 2839555401))) ; ldp x9, x11, [x10]
+    (i_ret (i_field loaded 4 (+ 2835361385 (* value 32768)))))) ; stp x9, x11, [x19, #(value*8)]
+
 (def i_stack_runtime ((s Int)) Int
-  (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
+  (let ((stack Int (n_stack_pop (n_stack_pop (n_stack_push s) 15 0) 16 2))
+        (primitives Int (n_primitive_helpers stack 7))
         (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
         (entry Int (n_push_lr (s_mark slots 42)))
         (loop Int (s_mark entry 71))
