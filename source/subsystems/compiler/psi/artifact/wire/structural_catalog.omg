@@ -2,6 +2,7 @@
 // immutable rows without admitting the graph or discharging any obligations.
 use semantic_prefix.omg as prefix;
 use structural_type_wire/structural_type_wire.omg as types;
+use structural_type_foundations/structural_type_foundations.omg as foundation;
 use structural_field_wire/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -412,6 +413,8 @@ machine authored_record(
     transition {
         size.status != |codec|::CODEC_OK -> size.status,
         alignment.status != |codec|::CODEC_OK -> alignment.status,
+        row.header.shape.shape_tag == |types|::TAG_RECORD_AUTHORED && !|foundation|::valid_authored_alignment(alignment.value) ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let status: u8 = field_list(reader, bytes, row, names, type_ids);
             transition status == |codec|::CODEC_OK {
@@ -420,7 +423,7 @@ machine authored_record(
                     row.byte_size = size.value;
                     row.byte_alignment = alignment.value;
                     row.storage_start = reader.offset;
-                    storage_list(reader, bytes, row.field_count)
+                    storage_list(reader, bytes, row, names, row.field_count)
                 }
             }
         }
@@ -430,20 +433,46 @@ machine authored_record(
 machine storage_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    row: @StructuralRow,
+    names: @[|prefix|::IdentitySlot],
     remaining: u64
 ) -> u8
     terminates by remaining
 {
-    transition remaining > 0 {
-        false -> |codec|::CODEC_OK,
-        true -> {
+    transition {
+        remaining == 0 -> |codec|::CODEC_OK,
+        remaining > names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
             let storage: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bytes, reader.offset);
-            transition storage.status == |codec|::CODEC_OK {
-                false -> storage.status,
-                true -> {
+            transition {
+                storage.status != |codec|::CODEC_OK -> storage.status,
+                !valid_mapping(row, @storage, names[remaining - 1].end) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> {
                     reader.offset = storage.offset;
-                    storage_list(reader, bytes, remaining - 1)
+                    storage_list(reader, bytes, row, names, remaining - 1)
                 }
+            }
+        }
+    }
+
+    machine valid_mapping(
+        row: @StructuralRow,
+        storage: @|types|::FieldStorageDecoded,
+        relevance: u64
+    ) -> bool {
+        let tag: u8 = row.header.shape.shape_tag;
+        transition {
+            tag == |types|::TAG_RECORD_ACCESS_VIEW -> true,
+            tag == |types|::TAG_RECORD_ACCESSOR -> (storage.tag == |types|::FIELD_STORAGE_NONE),
+            _ -> {
+                mutable field: |foundation|::FieldDeclSpec;
+                field.is_erased_relevance = relevance == (|fields|::TAG_RELEVANCE_ERASED as u64);
+                field.has_storage = storage.tag != |types|::FIELD_STORAGE_NONE;
+                field.has_byte_offset = field.has_storage && storage.tag != |types|::FIELD_STORAGE_FRAGMENTED;
+                field.byte_offset = storage.byte_offset;
+                field.has_element_stride = storage.tag == |types|::FIELD_STORAGE_REPEATED;
+                field.element_stride = storage.element_stride;
+                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK
             }
         }
     }
@@ -490,10 +519,19 @@ machine read_fields(
                 field.header.field_id <= previous_field -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 field.header.identity == 0 || (field.header.identity as u64) >= names.length || (field.header.declaration_identity as u64) >= names.length ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                remaining > names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 names[field.header.identity as u64].start == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !valid_field_type(@field, row.header.shape.shape_tag, names.length, type_ids) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     names[field.header.identity as u64].start = list_start;
+                    // Authored records have no cases. Reuse the case stamps
+                    // by ordinal to pair fields with the following storage list.
+                    match row.header.shape.shape_tag == |types|::TAG_RECORD_AUTHORED {
+                        true -> {
+                            names[remaining - 1].end = field.header.relevance as u64;
+                        },
+                        false -> {}
+                    };
                     reader.offset = field.end;
                     read_fields(reader, bytes, row, names, type_ids, list_start, remaining - 1, field.header.field_id)
                 }
