@@ -32,6 +32,16 @@ machine Main::main(@mutable self) {
     assert self.parser.members[16384].start == 23;
     assert self.parser.members[16385].start == 18;
 
+    // The provider is the first path that needs a high slot in this call.
+    self.begin(16380);
+    let helper: @[u8] = "machine setup(builder:@mutable BuildPlan){Build::select_provider::<|files|::Files,|disk|::Adapter>(builder,linux_x86_64);}";
+    self.parser.sources.single(helper.len);
+    self.parser.append_unit(helper, 0);
+    self.complete();
+    assert self.parser.static_machine_argument_count == 2;
+    assert self.parser.members[16384].start == 82;
+    assert self.parser.members[16384].end == 97;
+
     self.begin(32767);
     assert self.parser.path_rows_fit(2) == 0;
     self.parser.append_unit("machine f() {}", 0);
@@ -53,6 +63,10 @@ machine Main::main(@mutable self) {
     self.begin(16384);
     self.parser.machine_clause_count = 16384;
     self.parser.append_unit("machine f() invokes Entry {}", 0);
+    self.full(16384);
+    self.begin(16384);
+    self.parser.transition_pattern_field_count = 16384;
+    self.parser.append_unit("machine f(a:A)->u8 {transition a {A::Wrap {x} -> x, _ -> 7}}", 0);
     self.full(16384);
     self.begin(16384);
     self.parser.native_callback_count = 16384;

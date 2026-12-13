@@ -358,6 +358,22 @@ PYTHON
 printf '\000\000\000\000\000' | cmp - "$work/observation"
 ```
 
+Build lookup also retains up to 32,768 path members. The ordinary parser
+keeps its 16,384-row limit. When appending a Product file, the Build file
+or a deferred helper, the parser checks both the remaining shared capacity
+and the 16,384 rows available to that append. Earlier paths keep their
+original indices and byte spans. If parsing a deferred helper fails, the
+constructor reports the parser's status and location in the helper's file.
+
+The 367-unit application at `9c2c6b05092` exhausted the old table at byte
+1,622 of `system/bindings/console_process_posix.omg`. Starting the parser
+with 16,362 occupied rows and appending the helper from byte 1,102
+reproduces that position. The larger table holds all 72 statements and
+ends at 16,979 path members. The
+[path control](../../../tests/bootstrap/independent/build_path_rows.epsilon)
+runs with the same command above by substituting `build_path_rows.epsilon`
+for `build_type_rows.epsilon`.
+
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
@@ -1750,7 +1766,7 @@ Other pending forms include constrained slice elements, the `Slice<Element>`
 spelling, rich array elements and lengths, numbered identities and field
 relevance.
 
-The provisional backing tables hold 4,096 root/use/data/machine/state rows and
+The ordinary parser limits are 4,096 root/use/data/machine/state rows and
 16,384 path-member/data-member/direct-field/payload-field/case/machine-parameter/
 machine-clause/data-requirement/type-node/statement/call-statement/call-expression/
 cast-expression/assignment/local-data/transition/expression/binary-expression/
@@ -1781,13 +1797,10 @@ expressions, making the
 expression table independently exhaustible. Every retained struct field owns
 one value expression
 and every struct literal owns its expression node, so `Expressions` dominates
-both equal struct tables. Every static machine argument owns at least one
-same-capacity path-member row, so `PathMembers` dominates that table as well.
-Every retained machine clause owns at least one path member, so `PathMembers`
-also dominates the equal clause ledger.
-Every retained transition-pattern field owns one path member for its spelled
-field, so `PathMembers` also dominates the equal pattern-field ledger even when
-a fixed match adds its own expression path.
+both equal struct tables. Static arguments, machine clauses, native callbacks and transition-pattern
+fields each have their own 16,384-row limit. The Build path pool can hold
+more names than these tables, so each append must also fit the table that
+owns the name.
 Every binary row owns its expression node, so `Expressions` dominates that
 equal table as well.
 Every unary row likewise owns its expression node, so `Expressions` dominates
