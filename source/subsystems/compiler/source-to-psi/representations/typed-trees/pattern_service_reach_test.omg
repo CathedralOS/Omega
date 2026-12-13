@@ -33,8 +33,7 @@ machine assert_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -215,4 +214,78 @@ public machine test_service_reach_lineage_canonicalization_and_cycles(
     let r_bad: u32 = |sr|::sr_push_row(@mutable bufs.reaches, true, 5u32, 1u32, |sr|::SR_INVALID_ID);
     assert_ok(r_bad == 4u32);
     assert_ok(|sr|::sr_settle_applied_lineage(@mutable bufs.reaches, @bufs.parent_specs[0u64..3u64]) == |sr|::SR_ERR_LOST_IDENTITY);
+}
+
+public machine test_open_visited_component_table(
+    bufs: @mutable PatternServiceTestBufs
+)
+    satisfies PatternServiceTests::run
+    crashes? Trap
+{
+    let zero_entry: |pc|::PatternVisitedEntry = |pc|::PatternVisitedEntry {
+        arena_index: 0u32,
+        generation: 0u32,
+        component: |pc|::PC_NONE
+    };
+    mutable entries: [|pc|::PatternVisitedEntry; 4] = [zero_entry, zero_entry, zero_entry, zero_entry];
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable slot_entries: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let b0: |pc|::OpenVisitedBeginOutcome = |pc|::open_visited_begin(
+        @mutable entries[..],
+        0u64,
+        @mutable occupied[..],
+        @mutable slot_entries[..],
+        8u64,
+        5u32,
+        1u32
+    );
+    assert_ok(!b0.already_present && b0.entry_index == 0u64);
+
+    // Re-visiting before finish returns PC_NONE (cycle guard).
+    let b0_cyc: |pc|::OpenVisitedBeginOutcome = |pc|::open_visited_begin(
+        @mutable entries[..],
+        1u64,
+        @mutable occupied[..],
+        @mutable slot_entries[..],
+        8u64,
+        5u32,
+        1u32
+    );
+    assert_ok(b0_cyc.already_present && b0_cyc.component == |pc|::PC_NONE);
+
+    |pc|::open_visited_finish(@mutable entries[..], b0.entry_index, |pc|::PC_CASE);
+    let b0_done: |pc|::OpenVisitedBeginOutcome = |pc|::open_visited_begin(
+        @mutable entries[..],
+        1u64,
+        @mutable occupied[..],
+        @mutable slot_entries[..],
+        8u64,
+        5u32,
+        1u32
+    );
+    assert_ok(b0_done.already_present && b0_done.component == |pc|::PC_CASE);
+
+    let b1: |pc|::OpenVisitedBeginOutcome = |pc|::open_visited_begin(
+        @mutable entries[..],
+        1u64,
+        @mutable occupied[..],
+        @mutable slot_entries[..],
+        8u64,
+        9u32,
+        2u32
+    );
+    assert_ok(!b1.already_present && b1.entry_index == 1u64);
+    |pc|::open_visited_finish(@mutable entries[..], b1.entry_index, |pc|::PC_FIELDS);
+    let b1_done: |pc|::OpenVisitedBeginOutcome = |pc|::open_visited_begin(
+        @mutable entries[..],
+        2u64,
+        @mutable occupied[..],
+        @mutable slot_entries[..],
+        8u64,
+        9u32,
+        2u32
+    );
+    assert_ok(b1_done.already_present && b1_done.component == |pc|::PC_FIELDS);
+    assert_ok(bufs.visited.len == 0u64);
 }
