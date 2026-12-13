@@ -25,6 +25,76 @@ machine require_true(
     }
 }
 
+public machine test_repeated_fields_do_not_hide_a_borrowed_child()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    // Only three declarations. Repeated fields must leave space for a distinct last child.
+    let owned: |lot|::OwnedField = |lot|::OwnedField {
+        kind: |lot|::FIELD_STRUCTURAL,
+        target_type: 0,
+        is_erased: false
+    };
+    mutable fields: [|lot|::OwnedField; 33];
+    fill_owned_fields(@mutable fields[..], owned, 0);
+    let record: |lot|::OwnedType = |lot|::OwnedType {
+        id: 11,
+        shape: |lot|::SHAPE_RECORD,
+        has_erased_lifetimes: false,
+        element_type: 0,
+        fields_start: 0,
+        fields_len: 33
+    };
+    let leaf: |lot|::OwnedType = |lot|::OwnedType {
+        id: 0,
+        shape: |lot|::SHAPE_OWNED_LEAF,
+        has_erased_lifetimes: false,
+        element_type: 0,
+        fields_start: 0,
+        fields_len: 0
+    };
+    let borrowed: |lot|::OwnedType = |lot|::OwnedType {
+        id: 281474976710656,
+        shape: |lot|::SHAPE_BORROW_OR_OPAQUE,
+        has_erased_lifetimes: false,
+        element_type: 0,
+        fields_start: 0,
+        fields_len: 0
+    };
+    mutable types: [|lot|::OwnedType; 3] = [record, leaf, borrowed];
+    require_true(|lot|::structural_type_is_purely_owned(@types[..], @fields[..], record.id));
+    fields[32].target_type = borrowed.id;
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], record.id));
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..2], @fields[..], record.id));
+    fields[32].is_erased = true;
+    require_true(|lot|::structural_type_is_purely_owned(@types[..2], @fields[..], record.id));
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..32], record.id));
+
+    fields[32].is_erased = false;
+    fields[32].kind = 99;
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], record.id));
+    fields[32] = owned;
+    types[1].shape = 99;
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], record.id));
+
+    machine fill_owned_fields(
+        fields: @mutable [|lot|::OwnedField],
+        owned: |lot|::OwnedField,
+        index: u64
+    )
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition index < fields.length {
+            true -> {
+                fields[index] = owned;
+                fill_owned_fields(fields, owned, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_purely_owned_and_sorted_set_ops()
     satisfies LockOrderTransferTests::run
     crashes? Trap

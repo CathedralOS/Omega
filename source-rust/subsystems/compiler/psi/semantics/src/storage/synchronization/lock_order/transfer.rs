@@ -338,22 +338,84 @@ pub(super) fn apply_callee_summary(
     Ok(())
 }
 
+// One bit per catalog row. Only words with pending work are linked, so a
+// long chain never has to scan the catalog to find the next declaration.
+#[derive(Clone, Copy, Default)]
+struct OwnedTypeWord {
+    seen: u64,
+    pending: u64,
+    next: usize,
+}
+
+#[derive(Default)]
+struct OwnedTypeWorklist {
+    inline: [OwnedTypeWord; 4],
+    overflow: Vec<OwnedTypeWord>,
+    // One-based word handle. Zero ends the list.
+    head: usize,
+}
+
+impl OwnedTypeWorklist {
+    fn word(&mut self, index: usize) -> &mut OwnedTypeWord {
+        if index < self.inline.len() {
+            return &mut self.inline[index];
+        }
+        let offset = index - self.inline.len();
+        if offset >= self.overflow.len() {
+            self.overflow.resize(offset + 1, OwnedTypeWord::default());
+        }
+        &mut self.overflow[offset]
+    }
+
+    fn enqueue(&mut self, slot: usize) {
+        let index = slot / 64;
+        let bit = 1u64 << (slot % 64);
+        let head = self.head;
+        let word = self.word(index);
+        if word.seen & bit != 0 {
+            return;
+        }
+        word.seen |= bit;
+        let was_empty = word.pending == 0;
+        word.pending |= bit;
+        if was_empty {
+            word.next = head;
+            self.head = index + 1;
+        }
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        let index = self.head.checked_sub(1)?;
+        let word = self.word(index);
+        let slot = index * 64 + word.pending.trailing_zeros() as usize;
+        word.pending &= word.pending - 1;
+        if word.pending == 0 {
+            self.head = word.next;
+        }
+        Some(slot)
+    }
+}
+
 pub(super) fn structural_type_is_purely_owned(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    use arena::IdSet;
     use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
-    let mut pending = vec![root];
-    let mut visited: IdSet<semantic_vocabulary::StructuralTypeId> = IdSet::new();
-    while let Some(current) = pending.pop() {
-        let Some(decl) = module.structural_type(current) else {
+    let catalog = &module.types.structural_types;
+    let mut worklist = OwnedTypeWorklist::default();
+    let enqueue = |worklist: &mut OwnedTypeWorklist, identity| {
+        let Some(slot) = terminal_psi::types::structural_type_position(catalog, identity) else {
             return false;
         };
-        if !visited.insert(current) {
-            continue;
-        }
-        if decl.has_erased_lifetimes {
+        worklist.enqueue(slot);
+        true
+    };
+    if !enqueue(&mut worklist, root) {
+        return false;
+    }
+    while let Some(slot) = worklist.pop() {
+        let declaration = &catalog[slot];
+        if declaration.has_erased_lifetimes {
             return false;
         }
         let mut queue_fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| -> bool {
@@ -362,7 +424,11 @@ pub(super) fn structural_type_is_purely_owned(
                     continue;
                 }
                 match &field.field_type {
-                    StructuralFieldType::Structural(nested) => pending.push(*nested),
+                    StructuralFieldType::Structural(nested) => {
+                        if !enqueue(&mut worklist, *nested) {
+                            return false;
+                        }
+                    }
                     StructuralFieldType::ByteSequence(
                         ByteSequenceCarrier::BorrowedView { .. }
                         | ByteSequenceCarrier::BoundedView { .. },
@@ -378,11 +444,15 @@ pub(super) fn structural_type_is_purely_owned(
             }
             true
         };
-        match &decl.shape {
+        match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(_)
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {}
-            StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                if !enqueue(&mut worklist, *element) {
+                    return false;
+                }
+            }
             StructuralTypeShape::Record { fields, .. } => {
                 if !queue_fields(fields) {
                     return false;
@@ -410,6 +480,93 @@ pub(super) fn structural_type_is_purely_owned(
         }
     }
     true
+}
+
+#[test]
+fn owned_type_worklist_relinks_drained_words_and_suppresses_duplicates() {
+    let mut worklist = OwnedTypeWorklist::default();
+    for slot in [0, 63, 64, 255, 256, 512, 64, 0] {
+        worklist.enqueue(slot);
+    }
+    assert_eq!(worklist.pop(), Some(512));
+    worklist.enqueue(512);
+    worklist.enqueue(513);
+    assert_eq!(worklist.pop(), Some(513));
+    assert_eq!(worklist.pop(), Some(256));
+    assert_eq!(worklist.pop(), Some(255));
+    assert_eq!(worklist.pop(), Some(64));
+    assert_eq!(worklist.pop(), Some(0));
+    assert_eq!(worklist.pop(), Some(63));
+    assert_eq!(worklist.pop(), None);
+}
+
+#[test]
+fn repeated_owned_fields_do_not_hide_a_sparse_borrowed_type() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let root = StructuralTypeId::new(1).unwrap();
+    let leaf = StructuralTypeId::new(2).unwrap();
+    let last = StructuralTypeId::new(1u64 << 48).unwrap();
+    let fields = (1..=33)
+        .map(|ordinal| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(ordinal)).unwrap(),
+            identity: TerminalIdentityIndex(ordinal),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(if ordinal == 33 { last } else { leaf }),
+            storage: None,
+        })
+        .collect();
+    let declaration = |id, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex(1),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: StructuralMultiplicity::Affine,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape,
+    };
+    let mut module = TerminalModule::declarations();
+    module.types.structural_types.extend([
+        declaration(
+            root,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        declaration(
+            leaf,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        ),
+        declaration(last, StructuralTypeShape::Opaque),
+    ]);
+    assert!(!structural_type_is_purely_owned(&module, root));
+    module.types.structural_types[2].shape = StructuralTypeShape::FixedArray {
+        element: leaf,
+        length: terminal_psi::ArrayExtent::Literal(1),
+    };
+    assert!(structural_type_is_purely_owned(&module, root));
+    module.types.structural_types.pop();
+    assert!(!structural_type_is_purely_owned(&module, root));
+    let StructuralTypeShape::Record { fields, .. } = &mut module.types.structural_types[0].shape
+    else {
+        unreachable!();
+    };
+    fields[32].relevance = BindingRelevance::Erased;
+    assert!(structural_type_is_purely_owned(&module, root));
 }
 
 pub(super) fn bind_returned_value(
