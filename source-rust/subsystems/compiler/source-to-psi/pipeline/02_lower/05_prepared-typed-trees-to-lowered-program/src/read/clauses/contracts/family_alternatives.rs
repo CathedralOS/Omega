@@ -505,8 +505,7 @@ impl Program<'_> {
                 None::<usize>,
             )];
             let symbol_key = |handle: SymbolHandle| (handle.arena_index(), handle.generation());
-            let mut visited: Vec<((u32, u32), Vec<usize>)> = vec![(symbol_key(symbol), vec![0])];
-            let mut active: Vec<((u32, u32), usize)> = Vec::new();
+            let mut visit_table = ForwardVisitTable::with_root(symbol_key(symbol));
             let mut pending_instances = vec![(0, true)];
             let mut selected = None;
             while let Some((instance, entering)) = pending_instances.pop() {
@@ -514,28 +513,18 @@ impl Program<'_> {
                 let owner = *owner;
                 let owner_key = symbol_key(owner);
                 if !entering {
-                    if let Ok(index) = active.binary_search_by_key(&owner_key, |(k, _)| *k) {
-                        active.remove(index);
-                    }
+                    visit_table.leave_active(owner_key);
                     continue;
                 }
                 debug_assert!(
                     parent.is_none_or(|parent| {
                         let parent_key = symbol_key(instances[parent].0);
-                        parent < instance
-                            && active
-                                .binary_search_by_key(&parent_key, |(k, _)| *k)
-                                .ok()
-                                .map(|index| active[index].1)
-                                == Some(parent)
+                        parent < instance && visit_table.active_instance(parent_key) == Some(parent)
                     }),
                     "LIFO DFS stack keeps each introducing caller active below its child"
                 );
                 let mapping = mapping.clone();
-                match active.binary_search_by_key(&owner_key, |(k, _)| *k) {
-                    Ok(index) => active[index].1 = instance,
-                    Err(index) => active.insert(index, (owner_key, instance)),
-                }
+                visit_table.enter_active(owner_key, instance);
                 pending_instances.push((instance, false));
                 let (current, state) = self.declaration(id, owner)?;
                 let current_parameters = self.typed.machine_type_parameters(current);
@@ -707,34 +696,26 @@ impl Program<'_> {
                         continue;
                     }
                     let callee_key = symbol_key(callee);
-                    if let Ok(index) = visited.binary_search_by_key(&callee_key, |(k, _)| *k)
-                        && visited[index]
-                            .1
-                            .iter()
-                            .any(|instance| instances[*instance].1 == forwarded)
-                    {
-                        continue;
-                    }
                     // Keep the body's existing expansion boundary: exact
                     // recurrence reuses its tuple; a new mapping cannot
                     // re-enter a template on its introducing ancestry.
-                    // The scoped index makes this check independent of
-                    // the number of unrelated declarations already seen.
-                    if active
-                        .binary_search_by_key(&callee_key, |(k, _)| *k)
-                        .is_ok()
-                    {
-                        return unserved(
-                            "recursive static partition forwarding changes its arguments",
-                        );
-                    }
+                    // The unified open table checks both visited instances and
+                    // active ancestry in a single O(1) probe.
                     let next = instances.len();
-                    instances.push((callee, forwarded, Some(instance)));
-                    match visited.binary_search_by_key(&callee_key, |(k, _)| *k) {
-                        Ok(index) => visited[index].1.push(next),
-                        Err(index) => visited.insert(index, (callee_key, vec![next])),
+                    match visit_table
+                        .admit_forwarded(callee_key, next, |known| instances[known].1 == forwarded)
+                    {
+                        ForwardAdmit::AlreadyVisited => continue,
+                        ForwardAdmit::ActiveCycle => {
+                            return unserved(
+                                "recursive static partition forwarding changes its arguments",
+                            );
+                        }
+                        ForwardAdmit::Admitted => {
+                            instances.push((callee, forwarded, Some(instance)));
+                            pending_instances.push((next, true));
+                        }
                     }
-                    pending_instances.push((next, true));
                 }
             }
             // Keep any partition the body already requires. Otherwise the
@@ -915,6 +896,140 @@ impl Program<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ForwardAdmit {
+    AlreadyVisited,
+    ActiveCycle,
+    Admitted,
+}
+
+struct ForwardVisitRow {
+    key: (u32, u32),
+    instances: Vec<usize>,
+    active_instance: Option<usize>,
+}
+
+#[derive(Default)]
+struct ForwardVisitTable {
+    rows: Vec<ForwardVisitRow>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ForwardVisitTable {
+    const INLINE_LIMIT: usize = 16;
+
+    fn with_root(root_key: (u32, u32)) -> Self {
+        Self {
+            rows: vec![ForwardVisitRow {
+                key: root_key,
+                instances: vec![0],
+                active_instance: None,
+            }],
+            slots: Vec::new(),
+        }
+    }
+
+    fn key_hash(key: (u32, u32)) -> usize {
+        let arena_bits = u64::from(key.0);
+        let generation_bits = u64::from(key.1);
+        let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+        mixed ^= mixed >> 30;
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (row_index, row) in self.rows.iter().enumerate() {
+            let mut slot_index = Self::key_hash(row.key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(row_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn find_row_index(&self, key: (u32, u32)) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self.rows.iter().position(|row| row.key == key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            let row_index = self.slots[slot_index]?;
+            if self.rows[row_index].key == key {
+                return Some(row_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
+    fn active_instance(&self, key: (u32, u32)) -> Option<usize> {
+        self.find_row_index(key)
+            .and_then(|row_index| self.rows[row_index].active_instance)
+    }
+
+    fn enter_active(&mut self, key: (u32, u32), instance: usize) {
+        if let Some(row_index) = self.find_row_index(key) {
+            self.rows[row_index].active_instance = Some(instance);
+        }
+    }
+
+    fn leave_active(&mut self, key: (u32, u32)) {
+        if let Some(row_index) = self.find_row_index(key) {
+            self.rows[row_index].active_instance = None;
+        }
+    }
+
+    fn admit_forwarded<F>(
+        &mut self,
+        callee_key: (u32, u32),
+        next_instance: usize,
+        mut matches_existing: F,
+    ) -> ForwardAdmit
+    where
+        F: FnMut(usize) -> bool,
+    {
+        if let Some(row_index) = self.find_row_index(callee_key) {
+            let row = &mut self.rows[row_index];
+            if row.instances.iter().any(|&known| matches_existing(known)) {
+                return ForwardAdmit::AlreadyVisited;
+            }
+            if row.active_instance.is_some() {
+                return ForwardAdmit::ActiveCycle;
+            }
+            row.instances.push(next_instance);
+            return ForwardAdmit::Admitted;
+        }
+        let row_index = self.rows.len();
+        self.rows.push(ForwardVisitRow {
+            key: callee_key,
+            instances: vec![next_instance],
+            active_instance: None,
+        });
+        if self.slots.is_empty() {
+            if self.rows.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return ForwardAdmit::Admitted;
+        }
+        if self.rows.len() * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+            return ForwardAdmit::Admitted;
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(callee_key) & slot_mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        self.slots[slot_index] = Some(row_index);
+        ForwardAdmit::Admitted
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,5 +1096,56 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(empty_err.reason, Unsupported);
+    }
+
+    #[test]
+    fn forward_visit_table_unifies_visited_and_active_across_open_spill() {
+        let mut table = ForwardVisitTable::with_root((1, 1));
+        table.enter_active((1, 1), 0);
+        assert_eq!(table.active_instance((1, 1)), Some(0));
+        // Exact recurrence on active root is skipped as AlreadyVisited.
+        assert_eq!(
+            table.admit_forwarded((1, 1), 1, |known| known == 0),
+            ForwardAdmit::AlreadyVisited
+        );
+        // Different mapping on active root triggers ActiveCycle.
+        assert_eq!(
+            table.admit_forwarded((1, 1), 1, |_| false),
+            ForwardAdmit::ActiveCycle
+        );
+        assert!(table.slots.is_empty());
+
+        // Spill past 16 symbols into open-addressed slots.
+        for arena_index in (10u32..=80u32).rev() {
+            let instance = arena_index as usize;
+            assert_eq!(
+                table.admit_forwarded((arena_index, 1), instance, |_| false),
+                ForwardAdmit::Admitted
+            );
+        }
+        assert!(!table.slots.is_empty());
+
+        // Enter symbol (42, 1) active: matching instance skips, new mapping refuses as cycle.
+        table.enter_active((42, 1), 42);
+        assert_eq!(table.active_instance((42, 1)), Some(42));
+        assert_eq!(
+            table.admit_forwarded((42, 1), 200, |known| known == 42),
+            ForwardAdmit::AlreadyVisited
+        );
+        assert_eq!(
+            table.admit_forwarded((42, 1), 200, |_| false),
+            ForwardAdmit::ActiveCycle
+        );
+        // Once (42, 1) leaves the active stack, a new mapping is admitted cleanly.
+        table.leave_active((42, 1));
+        assert_eq!(table.active_instance((42, 1)), None);
+        assert_eq!(
+            table.admit_forwarded((42, 1), 200, |_| false),
+            ForwardAdmit::Admitted
+        );
+        assert_eq!(
+            table.admit_forwarded((42, 1), 201, |known| known == 200),
+            ForwardAdmit::AlreadyVisited
+        );
     }
 }
