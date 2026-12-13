@@ -29,8 +29,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -44,14 +43,14 @@ machine test_binary_reader_and_identity(
     crashes? Trap
 {
     // Binary stream:
-    // magic "OMG1" (4B) + u16(34) (2B) + bool(true) (1B) + seq(2, min=1, elem=8) (8B)
+    // magic "OMG1" (4B) + u16(80) (2B) + bool(true) (1B) + seq(2, min=1, elem=8) (8B)
     // + service(applied=2, package=0, nonzero 32B digest, path="a", app="T")
     // + target_context(1, "x86")
     bufs.input[0] = 79;
     bufs.input[1] = 77;
     bufs.input[2] = 71;
     bufs.input[3] = 49;
-    bufs.input[4] = 34;
+    bufs.input[4] = 80;
     bufs.input[5] = 0;
     bufs.input[6] = 1;
     _ = |framing|::emit_le_u64_slice(@mutable bufs.input[7..15], 2);
@@ -70,8 +69,6 @@ machine test_binary_reader_and_identity(
     let total_len: u64 = 79;
 
     mutable r: |framing|::RecoveryReader = |framing|::RecoveryReader {
-        applied_services: true,
-        applied_providers: true,
         cursor: 0,
         input_len: 0,
         limits: |framing|::default_limits(),
@@ -89,7 +86,7 @@ machine test_binary_reader_and_identity(
     require_true(|framing|::reader_init(total_len, lim, @mutable r) == |framing|::ERR_OK);
     require_true(|framing|::reader_literal(@mutable r, @bufs.input[..], "OMG1") == |framing|::ERR_OK);
     let ver: |framing|::U64Result = |framing|::reader_u16(@mutable r, @bufs.input[..]);
-    require_true(ver.status == |framing|::ERR_OK && ver.value == 34);
+    require_true(ver.status == |framing|::ERR_OK && ver.value == 80);
     let flag: |framing|::BoolResult = |framing|::reader_boolean(@mutable r, @bufs.input[..]);
     require_true(flag.status == |framing|::ERR_OK && flag.value);
     let seq: |framing|::U64Result = |framing|::reader_sequence_header(@mutable r, @bufs.input[..], 1, 8);
@@ -111,12 +108,21 @@ machine test_binary_reader_and_identity(
     require_true(|framing|::reader_nested_exit(@mutable r) == |framing|::ERR_OK);
     require_true(|framing|::reader_nested_exit(@mutable r) == |framing|::ERR_INVALID_VALUE);
 
-    // Applied service rejected when applied_services = false
+    // Applied provider receiver header decodes unconditionally in the current schema.
     mutable r2: |framing|::RecoveryReader = r;
     require_true(|framing|::reader_init(total_len, lim, @mutable r2) == |framing|::ERR_OK);
     r2.cursor = 15;
-    r2.applied_services = false;
+    let provider_header: |framing|::ServiceHeaderResult = |framing|::read_provider_receiver_header(@mutable r2, @bufs.input[..]);
+    require_true(provider_header.status == |framing|::ERR_OK && provider_header.has_application && provider_header.owner_kind == |framing|::OWNER_PACKAGE
+        && provider_header.digest[0] == 171 && provider_header.path_len == 1 && provider_header.app_len == 1);
+
+    // Unknown identity tag (3) rejected for both service and provider receiver headers.
+    bufs.input[120] = 3;
+    require_true(|framing|::reader_init(121, lim, @mutable r2) == |framing|::ERR_OK);
+    r2.cursor = 120;
     require_true(|framing|::read_service_header(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_IDENTITY);
+    r2.cursor = 120;
+    require_true(|framing|::read_provider_receiver_header(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_IDENTITY);
 
     // InputTooLarge rejected
     require_true(|framing|::reader_init(200, lim, @mutable r2) == |framing|::ERR_INPUT_TOO_LARGE);
@@ -135,7 +141,7 @@ machine test_text_to_binary_framing(
     satisfies ReviewEvidenceRecoveryFramingTests::run
     crashes? Trap
 {
-    let text: @[u8] = "omega_package_policy_text 1\nrecord pkg {\n  field magic {\n    fixed \"OMG1\"\n  }\n  field ver {\n    u16 34\n  }\n  field neg {\n    i64 -2\n  }\n  field flag {\n    bool true\n  }\n  field opt {\n    option none\n  }\n  field esc {\n    string \"a\\\"\\\\\\x0ab\"\n  }\n  field items {\n    sequence 1 {\n      item {\n        tag kind 7\n      }\n    }\n  }\n  field hash {\n    digest 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\n  }\n}\n";
+    let text: @[u8] = "omega_package_policy_text 1\nrecord pkg {\n  field magic {\n    fixed \"OMG1\"\n  }\n  field ver {\n    u16 80\n  }\n  field neg {\n    i64 -2\n  }\n  field flag {\n    bool true\n  }\n  field opt {\n    option none\n  }\n  field esc {\n    string \"a\\\"\\\\\\x0ab\"\n  }\n  field items {\n    sequence 1 {\n      item {\n        tag kind 7\n      }\n    }\n  }\n  field hash {\n    digest 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\n  }\n}\n";
     let lim: |framing|::RecoveryLimits = |framing|::RecoveryLimits {
         maximum_bytes: 512,
         maximum_field_bytes: 64,
@@ -146,7 +152,7 @@ machine test_text_to_binary_framing(
     let res: |framing|::TextBinaryResult = |framing|::text_to_binary(text, lim, @mutable bufs.bin_out[..]);
     require_true(res.status == |framing|::ERR_OK && res.out_len == 70 && res.reserved == 128);
     require_true(bufs.bin_out[0] == 79 && bufs.bin_out[3] == 49);
-    require_true(bufs.bin_out[4] == 34 && bufs.bin_out[5] == 0);
+    require_true(bufs.bin_out[4] == 80 && bufs.bin_out[5] == 0);
     require_true(bufs.bin_out[6] == 254 && bufs.bin_out[13] == 255);
     require_true(bufs.bin_out[14] == 1 && bufs.bin_out[15] == 0);
     require_true(bufs.bin_out[16] == 5 && bufs.bin_out[24] == 97 && bufs.bin_out[25] == 34);

@@ -60,8 +60,6 @@ public data RecoveryUsage [copy] {
 }
 
 public data RecoveryReader [copy] {
-    applied_services: bool;
-    applied_providers: bool;
     cursor: u64;
     input_len: u64;
     limits: RecoveryLimits;
@@ -238,8 +236,6 @@ public machine reader_init(
     transition input_len > bounded.maximum_bytes {
         true -> ERR_INPUT_TOO_LARGE,
         false -> {
-            out.applied_services = true;
-            out.applied_providers = true;
             out.cursor = 0;
             out.input_len = input_len;
             out.limits = bounded;
@@ -705,8 +701,7 @@ machine err_service_header(
 
 machine read_applied_or_nominal_header(
     r: @mutable RecoveryReader,
-    buf: @[u8],
-    allow_applied: bool
+    buf: @[u8]
 ) -> ServiceHeaderResult {
     let tag_res: U64Result = reader_byte(r, buf);
     transition tag_res.status != ERR_OK {
@@ -714,43 +709,38 @@ machine read_applied_or_nominal_header(
         false -> {
             transition tag_res.value == TAG_APPLIED {
                 true -> {
-                    match allow_applied {
-                        true -> {
-                            let inner_tag: U64Result = reader_byte(r, buf);
-                            transition inner_tag.status != ERR_OK {
-                                true -> err_service_header(inner_tag.status),
+                    let inner_tag: U64Result = reader_byte(r, buf);
+                    transition inner_tag.status != ERR_OK {
+                        true -> err_service_header(inner_tag.status),
+                        false -> {
+                            let owner: OwnerResult = read_nominal_owner(inner_tag.value, r, buf);
+                            transition owner.status != ERR_OK {
+                                true -> err_service_header(owner.status),
                                 false -> {
-                                    let owner: OwnerResult = read_nominal_owner(inner_tag.value, r, buf);
-                                    transition owner.status != ERR_OK {
-                                        true -> err_service_header(owner.status),
+                                    let path: SliceResult = reader_take_field(r, buf);
+                                    transition path.status != ERR_OK {
+                                        true -> err_service_header(path.status),
                                         false -> {
-                                            let path: SliceResult = reader_take_field(r, buf);
-                                            transition path.status != ERR_OK {
-                                                true -> err_service_header(path.status),
-                                                false -> {
-                                                    let app: SliceResult = reader_take_field(r, buf);
-                                                    transition app.status != ERR_OK {
-                                                        true -> err_service_header(app.status),
-                                                        false ->
-                                                            ServiceHeaderResult {
-                                                                status: ERR_OK,
-                                                                has_application: true,
-                                                                owner_kind: owner.kind,
-                                                                digest: owner.digest,
-                                                                path_start: path.start,
-                                                                path_len: sub_sat_u64(path.end, path.start),
-                                                                app_start: app.start,
-                                                                app_len: sub_sat_u64(app.end, app.start)
-                                                            }
+                                            let app: SliceResult = reader_take_field(r, buf);
+                                            transition app.status != ERR_OK {
+                                                true -> err_service_header(app.status),
+                                                false ->
+                                                    ServiceHeaderResult {
+                                                        status: ERR_OK,
+                                                        has_application: true,
+                                                        owner_kind: owner.kind,
+                                                        digest: owner.digest,
+                                                        path_start: path.start,
+                                                        path_len: sub_sat_u64(path.end, path.start),
+                                                        app_start: app.start,
+                                                        app_len: sub_sat_u64(app.end, app.start)
                                                     }
-                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        },
-                        false -> err_service_header(ERR_INVALID_IDENTITY)
+                        }
                     }
                 },
                 false -> {
@@ -785,16 +775,14 @@ public machine read_service_header(
     r: @mutable RecoveryReader,
     buf: @[u8]
 ) -> ServiceHeaderResult {
-    let allow: bool = r.applied_services;
-    read_applied_or_nominal_header(r, buf, allow)
+    read_applied_or_nominal_header(r, buf)
 }
 
 public machine read_provider_receiver_header(
     r: @mutable RecoveryReader,
     buf: @[u8]
 ) -> ServiceHeaderResult {
-    let allow: bool = r.applied_providers;
-    read_applied_or_nominal_header(r, buf, allow)
+    read_applied_or_nominal_header(r, buf)
 }
 
 public machine read_target_context(

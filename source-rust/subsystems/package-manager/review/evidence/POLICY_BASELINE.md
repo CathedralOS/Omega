@@ -65,19 +65,17 @@ the selecting schema. Service reach, direct calls, progress profiles, subject
 projections, and establishment requirements keep exact source owners so equal
 names in different packages never collide.
 
-Version 71 adds each public domain's inherited requirements and each transparent
-alias's expanded constituents. Each entry binds one declaration, its checked
-carrier and index arguments, and its issuer routes. Every declaration in the set
-must be satisfied; a route for one constituent grants no permission for another.
-Versions 61 through 70 keep only recorded names and direct routes, leaving
-inherited issuance unknown.
+Each public domain records its inherited requirements, and each transparent
+alias records its expanded constituents. Each entry binds one declaration, its
+checked carrier and index arguments, and its issuer routes. Every declaration in
+the set must be satisfied; a route for one constituent grants no permission for
+another.
 
-Version 74 adds evaluated `AccessPolicy` rules on each public domain and each
-alias or inherited constituent: the policy implementation, whole-subject and
+Each public domain and each alias or inherited constituent also records
+evaluated `AccessPolicy` rules: the policy implementation, whole-subject and
 field reader/writer caller rules (with static application identity when
 specialized), and per-field observation demands (`Inaccessible`, `Stable`,
-`External`, or `Atomic` with `Exported`/`BindingPrivate` exposure). Versions 73
-and earlier cannot store domain access plans.
+`External`, or `Atomic` with `Exported`/`BindingPrivate` exposure).
 
 Domain establishment routes distinguish checked and boundary requirements from
 exact machines. Machine routes keep their package owner and normalized callable
@@ -150,13 +148,11 @@ and external-supply disclosure. Each use's machine origin sets this scope and
 must match immutable source tracking; an unknown origin never justifies
 omission.
 
-Version 38 stores source positions of structural parameters for each public
-trait requirement. For a signature with a scalar, a borrow, a scalar, and a
-second borrow, the list is `[1, 3]`, so a returned borrow or domain
-qualification with index 1 names the fourth source parameter. Recovery checks
-that positions are ordered, valid, and cover every such index. Version 37 stays
-readable and comparable when no borrow or qualification needs the list, and
-other rows (including permissions and Build grants) keep their existing bytes.
+Each public trait requirement stores the source positions of its structural
+parameters. For a signature with a scalar, a borrow, a scalar, and a second
+borrow, the list is `[1, 3]`, so a returned borrow or domain qualification with
+index 1 names the fourth source parameter. Recovery checks that positions are
+ordered, valid, and cover every such index.
 
 One bounded envelope accounts for the baseline's resources and validates
 package, target, and structural links without an old checkout. It excludes

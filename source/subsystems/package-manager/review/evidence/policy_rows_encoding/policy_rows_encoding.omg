@@ -1,27 +1,9 @@
-// Bounded package policy row counting, schema version selection, acceptance-only
-// projection filtering, storage/element budget accounting, and sorted unique
-// coordinate finalization.
+// Bounded package policy row counting, acceptance-only projection filtering,
+// storage/element budget accounting, and sorted unique coordinate finalization.
 // 1:1 port of review/evidence/src/encoding/encode/policy_rows/{policy_rows.rs,assembly.rs,builder.rs,components.rs,declarations.rs}.
 
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 12u16;
-
-// Baseline schema versions (`review/evidence/src/encoding/mod.rs`).
-public const BASELINE_WITHOUT_STRUCTURAL_PARAMETERS: u16 = 61u16;
-public const BASELINE_WITH_STRUCTURAL_PARAMETERS: u16 = 62u16;
-public const BASELINE_WITH_PROVIDER_APPLICATION_GRANTS: u16 = 63u16;
-public const BASELINE_WITH_TYPE_ALIASES: u16 = 64u16;
-public const BASELINE_WITH_CARRIED_TYPES: u16 = 65u16;
-public const BASELINE_WITH_APPLIED_SERVICES: u16 = 66u16;
-public const BASELINE_WITH_UNUSED_GENERIC_IMPORTS: u16 = 67u16;
-public const BASELINE_WITH_NETWORK_AUTHORITY: u16 = 69u16;
-public const BASELINE_WITH_DATAGRAM_REPLIES: u16 = 70u16;
-public const BASELINE_WITH_DOMAIN_REQUIREMENTS: u16 = 71u16;
-public const BASELINE_WITH_APPLIED_PROVIDERS: u16 = 72u16;
-public const BASELINE_WITH_PATH_PROGRAM_LAUNCH: u16 = 73u16;
-public const BASELINE_WITH_DOMAIN_ACCESS_PLANS: u16 = 74u16;
-public const BASELINE_WITH_DOMAIN_USES: u16 = 75u16;
-public const BASELINE_WITH_PROJECTED_BORROWS: u16 = 76u16;
-public const BASELINE_WITH_MATHEMATICAL_DEFINITIONS: u16 = 79u16;
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80u16;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 80u16;
 
 // Canonical PackagePolicyRowKind tags.
 public const KIND_HEADER: u8 = 0u8;
@@ -41,24 +23,18 @@ public const KIND_REPRESENTATION_DECLARATION: u8 = 13u8;
 public const KIND_REPRESENTATION_AVAILABILITY: u8 = 14u8;
 public const KIND_REPRESENTATION_SELECTION: u8 = 15u8;
 public const KIND_REPRESENTATION_DEMAND: u8 = 16u8;
-public const KIND_NATIVE_BINDING: u8 = 17u8;
-public const KIND_EXTERNAL_SUPPLY: u8 = 18u8;
-public const KIND_DANGEROUS_CAPABILITY: u8 = 19u8;
-public const KIND_DANGEROUS_SLACK: u8 = 20u8;
-public const KIND_SEMANTIC_DEPENDENCY: u8 = 21u8;
-public const KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = 22u8;
-public const KIND_RESTRICTED_BUILD_REQUEST: u8 = 23u8;
-public const KIND_PUBLIC_TYPE_ALIAS: u8 = 24u8;
-public const KIND_SERVICE_AUDIT: u8 = 25u8;
-public const KIND_DOMAIN_ISSUANCE: u8 = 26u8;
-public const KIND_COMPONENT_ASSUMPTION: u8 = 27u8;
+public const KIND_EXTERNAL_SUPPLY: u8 = 17u8;
+public const KIND_DANGEROUS_CAPABILITY: u8 = 18u8;
+public const KIND_DANGEROUS_SLACK: u8 = 19u8;
+public const KIND_SEMANTIC_DEPENDENCY: u8 = 20u8;
+public const KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = 21u8;
+public const KIND_RESTRICTED_BUILD_REQUEST: u8 = 22u8;
+public const KIND_SERVICE_AUDIT: u8 = 23u8;
+public const KIND_NATIVE_BINDING: u8 = 24u8;
+public const KIND_COMPONENT_ASSUMPTION: u8 = 25u8;
+public const KIND_PUBLIC_TYPE_ALIAS: u8 = 26u8;
+public const KIND_DOMAIN_ISSUANCE: u8 = 27u8;
 public const KIND_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 28u8;
-
-// RestrictedBuildOperation tags for `restricted_request_schema`.
-public const OP_OTHER: u8 = 0u8;
-public const OP_PROGRAM_LAUNCH: u8 = 1u8;
-public const OP_RECEIVE_DATAGRAM: u8 = 2u8;
-public const OP_SEND_DATAGRAM: u8 = 3u8;
 
 // Builder error codes.
 public const ERR_OK: u8 = 0u8;
@@ -143,73 +119,10 @@ public machine retained_in_acceptance(
     initial || kind == KIND_DOMAIN_ISSUANCE
 }
 
-// 1:1 port of `policy_rows::restricted_request_schema`.
-public machine restricted_request_schema(
-    op_kind: u8
-) -> u16 {
-    match op_kind {
-        1u8 -> BASELINE_WITH_PATH_PROGRAM_LAUNCH,
-        2u8 -> BASELINE_WITH_DATAGRAM_REPLIES,
-        3u8 -> BASELINE_WITH_NETWORK_AUTHORITY,
-        _ -> BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-    }
-}
-
-// 1:1 port of `declarations::project` trait schema selection.
-public machine select_trait_schema(
-    baseline_schema: u16,
-    has_projected_borrows: bool
-) -> u16 {
-    let cap: u16 = match has_projected_borrows {
-        true -> BASELINE_WITH_PROJECTED_BORROWS,
-        false -> BASELINE_WITH_STRUCTURAL_PARAMETERS
-    };
-    match baseline_schema < cap {
-        true -> baseline_schema,
-        false -> cap
-    }
-}
-
-// 1:1 port of `declarations::project` domain schema selection.
-public machine select_domain_schema(
-    baseline_schema: u16
-) -> u16 {
-    match baseline_schema < BASELINE_WITH_DOMAIN_REQUIREMENTS {
-        true -> BASELINE_WITHOUT_STRUCTURAL_PARAMETERS,
-        false ->
-            match baseline_schema < BASELINE_WITH_DOMAIN_ACCESS_PLANS {
-                true -> BASELINE_WITH_DOMAIN_REQUIREMENTS,
-                false ->
-                    match baseline_schema < BASELINE_WITH_DOMAIN_USES {
-                        true -> BASELINE_WITH_DOMAIN_ACCESS_PLANS,
-                        false -> BASELINE_WITH_DOMAIN_USES
-                    }
-            }
-    }
-}
-
-// 1:1 port of `builder::push_versioned` applied provider / service schema promotion.
-public machine promote_applied_row_schema(
-    baseline_schema: u16,
-    encoded_applied_provider: bool,
-    encoded_applied_service: bool
-) -> u16 {
-    match encoded_applied_provider {
-        true ->
-            match baseline_schema < BASELINE_WITH_APPLIED_PROVIDERS {
-                true -> BASELINE_WITH_APPLIED_PROVIDERS,
-                false -> baseline_schema
-            },
-        false ->
-            match encoded_applied_service {
-                true ->
-                    match baseline_schema < BASELINE_WITH_APPLIED_SERVICES {
-                        true -> BASELINE_WITH_APPLIED_SERVICES,
-                        false -> baseline_schema
-                    },
-                false -> baseline_schema
-            }
-    }
+public machine is_current_schema_version(
+    schema_version: u16
+) -> bool {
+    schema_version == PACKAGE_POLICY_BASELINE_VERSION
 }
 
 machine checked_add_u64(
@@ -356,11 +269,10 @@ machine checked_add_bounded(
     }
 }
 
-// 1:1 port of `Builder::push_versioned` budget charging and measure/emit agreement.
-public machine builder_push_versioned(
+// 1:1 port of `Builder::push` budget charging and measure/emit agreement.
+public machine builder_push(
     b: @mutable RowBuilder,
     kind: u8,
-    baseline_schema: u16,
     initial: bool,
     audit: bool,
     key_id: u64,
@@ -369,9 +281,7 @@ public machine builder_push_versioned(
     emitted_binary: u64,
     measured_text: u64,
     emitted_text: u64,
-    elements_used: u64,
-    encoded_applied_provider: bool,
-    encoded_applied_service: bool
+    elements_used: u64
 ) -> u8
     requires b.row_count <= MAX_ROWS
     ensures b.row_count <= MAX_ROWS
@@ -398,15 +308,10 @@ public machine builder_push_versioned(
                                             match byte_res.ok {
                                                 false -> ERR_OWNED_BYTES_EXCEEDED,
                                                 true -> {
-                                                    let final_schema: u16 = promote_applied_row_schema(
-                                                        baseline_schema,
-                                                        encoded_applied_provider,
-                                                        encoded_applied_service
-                                                    );
                                                     let idx: u64 = b.row_count;
                                                     b.rows[idx] = ProjectedRow {
                                                         kind: kind,
-                                                        schema: final_schema,
+                                                        schema: PACKAGE_POLICY_BASELINE_VERSION,
                                                         key_id: key_id,
                                                         binary_bytes: emitted_binary,
                                                         text_bytes: emitted_text,
@@ -501,8 +406,7 @@ machine sort_rows_loop(
     terminates by remaining
 {
     match remaining {
-        0u64 -> {
-        },
+        0u64 -> {},
         _ -> {
             let key: ProjectedRow = rows[index];
             insert_row_loop(rows, index, key);

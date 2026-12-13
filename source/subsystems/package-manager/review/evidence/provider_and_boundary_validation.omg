@@ -35,11 +35,6 @@ public const BOUNDARY_REALIZATION_NONGENERIC: u8 = 0u8;
 public const BOUNDARY_REALIZATION_SPECIALIZED: u8 = 1u8;
 public const BOUNDARY_REALIZATION_INTRINSIC: u8 = 2u8;
 
-// Terminal authority classes (highlighting physical network classes).
-public const AUTHORITY_CLASS_OTHER: u8 = 0u8;
-public const AUTHORITY_CLASS_HOST_NETWORK_STACK: u8 = 1u8;
-public const AUTHORITY_CLASS_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 2u8;
-
 // Validation status codes mirroring Rust error messages 1:1.
 public const PROV_OK: u8 = 0u8;
 public const PROV_ERR_UNORDERED: u8 = 1u8;
@@ -156,8 +151,6 @@ public data TerminalServiceSummary [copy] {
 
 public data TerminalPermissionSummary [copy] {
     requirement_id: u64;
-    class_start: u64;
-    class_len: u64;
 }
 
 public data BoundaryDemandSummary [copy] {
@@ -878,89 +871,7 @@ public machine validate_selected_providers(
     }
 }
 
-// Mirrors `PackagePolicyTerminalPermissions::{has_network_authority,validate_canonical_structure}`.
-public machine terminal_permissions_has_network_authority(
-    services: @[TerminalServiceSummary],
-    perms: @[TerminalPermissionSummary],
-    classes: @[u8]
-) -> bool
-    reaches none
-{
-    scan_services(services, perms, classes, 0u64)
-
-    machine scan_classes(
-        classes: @[u8],
-        start: u64,
-        len: u64,
-        idx: u64
-    ) -> bool
-        requires start <= classes.length && len <= classes.length - start && idx <= len
-        terminates by len - idx
-    {
-        transition idx < len {
-            false -> false,
-            true -> {
-                let c: u8 = classes[start + idx];
-                match c == AUTHORITY_CLASS_HOST_NETWORK_STACK || c == AUTHORITY_CLASS_OFF_MACHINE_NETWORK_TRANSMIT {
-                    true -> true,
-                    false -> scan_classes(classes, start, len, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine scan_perms(
-        perms: @[TerminalPermissionSummary],
-        classes: @[u8],
-        start: u64,
-        len: u64,
-        idx: u64
-    ) -> bool
-        requires start <= perms.length && len <= perms.length - start && idx <= len
-        terminates by len - idx
-    {
-        transition idx < len {
-            false -> false,
-            true -> {
-                let p: TerminalPermissionSummary = perms[start + idx];
-                let hit: bool = match p.class_start <= classes.length && p.class_len <= classes.length - p.class_start {
-                    false -> false,
-                    true -> scan_classes(classes, p.class_start, p.class_len, 0u64)
-                };
-                match hit {
-                    true -> true,
-                    false -> scan_perms(perms, classes, start, len, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine scan_services(
-        services: @[TerminalServiceSummary],
-        perms: @[TerminalPermissionSummary],
-        classes: @[u8],
-        idx: u64
-    ) -> bool
-        requires idx <= services.length
-        terminates by services.length - idx
-    {
-        transition idx < services.length {
-            false -> false,
-            true -> {
-                let s: TerminalServiceSummary = services[idx];
-                let hit: bool = match s.perm_start <= perms.length && s.perm_len <= perms.length - s.perm_start {
-                    false -> false,
-                    true -> scan_perms(perms, classes, s.perm_start, s.perm_len, 0u64)
-                };
-                match hit {
-                    true -> true,
-                    false -> scan_services(services, perms, classes, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
+// Mirrors `PackagePolicyTerminalPermissions::validate_canonical_structure`.
 public machine validate_terminal_permissions(
     services: @[TerminalServiceSummary],
     method_req_ids: @[u64],
