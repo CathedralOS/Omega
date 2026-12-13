@@ -2036,6 +2036,24 @@ machine lower_block_bindings(
     require_true(!lower_plain(unknown, prog, mono, 1, ts, ir) && ir.err_diag == 193);
 }
 
+machine lower_nested_block_tails(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let deep: @[u8] = "machine next(n:u64) -> u64 { n } machine f(x:u64) -> u64 { transition x == 0 { true -> 0u64, _ -> { let a:u64 = x; match { a == 1 -> 1u64, _ -> { let b:u64 = a; match b == 2 { true -> a, _ -> { let n:u64 = next(b); next(n) } } } } } } }";
+    require_true(accepts_last_machine(deep, ts, prog, mono, ir));
+    let wrong: @[u8] = "machine f(x:bool) -> u64 { match x { true -> { match x { true -> { match x { true -> 1u64, _ -> false } }, _ -> 2u64 } }, _ -> 3u64 } }";
+    require_true(!accepts_last_machine(wrong, ts, prog, mono, ir));
+    let leaked: @[u8] = "machine f(x:bool) -> u64 { match x { true -> { let inner:u64 = 1; match x { true -> { inner }, _ -> 0u64 } }, _ -> inner } }";
+    require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
+}
+
 machine lower_embedded_match_expressions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

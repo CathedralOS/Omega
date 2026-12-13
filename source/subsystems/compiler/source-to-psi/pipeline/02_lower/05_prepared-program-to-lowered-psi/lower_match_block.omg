@@ -1844,7 +1844,9 @@ public machine lower_nested_match(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            transition c < 4088 && |lcor|::tok_kind(ts, c) == |lex|::TOK_TRANSITION {
+            // Suspend the block until the child joins. The parent frame owns
+            // its locals and closing brace for both forms of branch expression.
+            transition |cpat|::is_match_or_transition_tok(ts, c) {
                 true -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: c },
                 _ -> lower_plain_block_tail(src, prog, mono, prov, ts, c, base, res_ty, pos, ir)
             }
@@ -1864,10 +1866,7 @@ public machine lower_nested_match(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let e: |lcor|::ExprResult = match {
-                c < 4090 && |lcor|::tok_kind(ts, c) == |lex|::TOK_MATCH -> |lcal|::lower_rec_field_match(src, prog, mono, ts, c, base, res_ty, ir),
-                _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, res_ty, ir)
-            };
+            let e: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, res_ty, ir);
             transition e.val_id > 0 && e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_RBRACE {
                 true -> |lcor|::ExprResult {
                         val_id: e.val_id,
