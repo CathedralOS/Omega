@@ -1,18 +1,9 @@
 use super::*;
 use crate::boundary::errors::malformed;
 use crate::boundary::values::aggregates::result_cases;
-use crate::engine::custody::verified_structural_place;
+use crate::engine::custody::{frontier_place_range, verified_structural_place};
 use crate::storage::scalar_array::TerminalScalarArrayResult;
-use semantic_vocabulary::StructuralTypeId;
 use terminal_semantics::normal_completion::structural_return_carrier_matches;
-
-fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
-    StructuralAffineDiscard {
-        place,
-        path: Vec::new(),
-        structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
-    }
-}
 
 impl TerminalExecution<'_> {
     // A prepared worker returns into its ActivationStep case, while
@@ -84,10 +75,7 @@ impl TerminalExecution<'_> {
                 && !scalar_array_values.contains_key(&result.place)
                 && !element_view_values.contains_key(&result.place)
                 && !byte_sequence_values.contains_key(&result.place)
-                && !live_affine_frontier
-                    .range(frontier_place_start(result.place)..)
-                    .next()
-                    .is_some_and(|entry| entry.place == result.place) =>
+                && frontier_place_range(live_affine_frontier, result.place).is_empty() =>
             {
                 Some(result.clone())
             }
@@ -95,6 +83,9 @@ impl TerminalExecution<'_> {
             None => None,
         };
         let mut identity_cursor = self.local_structural_identities.cursor();
+        // Cleanup preflight only borrows the frontier. Retire this exact range
+        // once the terminator has been charged, including for scalar arrays.
+        let source_range = frontier_place_range(&self.live_affine_frontier, *source);
         let mut completed = if self.scalar_array_values.contains_key(source) {
             let mut value = self.scalar_array_snapshot(
                 &StructuralArgument {
@@ -345,22 +336,13 @@ impl TerminalExecution<'_> {
                 self.live_claim_paths_at(*source),
                 &|current| self.stored_case_at_discard(&self.structural_values, current),
             )?;
-            if self
-                .live_affine_frontier
-                .range(frontier_place_start(*source)..)
-                .take_while(|entry| entry.place == *source)
-                .ne(carried.iter())
-            {
+            let actual = &self.live_affine_frontier.as_slice()[source_range.clone()];
+            if actual != carried.as_slice() {
                 return Err(
                     TerminalInterpretError::StructuralReturnAffineFrontierMismatch {
                         source: *source,
                         expected: carried.into_iter().collect(),
-                        actual: self
-                            .live_affine_frontier
-                            .range(frontier_place_start(*source)..)
-                            .take_while(|entry| entry.place == *source)
-                            .cloned()
-                            .collect(),
+                        actual: actual.to_vec(),
                     },
                 );
             }
@@ -448,7 +430,6 @@ impl TerminalExecution<'_> {
                 None
             };
             CompletedReturn {
-                returned_claims: active_returned_claims.clone(),
                 value: if let Some(value) = scalar_case {
                     TerminalExecutionResult::ScalarCase(value)
                 } else {
@@ -461,6 +442,7 @@ impl TerminalExecution<'_> {
                         observation_home: None,
                     })
                 },
+                returned_claims: active_returned_claims,
                 destination: None,
                 rebound_claims,
                 byte_sequence,
@@ -473,7 +455,7 @@ impl TerminalExecution<'_> {
                 self,
                 &[],
                 cleanup_actions,
-                block_bindings::CleanupExit::ReturnStructural(*source, &active_returned_claims),
+                block_bindings::CleanupExit::ReturnStructural(*source, &completed.returned_claims),
             )?;
         if let Err(error) = meter.charge_terminator(terminator) {
             return meter_status(error).map(TerminatorFlow::Yield);
@@ -492,12 +474,10 @@ impl TerminalExecution<'_> {
         self.scalar_array_values.remove(source);
         self.byte_sequence_values.remove(source);
         self.element_view_values.remove(source);
-        crate::engine::custody::remove_frontier_entries_for_place(
-            &mut self.live_affine_frontier,
-            *source,
-            |_| true,
-        );
-        for binding in &active_returned_claims {
+        if !source_range.is_empty() {
+            self.live_affine_frontier.remove_range(source_range);
+        }
+        for binding in &completed.returned_claims {
             self.live_claims.remove(&binding.claim);
         }
         self.continue_cleanup_actions(
