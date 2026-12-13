@@ -332,3 +332,69 @@ public machine test_interleaved_waiters_hold_independent_locks()
         }
     }
 }
+
+public machine test_resource_zero_and_distinct_wait_conditions()
+    satisfies LockOrderChecksTests::run
+    crashes? Trap
+{
+    let initial: [|loc|::InitialStoreRow; 1] = [|loc|::InitialStoreRow { resource: 0, value: 1 }];
+    let wait: |loc|::ProtocolEventRow = |loc|::ProtocolEventRow {
+        worker: 0,
+        kind: |loc|::EV_WAIT_SIGNAL,
+        resource: 0,
+        is_local: true,
+        cond: |loc|::SpinCond { positive: true, target: 0 },
+        value: 0,
+        guaranteed: true
+    };
+    mutable events: [|loc|::ProtocolEventRow; 2] = [wait, wait];
+    require_true(|loc|::check_worker_protocols(1, @events[..], @initial[..]) == |loc|::PROTO_OK);
+    events[1].cond.positive = false;
+    require_true(|loc|::check_worker_protocols(1, @events[..], @initial[..]) == |loc|::FAIL_DEADLOCK);
+
+    // Lock identity uses the resource alone. A conflicting condition is invalid.
+    events[0].kind = |loc|::EV_ACQUIRE_LOCK;
+    events[1].kind = |loc|::EV_ACQUIRE_LOCK;
+    require_true(|loc|::check_worker_protocols(1, @events[..], @initial[..]) == |loc|::FAIL_UNPROVED);
+    events[0].cond.positive = false;
+    require_true(|loc|::check_worker_protocols(1, @events[..], @initial[..]) == |loc|::FAIL_DEADLOCK);
+}
+
+public machine test_last_resource_handle_and_table_limits()
+    satisfies LockOrderChecksTests::run
+    crashes? Trap
+{
+    let empty: [|loc|::InitialStoreRow; 0] = [];
+    mutable events: [|loc|::ProtocolEventRow; 17];
+    fill(@mutable events[..], |loc|::EV_WAIT_SIGNAL, 0);
+    require_true(|loc|::check_worker_protocols(1, @events[0..16], @empty[..]) == |loc|::PROTO_OK);
+    require_true(|loc|::check_worker_protocols(1, @events[..], @empty[..]) == |loc|::FAIL_UNPROVED);
+    fill(@mutable events[..], |loc|::EV_ACQUIRE_LOCK, 0);
+    require_true(|loc|::check_worker_protocols(1, @events[0..16], @empty[..]) == |loc|::PROTO_OK);
+    require_true(|loc|::check_worker_protocols(1, @events[..], @empty[..]) == |loc|::FAIL_UNPROVED);
+
+    machine fill(
+        events: @mutable [|loc|::ProtocolEventRow],
+        kind: u8,
+        index: u64
+    )
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        transition index < events.length {
+            true -> {
+                events[index] = |loc|::ProtocolEventRow {
+                    worker: 0,
+                    kind: kind,
+                    resource: index,
+                    is_local: true,
+                    cond: |loc|::SpinCond { positive: false, target: 0 },
+                    value: 0,
+                    guaranteed: true
+                };
+                fill(events, kind, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

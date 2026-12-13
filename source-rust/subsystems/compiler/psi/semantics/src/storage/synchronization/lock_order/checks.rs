@@ -40,11 +40,37 @@ pub(super) fn check_worker_protocols(
     worker_protocols: &[Vec<ProtocolEvent<LockResource>>],
     initial_stores: &[(LockResource, Scalar)],
 ) -> Option<PrivateWaitFailure> {
-    let mut signals: Vec<(LockResource, SpinCondition)> = Vec::new();
-    let mut signal_order: Vec<usize> = Vec::new();
-    let mut locks: Vec<(LockResource, SpinCondition)> = Vec::new();
+    // The events own the resource paths and conditions for the whole check.
+    // Keep rows in first-use order and sort only their lookup indices.
+    struct SignalEntry<'a> {
+        resource: &'a LockResource,
+        condition: &'a SpinCondition,
+        resettable: bool,
+        initially_enabled: bool,
+    }
+    struct LockEntry<'a> {
+        resource: &'a LockResource,
+        condition: &'a SpinCondition,
+        machine: MachineId,
+        operation: OperationId,
+    }
+
+    fn signal_slot(
+        signals: &[SignalEntry<'_>],
+        order: &[usize],
+        resource: &LockResource,
+        condition: &SpinCondition,
+    ) -> Result<usize, usize> {
+        order.binary_search_by_key(&(resource, condition), |&index| {
+            let signal = &signals[index];
+            (signal.resource, signal.condition)
+        })
+    }
+
+    let mut signals = Vec::new();
+    let mut signal_order = Vec::new();
+    let mut locks: Vec<LockEntry<'_>> = Vec::new();
     let mut lock_order: Vec<usize> = Vec::new();
-    let mut lock_sites: Vec<(MachineId, OperationId)> = Vec::new();
     for events in worker_protocols {
         for event in events {
             match event {
@@ -53,14 +79,16 @@ pub(super) fn check_worker_protocols(
                     while_value,
                     ..
                 } => {
-                    if let Err(insert_slot) = signal_order.binary_search_by(|&signal_index| {
-                        signals[signal_index]
-                            .0
-                            .cmp(subject)
-                            .then_with(|| signals[signal_index].1.cmp(while_value))
-                    }) {
+                    if let Err(insert_slot) =
+                        signal_slot(&signals, &signal_order, subject, while_value)
+                    {
                         let signal_index = signals.len();
-                        signals.push((subject.clone(), *while_value));
+                        signals.push(SignalEntry {
+                            resource: subject,
+                            condition: while_value,
+                            resettable: false,
+                            initially_enabled: false,
+                        });
                         signal_order.insert(insert_slot, signal_index);
                     }
                 }
@@ -71,10 +99,10 @@ pub(super) fn check_worker_protocols(
                     operation,
                 } => {
                     match lock_order
-                        .binary_search_by(|&lock_index| locks[lock_index].0.cmp(subject))
+                        .binary_search_by(|&lock_index| locks[lock_index].resource.cmp(subject))
                     {
                         Ok(order_slot) => {
-                            if locks[lock_order[order_slot]].1 != *while_value {
+                            if locks[lock_order[order_slot]].condition != while_value {
                                 return Some(PrivateWaitFailure {
                                     machine: *machine,
                                     operation: *operation,
@@ -84,8 +112,12 @@ pub(super) fn check_worker_protocols(
                         }
                         Err(insert_slot) => {
                             let lock_index = locks.len();
-                            locks.push((subject.clone(), *while_value));
-                            lock_sites.push((*machine, *operation));
+                            locks.push(LockEntry {
+                                resource: subject,
+                                condition: while_value,
+                                machine: *machine,
+                                operation: *operation,
+                            });
                             lock_order.insert(insert_slot, lock_index);
                         }
                     }
@@ -97,31 +129,36 @@ pub(super) fn check_worker_protocols(
     // Reject any lock cell initialized to a blocking state (including unmodified
     // zero-initialized locals whose wait condition blocks on zero) or mutated by
     // a raw blocking store / non-spin atomic RMW.
-    for (idx, (lock_res, cond)) in locks.iter().enumerate() {
-        let (machine, operation) = lock_sites[idx];
+    for &LockEntry {
+        resource,
+        condition,
+        machine,
+        operation,
+    } in &locks
+    {
         let initially_blocked =
-            if let Some((_, val)) = initial_stores.iter().find(|(r, _)| r == lock_res) {
-                cond.matches(*val) == Some(true)
-            } else if matches!(lock_res, LockResource::Local { .. })
-                && cond.matches_zero() == Some(true)
+            if let Some((_, value)) = initial_stores.iter().find(|(cell, _)| cell == resource) {
+                condition.matches(*value) == Some(true)
+            } else if matches!(resource, LockResource::Local { .. })
+                && condition.matches_zero() == Some(true)
             {
                 // A zero-initialized local lock with a zero-blocking condition is
                 // initially blocked unless every participant that acquires it
                 // definitely initializes it to a non-blocking value first.
                 worker_protocols.iter().any(|events| {
                     let mut initialized = false;
-                    for ev in events {
-                        match ev {
+                    for event in events {
+                        match event {
                             ProtocolEvent::WriteSignal {
                                 subject,
                                 value,
                                 guaranteed: true,
-                            } if lock_resource_must_equal(subject, lock_res)
-                                && cond.matches(*value) == Some(false) =>
+                            } if lock_resource_must_equal(subject, resource)
+                                && condition.matches(*value) == Some(false) =>
                             {
                                 initialized = true;
                             }
-                            ProtocolEvent::AcquireLock { subject, .. } if subject == lock_res => {
+                            ProtocolEvent::AcquireLock { subject, .. } if subject == resource => {
                                 return !initialized;
                             }
                             _ => {}
@@ -143,8 +180,8 @@ pub(super) fn check_worker_protocols(
             for event in events {
                 match event {
                     ProtocolEvent::WriteSignal { subject, value, .. }
-                        if subject.conflicts_with(lock_res)
-                            && cond.matches(*value) != Some(false) =>
+                        if subject.conflicts_with(resource)
+                            && condition.matches(*value) != Some(false) =>
                     {
                         return Some(PrivateWaitFailure {
                             machine,
@@ -153,7 +190,7 @@ pub(super) fn check_worker_protocols(
                         });
                     }
                     ProtocolEvent::MayResetSignal { subject }
-                        if subject.conflicts_with(lock_res) =>
+                        if subject.conflicts_with(resource) =>
                     {
                         return Some(PrivateWaitFailure {
                             machine,
@@ -176,22 +213,23 @@ pub(super) fn check_worker_protocols(
     // An adversarial scheduler can run that reset before a waiter observes the
     // signal, so resettable signals cannot be relied upon as latched in
     // `initial_signals` or via `EnableSignal`.
-    let mut signal_resettable = vec![false; signals.len()];
     for events in worker_protocols {
         for event in events {
             match event {
                 ProtocolEvent::WriteSignal { subject, value, .. } => {
-                    for (idx, (res, cond)) in signals.iter().enumerate() {
-                        if res.conflicts_with(subject) && cond.matches(*value) != Some(false) {
-                            signal_resettable[idx] = true;
+                    for signal in &mut signals {
+                        if signal.resource.conflicts_with(subject)
+                            && signal.condition.matches(*value) != Some(false)
+                        {
+                            signal.resettable = true;
                         }
                     }
                 }
                 ProtocolEvent::AcquireLock { subject, .. }
                 | ProtocolEvent::MayResetSignal { subject } => {
-                    for (idx, (res, _)) in signals.iter().enumerate() {
-                        if res.conflicts_with(subject) {
-                            signal_resettable[idx] = true;
+                    for signal in &mut signals {
+                        if signal.resource.conflicts_with(subject) {
+                            signal.resettable = true;
                         }
                     }
                 }
@@ -201,30 +239,30 @@ pub(super) fn check_worker_protocols(
     }
 
     let mut initial_signals = Vec::new();
-    let mut signal_initially_enabled = vec![false; signals.len()];
-    for (idx, (resource, cond)) in signals.iter().enumerate() {
-        if signal_resettable[idx] {
+    for (index, signal) in signals.iter_mut().enumerate() {
+        if signal.resettable {
             continue;
         }
-        let enabled_initially = if let Some((cell, initial_val)) =
-            initial_stores.iter().find(|(r, _)| r == resource)
+        signal.initially_enabled = if let Some((cell, initial_value)) = initial_stores
+            .iter()
+            .find(|(cell, _)| cell == signal.resource)
         {
-            lock_resource_must_equal(cell, resource) && cond.matches(*initial_val) == Some(false)
-        } else if matches!(resource, LockResource::Local { .. }) {
+            lock_resource_must_equal(cell, signal.resource)
+                && signal.condition.matches(*initial_value) == Some(false)
+        } else if matches!(signal.resource, LockResource::Local { .. }) {
             // Zero-initialized local atomic storage starts at 0.
-            cond.matches_zero() == Some(false)
+            signal.condition.matches_zero() == Some(false)
         } else {
             false
         };
-        if enabled_initially {
-            signal_initially_enabled[idx] = true;
-            initial_signals.push(SignalId(idx as u32));
+        if signal.initially_enabled {
+            initial_signals.push(SignalId(index as u32));
         }
     }
 
     let pools: Vec<CapacityPool> = (0..locks.len())
-        .map(|idx| CapacityPool {
-            id: PoolId(idx as u32),
+        .map(|index| CapacityPool {
+            id: PoolId(index as u32),
             capacity: 1,
         })
         .collect();
@@ -254,8 +292,8 @@ pub(super) fn check_worker_protocols(
                     operation,
                     ..
                 } => {
-                    for (pool_index, (resource, _)) in locks.iter().enumerate() {
-                        if resource.conflicts_with(subject) {
+                    for (pool_index, pool) in locks.iter().enumerate() {
+                        if pool.resource.conflicts_with(subject) {
                             steps.push(ProtocolStep::AcquireCapacity {
                                 pool: PoolId(pool_index as u32),
                                 permits: 1,
@@ -273,15 +311,12 @@ pub(super) fn check_worker_protocols(
                     machine,
                     operation,
                 } => {
-                    if let Ok(order_slot) = signal_order.binary_search_by(|&signal_index| {
-                        signals[signal_index]
-                            .0
-                            .cmp(subject)
-                            .then_with(|| signals[signal_index].1.cmp(while_value))
-                    }) {
+                    if let Ok(order_slot) =
+                        signal_slot(&signals, &signal_order, subject, while_value)
+                    {
                         let signal_index = signal_order[order_slot];
                         let signal = SignalId(signal_index as u32);
-                        if !signal_initially_enabled[signal_index] && pool_word_count > 0 {
+                        if !signals[signal_index].initially_enabled && pool_word_count > 0 {
                             let pool_bits = if held_locks.is_empty() {
                                 &held_pool_bits
                             } else {
@@ -289,8 +324,8 @@ pub(super) fn check_worker_protocols(
                                 wait_pool_bits.clear();
                                 wait_pool_bits.extend_from_slice(&held_pool_bits);
                                 for lock in held_locks {
-                                    for (pool_index, (resource, _)) in locks.iter().enumerate() {
-                                        if resource.conflicts_with(lock) {
+                                    for (pool_index, pool) in locks.iter().enumerate() {
+                                        if pool.resource.conflicts_with(lock) {
                                             wait_pool_bits[pool_index >> 6] |=
                                                 1u64 << (pool_index & 63);
                                         }
@@ -331,22 +366,22 @@ pub(super) fn check_worker_protocols(
                     guaranteed,
                 } => {
                     if *guaranteed {
-                        for (signal_index, (resource, cond)) in signals.iter().enumerate() {
-                            if !signal_resettable[signal_index]
-                                && lock_resource_must_equal(resource, subject)
-                                && cond.matches(*value) == Some(false)
+                        for (signal_index, signal) in signals.iter().enumerate() {
+                            if !signal.resettable
+                                && lock_resource_must_equal(signal.resource, subject)
+                                && signal.condition.matches(*value) == Some(false)
                             {
                                 steps.push(ProtocolStep::EnableSignal(SignalId(
                                     signal_index as u32,
                                 )));
                             }
                         }
-                        for (pool_index, (resource, cond)) in locks.iter().enumerate() {
+                        for (pool_index, lock) in locks.iter().enumerate() {
                             let word_index = pool_index >> 6;
                             let pool_mask = 1u64 << (pool_index & 63);
                             if (held_pool_bits[word_index] & pool_mask) != 0
-                                && lock_resource_must_equal(resource, subject)
-                                && cond.matches(*value) == Some(false)
+                                && lock_resource_must_equal(lock.resource, subject)
+                                && lock.condition.matches(*value) == Some(false)
                             {
                                 steps.push(ProtocolStep::ReleaseCapacity {
                                     pool: PoolId(pool_index as u32),
@@ -606,6 +641,62 @@ mod tests {
             comparison: Comparison::equal(scalar_u64(0)),
             positive: true,
         }
+    }
+
+    #[test]
+    fn signal_keys_include_conditions_but_each_lock_has_one_condition() {
+        let machine = MachineId::new(1).unwrap();
+        let first = OperationId::new(1).unwrap();
+        let second = OperationId::new(2).unwrap();
+        let resource = || LockResource::local(0, Vec::new());
+        let wait = |operation, while_value| ProtocolEvent::WaitSignal {
+            subject: resource(),
+            while_value,
+            held_locks: Vec::new(),
+            machine,
+            operation,
+        };
+        let waits = [vec![
+            wait(first, spin_while_zero()),
+            wait(second, spin_while_nonzero()),
+        ]];
+        let initial = [(resource(), scalar_u64(1))];
+        assert_eq!(
+            check_worker_protocols(&waits, &initial),
+            Some(PrivateWaitFailure {
+                machine,
+                operation: second,
+                cause: ProgressFailure::CircularCompletion
+            })
+        );
+
+        let acquire = |operation, while_value| ProtocolEvent::AcquireLock {
+            subject: resource(),
+            while_value,
+            machine,
+            operation,
+        };
+        let mut locks = [vec![
+            acquire(first, spin_while_nonzero()),
+            acquire(second, spin_while_zero()),
+        ]];
+        assert_eq!(
+            check_worker_protocols(&locks, &initial),
+            Some(PrivateWaitFailure {
+                machine,
+                operation: second,
+                cause: ProgressFailure::Unproved
+            })
+        );
+        locks[0][1] = acquire(second, spin_while_nonzero());
+        assert_eq!(
+            check_worker_protocols(&locks, &initial),
+            Some(PrivateWaitFailure {
+                machine,
+                operation: first,
+                cause: ProgressFailure::Deadlock
+            })
+        );
     }
 
     #[test]
