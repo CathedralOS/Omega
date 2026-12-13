@@ -207,6 +207,22 @@ machine test_flat_visit_subst_and_owned_frontier()
     assert_true(s20.found && s20.target_id == 205u64);
     assert_true(!s99.found);
 
+    // BoundarySubstTable append-then-finalize (mirrors boundary_calls.rs::finalize_substitutions)
+    mutable bs_batch: |ft|::BoundarySubstTable;
+    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 30u64, 300u64));
+    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 10u64, 100u64));
+    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 20u64, 200u64));
+    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 20u64, 205u64));
+    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 10u64, 111u64));
+    |ft|::boundary_subst_finalize(@mutable bs_batch);
+    assert_true(bs_batch.len == 3u64);
+    let b10: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 10u64);
+    let b20: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 20u64);
+    let b30: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 30u64);
+    assert_true(b10.found && b10.target_id == 111u64);
+    assert_true(b20.found && b20.target_id == 205u64);
+    assert_true(b30.found && b30.target_id == 300u64);
+
     // OwnedFrontierMatcher: duplicate claim refused, missing/double consume refused, exact coverage succeeds
     mutable fm: |ft|::OwnedFrontierMatcher;
     assert_true(|ft|::frontier_register_claim(@mutable fm, 40u64));

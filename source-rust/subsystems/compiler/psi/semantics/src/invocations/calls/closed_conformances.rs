@@ -1101,21 +1101,17 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
             }
         }
         let mut previous_registry_identity: Option<&str> = None;
-        let mut registry_machines = Vec::with_capacity(application.realization_callables.len());
+        let mut seen_registry_callables = SeenTargetCallables::default();
         for callable in &application.realization_callables {
             let callable_identity = identity(module, callable.source_callable_identity)?;
-            if previous_registry_identity.is_some_and(|previous| previous >= callable_identity) {
+            if previous_registry_identity.is_some_and(|previous| previous >= callable_identity)
+                || !seen_registry_callables.insert(callable.callable)
+            {
                 return Err(
                     "conformance callable registry has duplicate identities or machine bindings, or is not canonical",
                 );
             }
-            let Err(slot) = registry_machines.binary_search(&callable.callable) else {
-                return Err(
-                    "conformance callable registry has duplicate identities or machine bindings, or is not canonical",
-                );
-            };
             previous_registry_identity = Some(callable_identity);
-            registry_machines.insert(slot, callable.callable);
             if callable.result != callable_result(module, callable.callable)? {
                 return Err(
                     "conformance callable registry result differs from its emitted declaration",
@@ -1491,6 +1487,94 @@ pub fn static_application_order_key<'a>(
     })
 }
 
+/// Inline 256-bit machine/boundary bitsets + open-addressed overflow set for
+/// checking callable registry uniqueness in O(1).
+#[derive(Default)]
+struct SeenTargetCallables {
+    machines_low: [u64; 4],
+    boundaries_low: [u64; 4],
+    overflow_slots: Option<Box<[Option<TargetMachineCallable>]>>,
+    overflow_occupied: usize,
+}
+
+impl SeenTargetCallables {
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    #[inline]
+    fn mix_callable(callable: TargetMachineCallable) -> usize {
+        let (tag, raw_id) = match callable {
+            TargetMachineCallable::Machine(id) => (1u64, id.get()),
+            TargetMachineCallable::Boundary(id) => (2u64, id.get()),
+        };
+        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ tag;
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = self
+            .overflow_slots
+            .as_ref()
+            .map_or(Self::INITIAL_OVERFLOW_SLOTS, |slots| slots.len() * 2);
+        let mask = next_slots - 1;
+        let mut next_table = vec![None; next_slots].into_boxed_slice();
+        if let Some(previous) = &self.overflow_slots {
+            for &entry in previous.iter() {
+                let Some(callable) = entry else {
+                    continue;
+                };
+                let mut slot_index = Self::mix_callable(callable) & mask;
+                while next_table[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_table[slot_index] = Some(callable);
+            }
+        }
+        self.overflow_slots = Some(next_table);
+    }
+
+    #[inline]
+    fn insert(&mut self, callable: TargetMachineCallable) -> bool {
+        let (low_words, raw_id) = match callable {
+            TargetMachineCallable::Machine(id) => (&mut self.machines_low, id.get()),
+            TargetMachineCallable::Boundary(id) => (&mut self.boundaries_low, id.get()),
+        };
+        if raw_id < 256 {
+            let word_index = (raw_id >> 6) as usize;
+            let bit_mask = 1u64 << (raw_id & 63);
+            let word = &mut low_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        let current_slots = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if (self.overflow_occupied + 1) * 4 > current_slots * 3 {
+            self.grow_overflow();
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow slots initialized");
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::mix_callable(callable) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == callable => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(callable);
+                    self.overflow_occupied += 1;
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1538,5 +1622,33 @@ mod tests {
             identity_package(&table, embedded),
             Err("selected declaration lost its exact canonical package owner")
         );
+    }
+
+    #[test]
+    fn seen_target_callables_deduplicates_dense_and_sparse_machines_and_boundaries() {
+        let mut seen = SeenTargetCallables::default();
+        let m1 = TargetMachineCallable::Machine(semantic_vocabulary::MachineId::new(1).unwrap());
+        let b1 = TargetMachineCallable::Boundary(
+            semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+        );
+        assert!(seen.insert(m1));
+        assert!(!seen.insert(m1));
+        assert!(seen.insert(b1));
+        assert!(!seen.insert(b1));
+        assert!(seen.overflow_slots.is_none());
+
+        for offset in (0..24u64).rev() {
+            let m = TargetMachineCallable::Machine(
+                semantic_vocabulary::MachineId::new(500 + offset * 3).unwrap(),
+            );
+            let b = TargetMachineCallable::Boundary(
+                semantic_vocabulary::BoundaryMachineId::new(500 + offset * 3).unwrap(),
+            );
+            assert!(seen.insert(m));
+            assert!(!seen.insert(m));
+            assert!(seen.insert(b));
+            assert!(!seen.insert(b));
+        }
+        assert!(seen.overflow_slots.is_some());
     }
 }
