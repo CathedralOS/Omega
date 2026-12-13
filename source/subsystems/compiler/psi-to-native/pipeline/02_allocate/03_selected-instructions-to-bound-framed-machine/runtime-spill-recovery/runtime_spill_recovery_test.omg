@@ -1,5 +1,6 @@
 use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
+use frontier.omg as fr;
 use next_use.omg as nu;
 use uses.omg as u;
 
@@ -376,4 +377,96 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         @mutable entries[..]
     );
     require_true(dist_sorted.live_at_site && dist_sorted.exits == 0u32 && dist_sorted.steps == 12u64);
+}
+
+public machine test_frontier_clique_witness_certify_and_route_choice()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. `obstruction_requires_distinct_pairwise_edges_and_a_shortage`
+    let k3: [u64; 3] = [6u64, 5u64, 3u64];
+    let s01: [u64; 2] = [0u64, 1u64];
+    let s00: [u64; 2] = [0u64, 0u64];
+    let s3: [u64; 1] = [3u64];
+    mutable members: [u64; 64];
+    let len_ok: u64 = |fr|::find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 2u64, @mutable members[..]);
+    require_true(len_ok == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
+    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 3u64, @mutable members[..]) == 0u64);
+    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s00[..], 2u64, 1u64, @mutable members[..]) == 0u64);
+    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s3[..], 1u64, 1u64, @mutable members[..]) == 0u64);
+    let path3: [u64; 3] = [2u64, 5u64, 2u64];
+    let s02: [u64; 2] = [0u64, 2u64];
+    require_true(|fr|::find_shortage_clique(@path3[..], 3u64, @s02[..], 2u64, 1u64, @mutable members[..]) == 0u64);
+
+    // 2. `unrelated_pending_failure_does_not_poison_a_real_witness`
+    let g4: [u64; 4] = [6u64, 5u64, 3u64, 0u64];
+    let s03: [u64; 2] = [0u64, 3u64];
+    require_true(|fr|::find_shortage_clique(@g4[..], 4u64, @s03[..], 2u64, 2u64, @mutable members[..]) == 0u64);
+    let wit_len: u64 = |fr|::find_shortage_witness(@g4[..], 4u64, @s03[..], 2u64, 2u64, @mutable members[..]);
+    require_true(wit_len == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
+    require_true(|fr|::find_shortage_witness(@g4[..], 4u64, @s3[..], 1u64, 2u64, @mutable members[..]) == 0u64);
+
+    // 3. `certify_shortage`: 3 pairwise-interfering registers sharing a 2-view palette -> deficit 1,
+    //    obstruction picks reg 0, rematerialize prefers cheap-frame reg 2.
+    let views: [u32; 2] = [10u32, 11u32];
+    let domain_rows: [|fr|::FrontierDomainRow; 3] = [
+        |fr|::FrontierDomainRow {
+            register_id: 0u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        },
+        |fr|::FrontierDomainRow {
+            register_id: 1u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: false
+        },
+        |fr|::FrontierDomainRow {
+            register_id: 2u32,
+            views_start: 0u32,
+            views_len: 2u32,
+            has_entry_transitions: false,
+            is_eligible: true,
+            is_cheap_frame: true
+        }
+    ];
+    let edges: [|fr|::FrontierEdge; 3] = [
+        |fr|::FrontierEdge { lower: 0u32, higher: 1u32 },
+        |fr|::FrontierEdge { lower: 0u32, higher: 2u32 },
+        |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
+    ];
+    let failures: [u32; 1] = [0u32];
+    let cert: |fr|::ShortageCertificate = |fr|::certify_shortage(3u64, @domain_rows[..], @views[..], @edges[..], @failures[..], false);
+    require_true(cert.valid && cert.capacity == 2u64 && cert.member_count == 3u64);
+    require_true(cert.obstruction_count == 1u64 && cert.obstruction[0u64] == 0u32);
+    require_true(cert.rematerialize_count == 1u64 && cert.rematerialize[0u64] == 2u32);
+
+    // 4. `compare_only_completed_scored_candidates_and_keep_stable_ties` + duplicate-plan skip + failed prediction retry.
+    let sc_8_2: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 2u64 };
+    let sc_8_1: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
+    let sc_0_3: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 0u64, instruction_count: 3u64 };
+    let sc_none: |fr|::RouteScore = |fr|::RouteScore { completed: false, bytes: 0u64, instruction_count: 0u64 };
+
+    let c_tie: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_8_2, sc_none);
+    require_true(c_tie.winning_route == |fr|::ROUTE_ORDINARY && c_tie.attempts == 3u64);
+    let c_obs: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_8_1, sc_none);
+    require_true(c_obs.winning_route == |fr|::ROUTE_OBSTRUCTION && c_obs.attempts == 3u64);
+    let c_rem: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_none, sc_0_3);
+    require_true(c_rem.winning_route == |fr|::ROUTE_REMATERIALIZE && c_rem.attempts == 3u64);
+    let c_no_base: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_none, sc_0_3, sc_none);
+    require_true(c_no_base.winning_route == |fr|::ROUTE_ORDINARY && c_no_base.attempts == 1u64);
+
+    // Duplicate plans skip rematerialize under Retain and use obstruction first under Predict, falling back to ordinary on None.
+    mutable dup_cert: |fr|::ShortageCertificate = cert;
+    dup_cert.rematerialize[0u64] = dup_cert.obstruction[0u64];
+    let c_dup: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, dup_cert, sc_8_2, sc_8_2, sc_8_2);
+    require_true(c_dup.attempts == 2u64 && c_dup.attempted_routes[0u64] == |fr|::ROUTE_ORDINARY && c_dup.attempted_routes[1u64] == |fr|::ROUTE_OBSTRUCTION);
+    let c_pred_fail: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_PREDICT, dup_cert, sc_none, sc_none, sc_none);
+    require_true(c_pred_fail.winning_route == |fr|::ROUTE_ORDINARY && c_pred_fail.attempts == 2u64 && c_pred_fail.attempted_routes[0u64] == |fr|::ROUTE_OBSTRUCTION
+        && c_pred_fail.attempted_routes[1u64] == |fr|::ROUTE_ORDINARY);
 }
