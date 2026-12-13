@@ -1,6 +1,8 @@
 //! An abstract callback can change the storage reachable from its arguments.
 //! A caller can still prove that it kept a separate, owned field private.
 use super::*;
+use crate::descriptor_lifetimes::DescriptorFlowStep;
+use crate::slot_worklist::SlotWorklist;
 use terminal_psi::static_reach::StaticReachParameter;
 use terminal_psi::{InvocationOwner, StructuralAccess};
 
@@ -230,6 +232,93 @@ fn abstract_call(
         .then_some(owner)
 }
 
+// Flow rows are sorted by position. The worklist retains the exposed set
+// after draining, so joins and backedges cost one bit per flow position.
+struct Exposure<'a> {
+    flow: &'a [(DescriptorPosition, DescriptorFlowStep)],
+    work: SlotWorklist,
+}
+
+impl Exposure<'_> {
+    fn slot(&self, position: DescriptorPosition) -> Option<usize> {
+        self.flow.binary_search_by_key(&position, |row| row.0).ok()
+    }
+
+    fn expose_successors(&mut self, slot: usize, all: bool) -> Option<()> {
+        for edge in &self.flow[slot].1.successors {
+            if !all && edge.effects.is_empty() {
+                continue;
+            }
+            // Straight-line operation sequences occupy adjacent flow rows.
+            let target = if self
+                .flow
+                .get(slot + 1)
+                .is_some_and(|row| row.0 == edge.target)
+            {
+                slot + 1
+            } else {
+                self.slot(edge.target)?
+            };
+            self.work.enqueue_slot(target);
+        }
+        Some(())
+    }
+
+    fn propagate(&mut self) -> Option<()> {
+        while let Some(slot) = self.work.pop() {
+            self.expose_successors(slot, true)?;
+        }
+        Some(())
+    }
+}
+
+#[test]
+fn exposure_follows_repeated_edges_and_backedges_but_spares_siblings() {
+    use crate::descriptor_lifetimes::DescriptorFlowEdge;
+    use semantic_vocabulary::BlockId;
+
+    let position = |block| (BlockId::new(block).unwrap(), 0);
+    let step = |targets: &[u64]| {
+        let mut step = DescriptorFlowStep::default();
+        for &target in targets {
+            step.successors.push(DescriptorFlowEdge {
+                edge: None,
+                target: position(target),
+                parameters: Vec::new(),
+                bindings: Vec::new(),
+                definitions: Vec::new(),
+                effects: Vec::new(),
+                borrowed_header_ends: Box::new([]),
+            });
+        }
+        step
+    };
+    let distant = 1u64 << 48;
+    let flow = [
+        (position(1), step(&[2, 2, 2, distant])),
+        (position(2), step(&[1])),
+        (position(3), step(&[])),
+        (position(distant), step(&[2])),
+    ];
+    let mut exposure = Exposure {
+        flow: &flow,
+        work: SlotWorklist::default(),
+    };
+    exposure.expose_successors(0, true).unwrap();
+    exposure.propagate().unwrap();
+    assert!(exposure.work.contains_slot(0));
+    assert!(exposure.work.contains_slot(1));
+    assert!(!exposure.work.contains_slot(2));
+    assert!(exposure.work.contains_slot(3));
+
+    let mut incomplete = Exposure {
+        flow: &flow[..3],
+        work: SlotWorklist::default(),
+    };
+    incomplete.work.enqueue_slot(0);
+    assert!(incomplete.propagate().is_none());
+}
+
 /// Track a possible exposure along every successor, including backedges. A
 /// borrow, transfer, or cleanup on any route to the call can expose its home;
 /// a sibling operation on a separate branch cannot.
@@ -250,7 +339,10 @@ pub(super) fn sites(
     }
     let inputs = PrivateInputs::new(module, types, machine, graph)?;
     let mut candidates = Vec::new();
-    let mut pending = Vec::new();
+    let mut exposure = Exposure {
+        flow: graph.flow.as_slice(),
+        work: SlotWorklist::default(),
+    };
     for block in &machine.blocks {
         // A block receiving newly qualified storage is another access subject.
         if block.structural_parameters.iter().any(|formal| {
@@ -261,11 +353,11 @@ pub(super) fn sites(
                 &formal.additional_input_qualifications,
             )
         }) {
-            pending.push((block.id, 0));
+            exposure.work.enqueue_slot(exposure.slot((block.id, 0))?);
         }
         for index in 0..=block.operations.len() {
             let position = (block.id, u32::try_from(index).ok()?);
-            let step = graph.flow.get(&position)?;
+            let slot = exposure.slot(position)?;
             let may_expose = if let Some(operation) = block.operations.get(index) {
                 let candidate = abstract_call(
                     module,
@@ -309,31 +401,18 @@ pub(super) fn sites(
                         .into_iter()
                         .any(|p| !inputs.separate(p.root, p.path))
             };
-            pending.extend(
-                step.successors
-                    .iter()
-                    .filter(|edge| may_expose || !edge.effects.is_empty())
-                    .map(|edge| edge.target),
-            );
+            exposure.expose_successors(slot, may_expose)?;
         }
     }
     if candidates.is_empty() {
         return None;
     }
-    let mut exposed: Vec<DescriptorPosition> = Vec::new();
-    while let Some(position) = pending.pop() {
-        if super::insert_sorted_unique(&mut exposed, position) {
-            pending.extend(
-                graph
-                    .flow
-                    .get(&position)?
-                    .successors
-                    .iter()
-                    .map(|edge| edge.target),
-            );
-        }
-    }
-    candidates.retain(|(position, _)| !super::sorted_contains(&exposed, position));
+    exposure.propagate()?;
+    candidates.retain(|&(position, _)| {
+        exposure
+            .slot(position)
+            .is_some_and(|slot| !exposure.work.contains_slot(slot))
+    });
     if candidates.len() > 1 && !candidates.is_sorted() {
         candidates.sort_unstable();
     }

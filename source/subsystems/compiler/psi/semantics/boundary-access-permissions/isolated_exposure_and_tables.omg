@@ -1,8 +1,8 @@
 /*
 Semantics/boundary-access-permissions/isolated_exposure_and_tables.omg:
 1:1 Omega port of:
-- `isolated_requirement.rs` DFS exposure propagation and candidate filtering
-  over a flat sorted position set,
+- `isolated_requirement.rs` exposure propagation and candidate filtering
+  over distinct flow positions,
 - `operation_permissions.rs` sorted `visited` cycle/completion table for
   `subject()` and `origin_is_ungoverned()`, and
 - `operation_permissions.rs` sorted `separately_callable` helper filtering.
@@ -97,8 +97,7 @@ machine exposed_shift_right(
             set.positions[cur] = set.positions[cur - 1u64];
             exposed_shift_right(set, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -156,121 +155,162 @@ public machine exposed_insert(
     }
 }
 
-machine push_successors_loop(
-    edges: @[FlowEdge],
-    from_pos: u64,
-    edge_idx: u64,
-    stack: @mutable [u64],
-    sp: u64
-) -> u64
-    requires edge_idx <= edges.length && sp <= stack.length
-    ensures result <= stack.length
+// The prefix before the cursor is also the visited set. Positions can be
+// sparse and zero is a valid position. An incomplete queue proves nothing.
+data ExposureQueue [copy] {
+    complete: bool;
+    count: u64;
+}
+
+machine scheduled_position(
+    positions: @[u64],
+    position: u64,
+    count: u64
+) -> bool
+    requires count <= positions.length
     reaches none
-    terminates by edges.length - edge_idx
+    terminates by count
 {
-    transition edge_idx < edges.length {
-        true -> {
-            let e: FlowEdge = edges[edge_idx];
-            transition e.from == from_pos && sp < stack.length {
-                true -> {
-                    stack[sp] = e.target;
-                    push_successors_loop(edges, from_pos, edge_idx + 1u64, stack, sp + 1u64)
-                },
-                _ -> push_successors_loop(edges, from_pos, edge_idx + 1u64, stack, sp)
-            }
-        },
-        _ -> sp
+    match {
+        count == 0u64 -> false,
+        positions[count - 1u64] == position -> true,
+        _ -> scheduled_position(positions, position, count - 1u64)
     }
 }
 
-machine propagate_dfs_loop(
-    edges: @[FlowEdge],
-    exposed: @mutable ExposedSet,
-    stack: @mutable [u64],
-    sp: u64,
-    rem_exposed: u64
-)
-    requires sp <= stack.length && stack.length <= IE_MAX_WORK && rem_exposed <= IE_MAX_NODES
+machine enqueue_position(
+    positions: @mutable [u64],
+    queue: ExposureQueue,
+    position: u64
+) -> ExposureQueue
+    requires queue.count <= positions.length
+    ensures result.count <= positions.length
     reaches none
-    terminates by 65u64 * rem_exposed + sp
 {
-    transition sp == 0u64 {
-        true -> {
-        },
+    match {
+        scheduled_position(@positions[..], position, queue.count) -> queue,
+        queue.count == positions.length -> ExposureQueue { complete: false, count: queue.count },
         _ -> {
-            let next_sp: u64 = sp - 1u64;
-            let cur: u64 = stack[next_sp];
-            transition exposed_insert(exposed, cur) {
-                true -> {
-                    transition rem_exposed > 0u64 {
-                        true -> {
-                            let next_rem: u64 = rem_exposed - 1u64;
-                            let pushed_sp: u64 = push_successors_loop(edges, cur, 0u64, stack, next_sp);
-                            transition (65u64 * next_rem + pushed_sp < 65u64 * rem_exposed + sp) {
-                                true -> propagate_dfs_loop(edges, exposed, stack, pushed_sp, next_rem),
-                                _ -> {
-                                }
-                            }
-                        },
-                        _ -> {
-                        }
-                    }
-                },
-                _ -> propagate_dfs_loop(edges, exposed, stack, next_sp, rem_exposed)
-            }
+            positions[queue.count] = position;
+            ExposureQueue { complete: true, count: queue.count + 1u64 }
         }
     }
 }
 
-machine seed_stack_loop(
+machine seed_exposure(
     seeds: @[u64],
-    idx: u64,
-    stack: @mutable [u64],
-    sp: u64
-) -> u64
-    requires idx <= seeds.length && sp <= stack.length
-    ensures result <= stack.length
+    index: u64,
+    positions: @mutable [u64],
+    queue: ExposureQueue
+) -> ExposureQueue
+    requires index <= seeds.length && queue.count <= positions.length
+    ensures result.count <= positions.length
     reaches none
-    terminates by seeds.length - idx
+    terminates by seeds.length - index
 {
-    transition idx < seeds.length && sp < stack.length {
-        true -> {
-            stack[sp] = seeds[idx];
-            seed_stack_loop(seeds, idx + 1u64, stack, sp + 1u64)
-        },
-        _ -> sp
+    match !queue.complete || index == seeds.length {
+        true -> queue,
+        false -> {
+            let next: ExposureQueue = enqueue_position(positions, queue, seeds[index]);
+            seed_exposure(seeds, index + 1u64, positions, next)
+        }
     }
 }
 
-machine filter_candidates_loop(
-    candidates: @mutable [CandidateRow],
-    exposed: @ExposedSet,
-    read_idx: u64,
-    write_idx: u64,
-    len: u64
-) -> u64
-    requires len <= candidates.length && read_idx <= len && write_idx <= len
-    ensures result <= len
+machine enqueue_successors(
+    edges: @[FlowEdge],
+    index: u64,
+    source: u64,
+    positions: @mutable [u64],
+    queue: ExposureQueue
+) -> ExposureQueue
+    requires index <= edges.length && queue.count <= positions.length
+    ensures result.count <= positions.length
     reaches none
-    terminates by len - read_idx
+    terminates by edges.length - index
 {
-    match read_idx >= len || write_idx >= len {
-        true -> write_idx,
+    match !queue.complete || index == edges.length {
+        true -> queue,
         false -> {
-            let row: CandidateRow = candidates[read_idx];
-            match exposed_contains(exposed, row.position) {
-                true -> filter_candidates_loop(candidates, exposed, read_idx + 1u64, write_idx, len),
+            let edge: FlowEdge = edges[index];
+            let next: ExposureQueue = match edge.from == source {
+                true -> enqueue_position(positions, queue, edge.target),
+                false -> queue
+            };
+            enqueue_successors(edges, index + 1u64, source, positions, next)
+        }
+    }
+}
+
+machine propagate_exposure(
+    edges: @[FlowEdge],
+    cursor: u64,
+    positions: @mutable [u64],
+    queue: ExposureQueue
+) -> ExposureQueue
+    requires cursor <= positions.length && queue.count <= positions.length
+    ensures result.count <= positions.length
+    reaches none
+    terminates by positions.length - cursor
+{
+    match !queue.complete || cursor >= queue.count {
+        true -> queue,
+        false -> {
+            let source: u64 = positions[cursor];
+            let next: ExposureQueue = enqueue_successors(edges, 0u64, source, positions, queue);
+            propagate_exposure(edges, cursor + 1u64, positions, next)
+        }
+    }
+}
+
+machine filter_candidates(
+    candidates: @mutable [CandidateRow],
+    exposed: @[u64],
+    read_index: u64,
+    write_index: u64,
+    count: u64
+) -> u64
+    requires count <= candidates.length && write_index <= count && read_index <= count
+    ensures result <= count
+    reaches none
+    terminates by count - read_index
+{
+    match read_index >= count || write_index >= count {
+        true -> write_index,
+        false -> {
+            let row: CandidateRow = candidates[read_index];
+            match scheduled_position(exposed, row.position, exposed.length) {
+                true -> filter_candidates(candidates, exposed, read_index + 1u64, write_index, count),
                 false -> {
-                    candidates[write_idx] = row;
-                    filter_candidates_loop(candidates, exposed, read_idx + 1u64, write_idx + 1u64, len)
+                    candidates[write_index] = row;
+                    filter_candidates(candidates, exposed, read_index + 1u64, write_index + 1u64, count)
                 }
             }
         }
     }
 }
 
-// Mirrors Rust `isolated_requirement.rs`: propagates DFS exposure from `seeds`
-// across `edges` and compacts `candidates` in place, returning the remaining count.
+// Supply one slot per distinct exposed position, including the seeds.
+public machine filter_isolated_with_scratch(
+    seeds: @[u64],
+    edges: @[FlowEdge],
+    candidates: @mutable [CandidateRow],
+    candidate_count: u64,
+    positions: @mutable [u64]
+) -> u64
+    requires candidate_count <= candidates.length
+    ensures result <= candidate_count
+    reaches none
+{
+    let empty: ExposureQueue = ExposureQueue { complete: true, count: 0u64 };
+    let initial: ExposureQueue = seed_exposure(seeds, 0u64, positions, empty);
+    let exposed: ExposureQueue = propagate_exposure(edges, 0u64, positions, initial);
+    match exposed.complete {
+        false -> 0u64,
+        true -> filter_candidates(candidates, @positions[..exposed.count], 0u64, 0u64, candidate_count)
+    }
+}
+
 public machine propagate_exposure_and_filter_candidates(
     seeds: @[u64],
     edges: @[FlowEdge],
@@ -281,12 +321,8 @@ public machine propagate_exposure_and_filter_candidates(
     ensures result <= cand_len
     reaches none
 {
-    mutable exposed: ExposedSet;
-    exposed_reset(@mutable exposed);
-    mutable stack: [u64; 64];
-    let sp: u64 = seed_stack_loop(seeds, 0u64, @mutable stack[..], 0u64);
-    propagate_dfs_loop(edges, @mutable exposed, @mutable stack[..], sp, IE_MAX_NODES);
-    filter_candidates_loop(candidates, @exposed, 0u64, 0u64, cand_len)
+    mutable positions: [u64; 64];
+    filter_isolated_with_scratch(seeds, edges, candidates, cand_len, @mutable positions[..])
 }
 
 public machine visit_table_reset(
@@ -340,8 +376,7 @@ machine visit_shift_right(
             tbl.rows[cur] = tbl.rows[cur - 1u64];
             visit_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

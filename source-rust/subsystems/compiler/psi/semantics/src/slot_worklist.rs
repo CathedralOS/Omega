@@ -1,4 +1,4 @@
-//! Visit each slot in a machine or type catalog at most once per query.
+//! Visit each machine, type or control-flow slot at most once per query.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::StructuralTypeDeclaration;
@@ -62,6 +62,20 @@ impl SlotWorklist {
         }
     }
 
+    /// Membership survives popping. A query outside the allocated words
+    /// must not grow the worklist.
+    pub(crate) fn contains_slot(&self, slot: usize) -> bool {
+        let index = slot / 64;
+        let word = if index < self.inline.len() {
+            &self.inline[index]
+        } else if let Some(word) = self.overflow.get(index - self.inline.len()) {
+            word
+        } else {
+            return false;
+        };
+        word.seen & (1u64 << (slot % 64)) != 0
+    }
+
     pub(crate) fn pop(&mut self) -> Option<usize> {
         let index = self.head.checked_sub(1)?;
         let word = self.word(index);
@@ -90,4 +104,9 @@ fn worklist_relinks_drained_words_and_suppresses_duplicates() {
     assert_eq!(worklist.pop(), Some(0));
     assert_eq!(worklist.pop(), Some(63));
     assert_eq!(worklist.pop(), None);
+    assert!(worklist.contains_slot(63));
+    assert!(worklist.contains_slot(513));
+    assert!(!worklist.contains_slot(1));
+    assert!(!worklist.contains_slot(511));
+    assert!(!worklist.contains_slot(usize::MAX));
 }
