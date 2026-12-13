@@ -422,6 +422,82 @@ public machine test_boundary_classification()
     assert_true(|srb|::is_inert_compiler_boundary(@boundaries[..], 4u64));
 }
 
+public machine test_spin_edges_preserve_high_slots_and_only_peel_observer_roots()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable machines: [|srb|::MachineNode; 65];
+    machines[32].direct_atomic = true;
+    machines[63].has_backedge = true;
+    mutable edges: [|srb|::CallEdge; 4];
+    edges[0].callee_slot = 32;
+    edges[1].callee_slot = 32;
+    edges[2].caller_slot = 1;
+    edges[2].callee_slot = 1;
+    edges[3].caller_slot = 32;
+    edges[3].callee_slot = 63;
+    assert_true(|srb|::may_observe_from(@machines[..64], @edges[..], 32));
+    assert_true(|srb|::may_observe_from(@machines[..64], @edges[..], 0));
+    assert_true(!|srb|::may_observe_from(@machines[..64], @edges[..], 1));
+    assert_true(|srb|::may_any_machine_spin(@machines[..64], @edges[..]));
+    machines[63].terminates = true;
+    assert_true(!|srb|::may_any_machine_spin(@machines[..64], @edges[..]));
+    machines[0].has_backedge = true;
+    assert_true(|srb|::may_any_machine_spin(@machines[..64], @edges[..]));
+    machines[0].has_backedge = false;
+    edges[3].callee_slot = 0;
+    assert_true(|srb|::may_any_machine_spin(@machines[..64], @edges[..]));
+
+    // A valid slot beyond one mask must never silently prove absence.
+    machines[32].direct_atomic = false;
+    edges[3].callee_slot = 63;
+    machines[64].direct_atomic = true;
+    machines[0].has_backedge = true;
+    edges[0].callee_slot = 64;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    assert_true(|srb|::may_any_machine_spin(@machines[..], @edges[..]));
+    machines[0].has_backedge = false;
+    assert_true(!|srb|::may_any_machine_spin(@machines[..], @edges[..]));
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 1));
+    machines[64].direct_atomic = false;
+    assert_true(!|srb|::may_any_machine_spin(@machines[..], @edges[..]));
+}
+
+public machine test_spin_graph_uses_the_last_bit_and_checks_endpoint_capacity()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable machines: [|srb|::MachineNode; 65];
+    mutable edges: [|srb|::CallEdge; 64];
+    chain(@mutable edges[..], 0);
+    machines[63].direct_atomic = true;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..63], 0));
+    assert_true(!|srb|::may_any_machine_spin(@machines[..], @edges[..63]));
+    // The last call introduces a 65th distinct endpoint.
+    machines[63].direct_atomic = false;
+    machines[64].direct_atomic = true;
+    machines[0].has_backedge = true;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    assert_true(|srb|::may_any_machine_spin(@machines[..], @edges[..]));
+
+    machine chain(
+        edges: @mutable [|srb|::CallEdge],
+        slot: u64
+    )
+        requires slot <= edges.length
+        terminates by edges.length - slot
+    {
+        match slot < edges.length {
+            true -> {
+                edges[slot].caller_slot = slot;
+                edges[slot].callee_slot = slot + 1u64;
+                chain(edges, slot + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_spin_reachability()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap

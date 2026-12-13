@@ -228,59 +228,49 @@ pub(super) fn may_any_machine_spin(
     if count == 0 {
         return false;
     }
-    let mut has_backedge = vec![false; count];
-    let mut has_callback = vec![false; count];
-    let mut direct_atomic = vec![false; count];
+    let mut states = Vec::with_capacity(count);
     let mut any_atomic = false;
-    for (slot, machine) in machines.iter().enumerate() {
-        let backedge = super::has_control_cycle(machine);
-        has_backedge[slot] = backedge;
-        let mut atomic = false;
-        let mut callback = false;
-        for op in machine.operations() {
+    let mut any_callback = false;
+    for machine in machines {
+        let has_backedge = super::has_control_cycle(machine);
+        let mut direct_atomic = false;
+        for operation in machine.operations() {
             if matches!(
-                op.kind,
+                operation.kind,
                 terminal_psi::OperationKind::AtomicAccess { event, .. }
                     if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. })
             ) {
-                atomic = true;
+                direct_atomic = true;
             }
-            if op.kind.callable_invocation().is_some() {
-                callback = true;
-            }
-            if let Some(call) = op.declared_invocation()
+            any_callback |= operation.kind.callable_invocation().is_some();
+            if let Some(call) = operation.declared_invocation()
                 && !call.structural_arguments.is_empty()
-                && let TargetMachineCallable::Boundary(b_slot) = call.callee
-                && !is_inert_compiler_boundary(module, b_slot)
-                && !is_non_atomic_external_boundary(module, b_slot)
+                && let TargetMachineCallable::Boundary(identity) = call.callee
+                && !is_inert_compiler_boundary(module, identity)
+                && !is_non_atomic_external_boundary(module, identity)
                 && !matches!(
-                    boundary(b_slot),
+                    boundary(identity),
                     Some(super::super::selected::SelectedCall::Local(_))
                 )
             {
-                if backedge {
-                    return true;
-                }
-                callback = true;
-                any_atomic = true;
-            }
-        }
-        has_callback[slot] = callback;
-        if atomic {
-            if backedge {
+                // A non-local observer can re-enter without a local backedge.
                 return true;
             }
-            direct_atomic[slot] = true;
-            any_atomic = true;
         }
+        any_atomic |= direct_atomic;
+        if (direct_atomic && has_backedge) || (any_atomic && any_callback) {
+            return true;
+        }
+        states.push(SpinState {
+            has_backedge,
+            terminates: machine.contract.termination
+                == semantic_vocabulary::Termination::Terminates,
+            can_observe: direct_atomic,
+            reached: false,
+        });
     }
     if !any_atomic {
         return false;
-    }
-    // Any runtime callback or non-local structural boundary call in a module
-    // with atomic observers may recurse or spin without a local CFG backedge.
-    if has_callback.iter().any(|&callback| callback) {
-        return true;
     }
     let dense = machines
         .iter()
@@ -297,147 +287,135 @@ pub(super) fn may_any_machine_spin(
     };
     let slot_of = |id: semantic_vocabulary::MachineId| -> Option<usize> {
         if dense {
-            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            (idx < count).then_some(idx)
+            let slot = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (slot < count).then_some(slot)
         } else {
             by_id.get(&id).copied()
         }
     };
-    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
-    let mut caller_counts = vec![0usize; count];
-    let mut callee_counts = vec![0usize; count];
-    for (caller_slot, machine) in machines.iter().enumerate() {
+    // Calls arrive in caller order. Each machine owns one contiguous range.
+    let mut callee_offsets = Vec::with_capacity(count + 1);
+    let mut callees = Vec::new();
+    callee_offsets.push(0);
+    for machine in machines {
         for block in &machine.blocks {
-            for op in &block.operations {
-                if let Some(call) = op.declared_invocation()
+            for operation in &block.operations {
+                if let Some(call) = operation.declared_invocation()
                     && let Some(super::super::selected::SelectedCall::Local(callee_id)) =
                         super::super::selected::SelectedCall::resolve(call.callee, boundary)
-                    && let Some(callee_slot) = slot_of(callee_id)
+                    && let Some(slot) = slot_of(callee_id)
                 {
-                    raw_edges.push((caller_slot, callee_slot));
-                    caller_counts[callee_slot] += 1;
-                    callee_counts[caller_slot] += 1;
+                    callees.push(slot);
                 }
             }
-            if let Terminator::InvokeNoNormal {
-                callee: callee_id, ..
-            } = block.terminator
-                && let Some(callee_slot) = slot_of(callee_id)
+            if let Terminator::InvokeNoNormal { callee, .. } = block.terminator
+                && let Some(slot) = slot_of(callee)
             {
-                raw_edges.push((caller_slot, callee_slot));
-                caller_counts[callee_slot] += 1;
-                callee_counts[caller_slot] += 1;
+                callees.push(slot);
             }
             for (_, actions) in block.terminator.cleanup_rosters() {
                 for action in actions {
                     if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                         action
-                        && let Some(callee_slot) = slot_of(invocation.cleanup_machine)
+                        && let Some(slot) = slot_of(invocation.cleanup_machine)
                     {
-                        raw_edges.push((caller_slot, callee_slot));
-                        caller_counts[callee_slot] += 1;
-                        callee_counts[caller_slot] += 1;
+                        callees.push(slot);
                     }
                 }
             }
         }
+        callee_offsets.push(callees.len());
     }
-    let edge_count = raw_edges.len();
-    let mut caller_offsets = Vec::with_capacity(count + 1);
-    let mut callee_offsets = Vec::with_capacity(count + 1);
-    let mut caller_running = 0usize;
-    let mut callee_running = 0usize;
-    for slot in 0..count {
-        caller_offsets.push(caller_running);
-        caller_running += caller_counts[slot];
-        callee_offsets.push(callee_running);
-        callee_running += callee_counts[slot];
+    !callees.is_empty() && calls_may_spin(&mut states, &callee_offsets, &callees)
+}
+
+#[derive(Clone, Copy, Default)]
+struct SpinState {
+    has_backedge: bool,
+    terminates: bool,
+    can_observe: bool,
+    reached: bool,
+}
+
+/// Direct observers with their own control cycles were handled in the initial scan.
+fn calls_may_spin(states: &mut [SpinState], callee_offsets: &[usize], callees: &[usize]) -> bool {
+    let count = states.len();
+    let callees_of = |slot: usize| &callees[callee_offsets[slot]..callee_offsets[slot + 1]];
+    // Each write cursor starts at the beginning of its range. Filling the
+    // range advances it to the end, leaving the reverse offsets in place.
+    let mut caller_offsets = vec![0usize; count + 1];
+    for &callee in callees {
+        caller_offsets[callee + 1] += 1;
     }
-    caller_offsets.push(caller_running);
-    callee_offsets.push(callee_running);
-    let mut caller_slots = vec![0usize; edge_count];
-    let mut callee_slots = vec![0usize; edge_count];
-    let mut caller_cursors = caller_offsets[..count].to_vec();
-    let mut callee_cursors = callee_offsets[..count].to_vec();
-    for (caller_slot, callee_slot) in raw_edges {
-        caller_slots[caller_cursors[callee_slot]] = caller_slot;
-        caller_cursors[callee_slot] += 1;
-        callee_slots[callee_cursors[caller_slot]] = callee_slot;
-        callee_cursors[caller_slot] += 1;
+    let mut start = 0;
+    for offset in &mut caller_offsets[1..] {
+        let incoming = *offset;
+        *offset = start;
+        start += incoming;
     }
-    let mut can_observe_or_callback = vec![false; count];
-    let mut queue: Vec<usize> = Vec::new();
-    for slot in 0..count {
-        if direct_atomic[slot] || has_callback[slot] {
-            can_observe_or_callback[slot] = true;
-            queue.push(slot);
+    let mut callers = vec![0usize; callees.len()];
+    let mut pending = Vec::with_capacity(count);
+    for (caller, state) in states.iter().enumerate() {
+        if state.can_observe {
+            pending.push(caller);
+        }
+        for &callee in callees_of(caller) {
+            let cursor = &mut caller_offsets[callee + 1];
+            callers[*cursor] = caller;
+            *cursor += 1;
         }
     }
-    while let Some(callee_slot) = queue.pop() {
-        for &caller_slot in
-            &caller_slots[caller_offsets[callee_slot]..caller_offsets[callee_slot + 1]]
-        {
-            if has_backedge[caller_slot] {
+    // Keep the entire observer closure as the seeds of the forward walk.
+    let mut cursor = 0;
+    while cursor < pending.len() {
+        let callee = pending[cursor];
+        cursor += 1;
+        for &caller in &callers[caller_offsets[callee]..caller_offsets[callee + 1]] {
+            if states[caller].has_backedge {
                 return true;
             }
-            if !can_observe_or_callback[caller_slot] {
-                can_observe_or_callback[caller_slot] = true;
-                queue.push(caller_slot);
+            if !states[caller].can_observe {
+                states[caller].can_observe = true;
+                pending.push(caller);
             }
         }
     }
-    // Forward check: an atomic-observing machine that passes the loaded scalar
-    // into a non-Terminates callee with a backedge (e.g. `spin_if_zero(cell.load())`)
-    // can also form an atomic-dependent spin.
-    let mut forward_seen = vec![false; count];
-    queue.clear();
-    queue.extend((0..count).filter(|&slot| can_observe_or_callback[slot]));
-    while let Some(slot) = queue.pop() {
-        for &callee_slot in &callee_slots[callee_offsets[slot]..callee_offsets[slot + 1]] {
-            if has_backedge[callee_slot]
-                && machines[callee_slot].contract.termination
-                    != semantic_vocabulary::Termination::Terminates
-            {
+    // A loaded scalar can also flow into a non-terminating callee's loop.
+    let mut observers_left = pending.len();
+    while let Some(caller) = pending.pop() {
+        for &callee in callees_of(caller) {
+            let state = &mut states[callee];
+            if state.has_backedge && !state.terminates {
                 return true;
             }
-            if !forward_seen[callee_slot] {
-                forward_seen[callee_slot] = true;
-                queue.push(callee_slot);
+            if !state.can_observe && !state.reached {
+                state.reached = true;
+                pending.push(callee);
             }
         }
     }
-    // Any call-graph cycle among machines that can observe an atomic (or invoke
-    // a runtime callback) can form a recursive spin wait without a CFG backedge.
-    let mut color = vec![0u8; count]; // 0 = unvisited, 1 = on stack, 2 = done
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    for start in 0..count {
-        if !can_observe_or_callback[start] || color[start] != 0 {
-            continue;
+    // Every caller of an observer is itself an observer. Reuse the reverse
+    // offsets as incoming counts and peel off roots until only cycles and
+    // their descendants remain.
+    let incoming = &mut caller_offsets;
+    for (slot, state) in states.iter().enumerate() {
+        incoming[slot] = incoming[slot + 1] - incoming[slot];
+        if state.can_observe && incoming[slot] == 0 {
+            pending.push(slot);
         }
-        color[start] = 1;
-        stack.push((start, callee_offsets[start]));
-        while let Some((node, edge_cursor)) = stack.last_mut() {
-            let current = *node;
-            if *edge_cursor < callee_offsets[current + 1] {
-                let next = callee_slots[*edge_cursor];
-                *edge_cursor += 1;
-                if !can_observe_or_callback[next] {
-                    continue;
+    }
+    while let Some(caller) = pending.pop() {
+        observers_left -= 1;
+        for &callee in callees_of(caller) {
+            if states[callee].can_observe {
+                incoming[callee] -= 1;
+                if incoming[callee] == 0 {
+                    pending.push(callee);
                 }
-                if color[next] == 1 {
-                    return true;
-                }
-                if color[next] == 0 {
-                    color[next] = 1;
-                    stack.push((next, callee_offsets[next]));
-                }
-            } else {
-                color[current] = 2;
-                stack.pop();
             }
         }
     }
-    false
+    observers_left != 0
 }
 
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
@@ -725,6 +703,26 @@ mod tests {
         StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
+
+    #[test]
+    fn spin_edges_preserve_high_slots_and_only_peel_observer_roots() {
+        // Two calls to slot 32, an isolated self-cycle, and a loop at slot 63.
+        let mut states = [SpinState::default(); 64];
+        states[32].can_observe = true;
+        states[63].has_backedge = true;
+        let mut offsets = [3; 65];
+        offsets[0] = 0;
+        offsets[1] = 2;
+        offsets[33..].fill(4);
+        let callees = [32, 32, 1, 63];
+        assert!(calls_may_spin(&mut { states }, &offsets, &callees));
+        states[63].terminates = true;
+        assert!(!calls_may_spin(&mut { states }, &offsets, &callees));
+        states[0].has_backedge = true;
+        assert!(calls_may_spin(&mut { states }, &offsets, &callees));
+        states[0].has_backedge = false;
+        assert!(calls_may_spin(&mut states, &offsets, &[32, 32, 1, 0]));
+    }
 
     fn boundary_decl(
         id: u64,

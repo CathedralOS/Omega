@@ -1,6 +1,5 @@
-// 1:1 port of external boundary atomic classification and whole-module
-// O(V + E) spin reachability & call-graph cycle detection
-// (source-rust/.../storage/synchronization/spin/returned.rs).
+// External boundary classification and spin reachability mirror
+// source-rust/.../storage/synchronization/spin/returned.rs.
 
 use {omega}/language/core/numeric/integer.omg;
 
@@ -51,119 +50,6 @@ public data MachineNode [copy] {
 public data CallEdge [copy] {
     caller_slot: u64;
     callee_slot: u64;
-}
-
-data DfsFrame [copy] {
-    node: u64;
-    edge_idx: u64;
-}
-
-data DfsStack [copy] {
-    frames: [DfsFrame; 32];
-    len: u64;
-}
-
-machine bit_get(
-    mask: u64,
-    slot: u64
-) -> bool
-    requires slot < 32u64
-{
-    ((mask >> slot) & 1u64) != 0u64
-}
-
-machine bit_set(
-    mask: u64,
-    slot: u64
-) -> u64
-    requires slot < 32u64
-{
-    mask | (1u64 << slot)
-}
-
-machine color_get(
-    colors: u64,
-    slot: u64
-) -> u64
-    requires slot < 32u64
-{
-    let shift: u64 = slot * 2u64;
-    (colors >> shift) & 3u64
-}
-
-machine color_set(
-    colors: u64,
-    slot: u64,
-    c: u64
-) -> u64
-    requires slot < 32u64
-{
-    let shift: u64 = slot * 2u64;
-    let old_bits: u64 = (colors >> shift) & 3u64;
-    let new_bits: u64 = c & 3u64;
-    (colors ^ (old_bits << shift)) ^ (new_bits << shift)
-}
-
-machine empty_dfs_stack(
-) -> DfsStack
-    ensures result.len <= 32u64
-{
-    let z: DfsFrame = DfsFrame { node: 0u64, edge_idx: 0u64 };
-    DfsStack {
-        frames: [
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z,
-            z
-        ],
-        len: 0u64
-    }
-}
-
-machine dfs_stack_push(
-    s: DfsStack,
-    node: u64,
-    edge_idx: u64
-) -> DfsStack
-    requires s.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (s.len < 32u64) {
-        true -> {
-            mutable next: [DfsFrame; 32] = s.frames;
-            next[s.len] = DfsFrame { node: node, edge_idx: edge_idx };
-            DfsStack { frames: next, len: s.len + 1u64 }
-        },
-        false -> s
-    }
 }
 
 machine find_type_index(
@@ -236,49 +122,6 @@ public machine structural_type_may_contain_atomic(
             let root: u64 = 1u64 << slot;
             type_atomic_walk(types, root, root, 32u64)
         }
-    }
-}
-
-machine popcount16(
-    mask: u64
-) -> u64
-    ensures result <= 510u64
-{
-    let m0: u64 = mask & 65535u64;
-    let m1: u64 = (m0 & 21845u64) + ((m0 >> 1u64) & 21845u64);
-    let m2: u64 = (m1 & 13107u64) + ((m1 >> 2u64) & 13107u64);
-    let m3: u64 = (m2 & 3855u64) + ((m2 >> 4u64) & 3855u64);
-    (m3 & 255u64) + ((m3 >> 8u64) & 255u64)
-}
-
-machine popcount32(
-    mask: u64
-) -> u64 {
-    popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64)
-}
-
-machine unseen32(
-    mask: u64
-) -> u64
-    ensures result <= 32u64
-{
-    let pc: u64 = popcount32(mask);
-    transition (pc <= 32u64) {
-        true -> 32u64 - pc,
-        false -> 0u64
-    }
-}
-
-machine count_white_nodes32(
-    colors: u64
-) -> u64
-    ensures result <= 32u64
-{
-    let non_white_even: u64 = (colors | (colors >> 1u64)) & 6148914691236517205u64;
-    let non_white: u64 = popcount16(non_white_even & 65535u64) + popcount16((non_white_even >> 16u64) & 65535u64) + popcount16((non_white_even >> 32u64) & 65535u64) + popcount16((non_white_even >> 48u64) & 65535u64);
-    transition (non_white <= 32u64) {
-        true -> 32u64 - non_white,
-        false -> 0u64
     }
 }
 
@@ -416,444 +259,296 @@ machine scan_parameter_types(
     }
 }
 
-data BackwardResult [copy] {
-    found_spin: bool;
-    can_observe: u64;
+// One bit per machine slot. Callback calls can re-enter an atomic observer
+// anywhere in the module, even when there is no local control-flow cycle.
+data SpinFacts [copy] {
+    observers: u64;
+    backedges: u64;
+    unproved_loops: u64;
+    has_atomic: bool;
+    has_callback: bool;
+    direct_spin: bool;
 }
 
-/// 1:1 port of whole-module `may_any_machine_spin` in `spin/returned.rs`.
+machine scan_machines(
+    machines: @[MachineNode],
+    handles: @[u64],
+    slot: u64,
+    facts: SpinFacts
+) -> SpinFacts
+    requires slot <= machines.length
+    terminates by machines.length - slot
+{
+    match slot == machines.length {
+        true -> facts,
+        false -> {
+            let node: MachineNode = machines[slot];
+            let atomic: bool = node.direct_atomic || node.calls_non_local_atomic_boundary;
+            let callback: bool = node.has_callback || node.calls_non_local_atomic_boundary;
+            let bit: u64 = match atomic || callback || node.has_backedge {
+                true -> graph_bit(handles, machines.length, slot),
+                false -> 0u64
+            };
+            mutable next: SpinFacts = facts;
+            next.has_atomic = facts.has_atomic || atomic;
+            next.has_callback = facts.has_callback || callback;
+            next.direct_spin = facts.direct_spin || (atomic && node.has_backedge);
+            match atomic || callback {
+                true -> {
+                    next.observers = facts.observers | bit;
+                },
+                false -> {}
+            };
+            match node.has_backedge {
+                true -> {
+                    next.backedges = facts.backedges | bit;
+                    match !node.terminates {
+                        true -> {
+                            next.unproved_loops = facts.unproved_loops | bit;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            scan_machines(machines, handles, slot + 1u64, next)
+        }
+    }
+}
+
+// Dense tables use their slot directly. For larger tables, give bits only
+// to machines that occur on an edge. Zero marks an unused handle.
+machine graph_position(
+    handles: @[u64],
+    handle: u64,
+    index: u64
+) -> u64
+    requires index <= handles.length
+    terminates by handles.length - index
+{
+    match {
+        index == handles.length -> index,
+        handles[index] == 0u64 || handles[index] == handle -> index,
+        _ -> graph_position(handles, handle, index + 1u64)
+    }
+}
+
+machine graph_bit(
+    handles: @[u64],
+    machine_count: u64,
+    slot: u64
+) -> u64
+    requires slot < machine_count
+{
+    match machine_count <= 64u64 {
+        true -> 1u64 << slot,
+        false -> {
+            let position: u64 = graph_position(handles, slot + 1u64, 0u64);
+            match position < handles.length && position < 64u64 && handles[position] != 0u64 {
+                true -> 1u64 << position,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine register_slot(
+    handles: @mutable [u64],
+    machine_count: u64,
+    slot: u64
+) -> u64
+    requires slot < machine_count
+{
+    match machine_count <= 64u64 {
+        true -> slot,
+        false -> {
+            let handle: u64 = slot + 1u64;
+            let position: u64 = graph_position(@handles[..], handle, 0u64);
+            match position < handles.length {
+                true -> {
+                    handles[position] = handle;
+                },
+                false -> {}
+            };
+            position
+        }
+    }
+}
+
+// Repeated calls set the same bit. More than 64 distinct endpoints
+// prevent a proof of absence, regardless of edge order.
+machine index_calls(
+    edges: @[CallEdge],
+    index: u64,
+    machine_count: u64,
+    handles: @mutable [u64],
+    callers: @mutable [u64],
+    callees: @mutable [u64]
+) -> bool
+    requires index <= edges.length
+    requires handles.length == 64u64 && callers.length == 64u64 && callees.length == 64u64
+    terminates by edges.length - index
+{
+    match index == edges.length {
+        true -> true,
+        false -> {
+            let edge: CallEdge = edges[index];
+            match edge.caller_slot >= machine_count || edge.callee_slot >= machine_count {
+                true -> false,
+                false -> {
+                    let caller: u64 = register_slot(handles, machine_count, edge.caller_slot);
+                    let callee: u64 = register_slot(handles, machine_count, edge.callee_slot);
+                    match caller < 64u64 && callee < 64u64 {
+                        false -> false,
+                        true -> {
+                            callers[callee] = callers[callee] | (1u64 << caller);
+                            callees[caller] = callees[caller] | (1u64 << callee);
+                            index_calls(edges, index + 1u64, machine_count, handles, callers, callees)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each bit enters pending once. Reversing the adjacency slice switches
+// between callers that can observe and callees that can receive the value.
+machine reachable_slots(
+    neighbors: @[u64],
+    pending: u64,
+    seen: u64,
+    remaining: u64
+) -> u64
+    requires neighbors.length == 64u64
+    terminates by remaining
+{
+    match {
+        pending == 0u64 || remaining == 0u64 -> seen,
+        _ -> {
+            let slot: u64 = |integer|::trailing_zeros_u64(pending) % 64u64;
+            let adjacent: u64 = neighbors[slot];
+            let fresh: u64 = adjacent & (adjacent ^ seen);
+            let rest: u64 = pending & (pending - 1u64);
+            reachable_slots(neighbors, rest | fresh, seen | fresh, remaining - 1u64)
+        }
+    }
+}
+
+// Only callees of a removed root can become new roots. A nonempty
+// observer graph with no remaining roots contains a cycle.
+machine observer_cycle(
+    callers: @[u64],
+    callees: @[u64],
+    observers: u64
+) -> bool
+    requires callers.length == 64u64 && callees.length == 64u64
+{
+    let roots: u64 = observer_roots(callers, observers, observers, 0u64);
+    remove_roots(callers, callees, observers, roots, 64u64)
+
+    machine remove_roots(
+        callers: @[u64],
+        callees: @[u64],
+        observers: u64,
+        roots: u64,
+        remaining: u64
+    ) -> bool
+        requires callers.length == 64u64 && callees.length == 64u64
+        terminates by remaining
+    {
+        match {
+            observers == 0u64 -> false,
+            roots == 0u64 || remaining == 0u64 -> true,
+            _ -> {
+                let slot: u64 = |integer|::trailing_zeros_u64(roots) % 64u64;
+                let active: u64 = observers ^ (1u64 << slot);
+                let rest: u64 = roots & (roots - 1u64);
+                let next: u64 = observer_roots(callers, active, callees[slot] & active, rest);
+                remove_roots(callers, callees, active, next, remaining - 1u64)
+            }
+        }
+    }
+
+    machine observer_roots(
+        callers: @[u64],
+        observers: u64,
+        pending: u64,
+        roots: u64
+    ) -> u64
+        requires callers.length == 64u64
+        terminates by pending
+    {
+        match pending == 0u64 {
+            true -> roots,
+            false -> {
+                let slot: u64 = |integer|::trailing_zeros_u64(pending) % 64u64;
+                let rest: u64 = pending & (pending - 1u64);
+                let next: u64 = match (callers[slot] & observers) == 0u64 {
+                    true -> roots | (1u64 << slot),
+                    false -> roots
+                };
+                observer_roots(callers, observers, rest, next)
+            }
+        }
+    }
+}
+
 public machine may_any_machine_spin(
     machines: @[MachineNode],
     edges: @[CallEdge]
 ) -> bool {
-    transition (machines.length == 0u64) {
-        true -> false,
-        false -> {
-            let scan_res: u64 = scan_direct_machines(machines, 0u64, false, false);
-            // 0 = no atomic, 1 = immediate spin, 2 = atomic + no callback
-            transition (scan_res == 0u64) {
-                true -> false,
-                false -> {
-                    transition (scan_res == 1u64) {
-                        true -> true,
-                        false -> {
-                            // Phase 1: Backward propagation from direct_atomic along callers
-                            let obs0: u64 = seed_observer_mask(machines, 0u64, 0u64);
-                            let bw_res: BackwardResult = backward_fixpoint(machines, edges, obs0, unseen32(obs0));
-                            transition (bw_res.found_spin) {
-                                true -> true,
-                                false -> {
-                                    // Phase 2: Forward propagation to non-Terminates backedge callees
-                                    transition (forward_fixpoint(machines, edges, bw_res.can_observe, unseen32(bw_res.can_observe))) {
-                                        true -> true,
-                                        false -> {
-                                            // Phase 3: 3-color DFS cycle check on can_observe subgraph
-                                            dfs_cycle_all(machines.length, edges, bw_res.can_observe, 0u64, 0u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    spin_reachability(machines, edges, 0u64)
 }
 
-machine scan_direct_machines(
-    machines: @[MachineNode],
-    idx: u64,
-    any_atomic: bool,
-    any_callback: bool
-) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx
-{
-    transition (idx < machines.length) {
-        false -> {
-            transition (!any_atomic) {
-                true -> 0u64,
-                false -> {
-                    transition (any_callback) {
-                        true -> 1u64,
-                        false -> 2u64
-                    }
-                }
-            }
-        },
-        true -> {
-            let m: MachineNode = machines[idx];
-            let atomic_or_ext: bool = m.direct_atomic || m.calls_non_local_atomic_boundary;
-            transition (atomic_or_ext && m.has_backedge) {
-                true -> 1u64,
-                false -> {
-                    let next_atomic: bool = any_atomic || atomic_or_ext;
-                    let next_cb: bool = any_callback || m.has_callback || m.calls_non_local_atomic_boundary;
-                    scan_direct_machines(machines, idx + 1u64, next_atomic, next_cb)
-                }
-            }
-        }
-    }
-}
-
-machine seed_observer_mask(
-    machines: @[MachineNode],
-    idx: u64,
-    mask: u64
-) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx
-{
-    transition (idx < machines.length) {
-        false -> mask,
-        true -> {
-            let m: MachineNode = machines[idx];
-            transition (idx < 32u64) {
-                true -> {
-                    transition (m.direct_atomic || m.has_callback) {
-                        true -> seed_observer_mask(machines, idx + 1u64, bit_set(mask, idx)),
-                        false -> seed_observer_mask(machines, idx + 1u64, mask)
-                    }
-                },
-                false -> seed_observer_mask(machines, idx + 1u64, mask)
-            }
-        }
-    }
-}
-
-data StepMaskRes [copy] {
-    found_spin: bool;
-    next_mask: u64;
-}
-
-machine backward_step_edges(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    eidx: u64,
-    mask: u64
-) -> StepMaskRes
-    requires eidx <= edges.length
-    terminates by edges.length - eidx
-{
-    transition (eidx < edges.length) {
-        false -> StepMaskRes { found_spin: false, next_mask: mask },
-        true -> {
-            let e: CallEdge = edges[eidx];
-            let caller: u64 = e.caller_slot;
-            let callee: u64 = e.callee_slot;
-            transition (caller < machines.length && caller < 32u64 && callee < 32u64) {
-                false -> backward_step_edges(machines, edges, eidx + 1u64, mask),
-                true -> {
-                    transition (bit_get(mask, callee)) {
-                        false -> backward_step_edges(machines, edges, eidx + 1u64, mask),
-                        true -> {
-                            let cm: MachineNode = machines[caller];
-                            transition (cm.has_backedge) {
-                                true -> StepMaskRes { found_spin: true, next_mask: mask },
-                                false -> backward_step_edges(machines, edges, eidx + 1u64, bit_set(mask, caller))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine backward_fixpoint(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    mask: u64,
-    unseen: u64
-) -> BackwardResult
-    requires unseen <= 32u64
-    terminates by unseen
-{
-    let step: StepMaskRes = backward_step_edges(machines, edges, 0u64, mask);
-    transition (step.found_spin) {
-        true -> BackwardResult { found_spin: true, can_observe: step.next_mask },
-        false -> {
-            transition (step.next_mask == mask) {
-                true -> BackwardResult { found_spin: false, can_observe: mask },
-                false -> {
-                    let next_unseen: u64 = unseen32(step.next_mask);
-                    transition (next_unseen < unseen) {
-                        true -> backward_fixpoint(machines, edges, step.next_mask, next_unseen),
-                        false -> BackwardResult { found_spin: false, can_observe: step.next_mask }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine forward_step_edges(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    eidx: u64,
-    reached: u64
-) -> StepMaskRes
-    requires eidx <= edges.length
-    terminates by edges.length - eidx
-{
-    transition (eidx < edges.length) {
-        false -> StepMaskRes { found_spin: false, next_mask: reached },
-        true -> {
-            let e: CallEdge = edges[eidx];
-            let caller: u64 = e.caller_slot;
-            let callee: u64 = e.callee_slot;
-            transition (caller < 32u64 && callee < machines.length && callee < 32u64) {
-                false -> forward_step_edges(machines, edges, eidx + 1u64, reached),
-                true -> {
-                    transition (bit_get(reached, caller)) {
-                        false -> forward_step_edges(machines, edges, eidx + 1u64, reached),
-                        true -> {
-                            let dm: MachineNode = machines[callee];
-                            transition (dm.has_backedge && !dm.terminates) {
-                                true -> StepMaskRes { found_spin: true, next_mask: reached },
-                                false -> forward_step_edges(machines, edges, eidx + 1u64, bit_set(reached, callee))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine forward_fixpoint(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    reached: u64,
-    unseen: u64
-) -> bool
-    requires unseen <= 32u64
-    terminates by unseen
-{
-    let step: StepMaskRes = forward_step_edges(machines, edges, 0u64, reached);
-    transition (step.found_spin) {
-        true -> true,
-        false -> {
-            transition (step.next_mask == reached) {
-                true -> false,
-                false -> {
-                    let next_unseen: u64 = unseen32(step.next_mask);
-                    transition (next_unseen < unseen) {
-                        true -> forward_fixpoint(machines, edges, step.next_mask, next_unseen),
-                        false -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
-data DfsRunRes [copy] {
-    found_cycle: bool;
-    colors: u64;
-}
-
-machine dfs_cycle_all(
-    count: u64,
-    edges: @[CallEdge],
-    can_observe: u64,
-    colors: u64,
-    start: u64
-) -> bool
-    requires start <= count
-    terminates by count - start
-{
-    transition (start < count) {
-        false -> false,
-        true -> {
-            transition (start < 32u64) {
-                false -> dfs_cycle_all(count, edges, can_observe, colors, start + 1u64),
-                true -> {
-                    transition (bit_get(can_observe, start) && color_get(colors, start) == 0u64) {
-                        false -> dfs_cycle_all(count, edges, can_observe, colors, start + 1u64),
-                        true -> {
-                            transition (edges.length <= 1000000u64) {
-                                false -> true,
-                                true -> {
-                                    let nc: u64 = color_set(colors, start, 1u64);
-                                    let s0: DfsStack = dfs_stack_push(empty_dfs_stack(), start, 0u64);
-                                    let res: DfsRunRes = dfs_cycle_walk(edges, can_observe, nc, s0, count_white_nodes32(nc), edges.length + 1u64);
-                                    transition (res.found_cycle) {
-                                        true -> true,
-                                        false -> dfs_cycle_all(count, edges, can_observe, res.colors, start + 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine dfs_cycle_walk(
-    edges: @[CallEdge],
-    can_observe: u64,
-    colors: u64,
-    stack: DfsStack,
-    white_count: u64,
-    stack_rem: u64
-) -> DfsRunRes
-    requires stack.len <= 32u64 && white_count <= 32u64 && edges.length <= 1000000u64 && stack_rem <= 32000032u64
-    terminates by 1000001u64 * white_count + stack_rem
-{
-    transition (stack.len == 0u64 || stack_rem == 0u64) {
-        true -> DfsRunRes { found_cycle: false, colors: colors },
-        false -> {
-            let top: u64 = stack.len - 1u64;
-            let frame: DfsFrame = stack.frames[top];
-            let node: u64 = frame.node;
-            let eidx: u64 = frame.edge_idx;
-            transition (eidx < edges.length) {
-                false -> {
-                    let popped: DfsStack = DfsStack { frames: stack.frames, len: top };
-                    transition (node < 32u64) {
-                        true -> dfs_cycle_walk(edges, can_observe, color_set(colors, node, 2u64), popped, white_count, stack_rem - 1u64),
-                        false -> dfs_cycle_walk(edges, can_observe, colors, popped, white_count, stack_rem - 1u64)
-                    }
-                },
-                true -> {
-                    mutable updated_frames: [DfsFrame; 32] = stack.frames;
-                    updated_frames[top] = DfsFrame { node: node, edge_idx: eidx + 1u64 };
-                    let stepped: DfsStack = DfsStack { frames: updated_frames, len: stack.len };
-                    let e: CallEdge = edges[eidx];
-                    let nxt: u64 = e.callee_slot;
-                    transition (nxt < 32u64) {
-                        false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64),
-                        true -> {
-                            transition (e.caller_slot == node && bit_get(can_observe, nxt)) {
-                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64),
-                                true -> {
-                                    let c: u64 = color_get(colors, nxt);
-                                    transition (c == 1u64) {
-                                        true -> DfsRunRes { found_cycle: true, colors: colors },
-                                        false -> {
-                                            transition (c == 0u64) {
-                                                true -> {
-                                                    let nc: u64 = color_set(colors, nxt, 1u64);
-                                                    let pushed: DfsStack = dfs_stack_push(stepped, nxt, 0u64);
-                                                    transition (white_count > 0u64 && stack_rem + edges.length <= 32000032u64) {
-                                                        true -> {
-                                                            let next_w: u64 = white_count - 1u64;
-                                                            let next_s: u64 = stack_rem + edges.length;
-                                                            transition (1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_rem) {
-                                                                true -> dfs_cycle_walk(edges, can_observe, nc, pushed, next_w, next_s),
-                                                                false -> DfsRunRes { found_cycle: false, colors: nc }
-                                                            }
-                                                        },
-                                                        false -> DfsRunRes { found_cycle: false, colors: nc }
-                                                    }
-                                                },
-                                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 1:1 port of `may_observe` local reachability over `machines` and `edges`.
 public machine may_observe_from(
     machines: @[MachineNode],
     edges: @[CallEdge],
     start_slot: u64
 ) -> bool {
-    transition (start_slot < machines.length && start_slot < 32u64) {
-        false -> false,
-        true -> {
-            let reached0: u64 = bit_set(0u64, start_slot);
-            may_observe_fixpoint(machines, edges, reached0, unseen32(reached0))
-        }
+    match {
+        start_slot >= machines.length -> false,
+        machines[start_slot].direct_atomic || machines[start_slot].has_callback || machines[start_slot].calls_non_local_atomic_boundary -> true,
+        edges.length == 0u64 -> false,
+        _ -> spin_reachability(machines, edges, start_slot + 1u64)
     }
 }
 
-machine any_reached_observes(
-    machines: @[MachineNode],
-    idx: u64,
-    reached: u64
-) -> bool
-    requires idx <= machines.length
-    terminates by machines.length - idx
-{
-    transition (idx < machines.length) {
-        false -> false,
-        true -> {
-            transition (idx < 32u64) {
-                false -> any_reached_observes(machines, idx + 1u64, reached),
-                true -> {
-                    let m: MachineNode = machines[idx];
-                    transition (bit_get(reached, idx) && (m.direct_atomic || m.has_callback || m.calls_non_local_atomic_boundary)) {
-                        true -> true,
-                        false -> any_reached_observes(machines, idx + 1u64, reached)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine reach_step_edges(
-    edges: @[CallEdge],
-    eidx: u64,
-    reached: u64
-) -> u64
-    requires eidx <= edges.length
-    terminates by edges.length - eidx
-{
-    transition (eidx < edges.length) {
-        false -> reached,
-        true -> {
-            let e: CallEdge = edges[eidx];
-            let caller: u64 = e.caller_slot;
-            let callee: u64 = e.callee_slot;
-            transition (caller < 32u64 && callee < 32u64) {
-                false -> reach_step_edges(edges, eidx + 1u64, reached),
-                true -> {
-                    transition (bit_get(reached, caller)) {
-                        true -> reach_step_edges(edges, eidx + 1u64, bit_set(reached, callee)),
-                        false -> reach_step_edges(edges, eidx + 1u64, reached)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine may_observe_fixpoint(
+// A nonzero entry handle asks only whether that machine reaches an
+// observer. The whole-module query also checks loops and recursion.
+machine spin_reachability(
     machines: @[MachineNode],
     edges: @[CallEdge],
-    reached: u64,
-    unseen: u64
+    entry_handle: u64
 ) -> bool
-    requires unseen <= 32u64
-    terminates by unseen
+    requires entry_handle <= machines.length
 {
-    transition (any_reached_observes(machines, 0u64, reached)) {
-        true -> true,
-        false -> {
-            let next_r: u64 = reach_step_edges(edges, 0u64, reached);
-            transition (next_r == reached) {
-                true -> false,
-                false -> {
-                    let next_unseen: u64 = unseen32(next_r);
-                    transition (next_unseen < unseen) {
-                        true -> may_observe_fixpoint(machines, edges, next_r, next_unseen),
-                        false -> false
-                    }
+    mutable handles: [u64; 64];
+    mutable callers: [u64; 64];
+    mutable callees: [u64; 64];
+    let complete: bool = index_calls(edges, 0u64, machines.length, @mutable handles[..], @mutable callers[..], @mutable callees[..]);
+    mutable initial: SpinFacts;
+    let facts: SpinFacts = scan_machines(machines, @handles[..], 0u64, initial);
+    match {
+        entry_handle != 0u64 -> {
+            match {
+                !facts.has_atomic && !facts.has_callback -> false,
+                !complete -> true,
+                _ -> {
+                    let entry: u64 = graph_bit(@handles[..], machines.length, entry_handle - 1u64);
+                    (reachable_slots(@callees[..], entry, entry, 64u64) & facts.observers) != 0u64
                 }
+            }
+        },
+        !facts.has_atomic -> false,
+        facts.direct_spin || facts.has_callback || !complete -> true,
+        edges.length == 0u64 -> false,
+        _ -> {
+            let observers: u64 = reachable_slots(@callers[..], facts.observers, facts.observers, 64u64);
+            match {
+                (observers & facts.backedges) != 0u64 -> true,
+                facts.unproved_loops != 0u64 && (reachable_slots(@callees[..], observers, observers, 64u64) & facts.unproved_loops) != 0u64 -> true,
+                _ -> observer_cycle(@callers[..], @callees[..], observers)
             }
         }
     }
