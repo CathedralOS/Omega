@@ -140,11 +140,27 @@ fn validate_component_exports(
             ));
         }
         if let Some(previous) = prev {
-            if export.name <= previous.name {
-                names_strictly_increasing = false;
+            match previous.name.cmp(&export.name) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(invalid(
+                        "absent, duplicate or invalid selected export custody",
+                    ));
+                }
+                std::cmp::Ordering::Greater => {
+                    names_strictly_increasing = false;
+                }
             }
-            if export.slot_commitment <= previous.slot_commitment {
-                commitments_strictly_increasing = false;
+            match previous.slot_commitment.cmp(&export.slot_commitment) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(invalid(
+                        "absent, duplicate or invalid selected export custody",
+                    ));
+                }
+                std::cmp::Ordering::Greater => {
+                    commitments_strictly_increasing = false;
+                }
             }
         }
         prev = Some(export);
@@ -159,9 +175,7 @@ fn validate_component_exports(
             .iter()
             .map(|export| export.name.as_slice())
             .collect();
-        if !names.is_sorted() {
-            names.sort_unstable();
-        }
+        names.sort_unstable();
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(invalid(
                 "absent, duplicate or invalid selected export custody",
@@ -173,9 +187,7 @@ fn validate_component_exports(
             .iter()
             .map(|export| &export.slot_commitment)
             .collect();
-        if !commitments.is_sorted() {
-            commitments.sort_unstable();
-        }
+        commitments.sort_unstable();
         if commitments.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(invalid(
                 "absent, duplicate or invalid selected export custody",
