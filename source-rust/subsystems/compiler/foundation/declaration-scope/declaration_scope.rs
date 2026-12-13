@@ -33,8 +33,22 @@ impl PackageDeclarationScope {
         edges: impl IntoIterator<Item = (PackageKeyIdentity, PackageKeyIdentity)>,
     ) -> Self {
         let mut requesters = packages.into_iter().copied().collect::<Vec<_>>();
-        if !requesters.windows(2).all(|pair| pair[0] < pair[1]) {
+        let (mut requesters_need_sort, mut requesters_need_dedup) = (false, false);
+        for pair in requesters.windows(2) {
+            match pair[0].cmp(&pair[1]) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => requesters_need_dedup = true,
+                std::cmp::Ordering::Greater => {
+                    requesters_need_sort = true;
+                    requesters_need_dedup = true;
+                    break;
+                }
+            }
+        }
+        if requesters_need_sort {
             requesters.sort_unstable();
+        }
+        if requesters_need_dedup {
             requesters.dedup();
         }
         let mut pairs = Vec::with_capacity(requesters.len());
@@ -48,8 +62,22 @@ impl PackageDeclarationScope {
                 pairs.push((requester_index as u32, owner));
             }
         }
-        if !pairs.windows(2).all(|pair| pair[0] < pair[1]) {
+        let (mut pairs_need_sort, mut pairs_need_dedup) = (false, false);
+        for pair in pairs.windows(2) {
+            match pair[0].cmp(&pair[1]) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => pairs_need_dedup = true,
+                std::cmp::Ordering::Greater => {
+                    pairs_need_sort = true;
+                    pairs_need_dedup = true;
+                    break;
+                }
+            }
+        }
+        if pairs_need_sort {
             pairs.sort_unstable();
+        }
+        if pairs_need_dedup {
             pairs.dedup();
         }
         let mut owner_offsets = Vec::with_capacity(requesters.len() + 1);
@@ -76,8 +104,22 @@ impl PackageDeclarationScope {
         names: impl IntoIterator<Item = (PackageKeyIdentity, String)>,
     ) -> Self {
         let mut flat: Vec<(PackageKeyIdentity, String)> = names.into_iter().collect();
-        if !flat.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        let (mut needs_sort, mut needs_dedup) = (false, false);
+        for pair in flat.windows(2) {
+            match pair[0].0.cmp(&pair[1].0) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => needs_dedup = true,
+                std::cmp::Ordering::Greater => {
+                    needs_sort = true;
+                    needs_dedup = true;
+                    break;
+                }
+            }
+        }
+        if needs_sort {
             flat.sort_by_key(|entry| entry.0);
+        }
+        if needs_dedup {
             let mut write_index = 0usize;
             for read_index in 0..flat.len() {
                 if write_index > 0 && flat[write_index - 1].0 == flat[read_index].0 {
@@ -257,12 +299,24 @@ fn find_sorted_name(
 }
 
 fn is_sorted_subset(subset: &[PackageKeyIdentity], superset: &[PackageKeyIdentity]) -> bool {
+    if subset.is_empty() {
+        return true;
+    }
+    if subset.len() > superset.len() {
+        return false;
+    }
+    if subset[0] < superset[0] || subset[subset.len() - 1] > superset[superset.len() - 1] {
+        return false;
+    }
     let mut superset_index = 0usize;
-    for required_package in subset {
+    for (subset_index, required_package) in subset.iter().enumerate() {
         while superset_index < superset.len() && superset[superset_index] < *required_package {
             superset_index += 1;
         }
-        if superset_index == superset.len() || superset[superset_index] != *required_package {
+        if superset_index == superset.len()
+            || superset[superset_index] != *required_package
+            || superset.len() - superset_index < subset.len() - subset_index
+        {
             return false;
         }
         superset_index += 1;
