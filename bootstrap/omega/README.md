@@ -8,4 +8,6 @@ The Alpha- and Linux-hosted Epsilon evaluators compiled the production wire deco
 
 The ordinary hosted CLI starts at `source/application/build.omg`, which selects `product.omg`. At revision `094f0e9697e7`, the Rust compiler built the Linux CLI and all 259 registered tests passed. The resulting CLI reached a core-relative termination measure while indexing its own source. [Ordinary CLI self-build](../../tests/bootstrap/independent/WHOLE_REQUEST.md#rebuild-the-ordinary-cli-with-its-published-linux-executable)
 
+The compiled Epsilon route also replayed the full hosted CLI Build graph on macOS ARM64. It resolved the entry and preserved the root optimization profile across 35 packages. [This run](../../wiki/development/bootstrap/macos-arm64.md#hosted-cli-build-planning) stops before Product compilation.
+
 The final optimized rebuild requires the seed-origin CLI to execute with its platform providers, rebuild the same Product using a pinned optimization profile, and reproduce its output and behavior. [Hosted Build replay](../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)

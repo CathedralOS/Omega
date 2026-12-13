@@ -89,6 +89,56 @@ test "$status" = 3
 test ! -s "$work/overflow"
 ```
 
+## Hosted CLI Build planning
+
+The seed-derived Epsilon route replayed the hosted CLI Builds for
+`macos_arm64` and resolved `entry_start` in Product unit 40
+(`source/application/main.omg`). After supplier replay, the
+[plan check](../../../tests/bootstrap/independent/deployment_plan.epsilon)
+verified the entry file and name, active dependency checks, the root
+optimization position and count, and all 64 selection bits. The host
+exited 0 with observation `00 2a 00 00 00` (guest exit 42, empty stdout).
+Removing the last packet byte gave guest exit 3 with empty stdout.
+
+This run ends before Product checking, platform effects, optimization
+and executable publication. The [construction fixed point](#368-unit-construction-fixed-point)
+below uses a different application.
+
+Use compiler revision `9ce84d479cd1d5721145d1f6c722c7f75232ddb2` and the
+[compiled route](#replaying-the-compiled-route) below. Prepare the complete
+deployment with a separate source revision.
+
+```sh
+work=$(mktemp -d)/plan
+revision=cffe9d4be6879ad0ab8a0ea636d2a0ffe7e3094c
+python3.13 tests/bootstrap/independent/whole_request.py "$work" --product-cli \
+  --deployment-revision "$revision" --plan-target macos_arm64
+```
+
+Keep all 939 Product files and 36 Build files from 35 packages with 72
+dependency edges. The source and guest packet together exceed 64 MiB.
+Compile them in separate steps using the [deployment input profile](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#compile-epsilon-on-the-deployment-input-profile).
+
+1. Rebuild the live-pair Gamma compiler twice from the reconstructed
+   `compiler2`. Use ordinary Delta for `compiler.dcreq`. Apply
+   [deployment_input_gamma](../../../tests/bootstrap/independent/epsilon/deployment_evaluator.py)
+   with `deployment_input_limit()` to that Gamma output before native
+   compilation so the Epsilon compiler accepts `whole.epsilon`.
+2. Link the Epsilon result and use the packed literal Delta variant
+   with its selected support and profile 2. The linked program occupied
+   66,222,399 bytes. Apply the same deployment input profile to the
+   resulting Gamma before native compilation. Sign a copy of the image.
+3. Supply `product.bin` to the signed planner on stdin. On this host,
+   the complete invocation took 1,259.58 seconds. This excludes preparing
+   the packet and compiling the planner.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `product.bin` | 31,864,674 | `dc3a1c72110db3172d5be44b7c1dbdae2e257239742d5589eef484527c7103d1` |
+| `whole.epsilon` | 37,874,027 | `5996c62eeb4095cb8fd458c7f7b174b03300b3b797e8641f45f02ab38dd52ee3` |
+| Planner Gamma before input profile | 104,507,293 | `0497b66feb2ec0946387704d2f313fc517881d90a1a96aecd5f5d087b038f714` |
+| Unsigned planner Mach-O | 105,676,800 | `f602f955192da01ed507b3303f04011d0c867cb750905c19f4b944579a941b07` |
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
