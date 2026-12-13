@@ -383,6 +383,133 @@ fn saved_generic_trait_defaults_keep_the_declared_method_arity() {
     );
 }
 
+// Machine numbers and interned offsets belong to a single artifact. Locate
+// each source declaration independently, including in the reference artifact.
+fn source_machine<'a>(
+    module: &'a terminal_psi::TerminalModule,
+    path: &str,
+) -> &'a terminal_psi::TerminalMachine {
+    let suffix = format!("path({path}))");
+    let mut machines = module.machines.iter().filter(|machine| {
+        machine.declaration.as_ref().is_some_and(|declaration| {
+            module
+                .identities
+                .text(declaration.machine.identity())
+                .is_some_and(|name| name.ends_with(&suffix))
+        })
+    });
+    let machine = machines
+        .next()
+        .unwrap_or_else(|| panic!("missing source declaration for {path}"));
+    assert!(
+        machines.next().is_none(),
+        "duplicate declaration for {path}"
+    );
+    machine
+}
+
+fn hosted_compiler() -> Option<std::path::PathBuf> {
+    std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(std::fs::canonicalize)
+        .transpose()
+        .expect("resolve OMEGA_HOSTED_CLI")
+}
+
+fn publish_fixture(
+    compiler: &Path,
+    target: &str,
+    case: &str,
+    input: &str,
+) -> CanonicalTerminalArtifact {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let entry = root
+        .join("source-rust/application/tests/fixtures/psi/run")
+        .join(case)
+        .join(input);
+    let scratch = TemporaryDirectory::create("hosted-psi-declarations", false).unwrap();
+    let artifact = scratch.path().join("output.psi");
+    let output = Command::new(compiler)
+        .current_dir(&root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args(["--no-opt", "--target", target, "--emit-psi"])
+        .arg(&artifact)
+        .arg(&entry)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{compiler:?} on {case} for {target}: {output:?}"
+    );
+    let bytes = std::fs::read(&artifact).unwrap();
+    let decoded = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let module = decoded.semantic_module();
+    let selected = source_machine(module, "main.omg::main");
+    assert_eq!(
+        module.entry,
+        Some(TargetMachineCallable::Machine(selected.id)),
+        "{compiler:?} on {case} for {target}"
+    );
+    decoded
+}
+
+fn same_source_declaration(
+    a: &CanonicalTerminalArtifact,
+    b: &CanonicalTerminalArtifact,
+    path: &str,
+) -> bool {
+    let left = a.semantic_module();
+    let right = b.semantic_module();
+    source_machine(left, path)
+        .declaration
+        .as_ref()
+        .unwrap()
+        .same_identity_as(
+            &left.identities,
+            source_machine(right, path).declaration.as_ref().unwrap(),
+            &right.identities,
+        )
+}
+
+// Set OMEGA_HOSTED_CLI to the separately built source/application CLI to
+// check both compilers across all six supported hosted targets.
+#[test]
+fn published_source_declarations_survive_target_selection() {
+    let hosted = hosted_compiler();
+    let rust = Path::new(env!("CARGO_BIN_EXE_omega"));
+    for (case, callee) in [
+        ("signed_shift", "main.omg::f"),
+        ("forward_reach", "main.omg::f"),
+        ("nested_source", "foo/math.omg::step"),
+    ] {
+        let reference = publish_fixture(rust, "linux_x86_64", case, "main.omg");
+        let mut subjects = vec![(rust, "linux_arm64")];
+        if let Some(cli) = hosted.as_deref() {
+            subjects.extend([(cli, "linux_x86_64"), (cli, "linux_arm64")]);
+            for target in [
+                "macos_arm64",
+                "macos_x86_64",
+                "windows_x86_64",
+                "windows_arm64",
+            ] {
+                subjects.extend([(rust, target), (cli, target)]);
+            }
+        }
+        for (compiler, target) in subjects {
+            let actual = publish_fixture(compiler, target, case, "main.omg");
+            for path in ["main.omg::main", callee] {
+                assert!(
+                    same_source_declaration(&reference, &actual, path),
+                    "changed declaration for {path} in {case} from {compiler:?} for {target}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn named_inspection_publishes_the_requested_reference_machine() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))

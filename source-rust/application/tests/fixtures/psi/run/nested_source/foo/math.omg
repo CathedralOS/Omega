@@ -1,0 +1,5 @@
+public machine step(
+    x: u32
+) -> u32 {
+    x
+}

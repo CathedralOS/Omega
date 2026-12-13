@@ -1,0 +1,11 @@
+machine main() {
+    _ = f(3u17, 15i64);
+}
+machine f(
+    x: u17,
+    y: i64
+) -> u17
+    reaches none
+{
+    x <<% y
+}
