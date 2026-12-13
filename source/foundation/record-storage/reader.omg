@@ -179,8 +179,7 @@ public machine rr_leave_record(
         true -> {
             r.remaining_depth = r.remaining_depth + 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -311,16 +310,26 @@ public machine rr_read_i64(
     r: @mutable RecordReader,
     bytes: @[u8]
 ) -> ReadI64Res {
-    let u: ReadU64Res = rr_read_u64(r, bytes);
-    match u.status.code == |lim|::REC_OK {
+    let pos: u64 = r.position;
+    match bytes.length >= 8u64 && pos <= bytes.length - 8u64 {
         true -> {
-            let enc: [u8; 8] = |cb|::u64_to_le_bytes(u.value);
-            ReadI64Res {
-                status: u.status,
-                value: |cb|::i64_from_le_bytes(enc[0], enc[1], enc[2], enc[3], enc[4], enc[5], enc[6], enc[7])
-            }
+            let value: i64 = |cb|::i64_from_le_bytes(
+                bytes[pos],
+                bytes[pos + 1u64],
+                bytes[pos + 2u64],
+                bytes[pos + 3u64],
+                bytes[pos + 4u64],
+                bytes[pos + 5u64],
+                bytes[pos + 6u64],
+                bytes[pos + 7u64]
+            );
+            r.position = pos + 8u64;
+            ReadI64Res { status: |lim|::status_ok(pos + 8u64), value: value }
         },
-        _ -> ReadI64Res { status: u.status, value: 0i64 }
+        _ -> ReadI64Res {
+                status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, pos),
+                value: 0i64
+            }
     }
 }
 
@@ -443,7 +452,11 @@ machine charge_sequence(
     elem_size: u64
 ) -> ReadU64Res {
     match lr.status.code == |lim|::REC_OK {
-        true -> check_budgets(r, lr.value, elem_size),
+        true ->
+            match lr.value == 0u64 {
+                true -> lr,
+                _ -> check_budgets(r, lr.value, elem_size)
+            },
         _ -> lr
     }
 
@@ -455,8 +468,19 @@ machine charge_sequence(
         match len <= r.remaining_elements {
             true -> {
                 r.remaining_elements = r.remaining_elements - len;
-                match elem_size == 0 {
-                    true -> ReadU64Res { status: |lim|::status_ok(r.position), value: len },
+                match elem_size {
+                    0u64 -> ReadU64Res { status: |lim|::status_ok(r.position), value: len },
+                    1u64 ->
+                        match len <= r.remaining_allocation {
+                            true -> {
+                                r.remaining_allocation = r.remaining_allocation - len;
+                                ReadU64Res { status: |lim|::status_ok(r.position), value: len }
+                            },
+                            _ -> ReadU64Res {
+                                    status: |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, r.position),
+                                    value: 0u64
+                                }
+                        },
                     _ -> charge_alloc(r, len, elem_size)
                 }
             },
@@ -517,21 +541,28 @@ machine read_text(
     length_result: ReadU64Res
 ) -> TakeResult {
     match length_result.status.code == |lim|::REC_OK {
-        true -> {
-            let taken: TakeResult = rr_take(reader, bytes, length_result.value);
-            match taken.status.code == |lim|::REC_OK {
-                true ->
-                    match |lim|::is_valid_utf8(bytes, taken.start, taken.end) {
-                        true -> taken,
-                        _ -> TakeResult {
-                                status: |lim|::status_err(|lim|::REC_ERR_INVALID_UTF8, reader.position),
-                                start: 0,
-                                end: 0
-                            }
-                    },
-                _ -> taken
-            }
-        },
+        true ->
+            match length_result.value == 0u64 {
+                true -> {
+                    let pos: u64 = reader.position;
+                    TakeResult { status: length_result.status, start: pos, end: pos }
+                },
+                _ -> {
+                    let taken: TakeResult = rr_take(reader, bytes, length_result.value);
+                    match taken.status.code == |lim|::REC_OK {
+                        true ->
+                            match |lim|::is_valid_utf8(bytes, taken.start, taken.end) {
+                                true -> taken,
+                                _ -> TakeResult {
+                                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_UTF8, reader.position),
+                                        start: 0,
+                                        end: 0
+                                    }
+                            },
+                        _ -> taken
+                    }
+                }
+            },
         _ -> TakeResult { status: length_result.status, start: 0, end: 0 }
     }
 }
@@ -800,8 +831,7 @@ machine rr_gen_shift_right(
             reader.gen_entries[current_index] = reader.gen_entries[current_index - 1u64];
             rr_gen_shift_right(reader, insert_position, current_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
