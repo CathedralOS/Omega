@@ -2014,6 +2014,60 @@ public machine stream_operation_slot(
     }
 }
 
+public machine canonical_machine_signature(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    pkg: u16,
+    file_hash: u32
+) -> |ptab|::StreamMachineSignature
+    requires did < |ptab|::MAX_DECLS
+{
+    mutable signature: |ptab|::StreamMachineSignature;
+    let d: |ptab|::Decl = prog.decls[did];
+    mutable empty: [u64; 16];
+    mutable parameters: [u64; 16];
+    let count: u64 = |pops|::collect_nl_gparam_hashes(src, prog, d.first_gparam, d.gparam_count, @mutable parameters);
+    match count <= 16 && d.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS {
+        true -> {
+            signature.return_hash = canon_hash_type_span(src, prog, d.file_id, pkg, file_hash, d.ret_type_start, d.ret_type_len, @empty, 0, @parameters, count);
+            signature.parameter_hash = canon_hash_decl_param_types(src, prog, d, d.file_id, pkg, file_hash, @empty, 0, @parameters, count);
+            signature.generic_count = count as u8;
+            signature.req_count = d.req_count as u16;
+            signature.flags = prog.effects.decl_op_flags[did];
+            signature.crashes_mask = prog.effects.decl_crashes[did];
+            signature.valid = true;
+        },
+        _ -> {}
+    };
+    signature
+}
+
+public machine restore_stream_machine(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    file: u64,
+    entry: |ptab|::StreamDeclSummary,
+    name_start: u64,
+    name_len: u64
+) -> u64 {
+    mutable op: |ptab|::StreamOperation;
+    op.first_param = entry.first_sub as u64;
+    op.param_count = entry.sub_count as u64;
+    op.first_contract = entry.first_contract;
+    op.contract_count = entry.contract_count;
+    op.first_req = entry.signature.first_req;
+    op.req_count = entry.signature.req_count;
+    op.return_type = entry.ret_ty;
+    op.flags = entry.signature.flags;
+    op.crashes_mask = entry.signature.crashes_mask;
+    transition entry.kind == |ptab|::DECL_MACHINE && entry.signature.valid && file > 0 && file < |ptab|::MAX_FILES && name_len > 0 {
+        true -> restore_callable(src, prog, sidx, file, 0, op, name_start, name_len),
+        _ -> 0
+    }
+}
+
 // Reconstitute the same parent/member identity used by direct declarations.
 // Each importing file reuses a single signature across all its conformers.
 public machine restore_stream_operation(
@@ -2026,30 +2080,44 @@ public machine restore_stream_operation(
     name_len: u64
 ) -> u64 {
     transition owner > 0 && owner <= prog.decl_count && owner < |ptab|::MAX_DECLS && name_len > 0 {
-        true -> {
-            let existing: u64 = |pops|::lookup_decl_scoped(src, prog, owner, 0, |ptab|::DECL_MACHINE, false, name_start, name_len);
-            transition existing > 0 {
-                true -> existing,
-                _ -> add_member(src, prog, sidx, owner, op, name_start, name_len)
-            }
-        },
+        true -> restore_callable(src, prog, sidx, prog.decls[owner].file_id, owner, op, name_start, name_len),
         _ -> 0
+    }
+}
+
+machine restore_callable(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    file: u64,
+    owner: u64,
+    op: |ptab|::StreamOperation,
+    name_start: u64,
+    name_len: u64
+) -> u64 {
+    let scope: u64 = match owner == 0 {
+        true -> file,
+        _ -> 0
+    };
+    let existing: u64 = |pops|::lookup_decl_scoped(src, prog, owner, scope, |ptab|::DECL_MACHINE, false, name_start, name_len);
+    transition existing > 0 {
+        true -> existing,
+        _ -> add_member(src, prog, sidx, file, owner, op, name_start, name_len)
     }
 
     machine add_member(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
+        file: u64,
         owner: u64,
         op: |ptab|::StreamOperation,
         name_start: u64,
         name_len: u64
-    ) -> u64
-        requires owner < |ptab|::MAX_DECLS
-    {
+    ) -> u64 {
         mutable member: |ptab|::Decl;
         member.kind = |ptab|::DECL_MACHINE;
-        member.file_id = prog.decls[owner].file_id;
+        member.file_id = file;
         member.parent_decl = owner;
         member.name_start = name_start;
         member.name_len = name_len;
@@ -2212,7 +2280,9 @@ public machine stream_decl_record_batch(
             };
             let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
             let slot: u64 = sidx.count + 1;
+            mutable signature: |ptab|::StreamMachineSignature;
             sidx.entries[slot] = |ptab|::StreamDeclSummary {
+                signature: signature,
                 name_hash: nh,
                 const_val: phash,
                 ret_lo: 0,
@@ -3412,7 +3482,30 @@ public machine stream_decl_record_batch(
         };
         let contract_count: u16 = record_contracts(prog, d, sidx);
         let pending: bool = d.kind == |ptab|::DECL_CONST && !is_arr_const && d.alias_type_len > 0 && (prog.const_eval.eval_flags[did] & |ptab|::CONSTF_EVALUATED) == 0;
+        mutable signature: |ptab|::StreamMachineSignature;
+        match d.kind == |ptab|::DECL_MACHINE {
+            true -> {
+                signature = canonical_machine_signature(src, prog, did, pkg_id, fhash);
+                let first: u64 = sidx.requirement_count;
+                match signature.valid && first <= |ptab|::MAX_STREAM_REQUIREMENTS && d.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first && record_requirements(
+                        prog,
+                        d.first_req,
+                        d.req_count,
+                        sidx
+                    ) {
+                    true -> {
+                        signature.first_req = first as u16;
+                    },
+                    _ -> {
+                        sidx.requirement_count = first;
+                        signature.valid = false;
+                    }
+                };
+            },
+            _ -> {}
+        };
         sidx.entries[slot] = |ptab|::StreamDeclSummary {
+            signature: signature,
             name_hash: nh,
             const_val: cval,
             ret_lo: match is_arr_const {

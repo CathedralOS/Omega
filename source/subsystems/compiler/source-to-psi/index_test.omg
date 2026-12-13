@@ -1599,6 +1599,75 @@ machine index_selection_owners(
     require_true(prog.sat_row_count == 1 && prog.sat_rows[1].impl_decl == 1 && prog.sat_rows[1].trait_op_decl > 0);
 }
 
+machine index_stream_selected_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "step.omghelper.omgmain.omgpublic trait Step { machine run(x:u64)->u64 requires x <= 8 ensures result == x; }public machine work(n:u64)->u64 ensures result == n { n }use step.omg as s;use helper.omg as h;machine work(n:u32)->u32 { n }Worker satisfies |s|::Step { |s|::Step::run = |h|::work; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    let provider: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 26, 82, prog);
+    require_true(provider > 0 && |index|::scan_stream_item(src, 26, 108, ts, prog) && |index|::finish_indexed_stream_file_batch(
+        src,
+        provider,
+        ts,
+        prog,
+        false,
+        @declarations,
+        false
+    ));
+    |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 0, 8), true, @mutable declarations);
+    let helper: u64 = |index|::begin_stream_file_batch(src, 0, 0, 8, 10, 108, 57, prog);
+    require_true(helper > 0 && |index|::scan_stream_item(src, 108, 165, ts, prog) && |index|::finish_indexed_stream_file_batch(
+        src,
+        helper,
+        ts,
+        prog,
+        false,
+        @declarations,
+        false
+    ));
+    |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 8, 10), true, @mutable declarations);
+    require_true(declarations.count == 2 && declarations.entries[2].signature.valid);
+    require_true(validate(src, ts, prog, @declarations));
+    let selected: u64 = prog.sat_rows[1].impl_decl;
+    require_true(selected > 1 && selected < |arena|::MAX_DECLS && prog.decls[selected].file_id != 1 && prog.decls[selected].contract_count == 1
+        && prog.sat_rows[1].trait_op_decl > 0);
+
+    // A wrong signature must fail before contract refinement. Losing the
+    // guarantee must fail even when the parameter names differ.
+    let hash: u64 = declarations.entries[2].signature.parameter_hash;
+    declarations.entries[2].signature.parameter_hash = hash ^ 1;
+    require_true(!validate(src, ts, prog, @declarations) && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH);
+    declarations.entries[2].signature.parameter_hash = hash;
+    declarations.entries[2].contract_count = 0;
+    require_true(!validate(src, ts, prog, @declarations) && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH);
+
+    machine validate(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex
+    ) -> bool
+        terminates?
+    {
+        let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 18, 8, 165, 126, prog);
+        caller > 0 && |index|::scan_stream_item(src, 165, 183, ts, prog) && |index|::scan_stream_item(src, 183, 203, ts, prog) && |index|::scan_stream_item(
+            src,
+            203,
+            233,
+            ts,
+            prog
+        ) && |index|::scan_stream_item(src, 233, 291, ts, prog) && |index|::finish_indexed_stream_file_batch(src, caller, ts, prog, false, declarations, true)
+            && |index|::validate_stream_sat_sidx(src, prog, declarations)
+    }
+}
+
 machine index_stream_operation_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

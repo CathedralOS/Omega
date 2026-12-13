@@ -2359,9 +2359,24 @@ public data StreamOperation [copy] {
     signature_valid: bool;
 }
 
+// Source type spans expire when the stream advances. Keep canonical type
+// identities from the declaring module together with the normalized bounds
+// and effects that participate in operation refinement.
+public data StreamMachineSignature [copy] {
+    return_hash: u64;
+    parameter_hash: u64;
+    first_req: u16;
+    req_count: u16;
+    generic_count: u8;
+    flags: u8;
+    crashes_mask: u8;
+    valid: bool;
+}
+
 // On a machine summary FLAG_HAS_BODY records an ordinary source body.
 // A restored declaration has no local body span and retains only proof evidence.
 public data StreamDeclSummary [copy] {
+    signature: StreamMachineSignature;
     name_hash: u64; // 64-bit FNV-1a of declaration name.
     const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
     ret_lo: u64; // Return lower bound or retained type span start for an array constant.
