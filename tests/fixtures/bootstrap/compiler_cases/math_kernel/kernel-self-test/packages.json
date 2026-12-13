@@ -12,7 +12,6 @@
   },
   {
     "name": "kernel_test",
-    "role": 1,
     "files": [
       "math_kernel_test.omg"
     ],
@@ -22,9 +21,9 @@
   },
   {
     "name": "kernel",
-    "role": 1,
     "files": [
       "proof_evidence.omg",
+      "decl_expr.omg",
       "signature.omg",
       "quotient.omg",
       "inductive.omg",

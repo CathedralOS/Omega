@@ -11,9 +11,9 @@
   },
   {
     "name": "kernel",
-    "role": 1,
     "files": [
       "proof_evidence.omg",
+      "decl_expr.omg",
       "signature.omg",
       "quotient.omg",
       "inductive.omg",
