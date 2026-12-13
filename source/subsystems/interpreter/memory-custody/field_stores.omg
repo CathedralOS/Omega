@@ -93,7 +93,7 @@ public machine restore_store_frontier(
     transition (has_referent_in_path || !is_owned_affine || cnt > |af|::MAX_FRONTIER) {
         true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: cnt },
         false -> {
-            let start: u64 = |af|::lower_bound_place_loop(table.entries, 0u64, cnt, destination);
+            let start: u64 = |af|::lower_bound_place(@table.entries[..cnt], destination);
             transition (start > cnt) {
                 true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: cnt },
                 false -> {
