@@ -1134,7 +1134,7 @@ struct StatementIndex {
     assigned: Option<typed::callable_values::RuntimeCallableContractHandle>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ScopeCoordinate {
     kind: u8,
     owner: (u32, u32),
@@ -1191,8 +1191,86 @@ impl CallOwner {
         coordinate
     }
 }
+const SCOPE_BUCKET_INLINE_THRESHOLD: usize = 16;
+
+#[derive(Default)]
+struct ScopeBucket {
+    entries: Vec<(ScopeCoordinate, usize)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ScopeBucket {
+    fn key_hash(coordinate: &ScopeCoordinate) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(coordinate) as usize
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], coordinate: &ScopeCoordinate, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = Self::key_hash(coordinate) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, (coordinate, _)) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, coordinate, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn lookup(&self, coordinate: ScopeCoordinate) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|(key, _)| *key == coordinate)
+                .map(|(_, scope)| *scope);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = Self::key_hash(&coordinate) & mask;
+        loop {
+            let entry_index = self.slots[slot_position]?;
+            let (key, scope) = self.entries[entry_index];
+            if key == coordinate {
+                return Some(scope);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, coordinate: ScopeCoordinate, scope: usize) {
+        let entry_index = self.entries.len();
+        self.entries.push((coordinate, scope));
+        let entry_count = self.entries.len();
+        if entry_count <= SCOPE_BUCKET_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = entry_count
+                .saturating_mul(2)
+                .max(SCOPE_BUCKET_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+            return;
+        }
+        if entry_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+            return;
+        }
+        Self::place_slot(&mut self.slots, &coordinate, entry_index);
+    }
+}
+
 struct CallScopes {
-    declarations: ArenaAssociations<symbols::Symbol, Vec<(ScopeCoordinate, usize)>>,
+    declarations: ArenaAssociations<symbols::Symbol, ScopeBucket>,
     owners: Vec<CallOwner>,
 }
 impl CallScopes {
@@ -1218,25 +1296,21 @@ impl CallScopes {
                 .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
         })?;
         let coordinate = owner.coordinate();
-        let position = match scopes.binary_search_by_key(&coordinate, |(key, _)| *key) {
-            Ok(position) => {
-                let scope = scopes[position].1;
-                // Retained trait scope is obtained once from the exact supplying
-                // declaration. Check its full value rather than treating the
-                // coordinate as a semantic substitute for that application.
-                if self.owners[scope] != owner {
-                    return Err(Diagnostic::error(
-                        "internal compiler error: runtime callable scope changed its recorded application",
-                    )
-                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
-                }
-                return Ok(scope);
+        if let Some(scope) = scopes.lookup(coordinate) {
+            // Retained trait scope is obtained once from the exact supplying
+            // declaration. Check its full value rather than treating the
+            // coordinate as a semantic substitute for that application.
+            if self.owners[scope] != owner {
+                return Err(Diagnostic::error(
+                    "internal compiler error: runtime callable scope changed its recorded application",
+                )
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
             }
-            Err(position) => position,
-        };
+            return Ok(scope);
+        }
         let scope = self.owners.len();
         self.owners.push(owner);
-        scopes.insert(position, (coordinate, scope));
+        scopes.insert(coordinate, scope);
         Ok(scope)
     }
     fn owner(&self, scope: usize) -> CallOwner {
@@ -2490,5 +2564,46 @@ machine entry(scale: @Scale) -> u64 {
                 ExpressionNode::Name(_)
             ));
         }
+    }
+
+    #[test]
+    fn call_scope_bucket_handles_inline_and_open_spill() {
+        let mut bucket = ScopeBucket::default();
+        let make_coordinate = |ordinal: u32| ScopeCoordinate {
+            kind: 2,
+            owner: (1, 1),
+            supplying_owner: (ordinal, 1),
+            parameters: (ordinal, 1, 2),
+            result: (ordinal + 100, 1),
+            type_parameters: (0, 0, 0),
+            contract: (ordinal + 200, 1),
+        };
+        for ordinal in (1u32..=16u32).rev() {
+            let coordinate = make_coordinate(ordinal);
+            assert_eq!(bucket.lookup(coordinate), None);
+            bucket.insert(coordinate, ordinal as usize);
+        }
+        assert!(bucket.slots.is_empty());
+        for ordinal in 1u32..=16u32 {
+            assert_eq!(
+                bucket.lookup(make_coordinate(ordinal)),
+                Some(ordinal as usize)
+            );
+        }
+
+        // Spill past the inline-16 threshold in descending coordinate order.
+        for ordinal in (17u32..=36u32).rev() {
+            let coordinate = make_coordinate(ordinal);
+            assert_eq!(bucket.lookup(coordinate), None);
+            bucket.insert(coordinate, ordinal as usize);
+        }
+        assert!(!bucket.slots.is_empty());
+        for ordinal in 1u32..=36u32 {
+            assert_eq!(
+                bucket.lookup(make_coordinate(ordinal)),
+                Some(ordinal as usize)
+            );
+        }
+        assert_eq!(bucket.lookup(make_coordinate(999)), None);
     }
 }

@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -156,4 +155,193 @@ public machine test_program_refinement_clause_and_empty_roots_gating()
 
     assert_true(!|acs|::should_apply_callable_signature_requests(0u64));
     assert_true(|acs|::should_apply_callable_signature_requests(3u64));
+}
+
+machine make_test_scope_coordinate(
+    ordinal: u32
+) -> |acs|::ScopeCoordinateKey
+    requires ordinal <= 1000u32
+{
+    |acs|::ScopeCoordinateKey {
+        kind: 2u8,
+        owner_index: 1u32,
+        owner_generation: 1u32,
+        supplying_index: ordinal,
+        supplying_generation: 1u32,
+        parameters_start: ordinal,
+        parameters_count: 2u32,
+        result_index: ordinal + 100u32,
+        contract_index: ordinal + 200u32
+    }
+}
+
+machine insert_reverse_scope_coords_step(
+    remaining: u32,
+    base_ordinal: u32,
+    bucket: @mutable |acs|::ScopeBucketState,
+    entries: @mutable [|acs|::ScopeBucketEntry],
+    slots: @mutable [u64]
+) -> bool
+    requires base_ordinal <= 500u32
+    requires remaining <= 100u32
+    terminates by remaining
+{
+    transition remaining == 0u32 {
+        true -> true,
+        false -> {
+            let ordinal: u32 = base_ordinal + remaining;
+            let coord: |acs|::ScopeCoordinateKey = make_test_scope_coordinate(ordinal);
+            let inserted: bool = |acs|::scope_bucket_insert(bucket, entries, slots, coord, ordinal as u64);
+            match inserted {
+                false -> false,
+                true -> insert_reverse_scope_coords_step(remaining - 1u32, base_ordinal, bucket, entries, slots)
+            }
+        }
+    }
+}
+
+machine verify_scope_coords_step(
+    ordinal: u32,
+    limit: u32,
+    bucket: |acs|::ScopeBucketState,
+    entries: @[|acs|::ScopeBucketEntry],
+    slots: @[u64]
+) -> bool
+    requires ordinal <= limit
+    requires limit <= 500u32
+    terminates by limit - ordinal
+{
+    transition ordinal == limit {
+        true -> true,
+        false -> {
+            let next_ord: u32 = ordinal + 1u32;
+            let hit: |acs|::ScopeBucketLookup = |acs|::scope_bucket_lookup(bucket, entries, slots, make_test_scope_coordinate(next_ord));
+            match hit.found && hit.scope_id == (next_ord as u64) {
+                false -> false,
+                true -> verify_scope_coords_step(next_ord, limit, bucket, entries, slots)
+            }
+        }
+    }
+}
+
+public machine test_call_scope_bucket_inline_and_open_spill()
+    satisfies Stage03AppliedCallableSignaturesTests::run
+    crashes? Trap
+{
+    let zero_entry: |acs|::ScopeBucketEntry = |acs|::ScopeBucketEntry { coordinate: make_test_scope_coordinate(0u32), scope_id: 0u64 };
+    mutable entries: [|acs|::ScopeBucketEntry; 24] = [
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry
+    ];
+    let e: u64 = |acs|::SCOPE_BUCKET_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable bucket: |acs|::ScopeBucketState = |acs|::new_scope_bucket_state();
+
+    // First 16 coordinates stay inline.
+    assert_true(insert_reverse_scope_coords_step(16u32, 0u32, @mutable bucket, @mutable entries[..], @mutable slots[..]));
+    assert_true(!bucket.using_open_slots && bucket.entry_count == 16u64);
+    let inline_snap: |acs|::ScopeBucketState = |acs|::ScopeBucketState {
+        entry_count: bucket.entry_count,
+        using_open_slots: bucket.using_open_slots
+    };
+    assert_true(verify_scope_coords_step(0u32, 16u32, inline_snap, @entries[..], @slots[..]));
+
+    // Coordinates 17..24 spill into open-addressed slots.
+    assert_true(insert_reverse_scope_coords_step(8u32, 16u32, @mutable bucket, @mutable entries[..], @mutable slots[..]));
+    assert_true(bucket.using_open_slots && bucket.entry_count == 24u64);
+    let spill_snap: |acs|::ScopeBucketState = |acs|::ScopeBucketState {
+        entry_count: bucket.entry_count,
+        using_open_slots: bucket.using_open_slots
+    };
+    assert_true(verify_scope_coords_step(0u32, 24u32, spill_snap, @entries[..], @slots[..]));
+
+    let missing: |acs|::ScopeBucketLookup = |acs|::scope_bucket_lookup(spill_snap, @entries[..], @slots[..], make_test_scope_coordinate(999u32));
+    assert_true(!missing.found);
 }
