@@ -1,6 +1,8 @@
-// Capture the bundled core tree and retain its exact bytes until the
-// anonymous owner encoder consumes them. Paths are relative to the core
-// root. No host prefix or directory enumeration order enters the digest.
+// Bind the selected project to the package identity used by publication.
+// Named local products carry their resolver lineage. Anonymous products
+// seal the selected tree and semantic inputs without a host path prefix.
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {omega_package_manager}/package_key.omg as pkey;
 use {omega}/language/core/collections/byte_observation.omg as obs;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/filesystem.omg as fs;
@@ -12,6 +14,72 @@ use {wire}/codec_bytes.omg as bytes;
 use {wire}/digest_encoder.omg as digest;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
+
+public data PublicationOwner [copy] {
+    case Unsupported;
+    case Failed;
+    case Selected(key: [u8; 32]);
+}
+
+// A declared local project uses its name and canonical source lineage.
+// File contents and target selection belong to the revision, not the key.
+public machine local_owner(
+    name: @[u8],
+    directory: @[u8]
+) -> PublicationOwner
+    blocks?
+    reaches |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        !|declarations|::project_name_is_valid(name) -> PublicationOwner::Failed,
+        directory.length == 0 -> blocks? resolve(name, "."),
+        |obs|::no_nul(directory) -> blocks? resolve(name, directory),
+        _ -> PublicationOwner::Failed
+    }
+
+    machine resolve(
+        name: @[u8],
+        path: @[u8]
+    ) -> PublicationOwner
+        requires |obs|::no_nul(path)
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        mutable root: [u8; 4096];
+        let result: |fs|::UnitResult = blocks? |fs|::Filesystem::canonicalize(path as + |fshost|::Path, @mutable root[..]);
+        transition result {
+            |fs|::UnitResult::Ok -> {
+                let len: u64 = path_length(@root[..], 0);
+                transition len > 0 && len < 4096 && |obs|::valid_utf8(@root[..len]) {
+                    true -> {
+                        let identity: |pkey|::PackageKeyIdentity = |pkey|::local_project_key(name, @root[..len]);
+                        transition identity.ok {
+                            true -> PublicationOwner::Selected { key: identity.digest.bytes },
+                            _ -> PublicationOwner::Failed
+                        }
+                    },
+                    _ -> PublicationOwner::Failed
+                }
+            },
+            _ -> PublicationOwner::Failed
+        }
+    }
+
+    machine path_length(
+        path: @[u8],
+        at: u64
+    ) -> u64
+        requires at <= path.length
+        terminates by path.length - at
+    {
+        transition at < path.length && path[at] != 0 {
+            true -> path_length(path, at + 1),
+            _ -> at
+        }
+    }
+}
 
 const MAX_FILES: u64 = 1024;
 const MAX_BYTES: u64 = 2097152;

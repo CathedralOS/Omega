@@ -1579,15 +1579,43 @@ public machine load_project_from_disk(
         dlen <= root_path.length -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
         _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
     };
-    match request.capture_owner && loaded && !pool.is_build && !pool.has_sibling_build && !pool.streaming_mode && pool.has_lib_root && pool.len <= |pl_pool|::POOL_CAP {
+    match request.capture_owner && loaded && !pool.streaming_mode && pool.len <= |pl_pool|::POOL_CAP {
         true -> {
-            let identity: |owner|::OwnerDigestResult = blocks? default_root_owner(pool);
+            let identity: |capture|::PublicationOwner = blocks? publication_owner(pool);
             pool.root_owner = identity;
         },
         _ -> {
         }
     };
     loaded
+
+    machine publication_owner(
+        pool: @|pl_pool|::ProjectPool
+    ) -> |capture|::PublicationOwner
+        requires pool.len <= |pl_pool|::POOL_CAP
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let name: u64 = pool.pkg_name_start[0];
+        let length: u64 = pool.pkg_name_len[0];
+        let dir: u64 = pool.pkg_dir_start[0];
+        let size: u64 = pool.pkg_dir_len[0];
+        transition {
+            pool.is_build && pool.pkg_count != 1 -> |capture|::PublicationOwner::Unsupported,
+            pool.is_build && length > 0 && name <= pool.len && length <= pool.len - name && dir <= pool.len && size <= pool.len - dir ->
+                blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size]),
+            !pool.is_build && !pool.has_sibling_build && pool.has_lib_root -> {
+                let result: |owner|::OwnerDigestResult = blocks? default_root_owner(pool);
+                transition result.status {
+                    |owner|::ANON_OWNER_OK -> |capture|::PublicationOwner::Selected { key: result.digest },
+                    |owner|::ANON_OWNER_NOT_SELECTED -> |capture|::PublicationOwner::Unsupported,
+                    _ -> |capture|::PublicationOwner::Failed
+                }
+            },
+            _ -> |capture|::PublicationOwner::Unsupported
+        }
+    }
 
     // A default Build without dependency registrations can seal the
     // selected source graph as soon as the file queue is exhausted.
@@ -1657,9 +1685,9 @@ public machine load_project_from_disk(
         terminates?
     {
         let dir_s: u64 = |pl_deps|::pool_append(pool, @root_path[0..dlen]);
-        let rname_s: u64 = |pl_deps|::pool_append(pool, "root");
-        let pid0: u16 = match dir_s < |pl_pool|::POOL_CAP && rname_s < |pl_pool|::POOL_CAP {
-            true -> |pl_pool|::add_pkg_root(pool, rname_s, 4, dir_s, dlen, 0),
+        // The root is anonymous until its Build declares a project name.
+        let pid0: u16 = match dir_s < |pl_pool|::POOL_CAP {
+            true -> |pl_pool|::add_pkg_root(pool, 0, 0, dir_s, dlen, 0),
             _ -> |arena|::PKG_INVALID
         };
         transition pid0 == |arena|::PKG_ROOT {
@@ -2309,6 +2337,16 @@ public machine load_project_from_disk(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
+        // Retain the chosen name before Product files reuse the Build buffer.
+        match chain_depth == 0 && info.is_application && !info.has_interp_entry && info.app_name_l > 0 {
+            true -> {
+                let start: u64 = |pl_stm|::pool_copy_span_to_meta(pool, info.app_name_s, info.app_name_l);
+                pool.pkg_name_start[0] = start;
+                pool.pkg_name_len[0] = info.app_name_l;
+            },
+            _ -> {
+            }
+        };
         pool.bound_targets = info.bound_targets;
         record_select_providers(pool, info);
         let req_t: u64 = pool.requested_target as u64;
