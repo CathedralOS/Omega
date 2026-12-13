@@ -629,7 +629,8 @@ It reads package, direct-alias and unit rows followed by a borrowed arena
 for source bytes, logical paths and names. The arena must exactly fill the
 input after the tables. It can exceed 8 MiB only for a v2 input that matches
 the complete independently supplied deployment byte for byte. A matched
-v2 deployment can describe up to 1,024 Product and Build files combined.
+v2 deployment can describe up to 2,048 Product and Build files combined,
+including at most 512 Build files.
 The compiler preserves their source ordinals for package resolution,
 absolute diagnostic coordinates and Build selections. Only demanded
 files receive a slot in the per-file syntax cache, which retains at most

@@ -123,9 +123,9 @@ def main(reader):
     assert subprocess.run([reader], input=fallback, capture_output=True).returncode == 0
 
     # The last Product row and the last Build row both survive publication.
-    names = [f'unit{i}.omg' for i in range(512)]
+    names = [f'unit{i}.omg' for i in range(1536)]
     builds = [(0, 'build.omg', b'')] + [(0, f'helper{i}.omg', b'') for i in range(511)]
-    full = encode([('app', 0)], [], [(0, b'')] * 512, 0, b'main', paths=names,
+    full = encode([('app', 0)], [], [(0, b'')] * len(names), 0, b'main', paths=names,
                   build_sources=builds, build_entries=[(0, 0)])[0]
     observation = subprocess.run([reader], input=full, capture_output=True, check=True)
     assert observation.stdout[:4] == b'DRW2'
@@ -136,7 +136,12 @@ def main(reader):
     assert [arena[lo:hi].decode() for _, _, _, lo, hi in sources] == names + [name for _, name, _ in builds]
 
     # A host must never see plausible source spans from a refused frame.
-    bad_packets = [wire[:39], wire[:-1], wire + b'x']
+    # Add a complete extra Product row to the boundary packet. The later
+    # Build entries and arena still occupy their declared spans.
+    unit_end = 40 + 12 + 20 * len(names)
+    over = bytearray(full[:unit_end] + full[unit_end - 20:unit_end] + full[unit_end:])
+    struct.pack_into('<I', over, 16, len(names) + 1)
+    bad_packets = [wire[:39], wire[:-1], wire + b'x', over]
     def replacing(offset, value):
         damaged = bytearray(wire)
         struct.pack_into('<I', damaged, offset, value)

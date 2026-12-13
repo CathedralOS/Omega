@@ -211,7 +211,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         transition (packages > 0) && (packages <= 64) &&
             (self.compiler.parser.sources.dependency_count <= 256) &&
             ((self.compiler.parser.sources.unit_count <= 512) ||
-            ((self.has_builds == 1) && (deployment.len > 0) && (self.compiler.parser.sources.unit_count < 1024))) {
+            ((self.has_builds == 1) && (deployment.len > 0) && (self.compiler.parser.sources.unit_count < 2048))) {
             true -> build_layout()
             _ -> self.console.exit_process(3)
         }
@@ -225,7 +225,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     machine build_count(count: i32) {
         self.build_count = count;
         transition (count > 0) && (count <= 512) &&
-            (self.compiler.parser.sources.unit_count <= 1024 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
+            (self.compiler.parser.sources.unit_count <= 2048 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
             true -> rows(self.compiler.parser.sources.package_count * 8 + count * 20)
             _ -> self.console.exit_process(3)
         }
@@ -583,7 +583,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
 machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition (self.compiler.parser.sources.dependency_count == 0) &&
         (self.compiler.parser.sources.packages[owner].role == 0) &&
-        (self.compiler.parser.sources.unit_count < 1024) {
+        (self.compiler.parser.sources.unit_count < 2048) {
         true -> source_file(0, 0)
         _ -> return 0
     }
@@ -857,7 +857,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
 }
 
 machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
-    transition (self.compiler.parser.sources.unit_count < 1024) && (self.compiler.parser.sources.packages[owner].role == 0) &&
+    transition (self.compiler.parser.sources.unit_count < 2048) && (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
     machine clear_count(package: i32) {
         transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> sources(0) }
