@@ -212,6 +212,72 @@ impl SymbolSlotSet {
     }
 }
 
+/// Inline-64 + overflow-bitset membership table for dense `SourceId`s.
+#[derive(Default)]
+struct SourceIdSet {
+    inline: u64,
+    overflow: Vec<u64>,
+    non_empty: bool,
+}
+
+impl SourceIdSet {
+    fn from_slice(sources: &[source_text::SourceId]) -> Self {
+        let mut set = Self::default();
+        for &source in sources {
+            set.insert(source);
+        }
+        set
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.non_empty
+    }
+
+    fn clear(&mut self) {
+        self.inline = 0;
+        self.overflow.fill(0);
+        self.non_empty = false;
+    }
+
+    fn insert(&mut self, id: source_text::SourceId) -> bool {
+        let bit = id.0;
+        if bit < 64 {
+            let mask = 1u64 << bit;
+            let inserted = (self.inline & mask) == 0;
+            self.inline |= mask;
+            self.non_empty = true;
+            inserted
+        } else {
+            let word_index = (bit - 64) / 64;
+            let bit_index = (bit - 64) % 64;
+            if word_index >= self.overflow.len() {
+                self.overflow.resize(word_index + 1, 0);
+            }
+            let mask = 1u64 << bit_index;
+            let inserted = (self.overflow[word_index] & mask) == 0;
+            self.overflow[word_index] |= mask;
+            self.non_empty = true;
+            inserted
+        }
+    }
+
+    fn contains(&self, id: source_text::SourceId) -> bool {
+        if !self.non_empty {
+            return false;
+        }
+        let bit = id.0;
+        if bit < 64 {
+            (self.inline & (1u64 << bit)) != 0
+        } else {
+            let word_index = (bit - 64) / 64;
+            let bit_index = (bit - 64) % 64;
+            self.overflow
+                .get(word_index)
+                .is_some_and(|&word| (word & (1u64 << bit_index)) != 0)
+        }
+    }
+}
+
 /*
     Receipt replay needs the original helper closure before a resolved frontier
     can publish. Complete that demand on its current owner: constructing a
@@ -632,12 +698,16 @@ impl DeferredResolvedFrontier {
         &self,
         sources: &[source_text::SourceId],
     ) -> Vec<SymbolHandle> {
+        if sources.is_empty() {
+            return Vec::new();
+        }
+        let source_set = SourceIdSet::from_slice(sources);
         let symbols = &self.trees.symbols;
         self.pending_machines()
             .filter(|symbol| {
                 symbols
                     .symbol_provenance_source_span(*symbol)
-                    .is_some_and(|span| sources.contains(&span.source_id))
+                    .is_some_and(|span| source_set.contains(span.source_id))
             })
             .collect()
     }
@@ -738,11 +808,12 @@ impl DeferredResolvedFrontier {
                 .any(|(path, target_span)| *path == file.path && *target_span == span.span)
         };
 
-        if !subject_sources.is_empty() {
+        let subject_source_set = SourceIdSet::from_slice(subject_sources);
+        if !subject_source_set.is_empty() {
             for data in self.trees.data_definitions.iter() {
                 if symbols
                     .symbol_provenance_source_span(data.symbol)
-                    .is_some_and(|span| subject_sources.contains(&span.source_id))
+                    .is_some_and(|span| subject_source_set.contains(span.source_id))
                 {
                     demanded_types.insert(data.symbol);
                 }
@@ -784,7 +855,7 @@ impl DeferredResolvedFrontier {
                 }
             };
 
-        let mut traits_with_selected_provider = Vec::new();
+        let mut traits_with_selected_provider = SymbolSlotSet::default();
         let selected_provider_conformances = if provider_conformances.is_empty() {
             Vec::new()
         } else {
@@ -792,19 +863,22 @@ impl DeferredResolvedFrontier {
             for conf in self.trees.conformances.iter() {
                 let selected_provider = is_provider_conformance(conf.symbol);
                 flags.push(selected_provider);
-                if selected_provider && !traits_with_selected_provider.contains(&conf.trait_symbol)
-                {
-                    traits_with_selected_provider.push(conf.trait_symbol);
+                if selected_provider {
+                    traits_with_selected_provider.insert(conf.trait_symbol);
                 }
             }
             flags
         };
 
+        let mut conformance_by_symbol: Vec<Option<(SymbolHandle, usize)>> = Vec::new();
+        let mut conformance_index_built = false;
+
         let mut processed_domains = vec![false; self.trees.domain_definitions.len()];
         let mut processed_conformances = vec![false; self.trees.conformances.len()];
-        let mut float_sources: Vec<source_text::SourceId> = Vec::new();
+        let mut float_source_set = SourceIdSet::default();
+        let mut new_float_source_set = SourceIdSet::default();
         let mut float_visited_cursor = 0usize;
-        let mut trait_sources: Vec<source_text::SourceId> = Vec::new();
+        let mut trait_source_set = SourceIdSet::default();
         let mut trait_sources_cursor = 0usize;
         let mut prev_demanded_traits_len = 0usize;
         let mut naturals_cursor = 0usize;
@@ -819,20 +893,19 @@ impl DeferredResolvedFrontier {
         // completed machines to a fixed point so their typed operator callees
         // and transitive secondary edges are demanded in the same batch.
         loop {
-            let float_sources_start = float_sources.len();
+            new_float_source_set.clear();
             for &symbol in &visited_machines.order[float_visited_cursor..] {
                 if symbols.sealed_intrinsic(symbol)
                     == Some(
                         language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
                     )
                     && let Some(span) = symbols.symbol_provenance_source_span(symbol)
-                    && !float_sources.contains(&span.source_id)
+                    && float_source_set.insert(span.source_id)
                 {
-                    float_sources.push(span.source_id);
+                    new_float_source_set.insert(span.source_id);
                 }
             }
             float_visited_cursor = visited_machines.order.len();
-            let new_float_sources = &float_sources[float_sources_start..];
             next_roots.clear();
             let mut demand_target = |symbol: SymbolHandle| {
                 if !symbol.is_valid() {
@@ -851,10 +924,10 @@ impl DeferredResolvedFrontier {
                 if processed_domains[domain_index] {
                     continue;
                 }
-                let in_subject = !subject_sources.is_empty()
+                let in_subject = !subject_source_set.is_empty()
                     && symbols
                         .symbol_provenance_source_span(domain.symbol)
-                        .is_some_and(|span| subject_sources.contains(&span.source_id));
+                        .is_some_and(|span| subject_source_set.contains(span.source_id));
                 let target_demanded = type_head_symbol(&domain.target_type)
                     .is_some_and(|sym| demanded_types.contains(sym));
                 if !(in_subject || target_demanded || demanded_types.contains(domain.symbol)) {
@@ -864,12 +937,34 @@ impl DeferredResolvedFrontier {
                 demanded_types.insert(domain.symbol);
                 if let Some(policy) = &domain.access_policy {
                     if symbols.get(policy.symbol).kind == symbols::SymbolKind::Conformance {
-                        if let Some(conf) = self
-                            .trees
-                            .conformances
-                            .iter()
-                            .find(|row| row.symbol == policy.symbol)
-                        {
+                        if !conformance_index_built {
+                            conformance_index_built = true;
+                            for (conf_ordinal, row) in self.trees.conformances.iter().enumerate() {
+                                if row.symbol.is_valid() {
+                                    let slot = row.symbol.arena_index() as usize;
+                                    if conformance_by_symbol.len() <= slot {
+                                        conformance_by_symbol.resize(slot + 1, None);
+                                    }
+                                    if conformance_by_symbol[slot].is_none() {
+                                        conformance_by_symbol[slot] =
+                                            Some((row.symbol, conf_ordinal));
+                                    }
+                                }
+                            }
+                        }
+                        let conf_opt = policy
+                            .symbol
+                            .is_valid()
+                            .then(|| {
+                                conformance_by_symbol
+                                    .get(policy.symbol.arena_index() as usize)
+                                    .copied()
+                                    .flatten()
+                                    .filter(|(recorded, _)| *recorded == policy.symbol)
+                                    .map(|(_, conf_ordinal)| &self.trees.conformances[conf_ordinal])
+                            })
+                            .flatten();
+                        if let Some(conf) = conf_opt {
                             for row in &conf.rows {
                                 let target = if row.source.owns_realization() {
                                     crate::names::owned_conformance_realization(&self.trees, row)
@@ -903,10 +998,10 @@ impl DeferredResolvedFrontier {
                 } else {
                     conf.trait_name.as_str()
                 };
-                let in_subject = !subject_sources.is_empty()
+                let in_subject = !subject_source_set.is_empty()
                     && symbols
                         .symbol_provenance_source_span(conf.symbol)
-                        .is_some_and(|span| subject_sources.contains(&span.source_id));
+                        .is_some_and(|span| subject_source_set.contains(span.source_id));
                 let is_selected = selected_provider_conformances
                     .get(conf_index)
                     .copied()
@@ -929,7 +1024,7 @@ impl DeferredResolvedFrontier {
                     || policy_for_demanded_type
                     || (trait_demanded
                         && conf.type_parameters.is_empty()
-                        && !traits_with_selected_provider.contains(&conf.trait_symbol));
+                        && !traits_with_selected_provider.contains(conf.trait_symbol));
                 if !include {
                     continue;
                 }
@@ -946,10 +1041,8 @@ impl DeferredResolvedFrontier {
             }
 
             for &tr in &demanded_traits.order[trait_sources_cursor..] {
-                if let Some(span) = symbols.symbol_source_span(tr)
-                    && !trait_sources.contains(&span.source_id)
-                {
-                    trait_sources.push(span.source_id);
+                if let Some(span) = symbols.symbol_source_span(tr) {
+                    trait_source_set.insert(span.source_id);
                 }
             }
             trait_sources_cursor = demanded_traits.order.len();
@@ -970,10 +1063,10 @@ impl DeferredResolvedFrontier {
                 naturals_cursor = demanded_types.order.len();
             }
             let scan_provider_defaults = (first_iteration
-                && (!subject_sources.is_empty() || !demanded_traits.order.is_empty()))
+                && (!subject_source_set.is_empty() || !demanded_traits.order.is_empty()))
                 || traits_grew;
             let scan_naturals = naturals_found && !naturals_scanned;
-            let scan_floats = !new_float_sources.is_empty();
+            let scan_floats = !new_float_source_set.is_empty();
             first_iteration = false;
             if scan_naturals {
                 naturals_scanned = true;
@@ -983,13 +1076,13 @@ impl DeferredResolvedFrontier {
                     if scan_provider_defaults
                         && machine.name.as_str().ends_with("::provider_defaults")
                     {
-                        let same_source = (!subject_sources.is_empty()
-                            || !trait_sources.is_empty())
+                        let same_source = (!subject_source_set.is_empty()
+                            || !trait_source_set.is_empty())
                             && symbols
                                 .symbol_provenance_source_span(machine.symbol)
                                 .is_some_and(|span| {
-                                    subject_sources.contains(&span.source_id)
-                                        || trait_sources.contains(&span.source_id)
+                                    subject_source_set.contains(span.source_id)
+                                        || trait_source_set.contains(span.source_id)
                                 });
                         let parent_demanded =
                             demanded_traits.contains(symbols.get(machine.symbol).parent);
@@ -1010,7 +1103,7 @@ impl DeferredResolvedFrontier {
                     if scan_floats
                         && symbols
                             .symbol_provenance_source_span(machine.symbol)
-                            .is_some_and(|span| new_float_sources.contains(&span.source_id))
+                            .is_some_and(|span| new_float_source_set.contains(span.source_id))
                     {
                         demand_target(machine.symbol);
                     }
@@ -1294,6 +1387,7 @@ pub(super) fn complete_entry_files(
     if files.is_empty() || lowerer.pending_machine_bodies.is_empty() {
         return Ok(());
     }
+    let file_set = SourceIdSet::from_slice(files);
     let trees = &lowerer.symbol_resolved_trees;
     let mut seen = SymbolSlotSet::default();
     let mut selected = Vec::new();
@@ -1304,7 +1398,7 @@ pub(super) fn complete_entry_files(
         if trees
             .symbols
             .symbol_provenance_source_span(symbol)
-            .is_some_and(|span| files.contains(&span.source_id))
+            .is_some_and(|span| file_set.contains(span.source_id))
         {
             if seen.insert(symbol) {
                 selected.push(symbol);
@@ -1799,5 +1893,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!(batch, vec![leaf]);
+    }
+
+    #[test]
+    fn source_id_set_inline_overflow_and_clear() {
+        let mut set = super::SourceIdSet::from_slice(&[
+            source_text::SourceId(0),
+            source_text::SourceId(63),
+            source_text::SourceId(64),
+            source_text::SourceId(195),
+        ]);
+        assert!(!set.is_empty());
+        assert!(set.contains(source_text::SourceId(0)));
+        assert!(set.contains(source_text::SourceId(63)));
+        assert!(set.contains(source_text::SourceId(64)));
+        assert!(set.contains(source_text::SourceId(195)));
+        assert!(!set.contains(source_text::SourceId(1)));
+        assert!(!set.contains(source_text::SourceId(65)));
+        assert!(!set.insert(source_text::SourceId(64)));
+        assert!(set.insert(source_text::SourceId(200)));
+        assert!(set.contains(source_text::SourceId(200)));
+        set.clear();
+        assert!(set.is_empty());
+        assert!(!set.contains(source_text::SourceId(0)));
+        assert!(!set.contains(source_text::SourceId(195)));
     }
 }
