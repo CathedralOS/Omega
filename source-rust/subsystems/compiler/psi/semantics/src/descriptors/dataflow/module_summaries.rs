@@ -173,24 +173,24 @@ impl<'m> ModuleSummaries<'m> {
                 }
             }
             if any_invalidated {
-                let mut changed = true;
-                while changed {
-                    changed = false;
-                    for (rank, slot) in carried.published.iter().enumerate() {
-                        if invalidated[rank] {
-                            continue;
-                        }
-                        if let Some(entry) = slot.get()
-                            && entry.callees.iter().any(|callee| {
-                                machine_rank(&carried.machines, *callee)
-                                    .is_some_and(|r| invalidated[r])
-                            })
-                        {
-                            invalidated[rank] = true;
-                            changed = true;
+                let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+                for (caller_rank, slot) in carried.published.iter().enumerate() {
+                    if invalidated[caller_rank] {
+                        continue;
+                    }
+                    if let Some(entry) = slot.get() {
+                        for &callee in entry.callees.iter() {
+                            if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
+                                reverse_edges.push((callee_rank, caller_rank));
+                            }
                         }
                     }
                 }
+                propagate_invalidated_callers_bfs(
+                    carried.machines.len(),
+                    &reverse_edges,
+                    &mut invalidated,
+                );
                 for (rank, slot) in carried.published.iter_mut().enumerate() {
                     if invalidated[rank] {
                         *slot = OnceLock::new();
@@ -348,3 +348,68 @@ impl<'m> ModuleSummaries<'m> {
 mod bundle_tests;
 #[cfg(test)]
 mod tests;
+
+fn propagate_invalidated_callers_bfs(
+    machine_count: usize,
+    callee_to_caller_edges: &[(usize, usize)],
+    invalidated: &mut [bool],
+) {
+    if machine_count == 0 || callee_to_caller_edges.is_empty() {
+        return;
+    }
+    let mut caller_counts = vec![0usize; machine_count];
+    for &(callee_rank, _) in callee_to_caller_edges {
+        caller_counts[callee_rank] += 1;
+    }
+    let mut caller_offsets = Vec::with_capacity(machine_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &caller_counts {
+        caller_offsets.push(running_offset);
+        running_offset += count;
+    }
+    caller_offsets.push(running_offset);
+    let mut caller_targets = vec![0usize; running_offset];
+    let mut write_cursors = caller_offsets[..machine_count].to_vec();
+    for &(callee_rank, caller_rank) in callee_to_caller_edges {
+        let cursor = write_cursors[callee_rank];
+        caller_targets[cursor] = caller_rank;
+        write_cursors[callee_rank] = cursor + 1;
+    }
+
+    let mut worklist: Vec<usize> = invalidated
+        .iter()
+        .enumerate()
+        .filter_map(|(rank, &is_inv)| is_inv.then_some(rank))
+        .collect();
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let callee_rank = worklist[head_index];
+        head_index += 1;
+        for &caller_rank in
+            &caller_targets[caller_offsets[callee_rank]..caller_offsets[callee_rank + 1]]
+        {
+            if !invalidated[caller_rank] {
+                invalidated[caller_rank] = true;
+                worklist.push(caller_rank);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod invalidation_bfs_tests {
+    use super::propagate_invalidated_callers_bfs;
+
+    #[test]
+    fn invalidation_bfs_propagates_across_chains_cycles_and_preserves_islands() {
+        // Published callers: 0 -> 1 -> 2 <-> 3; island 4 -> 5; unpublished gap blocks 6 -> 7 (no edge for 6).
+        // Edge direction is (callee_rank, caller_rank).
+        let reverse_edges = [(1, 0), (2, 1), (3, 2), (2, 3), (5, 4)];
+        let mut invalidated = [false, false, false, true, false, false, false, true];
+        propagate_invalidated_callers_bfs(8, &reverse_edges, &mut invalidated);
+        assert_eq!(
+            invalidated,
+            [true, true, true, true, false, false, false, true]
+        );
+    }
+}

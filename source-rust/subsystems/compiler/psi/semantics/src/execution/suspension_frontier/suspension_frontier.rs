@@ -389,39 +389,19 @@ impl BlockLiveness {
             };
         }
 
-        // Pass 2: word-packed backward fixpoint seeded from `use_bits`.
-        let mut entering = use_bits.clone();
-        let mut live_out = vec![0u64; words];
-        loop {
-            let mut changed = false;
-            for b in (0..block_count).rev() {
-                let succ_slice = &succ_targets[succ_offsets[b]..succ_offsets[b + 1]];
-                if succ_slice.is_empty() {
-                    continue;
-                }
-                live_out.fill(0);
-                for &succ in succ_slice {
-                    let succ_base = succ * words;
-                    for w in 0..words {
-                        live_out[w] |= entering[succ_base + w];
-                    }
-                }
-                let base = b * words;
-                for w in 0..words {
-                    let next = use_bits[base + w] | (live_out[w] & !def_bits[base + w]);
-                    if next != entering[base + w] {
-                        entering[base + w] = next;
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                return Self {
-                    names: all_names,
-                    words,
-                    entering,
-                };
-            }
+        // Pass 2: word-packed backward liveness via CSR predecessor worklist.
+        let entering = solve_entering_liveness_worklist(
+            block_count,
+            words,
+            &succ_offsets,
+            &succ_targets,
+            &use_bits,
+            &def_bits,
+        );
+        Self {
+            names: all_names,
+            words,
+            entering,
         }
     }
 
@@ -726,5 +706,106 @@ pub fn call_site(
         crossing: plan.crossing,
         target: plan.target,
         frontier_commitment: terminal_psi::suspension_frontier_commitment(&module.identities, plan),
+    }
+}
+
+fn solve_entering_liveness_worklist(
+    block_count: usize,
+    words_per_block: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    use_bits: &[u64],
+    def_bits: &[u64],
+) -> Vec<u64> {
+    let mut entering = use_bits.to_vec();
+    if block_count == 0 || words_per_block == 0 || succ_targets.is_empty() {
+        return entering;
+    }
+    let mut pred_counts = vec![0usize; block_count];
+    for &succ_block in succ_targets {
+        pred_counts[succ_block] += 1;
+    }
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(running_offset);
+        running_offset += count;
+    }
+    pred_offsets.push(running_offset);
+    let mut pred_targets = vec![0usize; running_offset];
+    let mut write_cursors = pred_offsets[..block_count].to_vec();
+    for block_index in 0..block_count {
+        for &succ_block in &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]] {
+            let cursor = write_cursors[succ_block];
+            pred_targets[cursor] = block_index;
+            write_cursors[succ_block] = cursor + 1;
+        }
+    }
+
+    // Seed blocks with successors in ascending order so LIFO pops visit reverse order first.
+    let mut worklist: Vec<usize> = Vec::with_capacity(block_count);
+    let mut in_worklist = vec![false; block_count];
+    for block_index in 0..block_count {
+        if succ_offsets[block_index] < succ_offsets[block_index + 1] {
+            worklist.push(block_index);
+            in_worklist[block_index] = true;
+        }
+    }
+    let mut live_out = vec![0u64; words_per_block];
+    while let Some(block_index) = worklist.pop() {
+        in_worklist[block_index] = false;
+        let succ_slice = &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]];
+        live_out.fill(0);
+        for &succ_block in succ_slice {
+            let succ_base = succ_block * words_per_block;
+            for word_index in 0..words_per_block {
+                live_out[word_index] |= entering[succ_base + word_index];
+            }
+        }
+        let block_base = block_index * words_per_block;
+        let mut block_changed = false;
+        for word_index in 0..words_per_block {
+            let next_word = use_bits[block_base + word_index]
+                | (live_out[word_index] & !def_bits[block_base + word_index]);
+            if next_word != entering[block_base + word_index] {
+                entering[block_base + word_index] = next_word;
+                block_changed = true;
+            }
+        }
+        if block_changed {
+            for &pred_block in
+                &pred_targets[pred_offsets[block_index]..pred_offsets[block_index + 1]]
+            {
+                if !in_worklist[pred_block] {
+                    in_worklist[pred_block] = true;
+                    worklist.push(pred_block);
+                }
+            }
+        }
+    }
+    entering
+}
+
+#[cfg(test)]
+mod liveness_worklist_tests {
+    use super::solve_entering_liveness_worklist;
+
+    #[test]
+    fn entering_liveness_worklist_handles_loop_backedges_and_kills() {
+        // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge), 3 -> {}
+        // Names: n0=bit0, n1=bit1, n2=bit2, n3=bit3.
+        let succ_offsets = [0usize, 1, 3, 4, 4];
+        let succ_targets = [1usize, 2, 3, 1];
+        let use_bits = [0u64, 0b0010, 0b1000, 0b0001];
+        let def_bits = [0b0010u64, 0b1100, 0, 0];
+        let entering = solve_entering_liveness_worklist(
+            4,
+            1,
+            &succ_offsets,
+            &succ_targets,
+            &use_bits,
+            &def_bits,
+        );
+        assert_eq!(entering, vec![0b0001, 0b0011, 0b1011, 0b0001]);
     }
 }

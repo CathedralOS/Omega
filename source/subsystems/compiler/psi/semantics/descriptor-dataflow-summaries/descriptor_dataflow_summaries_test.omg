@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -151,4 +150,20 @@ machine test_written_effect_ordinal_index()
     assert_true(!miss.found);
     assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 3u64, 0u64, 16u64));
     assert_true(len == 3u64);
+}
+
+machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
+    satisfies DescriptorDataflowSummariesTests::run
+    crashes? Trap
+{
+    // 0 -> 1 -> 2 <-> 3 (all published); 4 -> 5 (clean island, published);
+    // 6 (published) -> 7 (unpublished!) -> 3 (mutated): 6 must survive because 7 is unpublished.
+    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 8u64,
+        published_mask: 127u64, // bits 0..=6 published, bit 7 unpublished
+        callee_masks: [2u64, 4u64, 8u64, 4u64, 32u64, 0u64, 128u64, 8u64]
+    };
+    // Mutating rank 3 (bit 3 = 8) invalidates {0, 1, 2, 3}; surviving published are {4, 5, 6} = 16 + 32 + 64 = 112.
+    let surviving: u64 = |ms|::surviving_summaries_after_mutation(graph, 8u64);
+    assert_true(surviving == 112u64);
 }
