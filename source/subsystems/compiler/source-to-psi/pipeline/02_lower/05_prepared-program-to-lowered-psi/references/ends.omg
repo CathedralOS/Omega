@@ -376,8 +376,7 @@ machine copy_ops_step(
                 true -> {
                     out_ops[out_start + offset] = in_ops[in_start + offset];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_ops_step(in_ops, in_start, count, offset + 1u64, out_ops, out_start)
         }
@@ -826,8 +825,7 @@ machine shift_relocated_step(
                 true -> {
                     relocated[0u64] = key;
                 },
-                false -> {
-                }
+                false -> {}
             };
             0u64
         },
@@ -867,8 +865,7 @@ machine sort_relocated_step(
                     let key: RelocationPair = relocated[idx];
                     _ = shift_relocated_step(relocated, idx, key);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_relocated_step(relocated, count, idx + 1u64)
         }
@@ -930,12 +927,10 @@ machine relocate_obligations_inplace_step(
                         true -> {
                             obligations[idx] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             relocate_obligations_inplace_step(obligations, relocated, reloc_count, idx + 1u64)
         }
@@ -960,8 +955,7 @@ machine relocate_contracts_inplace_step(
                 true -> {
                     contracts[idx] = CollectionContractEntry { point: relocated[found].after };
                 },
-                false -> {
-                }
+                false -> {}
             };
             relocate_contracts_inplace_step(contracts, relocated, reloc_count, idx + 1u64)
         }
@@ -1043,16 +1037,14 @@ public machine install_machine_reference_ends(
                                 true -> {
                                     _ = sort_relocated_step(@mutable relocated[..], proc.relocated_count, 1u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match proc.relocated_count > 0u64 {
                                 true -> {
                                     _ = relocate_obligations_inplace_step(obligations, @relocated[..], proc.relocated_count, 0u64);
                                     _ = relocate_contracts_inplace_step(contracts, @relocated[..], proc.relocated_count, 0u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             InstallEndsResult {
                                 status: REFUSAL_OK,
@@ -1136,5 +1128,304 @@ public machine find_unique_formation_loan(
                 }
             }
         }
+    }
+}
+
+// 1:1 mirror of Stage 05 `references/results.rs` dense ID bitsets (`callers`,
+// `view_reborrows`) and `OperationPositionTable` (dense O(1) operation
+// positions with sorted binary-search sparse fallback).
+
+public data DenseIdBitsetState [copy] {
+    member_count: u64;
+}
+
+public machine new_dense_id_bitset_state(
+) -> DenseIdBitsetState {
+    DenseIdBitsetState { member_count: 0u64 }
+}
+
+public machine insert_dense_id(
+    bitset_state: @mutable DenseIdBitsetState,
+    words: @mutable [u64],
+    item_id: u64
+) -> bool {
+    match item_id == 0u64 {
+        true -> false,
+        false -> {
+            let zero_based: u64 = item_id - 1u64;
+            let word_index: u64 = zero_based / 64u64;
+            let bit_index: u64 = zero_based % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> {
+                    let mask: u64 = 1u64 << bit_index;
+                    let existing_word: u64 = words[word_index];
+                    let already_present: bool = (existing_word & mask) != 0u64;
+                    match already_present {
+                        true -> false,
+                        false -> {
+                            words[word_index] = existing_word | mask;
+                            match bitset_state.member_count < 18446744073709551615u64 {
+                                true -> {
+                                    bitset_state.member_count = bitset_state.member_count + 1u64;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine contains_dense_id(
+    words: @[u64],
+    item_id: u64
+) -> bool {
+    match item_id == 0u64 {
+        true -> false,
+        false -> {
+            let zero_based: u64 = item_id - 1u64;
+            let word_index: u64 = zero_based / 64u64;
+            let bit_index: u64 = zero_based % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> (words[word_index] & (1u64 << bit_index)) != 0u64
+            }
+        }
+    }
+}
+
+public data DescriptorPosition [copy] {
+    present: bool;
+    block_id: u64;
+    position: u64;
+}
+
+public data SparseOperationPosition [copy] {
+    operation_id: u64;
+    block_id: u64;
+    position: u64;
+}
+
+public data OperationPositionTableState [copy] {
+    dense_limit: u64;
+    sparse_count: u64;
+}
+
+public machine new_operation_position_table_state(
+    operation_count: u64,
+    max_operation_id: u64,
+    dense_capacity: u64
+) -> OperationPositionTableState {
+    let double_count: u64 = match operation_count <= 9223372036854775807u64 {
+        true -> operation_count * 2u64,
+        false -> 18446744073709551615u64
+    };
+    let dense_cap: u64 = match double_count < 64u64 {
+        true -> 64u64,
+        false -> double_count
+    };
+    let dense_limit: u64 = match max_operation_id <= dense_cap && max_operation_id <= dense_capacity {
+        true -> max_operation_id,
+        false -> 0u64
+    };
+    OperationPositionTableState { dense_limit: dense_limit, sparse_count: 0u64 }
+}
+
+public machine record_operation_position(
+    table_state: @mutable OperationPositionTableState,
+    dense_positions: @mutable [DescriptorPosition],
+    sparse_positions: @mutable [SparseOperationPosition],
+    operation_id: u64,
+    block_id: u64,
+    after_position: u64
+) -> bool {
+    match operation_id >= 1u64 && operation_id - 1u64 < table_state.dense_limit && operation_id - 1u64 < dense_positions.length {
+        true -> {
+            let operation_index: u64 = operation_id - 1u64;
+            dense_positions[operation_index] = DescriptorPosition { present: true, block_id: block_id, position: after_position };
+            true
+        },
+        false -> {
+            let sparse_index: u64 = table_state.sparse_count;
+            match sparse_index < sparse_positions.length {
+                false -> false,
+                true -> {
+                    sparse_positions[sparse_index] = SparseOperationPosition {
+                        operation_id: operation_id,
+                        block_id: block_id,
+                        position: after_position
+                    };
+                    table_state.sparse_count = sparse_index + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine insert_sparse_position_shift_step(
+    sparse_positions: @mutable [SparseOperationPosition],
+    entry: SparseOperationPosition,
+    slot_index: u64
+) -> u64
+    requires slot_index < sparse_positions.length
+    terminates by slot_index
+{
+    transition slot_index == 0u64 {
+        true -> {
+            sparse_positions[0u64] = entry;
+            0u64
+        },
+        false -> {
+            let prev: SparseOperationPosition = sparse_positions[slot_index - 1u64];
+            match entry.operation_id < prev.operation_id {
+                true -> {
+                    sparse_positions[slot_index] = prev;
+                    insert_sparse_position_shift_step(sparse_positions, entry, slot_index - 1u64)
+                },
+                false -> {
+                    sparse_positions[slot_index] = entry;
+                    slot_index
+                }
+            }
+        }
+    }
+}
+
+machine sort_sparse_positions_step(
+    sparse_positions: @mutable [SparseOperationPosition],
+    sparse_count: u64,
+    cursor_index: u64
+) -> u64
+    requires sparse_count <= sparse_positions.length
+    requires cursor_index <= sparse_count
+    terminates by sparse_count - cursor_index
+{
+    transition cursor_index == sparse_count {
+        true -> sparse_count,
+        false -> {
+            let entry: SparseOperationPosition = sparse_positions[cursor_index];
+            _ = insert_sparse_position_shift_step(sparse_positions, entry, cursor_index);
+            sort_sparse_positions_step(sparse_positions, sparse_count, cursor_index + 1u64)
+        }
+    }
+}
+
+machine is_sparse_positions_sorted_step(
+    sparse_positions: @[SparseOperationPosition],
+    sparse_count: u64,
+    cursor_index: u64
+) -> bool
+    requires sparse_count <= sparse_positions.length
+    requires cursor_index <= sparse_count
+    terminates by sparse_count - cursor_index
+{
+    transition cursor_index >= sparse_count {
+        true -> true,
+        false ->
+            match cursor_index == 0u64 {
+                true -> is_sparse_positions_sorted_step(sparse_positions, sparse_count, 1u64),
+                false ->
+                    match sparse_positions[cursor_index - 1u64].operation_id <= sparse_positions[cursor_index].operation_id {
+                        false -> false,
+                        true -> is_sparse_positions_sorted_step(sparse_positions, sparse_count, cursor_index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine finish_operation_position_table(
+    table_state: OperationPositionTableState,
+    sparse_positions: @mutable [SparseOperationPosition]
+) -> u64 {
+    let sparse_limit: u64 = match table_state.sparse_count <= sparse_positions.length {
+        true -> table_state.sparse_count,
+        false -> sparse_positions.length
+    };
+    match sparse_limit > 1u64 && !is_sparse_positions_sorted_step(@sparse_positions[..], sparse_limit, 1u64) {
+        true -> sort_sparse_positions_step(sparse_positions, sparse_limit, 1u64),
+        false -> sparse_limit
+    }
+}
+
+machine bsearch_sparse_position_step(
+    sparse_positions: @[SparseOperationPosition],
+    target_operation_id: u64,
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64
+) -> DescriptorPosition
+    requires low_index <= high_index
+    requires high_index <= sparse_positions.length
+    terminates by steps_remaining
+{
+    transition low_index == high_index || steps_remaining == 0u64 {
+        true -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match low_index <= mid_index && mid_index < high_index {
+                false -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
+                true -> {
+                    let row: SparseOperationPosition = sparse_positions[mid_index];
+                    match row.operation_id == target_operation_id {
+                        true -> DescriptorPosition {
+                                present: true,
+                                block_id: row.block_id,
+                                position: row.position
+                            },
+                        false ->
+                            match row.operation_id < target_operation_id {
+                                true ->
+                                    bsearch_sparse_position_step(sparse_positions, target_operation_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                                false -> bsearch_sparse_position_step(sparse_positions, target_operation_id, low_index, mid_index, steps_remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_formation_position(
+    table_state: OperationPositionTableState,
+    dense_positions: @[DescriptorPosition],
+    sparse_positions: @[SparseOperationPosition],
+    point: ProgramPoint
+) -> DescriptorPosition {
+    match point.kind == POINT_BLOCK_ENTRY {
+        true -> DescriptorPosition { present: true, block_id: point.id, position: 0u64 },
+        false ->
+            match point.kind == POINT_AFTER_OP {
+                false -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
+                true -> {
+                    let operation_id: u64 = point.id;
+                    match operation_id >= 1u64 && operation_id - 1u64 < table_state.dense_limit && operation_id - 1u64 < dense_positions.length {
+                        true -> {
+                            let dense_row: DescriptorPosition = dense_positions[operation_id - 1u64];
+                            match dense_row.present {
+                                true -> dense_row,
+                                false -> {
+                                    let sparse_limit: u64 = match table_state.sparse_count <= sparse_positions.length {
+                                        true -> table_state.sparse_count,
+                                        false -> sparse_positions.length
+                                    };
+                                    bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit, sparse_limit)
+                                }
+                            }
+                        },
+                        false -> {
+                            let sparse_limit: u64 = match table_state.sparse_count <= sparse_positions.length {
+                                true -> table_state.sparse_count,
+                                false -> sparse_positions.length
+                            };
+                            bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit, sparse_limit)
+                        }
+                    }
+                }
+            }
     }
 }
