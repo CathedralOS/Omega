@@ -330,11 +330,168 @@ pub(crate) fn returned_referents(
 
 /// Each dependency is a returned field of a particular callee and the
 /// formal lender whose actual argument reached the current return.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Lender {
     machine: MachineId,
     field: Vec<StructuralPathSegment>,
     input: Input,
+}
+
+#[derive(Default)]
+struct LenderInterner {
+    entries: Vec<Lender>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl LenderInterner {
+    fn key_hash(lender: &Lender) -> u64 {
+        use std::hash::BuildHasher as _;
+        arena::BuildIndexHasher.hash_one(lender)
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            Self::place_slot(&mut slots, hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get(&self, entry_index: usize) -> Option<&Lender> {
+        self.entries.get(entry_index)
+    }
+
+    fn intern(&mut self, lender: Lender) -> usize {
+        let hash = Self::key_hash(&lender);
+        let Some(slots) = &self.slots else {
+            if let Some((entry_index, _)) =
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .find(|(entry_index, existing)| {
+                        self.hashes[*entry_index] == hash && **existing == lender
+                    })
+            {
+                return entry_index;
+            }
+            let entry_index = self.entries.len();
+            self.entries.push(lender);
+            self.hashes.push(hash);
+            if self.entries.len() > RETURNED_REFERENCES_INLINE_LIMIT {
+                self.rebuild_slots((RETURNED_REFERENCES_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return entry_index;
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                None => break,
+                Some(entry_index) => {
+                    if self.hashes[entry_index] == hash && self.entries[entry_index] == lender {
+                        return entry_index;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(lender);
+        self.hashes.push(hash);
+        if self.entries.len().saturating_mul(4) >= slots.len().saturating_mul(3) {
+            let new_capacity = slots.len().saturating_mul(2);
+            self.rebuild_slots(new_capacity);
+        } else if let Some(slots) = &mut self.slots {
+            slots[slot_position] = Some(entry_index);
+        }
+        entry_index
+    }
+}
+
+#[derive(Default)]
+struct SeenReachingStates {
+    entries: Vec<(DescriptorPosition, DescriptorLocation)>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl SeenReachingStates {
+    fn key_hash(position: DescriptorPosition, location: &DescriptorLocation) -> u64 {
+        use std::hash::BuildHasher as _;
+        arena::BuildIndexHasher.hash_one((position, location))
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            Self::place_slot(&mut slots, hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, position: DescriptorPosition, location: &DescriptorLocation) -> bool {
+        let hash = Self::key_hash(position, location);
+        let Some(slots) = &self.slots else {
+            if self.entries.iter().zip(&self.hashes).any(
+                |((existing_pos, existing_loc), &existing_hash)| {
+                    existing_hash == hash && *existing_pos == position && existing_loc == location
+                },
+            ) {
+                return false;
+            }
+            self.entries.push((position, location.clone()));
+            self.hashes.push(hash);
+            if self.entries.len() > RETURNED_REFERENCES_INLINE_LIMIT {
+                self.rebuild_slots((RETURNED_REFERENCES_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                None => break,
+                Some(entry_index) => {
+                    if self.hashes[entry_index] == hash
+                        && self.entries[entry_index].0 == position
+                        && self.entries[entry_index].1 == *location
+                    {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((position, location.clone()));
+        self.hashes.push(hash);
+        if self.entries.len().saturating_mul(4) >= slots.len().saturating_mul(3) {
+            let new_capacity = slots.len().saturating_mul(2);
+            self.rebuild_slots(new_capacity);
+        } else if let Some(slots) = &mut self.slots {
+            slots[slot_position] = Some(entry_index);
+        }
+        true
+    }
 }
 
 impl Lender {
@@ -395,8 +552,8 @@ fn lender_type(
     root: Lender,
 ) -> Option<StructuralTypeId> {
     let types = &module.types.structural_types;
-    let mut requests = vec![root.clone()];
-    let mut positions = vec![(root, 0usize)];
+    let mut requests = LenderInterner::default();
+    requests.intern(root);
     let mut rows = Vec::new();
     while let Some(request) = requests.get(rows.len()).cloned() {
         let machine = module.machine(request.machine)?;
@@ -436,21 +593,7 @@ fn lender_type(
                     for child in
                         request.forwarded_lenders(module, analysis, position, callee, &suffix)?
                     {
-                        let index = match find_sorted_slot_by(&positions, |(existing, _)| {
-                            existing.cmp(&child)
-                        }) {
-                            Ok(pos) => positions[pos].1,
-                            Err(pos) => {
-                                let idx = requests.len();
-                                requests.push(child.clone());
-                                if pos == positions.len() {
-                                    positions.push((child, idx));
-                                } else {
-                                    positions.insert(pos, (child, idx));
-                                }
-                                idx
-                            }
-                        };
+                        let index = requests.intern(child);
                         dependencies.push(Some(index));
                     }
                 }
@@ -634,15 +777,8 @@ fn reaching_source(
     mut location: DescriptorLocation,
 ) -> Option<Source> {
     let row = graph.find(machine)?;
-    let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
-    while let Err(pos) = find_sorted_slot_by(&visited, |(p, loc)| {
-        p.cmp(&at).then_with(|| loc.cmp(&location))
-    }) {
-        if pos == visited.len() {
-            visited.push((at, location.clone()));
-        } else {
-            visited.insert(pos, (at, location.clone()));
-        }
+    let mut visited = SeenReachingStates::default();
+    while visited.insert(at, &location) {
         let sources = projected_stored_sources_in(
             types,
             graph,
@@ -742,5 +878,46 @@ mod returned_references_tests {
         assert_eq!(table.get(&shared_field).map(<[_]>::len), Some(25));
         assert!(table.field_table(&shared_field).unwrap().slots.is_some());
         assert_eq!(table.referent(&shared_field, 2, &query_origin), None);
+    }
+
+    #[test]
+    fn lender_interner_and_seen_reaching_states_promote_past_inline_threshold() {
+        use super::{DescriptorLocation, Lender, LenderInterner, SeenReachingStates};
+        use semantic_vocabulary::{BlockId, MachineId, PlaceId};
+
+        let mut interner = LenderInterner::default();
+        let make_lender = |step: u64| Lender {
+            machine: MachineId::new(step).unwrap(),
+            field: vec![StructuralPathSegment::FixedIndex(step)],
+            input: ((step % 3) as usize, Vec::new()),
+        };
+        for step in (1u64..=16u64).rev() {
+            let idx = interner.intern(make_lender(step));
+            assert_eq!(interner.intern(make_lender(step)), idx);
+        }
+        assert!(interner.slots.is_none());
+        for step in (17u64..=36u64).rev() {
+            let idx = interner.intern(make_lender(step));
+            assert_eq!(interner.intern(make_lender(step)), idx);
+        }
+        assert!(interner.slots.is_some());
+        assert_eq!(interner.entries.len(), 36);
+        for step in 1u64..=36u64 {
+            let idx = interner.intern(make_lender(step));
+            assert!(interner.get(idx) == Some(&make_lender(step)));
+        }
+
+        let mut seen = SeenReachingStates::default();
+        let block = BlockId::new(1).unwrap();
+        for step in (1u64..=36u64).rev() {
+            let loc = DescriptorLocation {
+                root: PlaceId::new(step).unwrap(),
+                path: Vec::new(),
+            };
+            assert!(seen.insert((block, step as u32), &loc));
+            assert!(!seen.insert((block, step as u32), &loc));
+        }
+        assert!(seen.slots.is_some());
+        assert_eq!(seen.entries.len(), 36);
     }
 }
