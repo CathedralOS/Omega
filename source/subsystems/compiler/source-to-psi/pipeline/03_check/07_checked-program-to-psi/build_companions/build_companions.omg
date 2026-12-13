@@ -152,49 +152,111 @@ machine operands_are_sorted_loop(
     }
 }
 
-machine insert_operand_loop(
+machine sift_down_operands(
     operands: @mutable [DesignatedOperandRow],
-    value: DesignatedOperandRow,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < operands.length
-    terminates by scan_index
+    requires heap_length <= operands.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            operands[0u64] = value;
-        },
-        false -> {
-            let previous: DesignatedOperandRow = operands[scan_index - 1u64];
-            match operand_site_less_than(value.machine_id, value.operation_id, previous.machine_id, previous.operation_id) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < operands.length {
+                false -> {},
                 true -> {
-                    operands[scan_index] = previous;
-                    insert_operand_loop(operands, value, scan_index - 1u64)
-                },
-                false -> {
-                    operands[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match operand_site_less_than(
+                            operands[root_index].machine_id,
+                            operands[root_index].operation_id,
+                            operands[left_child].machine_id,
+                            operands[left_child].operation_id
+                        ) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < operands.length {
+                        true ->
+                            match operand_site_less_than(
+                                    operands[largest_with_left].machine_id,
+                                    operands[largest_with_left].operation_id,
+                                    operands[right_child].machine_id,
+                                    operands[right_child].operation_id
+                                ) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: DesignatedOperandRow = operands[root_index];
+                            operands[root_index] = operands[largest_index];
+                            operands[largest_index] = saved_root;
+                            sift_down_operands(operands, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_operands_loop(
+machine build_operands_heap(
     operands: @mutable [DesignatedOperandRow],
-    operand_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= operands.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_operands(operands, heap_length, root_index, 64u64);
+            build_operands_heap(operands, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_operands_heap(
+    operands: @mutable [DesignatedOperandRow],
+    heap_length: u64
+)
+    requires heap_length <= operands.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_operand: DesignatedOperandRow = operands[0u64];
+            operands[0u64] = operands[last_index];
+            operands[last_index] = top_operand;
+            sift_down_operands(operands, last_index, 0u64, 64u64);
+            extract_operands_heap(operands, last_index)
+        }
+    }
+}
+
+machine sort_operands_heapsort(
+    operands: @mutable [DesignatedOperandRow],
+    operand_count: u64
 )
     requires operand_count <= operands.length
-    requires current_index <= operand_count
-    terminates by operand_count - current_index
 {
-    match current_index < operand_count {
+    match operand_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let value: DesignatedOperandRow = operands[current_index];
-            insert_operand_loop(operands, value, current_index);
-            sort_operands_loop(operands, operand_count, current_index + 1u64)
+            build_operands_heap(operands, operand_count, operand_count / 2u64);
+            extract_operands_heap(operands, operand_count);
         }
     }
 }
@@ -211,7 +273,7 @@ public machine sort_designated_operands_guarded(
             match operands_are_sorted_loop(operands, operand_count, 1u64) {
                 true -> false,
                 false -> {
-                    sort_operands_loop(operands, operand_count, 1u64);
+                    sort_operands_heapsort(operands, operand_count);
                     true
                 }
             }
@@ -375,8 +437,7 @@ machine sort_shapes_loop(
     terminates by shape_count - current_index
 {
     match current_index < shape_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let value: LocatorShapeNode = shapes[current_index];
             insert_shape_node_loop(shapes, value, current_index);
@@ -415,8 +476,7 @@ public machine finalize_locator_shape_rows(
         true -> 0u64,
         false -> {
             match shapes_are_sorted_loop(shapes, shape_count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     sort_shapes_loop(shapes, shape_count, 1u64);
                 }

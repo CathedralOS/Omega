@@ -392,48 +392,101 @@ machine witness_scopes_are_sorted_loop(
     }
 }
 
-machine insert_witness_scope_loop(
+machine sift_down_witness_scopes(
     scopes: @mutable [WitnessScopeKey],
-    value: WitnessScopeKey,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < scopes.length
-    terminates by scan_index
+    requires heap_length <= scopes.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            scopes[0u64] = value;
-        },
-        false -> {
-            let previous: WitnessScopeKey = scopes[scan_index - 1u64];
-            match witness_scope_less_than(value, previous) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < scopes.length {
+                false -> {},
                 true -> {
-                    scopes[scan_index] = previous;
-                    insert_witness_scope_loop(scopes, value, scan_index - 1u64)
-                },
-                false -> {
-                    scopes[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match witness_scope_less_than(scopes[root_index], scopes[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < scopes.length {
+                        true ->
+                            match witness_scope_less_than(scopes[largest_with_left], scopes[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: WitnessScopeKey = scopes[root_index];
+                            scopes[root_index] = scopes[largest_index];
+                            scopes[largest_index] = saved_root;
+                            sift_down_witness_scopes(scopes, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_witness_scopes_loop(
+machine build_witness_scopes_heap(
     scopes: @mutable [WitnessScopeKey],
-    scope_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires scope_count <= scopes.length
-    requires current_index <= scope_count
-    terminates by scope_count - current_index
+    requires heap_length <= scopes.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match current_index == scope_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: WitnessScopeKey = scopes[current_index];
-            insert_witness_scope_loop(scopes, value, current_index);
-            sort_witness_scopes_loop(scopes, scope_count, current_index + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_witness_scopes(scopes, heap_length, root_index, 64u64);
+            build_witness_scopes_heap(scopes, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_witness_scopes_heap(
+    scopes: @mutable [WitnessScopeKey],
+    heap_length: u64
+)
+    requires heap_length <= scopes.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_scope: WitnessScopeKey = scopes[0u64];
+            scopes[0u64] = scopes[last_index];
+            scopes[last_index] = top_scope;
+            sift_down_witness_scopes(scopes, last_index, 0u64, 64u64);
+            extract_witness_scopes_heap(scopes, last_index)
+        }
+    }
+}
+
+machine sort_witness_scopes_heapsort(
+    scopes: @mutable [WitnessScopeKey],
+    scope_count: u64
+)
+    requires scope_count <= scopes.length
+{
+    match scope_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_witness_scopes_heap(scopes, scope_count, scope_count / 2u64);
+            extract_witness_scopes_heap(scopes, scope_count);
         }
     }
 }
@@ -486,7 +539,7 @@ public machine collect_package_witness_scopes(
                     match witness_scopes_are_sorted_loop(out_scopes, scope_count, 1u64) {
                         true -> {},
                         false -> {
-                            sort_witness_scopes_loop(out_scopes, scope_count, 1u64);
+                            sort_witness_scopes_heapsort(out_scopes, scope_count);
                         }
                     };
                     dedup_sorted_witness_scopes_loop(out_scopes, scope_count, 1u64, 1u64)
@@ -679,48 +732,101 @@ machine record_fields_are_sorted_loop(
     }
 }
 
-machine insert_record_field_loop(
+machine sift_down_record_fields(
     fields: @mutable [RecordFieldIdentity],
-    value: RecordFieldIdentity,
-    scan_index: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires scan_index < fields.length
-    terminates by scan_index
+    requires heap_length <= fields.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match scan_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            fields[0u64] = value;
-        },
-        false -> {
-            let previous: RecordFieldIdentity = fields[scan_index - 1u64];
-            match value.field_id < previous.field_id {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < fields.length {
+                false -> {},
                 true -> {
-                    fields[scan_index] = previous;
-                    insert_record_field_loop(fields, value, scan_index - 1u64)
-                },
-                false -> {
-                    fields[scan_index] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match fields[root_index].field_id < fields[left_child].field_id {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < fields.length {
+                        true ->
+                            match fields[largest_with_left].field_id < fields[right_child].field_id {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: RecordFieldIdentity = fields[root_index];
+                            fields[root_index] = fields[largest_index];
+                            fields[largest_index] = saved_root;
+                            sift_down_record_fields(fields, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_record_fields_loop(
+machine build_record_fields_heap(
     fields: @mutable [RecordFieldIdentity],
-    field_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires field_count <= fields.length
-    requires current_index <= field_count
-    terminates by field_count - current_index
+    requires heap_length <= fields.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match current_index == field_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: RecordFieldIdentity = fields[current_index];
-            insert_record_field_loop(fields, value, current_index);
-            sort_record_fields_loop(fields, field_count, current_index + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_record_fields(fields, heap_length, root_index, 64u64);
+            build_record_fields_heap(fields, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_record_fields_heap(
+    fields: @mutable [RecordFieldIdentity],
+    heap_length: u64
+)
+    requires heap_length <= fields.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_field: RecordFieldIdentity = fields[0u64];
+            fields[0u64] = fields[last_index];
+            fields[last_index] = top_field;
+            sift_down_record_fields(fields, last_index, 0u64, 64u64);
+            extract_record_fields_heap(fields, last_index)
+        }
+    }
+}
+
+machine sort_record_fields_heapsort(
+    fields: @mutable [RecordFieldIdentity],
+    field_count: u64
+)
+    requires field_count <= fields.length
+{
+    match field_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_record_fields_heap(fields, field_count, field_count / 2u64);
+            extract_record_fields_heap(fields, field_count);
         }
     }
 }
@@ -737,7 +843,7 @@ public machine sort_record_fields_guarded(
             match record_fields_are_sorted_loop(fields, field_count, 1u64) {
                 true -> false,
                 false -> {
-                    sort_record_fields_loop(fields, field_count, 1u64);
+                    sort_record_fields_heapsort(fields, field_count);
                     true
                 }
             }
