@@ -271,7 +271,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
-    for suite in ("record_operands", "byte_call_results", "byte_bindings"):
+    for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
@@ -294,6 +294,14 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
             assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
             tapes.append(result.stdout)
         assert tapes[0] == tapes[1], name
+
+    # Exact integers can exceed a machine word. Decline these inputs
+    # before wrapping could manufacture a different literal.
+    for name, packet, outcome, _ in fixture_rows(directory / "word_literal_overflow"):
+        assert outcome == "refuse"
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert (result.returncode, result.stdout, result.stderr) == (246, b"", b""), (name, compiler)
 
     # A named reference can still be projected and forwarded after binding.
     source = b"""

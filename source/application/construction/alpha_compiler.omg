@@ -274,7 +274,7 @@ machine expr_lit_int(
 {
     let iv: u64 = st.tok_val;
     |acor|::emit_imm(st, 0, iv);
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::integer_kind(iv);
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -824,7 +824,7 @@ machine emit_const_val(
 {
     let cv: u64 = st.c_val[ci];
     |acor|::emit_imm(st, 0, cv);
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::integer_kind(cv);
 }
 
 // Keep the record declaration only while the result is the reference
@@ -2025,6 +2025,7 @@ machine check_byte_value(
 ) {
     transition {
         !expected -> {},
+        |acor|::outside_byte(st.last_expr_kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         st.last_expr_kind == |acor|::EXPR_CALL -> {
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, BYTE_RESULT);
@@ -2686,11 +2687,15 @@ machine parse_const_decl(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
-    _ = |acor|::parse_type_and_size(st);
+    let encoded: u64 = |acor|::parse_type_and_size(st);
     |acor|::expect(st, |acor|::TK_EQ);
     let val: u64 = st.tok_val;
     |acor|::expect(st, |acor|::TK_INT);
     |acor|::expect(st, |acor|::TK_SEMI);
+    match encoded / 1000000 == |acor|::BYTE_SLOT && |acor|::outside_byte(|acor|::integer_kind(val)) {
+        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        _ -> {}
+    };
     |acor|::add_const(st, s, l, val);
 }
 

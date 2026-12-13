@@ -39,6 +39,10 @@ public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
 public const EXPR_IMPLICIT_RECORD: u64 = 5;
 public const EXPR_CALL: u64 = 6;
 public const EXPR_NONBYTE: u64 = 7;
+// Preserve a nonzero literal's sign until the expression has a destination.
+public const EXPR_POSITIVE_BYTE: u64 = 8;
+public const EXPR_NEGATIVE_BYTE: u64 = 9;
+public const EXPR_LARGE_INTEGER: u64 = 10;
 
 // Named scalar slots all occupy eight bytes. Keep the declared byte
 // distinction in the kind alongside the existing reference and array kinds.
@@ -917,30 +921,69 @@ machine lex_int(
     let p: u64 = st.pos;
     let end: u64 = st.src_end;
     match p <= end {
-        true -> lex_int_loop(st, p, end),
+        true -> lex_int_loop(st, p, end, 0, 0),
         _ -> {}
     };
     st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 
+    // Multiply two 32-bit limbs by ten. The carry stays small and Alpha
+    // never has to compare or divide a value with the sign bit set.
     machine lex_int_loop(
         st: @mutable CompilerState,
         p: u64,
-        end: u64
+        end: u64,
+        low: u64,
+        high: u64
     )
-        requires p <= end
+        requires p <= end, low < LIMB_BASE, high < LIMB_BASE
         terminates by end - p
     {
         let cont: bool = p < end && is_digit(pkt_at(st, p));
         transition cont {
             true -> {
-                let d: u64 = (((pkt_at(st, p) as u64) as + |numeric_policy|::Wrapping) - 48) as - |numeric_policy|::Wrapping;
-                st.tok_val = (((st.tok_val as + |numeric_policy|::Wrapping) * 10) + d) as - |numeric_policy|::Wrapping;
+                // The low nibble of an ASCII decimal digit is its value.
+                let digit: u64 = pkt_at(st, p) as u64 % 16;
+                let next_low: u64 = low * 10 + digit;
+                let next_high: u64 = high * 10 + next_low / LIMB_BASE;
                 st.pos = p + 1;
-                lex_int_loop(st, p + 1, end)
+                transition next_high < LIMB_BASE {
+                    true -> lex_int_loop(st, p + 1, end, next_low % LIMB_BASE, next_high),
+                    _ -> set_err(st, ERR_UNSUPPORTED)
+                }
             },
-            _ -> {}
+            _ -> {
+                st.tok_val = high * LIMB_BASE + low;
+            }
         }
     }
+}
+
+public machine integer_kind(
+    value: u64
+) -> u64 {
+    // Normalize Alpha's signed remainder before comparing with the word.
+    transition {
+        value == 0 -> 0,
+        value == (value % 256 + 256) % 256 -> EXPR_POSITIVE_BYTE,
+        _ -> EXPR_LARGE_INTEGER
+    }
+}
+
+machine negated_kind(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == EXPR_POSITIVE_BYTE -> EXPR_NEGATIVE_BYTE,
+        kind == EXPR_NEGATIVE_BYTE -> EXPR_POSITIVE_BYTE,
+        kind == EXPR_LARGE_INTEGER -> EXPR_LARGE_INTEGER,
+        _ -> 0
+    }
+}
+
+public machine outside_byte(
+    kind: u64
+) -> bool {
+    kind == EXPR_NEGATIVE_BYTE || kind == EXPR_LARGE_INTEGER
 }
 
 machine lex_str(
@@ -2407,7 +2450,7 @@ machine apply_top_op_ok(
             emit_imm(st, 1, 0);
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = 0;
+            st.last_expr_kind = negated_kind(st.last_expr_kind);
         },
         _ -> {}
     };
@@ -2658,9 +2701,18 @@ machine compile_cast_step(
             next_tok(st);
             match is_u8 {
                 true -> {
+                    match outside_byte(st.last_expr_kind) {
+                        true -> set_err(st, ERR_TYPING),
+                        _ -> {}
+                    };
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
-                    st.last_expr_kind = 0;
+                    match st.last_expr_kind != EXPR_POSITIVE_BYTE {
+                        true -> {
+                            st.last_expr_kind = 0;
+                        },
+                        _ -> {}
+                    };
                 },
                 _ -> {
                     st.last_expr_kind = EXPR_NONBYTE;
