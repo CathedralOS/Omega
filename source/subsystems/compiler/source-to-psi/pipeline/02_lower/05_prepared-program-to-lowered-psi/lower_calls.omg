@@ -949,7 +949,7 @@ public machine lower_inline_record_lit_by_did(
             fc > 4 -> |psi|::push_place_sized_anon(ir, constructor_place, place_sz, place_al, pos),
             _ -> |psi|::push_place_sized(ir, constructor_place, place_sz, place_al, pos)
         };
-        let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, f_i);
+        let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(src, base, ts, f_i);
         let zii_ok: bool = match pid > 0 && o_scan.ok && o_scan.has_dot2 {
             true -> |ro|::emit_record_zero_init(ty, pid, pos, ir),
             _ -> o_scan.ok
@@ -983,7 +983,7 @@ public machine lower_inline_record_lit_by_did(
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> emit_read(src, prog, mono, cur + 1, pid, did, ty, ck, w_ty, pos, ir),
             cur < 4094 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE ->
                 emit_read(src, prog, mono, cur + 2, pid, did, ty, ck, w_ty, pos, ir),
-            cur < 4092 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+            cur < 4092 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur)) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step_f(src, prog, mono, prov, ts, cur, pid, did, ty, ck, w_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
@@ -2431,7 +2431,7 @@ machine lower_nested_inline_sum_case_by_did(
         mutable arg_vals: [u64; 16];
         mutable arg_offs: [u64; 16];
         let o_scan: |ro|::RecordOmissionScan = match pid > 0 {
-            true -> |ro|::scan_record_omission(ts, start_i),
+            true -> |ro|::scan_record_omission(src, base, ts, start_i),
             _ -> |ro|::RecordOmissionScan {
                     ok: false,
                     has_dot2: false,
@@ -2500,7 +2500,7 @@ machine lower_nested_inline_sum_case_by_did(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let k_cur: u16 = |lcor|::tok_kind(ts, cur);
-        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_WRITE;
+        let is_lbl: bool = |lcor|::is_field_name_tok(k_cur);
         transition is_lbl && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
             true -> eval_ib(src, prog, mono, prov, ts, cur + 2, pid, ck, ty, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
@@ -3145,7 +3145,7 @@ public machine lower_inline_sum_case_by_did(
         mutable arg_vals: [u64; 16];
         mutable arg_offs: [u64; 16];
         let o_scan: |ro|::RecordOmissionScan = match pid > 0 {
-            true -> |ro|::scan_record_omission(ts, start_i),
+            true -> |ro|::scan_record_omission(src, base, ts, start_i),
             _ -> |ro|::RecordOmissionScan {
                     ok: false,
                     has_dot2: false,
@@ -3214,7 +3214,7 @@ public machine lower_inline_sum_case_by_did(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let k_cur: u16 = |lcor|::tok_kind(ts, cur);
-        let is_lbl: bool = k_cur == |lex|::TOK_IDENT || k_cur == |lex|::TOK_WRITE;
+        let is_lbl: bool = |lcor|::is_field_name_tok(k_cur);
         transition is_lbl && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
             true -> eval_ib(src, prog, mono, prov, ts, cur + 2, pid, ck, ty, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
@@ -7165,7 +7165,7 @@ machine closed_const_fields(
 {
     transition {
         cur < |lex|::TOK_LAST && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE -> (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_EOF),
-        cur < 4091 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON -> field_literal(ts, cur + 2),
+        cur < 4091 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur)) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON -> field_literal(ts, cur + 2),
         _ -> false
     }
     machine field_literal(

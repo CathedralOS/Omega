@@ -1009,8 +1009,11 @@ public machine scan_data(
     {
         let is_tagged_case: bool = first_i < 4090 && |icor|::tok_kind(ts, first_i) == |lex|::TOK_HASH && |icor|::tok_kind(ts, first_i + 1) == |lex|::TOK_INT
             && |icor|::tok_kind(ts, first_i + 2) == |lex|::TOK_CASE;
+        // A record may begin with a field named case. Its colon
+        // distinguishes it from a variant before choosing the body parser.
+        let starts_case: bool = first_i < 4094 && |icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE && |icor|::tok_kind(ts, first_i + 1) != |lex|::TOK_COLON;
         transition {
-            (|icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1 ->
+            (starts_case || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1 ->
                 variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, is_tagged_case, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             cur_m < |arena|::MAX_MEMBERS -> {
                 // Allocate inline variants before opening the contiguous record member range.

@@ -8,6 +8,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
@@ -1850,6 +1851,7 @@ public machine lower_nested_inline_rec_by_did(
         };
         let d: |ptab|::Decl = prog.decls[did];
         let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
+        let scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(src, base, ts, f_i);
         let pid: u64 = match fc > 4 {
             true ->
                 |psi|::push_place_sized_anon(
@@ -1892,7 +1894,7 @@ public machine lower_nested_inline_rec_by_did(
                     pos
                 )
         };
-        transition pid > 0 && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
+        transition scan.ok && pid > 0 && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
             true -> walk_nf(src, prog, mono, ts, f_i, pid, did, ty, d.copy_kind, pos, base, fields, depth, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
@@ -1924,7 +1926,7 @@ public machine lower_nested_inline_rec_by_did(
                     _ -> |lcor|::err_expr_d(ir, 130, pos)
                 }
             },
-            cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+            cur < 4092 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur)) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step_nf(src, prog, mono, ts, cur, pid, did, ty, ck, pos, base, fields, depth, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
