@@ -204,8 +204,13 @@ machine test_display_literal_bytes_escapes_and_bounds(
     require_true(|st|::display_literal_bytes_len(@mixed[..]) == 28);
     require_true(bytes_equal(@bufs.out[..], r_mixed.out_len, @expected_mixed[..]));
 
-    // Too-small buffer fails closed without trapping.
+    // Too-small buffer fails closed without trapping; exact 2-byte buffer fits empty literal.
     mutable tiny: [u8; 3] = [0u8, 0u8, 0u8];
     let r_tiny: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable tiny[..]);
     require_true(!r_tiny.ok);
+    mutable exact_empty: [u8; 2] = [0u8, 0u8];
+    let r_exact_empty: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_buf[0..0], @mutable exact_empty[..]);
+    require_true(r_exact_empty.ok && r_exact_empty.out_len == 2u64 && bytes_equal(@exact_empty[..], 2u64, @exp_empty[..]));
+    mutable one_byte: [u8; 1] = [0u8];
+    require_true(!|st|::display_literal_bytes(@empty_buf[0..0], @mutable one_byte[..]).ok);
 }

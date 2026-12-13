@@ -127,12 +127,12 @@ public machine source_bytes_eq(
         true -> {
             let left_len: u64 = left.end - left.start;
             let right_len: u64 = right.end - right.start;
-            transition left_len != right_len {
-                true -> false,
-                _ ->
+            transition left_len == right_len && left_len <= right_storage.length - right.start {
+                false -> false,
+                true ->
                     match left_len == 0u64 {
                         true -> true,
-                        _ -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end)
+                        _ -> compare(left_storage, left.start, right_storage, right.start, left_len, 0u64)
                     }
             }
         }
@@ -140,25 +140,24 @@ public machine source_bytes_eq(
 
     machine compare(
         left_storage: @[u8],
-        left_index: u64,
-        left_end: u64,
+        left_base: u64,
         right_storage: @[u8],
-        right_index: u64,
-        right_end: u64
+        right_base: u64,
+        compare_len: u64,
+        byte_index: u64
     ) -> bool
-        requires left_index <= left_end && left_end <= left_storage.length
-        requires right_index <= right_end && right_end <= right_storage.length
-        terminates by left_end - left_index
+        requires byte_index <= compare_len
+        requires left_base <= left_storage.length && compare_len <= left_storage.length - left_base
+        requires right_base <= right_storage.length && compare_len <= right_storage.length - right_base
+        terminates by compare_len - byte_index
     {
-        transition left_index < left_end && right_index < right_end {
+        transition byte_index < compare_len {
             true ->
-                match left_storage[left_index] == right_storage[right_index] {
-                    true -> compare(left_storage, left_index + 1, left_end, right_storage, right_index + 1, right_end),
+                match left_storage[left_base + byte_index] == right_storage[right_base + byte_index] {
+                    true -> compare(left_storage, left_base, right_storage, right_base, compare_len, byte_index + 1u64),
                     _ -> false
                 },
-            _ -> {
-                left_index == left_end && right_index == right_end
-            }
+            _ -> true
         }
     }
 }
@@ -282,12 +281,12 @@ machine hex_lower_digit(
 machine escaped_byte_width(
     byte: u8
 ) -> u64 {
-    match byte == 92u8 || byte == 34u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
-        true -> 2,
+    match byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8 {
+        true -> 1u64,
         _ ->
-            match byte >= 32u8 && byte <= 126u8 {
-                true -> 1,
-                _ -> 4
+            match byte == 92u8 || byte == 34u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
+                true -> 2u64,
+                _ -> 4u64
             }
     }
 }
@@ -296,7 +295,10 @@ machine escaped_byte_width(
 public machine display_literal_bytes_len(
     bytes: @[u8]
 ) -> u64 {
-    scan(bytes, 0, 2)
+    match bytes.length == 0u64 {
+        true -> 2u64,
+        _ -> scan(bytes, 0u64, 2u64)
+    }
 
     machine scan(
         source_bytes: @[u8],
@@ -308,9 +310,13 @@ public machine display_literal_bytes_len(
     {
         transition byte_index < source_bytes.length {
             true -> {
-                let escaped_width: u64 = escaped_byte_width(source_bytes[byte_index]);
+                let byte_value: u8 = source_bytes[byte_index];
+                let escaped_width: u64 = match byte_value >= 32u8 && byte_value <= 126u8 && byte_value != 92u8 && byte_value != 34u8 {
+                    true -> 1u64,
+                    _ -> escaped_byte_width(byte_value)
+                };
                 match escaped_width <= 18446744073709551615u64 - total_len {
-                    true -> scan(source_bytes, byte_index + 1, total_len + escaped_width),
+                    true -> scan(source_bytes, byte_index + 1u64, total_len + escaped_width),
                     _ -> 18446744073709551615u64
                 }
             },
@@ -325,12 +331,18 @@ public machine display_literal_bytes(
     bytes: @[u8],
     output: @mutable [u8]
 ) -> DisplayLiteralResult {
-    transition output.length >= 2 {
+    transition output.length >= 2u64 {
         true -> {
-            output[0] = 34u8;
-            emit_loop(bytes, 0, output, 1)
+            output[0u64] = 34u8;
+            match bytes.length == 0u64 {
+                true -> {
+                    output[1u64] = 34u8;
+                    DisplayLiteralResult { ok: true, out_len: 2u64 }
+                },
+                _ -> emit_loop(bytes, 0u64, output, 1u64)
+            }
         },
-        _ -> DisplayLiteralResult { ok: false, out_len: 0 }
+        _ -> DisplayLiteralResult { ok: false, out_len: 0u64 }
     }
 
     machine emit_loop(
@@ -345,10 +357,23 @@ public machine display_literal_bytes(
     {
         transition byte_index < source_bytes.length {
             true -> {
-                let step: DisplayLiteralResult = write_escaped_byte(source_bytes[byte_index], output, write_offset);
-                transition step.ok {
-                    true -> emit_loop(source_bytes, byte_index + 1, output, step.out_len),
-                    _ -> step
+                let byte_value: u8 = source_bytes[byte_index];
+                match byte_value >= 32u8 && byte_value <= 126u8 && byte_value != 92u8 && byte_value != 34u8 {
+                    true ->
+                        match write_offset < output.length {
+                            true -> {
+                                output[write_offset] = byte_value;
+                                emit_loop(source_bytes, byte_index + 1u64, output, write_offset + 1u64)
+                            },
+                            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
+                        },
+                    _ -> {
+                        let step: DisplayLiteralResult = write_escaped_byte(byte_value, output, write_offset);
+                        transition step.ok {
+                            true -> emit_loop(source_bytes, byte_index + 1u64, output, step.out_len),
+                            _ -> step
+                        }
+                    }
                 }
             },
             _ -> close_quote(output, write_offset)
@@ -369,28 +394,7 @@ public machine display_literal_bytes(
             10u8 -> write_two_byte_escape(110u8, output, write_offset),
             13u8 -> write_two_byte_escape(114u8, output, write_offset),
             9u8 -> write_two_byte_escape(116u8, output, write_offset),
-            _ ->
-                match byte >= 32u8 && byte <= 126u8 {
-                    true -> write_plain_byte(byte, output, write_offset),
-                    _ -> write_hex_escape(byte, output, write_offset)
-                }
-        }
-    }
-
-    machine write_plain_byte(
-        byte: u8,
-        output: @mutable [u8],
-        write_offset: u64
-    ) -> DisplayLiteralResult
-        requires write_offset <= output.length
-        ensures result.out_len <= output.length
-    {
-        transition write_offset < output.length {
-            true -> {
-                output[write_offset] = byte;
-                DisplayLiteralResult { ok: true, out_len: write_offset + 1 }
-            },
-            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
+            _ -> write_hex_escape(byte, output, write_offset)
         }
     }
 
@@ -443,7 +447,7 @@ public machine display_literal_bytes(
         transition write_offset < output.length {
             true -> {
                 output[write_offset] = 34u8;
-                DisplayLiteralResult { ok: true, out_len: write_offset + 1 }
+                DisplayLiteralResult { ok: true, out_len: write_offset + 1u64 }
             },
             _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
         }
