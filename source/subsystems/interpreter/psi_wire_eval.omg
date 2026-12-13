@@ -305,7 +305,7 @@ machine service_link(
         saved: u64
     ) -> bool {
         match {
-            selector == 0 || selector > |psi|::IO_ERROR_WRITE_LINE -> false,
+            selector == 0 || selector > |psi|::IO_CONSOLE_READ_LINE -> false,
             selector != |psi|::IO_CONSOLE_WRITE -> selector == saved,
             arg == 0 || arg > ir.val_count || arg >= |psi|::MAX_VALS -> false,
             |pw_cod|::strip_ir_domains(prog, ir.vals[arg].type_id) == |psi|::TY_SLICE -> saved == selector,

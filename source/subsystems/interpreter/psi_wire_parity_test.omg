@@ -1817,13 +1817,24 @@ machine record_slice_values(
     |pw_cod|::mem_write_le(st, 168, 8, 456);
     |pw_cod|::mem_write_le(st, 176, 8, 19);
     |pw_cod|::set_val(st, 0, 2, 1);
-    m.op_tag[0] = |pw_cod|::P_OP_SLICE_READ;
-    m.op_res_ty[0] = record;
-    m.op_dst[0] = 3;
-    m.op_arg0[0] = 1;
-    m.op_arg1[0] = 2;
-    m.op_imm[0] = 0;
-    require_true(|wire_exec|::eval_simple_op(m, st, 0, 0));
+    m.op_tag[1] = |pw_cod|::P_OP_SLICE_READ;
+    m.op_res_ty[1] = record;
+    m.op_dst[1] = 3;
+    m.op_arg0[1] = 1;
+    m.op_arg1[1] = 2;
+    m.op_imm[1] = 0;
+    m.op_tag[2] = |pw_cod|::P_OP_SLICE_WRITE;
+    m.op_res_ty[2] = record;
+    m.op_dst[2] = 1;
+    m.op_arg0[2] = 2;
+    m.op_arg1[2] = 4;
+    m.op_imm[2] = 0;
+    // The raw evaluator requires the complete live operation range.
+    m.op_count = 2;
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 1));
+    m.ok = true;
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 0));
+    require_true(|wire_exec|::eval_simple_op(m, st, 0, 1));
     let snapshot: u64 = |pw_cod|::get_val(st, 0, 3);
     require_true(snapshot == 256 && |pw_cod|::get_val_agg(st, 0, 3) == 1 && |pw_cod|::get_val_agg_size(st, 0, 3) == 24);
 
@@ -1833,30 +1844,24 @@ machine record_slice_values(
     |pw_cod|::set_val(st, 0, 4, 200);
     |pw_cod|::set_val_agg(st, 0, 4, 1);
     |pw_cod|::set_val_agg_size(st, 0, 4, 24);
-    m.op_tag[1] = |pw_cod|::P_OP_SLICE_WRITE;
-    m.op_res_ty[1] = record;
-    m.op_dst[1] = 1;
-    m.op_arg0[1] = 2;
-    m.op_arg1[1] = 4;
-    m.op_imm[1] = 0;
-    require_true(|wire_exec|::eval_simple_op(m, st, 0, 1));
+    require_true(|wire_exec|::eval_simple_op(m, st, 0, 2));
     require_true(|pw_cod|::mem_read_le(st, 256, 8) == 51 && |pw_cod|::mem_read_le(st, 264, 8) == 123 && |pw_cod|::mem_read_le(st, 272, 8) == 456);
     require_true(|pw_cod|::mem_read_le(st, 152, 8) == 52 && |pw_cod|::mem_read_le(st, 160, 8) == 124 && |pw_cod|::mem_read_le(st, 168, 8) == 457);
     require_true(|pw_cod|::mem_read_le(st, 144, 8) == 17 && |pw_cod|::mem_read_le(st, 176, 8) == 19);
 
     |pw_cod|::set_val(st, 0, 2, 2);
-    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 0));
     require_true(!|wire_exec|::eval_simple_op(m, st, 0, 1));
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 2));
     |pw_cod|::set_val(st, 0, 2, 1);
-    m.op_imm[0] = 16u64 << 24;
-    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 0));
-    m.op_imm[0] = 0;
-    |pw_cod|::set_val_agg_size(st, 0, 4, 16);
+    m.op_imm[1] = 16u64 << 24;
     require_true(!|wire_exec|::eval_simple_op(m, st, 0, 1));
+    m.op_imm[1] = 0;
+    |pw_cod|::set_val_agg_size(st, 0, 4, 16);
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 2));
     let exhausted: u32 = (|pw_cod|::PSI_MAX_MEM - 8) as u32;
     st.frame_mem_end[0] = exhausted;
     |pw_cod|::mem_write_le(st, |pw_cod|::PSI_MAX_MEM - 8, 8, 73);
-    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 0));
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 1));
     require_true(st.frame_mem_end[0] == exhausted && |pw_cod|::get_val(st, 0, 3) == snapshot && |pw_cod|::get_val_agg_size(st, 0, 3) == 24 && |pw_cod|::mem_read_le(
         st,
         |pw_cod|::PSI_MAX_MEM - 8,
@@ -1865,23 +1870,23 @@ machine record_slice_values(
 
     // A copied slice descriptor keeps its original target and length.
     st.frame_mem_end[0] = 280;
-    m.op_res_ty[0] = |psi|::TY_SLICE;
     m.op_res_ty[1] = |psi|::TY_SLICE;
+    m.op_res_ty[2] = |psi|::TY_SLICE;
     |pw_cod|::mem_write_le(st, 144, 8, 104);
     |pw_cod|::mem_write_le(st, 152, 8, 5);
     |pw_cod|::mem_write_le(st, 200, 8, 112);
     |pw_cod|::mem_write_le(st, 208, 8, 7);
     |pw_cod|::set_val(st, 0, 4, 200);
     |pw_cod|::set_val_ptr(st, 0, 4, 2);
-    require_true(|wire_exec|::eval_simple_op(m, st, 0, 0));
     require_true(|wire_exec|::eval_simple_op(m, st, 0, 1));
+    require_true(|wire_exec|::eval_simple_op(m, st, 0, 2));
     require_true(|pw_cod|::get_val_ptr(st, 0, 3) == 2 && |pw_cod|::get_val_agg(st, 0, 3) == 0 && |pw_cod|::get_val(st, 0, 3) == 280 && |pw_cod|::mem_read_le(
         st,
         280,
         8
     ) == 104 && |pw_cod|::mem_read_le(st, 288, 8) == 5 && |pw_cod|::mem_read_le(st, 144, 8) == 112 && |pw_cod|::mem_read_le(st, 152, 8) == 7);
     st.frame_mem_end[0] = exhausted;
-    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 0));
+    require_true(!|wire_exec|::eval_simple_op(m, st, 0, 1));
     require_true(st.frame_mem_end[0] == exhausted && |pw_cod|::get_val(st, 0, 3) == 280 && |pw_cod|::get_val_ptr(st, 0, 3) == 2 && |pw_cod|::mem_read_le(
         st,
         |pw_cod|::PSI_MAX_MEM - 8,
