@@ -69,48 +69,100 @@ machine same_site(
     a.site_kind == b.site_kind && a.site_id == b.site_id
 }
 
-machine insertion_shift_attr(
+machine sift_down_attributions(
     rows: @mutable [SemanticAttributionRow],
-    j: u64,
-    key: SemanticAttributionRow,
-    group_sites: bool
-) -> u64
-    requires j < rows.length
-    ensures result <= j
-    terminates by j
+    root_index: u64,
+    heap_count: u64,
+    group_sites: bool,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition j > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: SemanticAttributionRow = rows[j - 1u64];
-            match attribution_row_lt(key, prev, group_sites) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[j] = prev;
-                    insertion_shift_attr(rows, j - 1u64, key, group_sites)
-                },
-                _ -> j
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match attribution_row_lt(rows[left_child], rows[right_child], group_sites) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match attribution_row_lt(rows[root_index], rows[best_child], group_sites) {
+                        false -> {},
+                        true -> {
+                            let saved_root: SemanticAttributionRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_attributions(rows, best_child, heap_count, group_sites, steps_remaining - 1u64)
+                        }
+                    }
+                }
             }
-        },
-        _ -> 0u64
+        }
     }
 }
 
-machine sort_attributions_loop(
+machine build_attributions_heap(
     rows: @mutable [SemanticAttributionRow],
-    len: u64,
-    idx: u64,
+    remaining_roots: u64,
+    row_count: u64,
     group_sites: bool
-) -> u64
-    requires len <= rows.length && idx <= len
-    terminates by len - idx
+)
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    transition idx < len {
-        true -> {
-            let key: SemanticAttributionRow = rows[idx];
-            let pos: u64 = insertion_shift_attr(rows, idx, key, group_sites);
-            rows[pos] = key;
-            sort_attributions_loop(rows, len, idx + 1u64, group_sites)
-        },
-        _ -> len
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_attributions(rows, root_index, row_count, group_sites, 64u64);
+            build_attributions_heap(rows, root_index, row_count, group_sites)
+        }
+    }
+}
+
+machine drain_attributions_heap(
+    rows: @mutable [SemanticAttributionRow],
+    heap_count: u64,
+    group_sites: bool
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: SemanticAttributionRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_attributions(rows, 0u64, last_index, group_sites, 64u64);
+            drain_attributions_heap(rows, last_index, group_sites)
+        }
+    }
+}
+
+machine sort_attributions_heapsort(
+    rows: @mutable [SemanticAttributionRow],
+    row_count: u64,
+    group_sites: bool
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_attributions_heap(rows, row_count / 2u64, row_count, group_sites);
+            drain_attributions_heap(rows, row_count, group_sites)
+        }
     }
 }
 
@@ -218,24 +270,21 @@ public machine coalesce_semantic_attributions(
             // Multiple edges can share an operation ordinal. Coalesce each
             // site's spans before restoring the published instruction order.
             match attributions_sorted_loop(rows, len, 1u64, true) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
-                    _ = sort_attributions_loop(rows, len, 1u64, true);
+                    sort_attributions_heapsort(rows, len, true);
                 }
             };
             let result: CoalesceResult = coalesce_sorted_loop(rows, len, 0u64, 0u64);
             match result.status == 0u32 && result.count > 1 && result.count <= len {
                 true ->
                     match attributions_sorted_loop(rows, result.count, 1u64, false) {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
-                            _ = sort_attributions_loop(rows, result.count, 1u64, false);
+                            sort_attributions_heapsort(rows, result.count, false);
                         }
                     },
-                _ -> {
-                }
+                _ -> {}
             };
             result
         }
