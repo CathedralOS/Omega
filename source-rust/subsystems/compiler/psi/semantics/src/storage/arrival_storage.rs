@@ -550,12 +550,14 @@ impl<'a> StoragePredecessors<'a> {
             };
         }
         let mut behind: Vec<(BlockId, PlaceId)> = Vec::new();
+        let mut seen = SeenBlockRoots::default();
         let mut pending = vec![(block, root)];
         while let Some((block, root)) = pending.pop() {
             let entry = (block, root);
-            if !insert_sorted_unique(&mut behind, entry) {
+            if !seen.insert(entry) {
                 continue;
             }
+            behind.push(entry);
             for &(_, source) in &self.incoming[self.incoming_range(block)] {
                 let predecessor = &self.machine.blocks[source];
                 if let Some(before) = root_before_edge(self.machine, block, predecessor, root) {
@@ -563,41 +565,109 @@ impl<'a> StoragePredecessors<'a> {
                 }
             }
         }
+        if behind.len() > 1 && !behind.is_sorted() {
+            behind.sort_unstable();
+        }
         StorageNames { behind }
     }
 }
 
-fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
-    let Some(last) = sorted.last() else {
-        sorted.push(value);
-        return true;
-    };
-    match last.cmp(&value) {
-        std::cmp::Ordering::Less => {
-            sorted.push(value);
+/// Inline-16 -> open-addressed deduplication set for `(BlockId, PlaceId)` pairs
+/// visited during `StoragePredecessors::storage_names`.
+#[derive(Default)]
+struct SeenBlockRoots {
+    inline: Vec<(BlockId, PlaceId)>,
+    slots: Option<Box<[Option<(BlockId, PlaceId)>]>>,
+    occupied: usize,
+}
+
+impl SeenBlockRoots {
+    const INLINE_LIMIT: usize = 16;
+
+    #[inline]
+    fn mix_entry(entry: (BlockId, PlaceId)) -> usize {
+        let mut mixed =
+            entry.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ entry.1.get().rotate_left(17);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn promote_or_grow(&mut self, next_slot_count: usize) {
+        let mut next_slots = vec![None; next_slot_count].into_boxed_slice();
+        let mask = next_slot_count - 1;
+        if let Some(previous) = self.slots.take() {
+            for entry in previous.iter().flatten().copied() {
+                let mut slot_index = Self::mix_entry(entry) & mask;
+                while next_slots[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_slots[slot_index] = Some(entry);
+            }
+        } else {
+            for entry in self.inline.drain(..) {
+                let mut slot_index = Self::mix_entry(entry) & mask;
+                while next_slots[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_slots[slot_index] = Some(entry);
+            }
+        }
+        self.slots = Some(next_slots);
+    }
+
+    fn insert(&mut self, entry: (BlockId, PlaceId)) -> bool {
+        if self.slots.is_none() {
+            if self.inline.contains(&entry) {
+                return false;
+            }
+            self.inline.push(entry);
+            self.occupied += 1;
+            if self.inline.len() > Self::INLINE_LIMIT {
+                self.promote_or_grow((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
             return true;
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    match value.cmp(&sorted[0]) {
-        std::cmp::Ordering::Less => {
-            sorted.insert(0, value);
-            return true;
+        if let Some(slots) = &self.slots
+            && (self.occupied + 1) * 4 > slots.len() * 3
+        {
+            self.promote_or_grow(slots.len() * 2);
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::mix_entry(entry) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == entry => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(entry);
+                    self.occupied += 1;
+                    return true;
+                }
+            }
+        }
     }
-    let last_index = sorted.len() - 1;
-    if last_index <= 1 {
-        sorted.insert(1, value);
-        return true;
-    }
-    match sorted[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(position) => {
-            sorted.insert(1 + position, value);
-            true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SeenBlockRoots;
+    use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn seen_block_roots_promotes_past_inline_threshold() {
+        let mut seen = SeenBlockRoots::default();
+        for step in (1u64..=32u64).rev() {
+            let entry = (BlockId::new(step).unwrap(), PlaceId::new(step * 3).unwrap());
+            assert!(seen.insert(entry));
+            assert!(!seen.insert(entry));
+        }
+        assert!(seen.slots.is_some());
+        for step in 1u64..=32u64 {
+            let entry = (BlockId::new(step).unwrap(), PlaceId::new(step * 3).unwrap());
+            assert!(!seen.insert(entry));
         }
     }
 }

@@ -486,22 +486,16 @@ pub(super) fn bind_constraints(
                 if !before.can_pair(first, &after, second) {
                     continue;
                 }
-                if let Err(pos) = find_sorted_edge_slot(combined, first, second) {
-                    let item = LockOrderEdge {
-                        before: first.clone(),
-                        after: second.clone(),
-                        machine: edge.machine,
-                        operation: edge.operation,
-                    };
-                    if pos == combined.len() {
-                        combined.push(item);
-                    } else {
-                        combined.insert(pos, item);
-                    }
-                }
+                combined.push(LockOrderEdge {
+                    before: first.clone(),
+                    after: second.clone(),
+                    machine: edge.machine,
+                    operation: edge.operation,
+                });
             }
         }
     }
+    dedup_edges(combined);
     Ok(())
 }
 
