@@ -1917,6 +1917,23 @@ machine lower_record_field_operands(
     require_true(!lower_plain(wrong, prog, mono, fourth, ts, ir) && !ir.ok);
 }
 
+machine lower_nested_record_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let nested: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } data Pair [copy] { a:S; b:S; } machine read(w:u8) -> u8 { w } machine make(v:V,w:u8) -> Pair { Pair { a:S { n:v.tag as u32 + 1 }, b:S { n:read(w) as u32 } } }";
+    mutable cs: |cst|::CheckState;
+    require_true(|index|::scan_file(nested, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(nested, prog, mono, did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+}
+
 machine lower_deep_record_initializer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

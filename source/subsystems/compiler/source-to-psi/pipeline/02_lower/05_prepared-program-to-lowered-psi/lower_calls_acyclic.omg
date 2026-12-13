@@ -1505,6 +1505,42 @@ machine argument_atom(
     }
 }
 
+// A projection or call has its own type. Complete its postfix casts before
+// reducing infix operators. The caller owns short-circuit control flow.
+public machine finish_record_operand(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    atom: |lcor|::ExprResult,
+    expected: u16,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let operand: |lcor|::ExprResult = |cursor|::finish_atom(src, prog, ts, atom, base, ir);
+    let token: u16 = |lcor|::tok_kind(ts, operand.next_tok);
+    transition {
+        operand.val_id == 0 || operand.next_tok >= |lex|::TOK_LAST || token == |lex|::TOK_AMP2 || token == |lex|::TOK_PIPE2 -> operand,
+        |lcor|::infix_bp(token) > 0 ->
+            lower_acyclic_pratt_from(
+                src,
+                prog,
+                ts,
+                |lcor|::PrattState {
+                    mode: 1,
+                    tok: operand.next_tok,
+                    val_id: operand.val_id,
+                    type_id: operand.type_id
+                },
+                expected,
+                base,
+                ir
+            ),
+        _ -> operand
+    }
+}
+
 machine walk_sc_nf(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2255,32 +2291,12 @@ public machine lower_nested_inline_rec_by_did(
             is_sub_fld -> lower_field_read_ex_mono(src, prog, mono, ts, vi, base, |psi|::TY_NONE, false, ir),
             _ -> lower_acyclic_val_expr(src, prog, ts, vi, base, fi.type_id, ir)
         };
-        // A projection or call has its own type. Apply its postfix casts
-        // before reducing operators, then check the completed field value.
         let operand: |lcor|::ExprResult = match is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg {
-            true -> |cursor|::finish_atom(src, prog, ts, raw_val, base, ir),
+            true -> finish_record_operand(src, prog, ts, raw_val, fi.type_id, base, ir),
             _ -> raw_val
         };
-        let token: u16 = |lcor|::tok_kind(ts, operand.next_tok);
-        transition {
-            operand.val_id == 0 || (!is_sub_call && !is_sub_fld) -> operand,
-            is_sub_call && operand.type_id == |psi|::TY_BOOL && (token == |lex|::TOK_AMP2 || token == |lex|::TOK_PIPE2) ->
-                walk_sc_nf(src, prog, mono, ts, operand, base, ir),
-            |lcor|::infix_bp(token) > 0 ->
-                lower_acyclic_pratt_from(
-                    src,
-                    prog,
-                    ts,
-                    |lcor|::PrattState {
-                        mode: 1,
-                        tok: operand.next_tok,
-                        val_id: operand.val_id,
-                        type_id: operand.type_id
-                    },
-                    fi.type_id,
-                    base,
-                    ir
-                ),
+        transition is_sub_call && operand.val_id > 0 && operand.type_id == |psi|::TY_BOOL {
+            true -> walk_sc_nf(src, prog, mono, ts, operand, base, ir),
             _ -> operand
         }
         machine lower_unit_sum_nf(
