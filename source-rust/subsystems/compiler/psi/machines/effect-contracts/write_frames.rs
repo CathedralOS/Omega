@@ -137,29 +137,41 @@ pub fn normalize_write_frame_dependency<Field: Ord>(dependency: &mut WriteFrameD
     super::sort_and_dedup(&mut term.parameters);
 }
 
+// Return the minimum parameter count, or None for a noncanonical dependency.
+// Mappings sort by kind before binder, so the final binder need not be the
+// largest. Count in u64 so even u32::MAX has a representable successor.
+fn required_write_frame_parameters<Field: Ord>(
+    dependency: &WriteFrameDependency<Field>,
+) -> Option<u64> {
+    let Some(term) = dependency else {
+        return Some(0);
+    };
+    if !is_normalized_write_frame_paths(&term.concrete) {
+        return None;
+    }
+    let mut required = 0;
+    for (position, mapping) in term.parameters.iter().enumerate() {
+        if position > 0 && term.parameters[position - 1] >= *mapping {
+            return None;
+        }
+        required = required.max(u64::from(mapping.binder()) + 1);
+    }
+    Some(required)
+}
+
 pub fn is_normalized_write_frame_dependency<Field: Ord>(
     dependency: &WriteFrameDependency<Field>,
 ) -> bool {
-    let Some(term) = dependency.as_ref() else {
-        return true;
-    };
-    is_normalized_write_frame_paths(&term.concrete)
-        && term.parameters.windows(2).all(|pair| pair[0] < pair[1])
+    required_write_frame_parameters(dependency).is_some()
 }
 
 pub fn validate_published_write_frame_dependency<Field: Ord>(
     dependency: &WriteFrameDependency<Field>,
     parameter_count: usize,
 ) -> Result<(), &'static str> {
-    if !is_normalized_write_frame_dependency(dependency) {
-        return Err("published write-frame dependency is not normalized");
-    }
-    if let Some(term) = dependency
-        && term
-            .parameters
-            .iter()
-            .any(|projection| projection.binder() as usize >= parameter_count)
-    {
+    let required = required_write_frame_parameters(dependency)
+        .ok_or("published write-frame dependency is not normalized")?;
+    if required > parameter_count as u64 {
         return Err("published write-frame dependency is outside its exact machine telescope");
     }
     Ok(())

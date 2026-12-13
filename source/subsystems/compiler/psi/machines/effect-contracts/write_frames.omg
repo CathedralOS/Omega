@@ -573,25 +573,38 @@ public machine evaluate_write_frame_dependency(
     }
 }
 
-machine check_mapping_binders_loop(
-    mappings: @[WriteFrameBinderMapping],
-    idx: u64,
-    map_count: u64,
-    param_count: u64
-) -> bool
-    requires map_count <= mappings.length
-    requires idx <= map_count
-    terminates by map_count - idx
-{
-    transition idx >= map_count {
-        true -> true,
-        false -> {
-            let b: u64 = mappings[idx].binder as u64;
-            transition b >= param_count {
-                true -> false,
-                false -> check_mapping_binders_loop(mappings, idx + 1u64, map_count, param_count)
-            }
+// A zero tag is an unused slot. Only formal mappings carry a target.
+machine valid_mapping_kind(
+    mapping: WriteFrameBinderMapping
+) -> bool {
+    transition {
+        mapping.kind == MAP_INVOKED -> true,
+        mapping.kind != MAP_FORMAL -> false,
+        _ -> {
+            mapping.target.kind == WF_EXACT || mapping.target.kind == WF_WHOLE || mapping.target.kind == WF_OPAQUE
         }
+    }
+}
+
+// Report an out-of-range binder only after the entire row is canonical.
+machine validate_published_mappings(
+    mappings: @[WriteFrameBinderMapping],
+    position: u64,
+    parameter_count: u64,
+    outside_telescope: bool
+) -> u8
+    requires position <= mappings.length
+    terminates by mappings.length - position
+{
+    transition {
+        position >= mappings.length ->
+            match outside_telescope {
+                true -> WF_ERR_OUT_OF_TELESCOPE,
+                false -> WF_OK
+            },
+        !valid_mapping_kind(mappings[position]) -> WF_ERR_NOT_NORMALIZED,
+        position > 0u64 && !mapping_less(mappings[position - 1u64], mappings[position]) -> WF_ERR_NOT_NORMALIZED,
+        _ -> validate_published_mappings(mappings, position + 1u64, parameter_count, outside_telescope || mappings[position].binder as u64 >= parameter_count)
     }
 }
 
@@ -601,24 +614,15 @@ public machine validate_published_write_frame_dependency(
     path_count: u64,
     mappings: @[WriteFrameBinderMapping],
     map_count: u64,
-    param_count: u64
+    parameter_count: u64
 ) -> u8
     requires path_count <= paths.length
     requires map_count <= mappings.length
 {
-    transition is_opaque {
-        true -> WF_OK,
-        false -> {
-            transition !is_normalized_write_frame_paths(paths, path_count) {
-                true -> WF_ERR_NOT_NORMALIZED,
-                false -> {
-                    transition check_mapping_binders_loop(mappings, 0u64, map_count, param_count) {
-                        true -> WF_OK,
-                        false -> WF_ERR_OUT_OF_TELESCOPE
-                    }
-                }
-            }
-        }
+    transition {
+        is_opaque -> WF_OK,
+        !is_normalized_write_frame_paths(paths, path_count) -> WF_ERR_NOT_NORMALIZED,
+        _ -> validate_published_mappings(@mappings[..map_count], 0u64, parameter_count, false)
     }
 }
 
