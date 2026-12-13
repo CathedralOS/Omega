@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -513,4 +512,35 @@ public machine test_reach_beyond_rules()
         @mutable tstack[..],
         @mutable pending[..]
     ));
+}
+
+public machine test_earliest_literal_landing_index()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    let axioms: [|rch|::AxiomLiteralEquation; 6] = [
+        |rch|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: false },
+        |rch|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
+        |rch|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: true },
+        |rch|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
+        |rch|::AxiomLiteralEquation { subject_id: 4u64, is_integer_literal: true },
+        |rch|::AxiomLiteralEquation { subject_id: 3u64, is_integer_literal: false }
+    ];
+    mutable earliest: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    |rch|::build_earliest_literal_landings(@axioms[..], 6u64, @mutable earliest[..]);
+
+    // Subject 1 landed earliest at axiom 1 (later duplicate at 3 ignored).
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 0u64) == |rch|::INVALID_VAL);
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 1u64) == |rch|::INVALID_VAL);
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 2u64) == 1u64);
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 6u64) == 1u64);
+    // Out-of-bounds before_axiom > axiom_count returns INVALID_VAL.
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 7u64) == |rch|::INVALID_VAL);
+    // Subject 2 had non-literal at 0, literal landing at 2.
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 2u64) == |rch|::INVALID_VAL);
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 3u64) == 2u64);
+    // Subject 3 has only non-literal equations -> INVALID_VAL.
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 3u64, 6u64) == |rch|::INVALID_VAL);
+    // Subject 4 landed at 4.
+    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 4u64, 5u64) == 4u64);
 }

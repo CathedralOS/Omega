@@ -64,7 +64,8 @@ use semantic_vocabulary::{
 };
 
 use super::super::{
-    Bound, BoundFactCursor, BoundLiteral, Direction, ProofNode, Prover, Unproven, node, primitive,
+    Bound, BoundFactCursor, BoundLiteral, CandidateMap, Direction, ProofNode, Prover, Unproven,
+    node, primitive,
 };
 
 /// Returns `(root, sibling)` operand pairs for one-step endpoint chains
@@ -330,15 +331,19 @@ impl Prover<'_> {
         term: &ScalarTerm,
         before: usize,
     ) -> Option<usize> {
-        self.axioms.get(..before)?.iter().position(|axiom| {
-            matches!(
-                axiom,
-                Proposition::Equal(subject, literal)
-                    if subject == term
-                        && (matches!(literal, semantic_vocabulary::scalar_integer_literal!())
-                            || literal.integer_big().is_some())
-            )
-        })
+        const LITERAL_LANDING_LINEAR_LIMIT: usize = 8;
+        if before == 0 || before > self.axioms.len() {
+            return None;
+        }
+        if self.axioms.len() <= LITERAL_LANDING_LINEAR_LIMIT {
+            return self.axioms[..before]
+                .iter()
+                .position(is_literal_landing_for(term));
+        }
+        let landings = self
+            .literal_landings
+            .get_or_init(|| build_literal_landing_table(self.axioms));
+        lookup_literal_landing(landings, self.axioms.len(), term, before)
     }
 
     /// Bounds an expression by replaying one operation from either operand bound.
@@ -1604,5 +1609,112 @@ impl Prover<'_> {
                 Proposition::Equal(lhs, _) if lhs == subject => Some(index),
                 _ => None,
             })
+    }
+}
+
+fn is_integer_literal_term(literal: &ScalarTerm) -> bool {
+    matches!(literal, semantic_vocabulary::scalar_integer_literal!())
+        || literal.integer_big().is_some()
+}
+
+fn is_literal_landing_for(term: &ScalarTerm) -> impl Fn(&Proposition) -> bool + '_ {
+    move |axiom| {
+        matches!(
+            axiom,
+            Proposition::Equal(subject, literal)
+                if subject == term && is_integer_literal_term(literal)
+        )
+    }
+}
+
+fn build_literal_landing_table(axioms: &[Proposition]) -> CandidateMap<&ScalarTerm, usize> {
+    let mut table = CandidateMap::default();
+    for (axiom_index, axiom) in axioms.iter().enumerate() {
+        if let Proposition::Equal(subject, literal) = axiom
+            && is_integer_literal_term(literal)
+            && !table.contains_key(subject)
+        {
+            table.insert(subject, axiom_index);
+        }
+    }
+    table
+}
+
+fn lookup_literal_landing(
+    landings: &CandidateMap<&ScalarTerm, usize>,
+    axiom_count: usize,
+    term: &ScalarTerm,
+    before: usize,
+) -> Option<usize> {
+    if before == 0 || before > axiom_count {
+        return None;
+    }
+    landings
+        .get(term)
+        .copied()
+        .filter(|&axiom_index| axiom_index < before)
+}
+
+#[cfg(test)]
+mod landing_index_tests {
+    use super::*;
+    use semantic_vocabulary::ValueId;
+
+    #[test]
+    fn literal_landing_table_matches_earliest_axiom_before_cutoff() {
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let val =
+            |raw: u64| ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Integer(u64_type));
+        let lit = |raw: u128| {
+            ScalarTerm::integer(u64_type, semantic_vocabulary::IntegerValue::Unsigned(raw)).unwrap()
+        };
+
+        let axioms = vec![
+            Proposition::Equal(val(2), val(9)),  // non-literal equation at 0
+            Proposition::Equal(val(1), lit(10)), // earliest landing for v1 at 1
+            Proposition::Equal(val(2), lit(20)), // earliest landing for v2 at 2
+            Proposition::Equal(val(1), lit(30)), // later duplicate for v1 at 3
+            Proposition::Equal(val(4), lit(40)), // landing for v4 at 4
+            Proposition::Equal(val(3), val(8)),  // non-literal equation at 5
+        ];
+        let table = build_literal_landing_table(&axioms);
+
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(1), 0),
+            None
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(1), 1),
+            None
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(1), 2),
+            Some(1)
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(1), 6),
+            Some(1)
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(1), 7),
+            None
+        );
+
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(2), 2),
+            None
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(2), 3),
+            Some(2)
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(3), 6),
+            None
+        );
+        assert_eq!(
+            lookup_literal_landing(&table, axioms.len(), &val(4), 5),
+            Some(4)
+        );
     }
 }
