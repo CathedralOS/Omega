@@ -9,6 +9,9 @@ use representations/layout.omg as lay;
 public const MAX_MONO_ARGS: u64 = 16;
 public const MAX_MONOS: u64 = 128;
 public const MAX_MONO_DEPTH: u64 = 16;
+// Indexed loads and stores encode the element count in 24 bits. Keep
+// the same extent through type resolution, substitution and borrow checks.
+public const MAX_FIXED_ARRAY_COUNT: u64 = 16777215;
 public const MONO_BUCKET_CAP: u64 = 1024;
 public const MONO_BUCKET_MASK: u64 = MONO_BUCKET_CAP - 1;
 
@@ -570,6 +573,16 @@ machine scalar_or_data_align(
     }
 }
 
+public machine fixed_array_shape(
+    element: u16,
+    count: u64
+) -> u64 {
+    match element != |psi|::TY_NONE && count <= MAX_FIXED_ARRAY_COUNT {
+        true -> (count << 16) | (element as u64),
+        _ -> 0
+    }
+}
+
 public machine type_byte_size_mono(
     prog: @|pops|::ProgramArena,
     ty: u16,
@@ -588,7 +601,7 @@ public machine type_byte_size_mono(
         let esz: u64 = scalar_or_data_size(prog, ety);
         let eal: u64 = scalar_or_data_align(prog, ety);
         let stride: u64 = |arena|::align_up(esz, eal);
-        transition stride <= 65536 && cnt <= 1048576 {
+        transition stride <= 65536 && cnt <= MAX_FIXED_ARRAY_COUNT {
             true -> (stride * cnt),
             _ -> 0
         }

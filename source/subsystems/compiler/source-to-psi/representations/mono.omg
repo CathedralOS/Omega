@@ -905,7 +905,7 @@ machine tws_step_resolve(
                     _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, inner_s)
                 },
             !(semi < inner_e && ee > es && ne > ns) -> |mcor|::tws_fail(mono, stk, 0, inner_s),
-            !cv.ok || cv.val == 0 || cv.val > 1048576 -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
+            !cv.ok || cv.val == 0 || cv.val > |mcor|::MAX_FIXED_ARRAY_COUNT -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
             |mcor|::tws_push(stk, pf) && ee >= es -> |mcor|::tws_set_res(stk, es, ee - es, cur_s),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, inner_s)
         }
@@ -2061,7 +2061,7 @@ machine tws_step_deliver(
             sub.arg_kinds[idx] = |arena|::GPARAM_TYPE;
             sub.arg_types[idx] = stk.val.type_id;
             sub.arg_consts[idx] = match {
-                btid == |psi|::TY_ARRAY && stk.val.array_len <= 1048576 -> (stk.val.elem_type as u64) | (stk.val.array_len << 16),
+                btid == |psi|::TY_ARRAY -> |mcor|::fixed_array_shape(stk.val.elem_type, stk.val.array_len),
                 is_br_sl && stk.val.elem_type != 0 -> (stk.val.elem_type as u64),
                 _ -> 0
             };
@@ -3449,7 +3449,7 @@ machine resolve_sat_callable(
                 let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
                 let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
                 let pk: u64 = match {
-                    btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                    btid == |psi|::TY_ARRAY -> |mcor|::fixed_array_shape(rt.elem_type, rt.array_len),
                     is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
                     _ -> 0
                 };
@@ -4021,7 +4021,7 @@ machine bind_closed_arguments(
                         sub.arg_types[k] = rt.type_id;
                         sub.arg_consts[k] = match {
                             slice_payload -> ((rt.elem_type as u64) | slice_referent(src, prog, enclosing, start, len)),
-                            base_type == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                            base_type == |psi|::TY_ARRAY -> |mcor|::fixed_array_shape(rt.elem_type, rt.array_len),
                             _ -> 0
                         };
                         true
@@ -4206,7 +4206,7 @@ machine parse_one_explicit_garg(
         let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
         let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
         let packed_arr: u64 = match {
-            btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+            btid == |psi|::TY_ARRAY -> |mcor|::fixed_array_shape(rt.elem_type, rt.array_len),
             is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
             _ -> 0
         };
@@ -5356,7 +5356,7 @@ public machine instantiate_decl(
                                     let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
                                     out.arg_types[gp_k] = rt.type_id;
                                     out.arg_consts[gp_k] = match {
-                                        btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                                        btid == |psi|::TY_ARRAY -> |mcor|::fixed_array_shape(rt.elem_type, rt.array_len),
                                         is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
                                         _ -> 0
                                     };

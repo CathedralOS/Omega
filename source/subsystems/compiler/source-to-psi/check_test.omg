@@ -5657,6 +5657,31 @@ machine check_indexed_invariant_cells(
     require_true(!compile_and_check_mono(overwritten_zero, tokens, program, mono, ir, state));
 }
 
+machine check_large_borrowed_array(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Same extent and borrow as the project loader's input pool.
+    let pool: @[u8] = "data Pool { buf: [u8; 1703936]; } machine send(p: @Pool) { take(@p.buf); } machine take(buf: @[u8; 1703936]) {}";
+    require_true(compile_and_check_mono(pool, tokens, program, mono, ir, state) && state.ok);
+    let forward: @[u8] = "machine send(buf: @[u8; 1048577]) { take(buf); } machine take(buf: @[u8; 1048577]) {}";
+    require_true(compile_and_check_mono(forward, tokens, program, mono, ir, state) && state.ok);
+    let last: @[u8] = "machine get(buf: @[u8; 1703936]) -> u8 { buf[1703935] }";
+    require_true(compile_and_check_mono(last, tokens, program, mono, ir, state) && state.ok);
+    let short: @[u8] = "machine send(buf: @[u8; 1703936]) { take(buf); } machine take(buf: @[u8; 1703935]) {}";
+    require_true(!compile_and_check_mono(short, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED);
+    let past: @[u8] = "machine get(buf: @[u8; 1703936]) -> u8 { buf[1703936] }";
+    require_true(!compile_and_check_mono(past, tokens, program, mono, ir, state));
+    require_true(|mcor|::fixed_array_shape(|psi|::TY_U8, 16777215) != 0 && |mcor|::fixed_array_shape(|psi|::TY_U8, 16777216) == 0);
+}
+
 machine check_borrowed_array_shape(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

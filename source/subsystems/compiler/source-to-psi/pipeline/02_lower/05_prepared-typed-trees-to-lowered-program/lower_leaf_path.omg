@@ -3595,10 +3595,7 @@ public machine fixed_array_shape(
     element: u16,
     count: u64
 ) -> u64 {
-    match element != |psi|::TY_NONE && count <= 1048576 {
-        true -> (count << 16) | (element as u64),
-        _ -> 0
-    }
+    |mcor|::fixed_array_shape(element, count)
 }
 
 public machine array_source_shape(
