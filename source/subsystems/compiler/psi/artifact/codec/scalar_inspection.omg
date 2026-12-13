@@ -66,7 +66,7 @@ public machine read_with_arguments(
                 _ ->
                     match layout.entry {
                         |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
-                        _ -> close_scalar(@bytes[start..start + len], layout, @ids[0..layout.identity_count], @metadata, parameters, operations, arguments)
+                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], @metadata, parameters, operations, arguments)
                     }
             }
         },
@@ -77,14 +77,23 @@ public machine read_with_arguments(
 machine close_scalar(
     bytes: @[u8],
     layout: |records|::RecordLayout,
-    identities: @[|prefix|::IdentitySlot],
+    ids: @mutable [|prefix|::IdentitySlot],
     metadata: @|publication|::PublishedEntryMetadata,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
-) -> Inspection {
+) -> Inspection
+    requires layout.identity_count <= 4096 && ids.length == 8192
+{
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(bytes, layout.next_semantic_table, identities.length, @mutable tables);
+    let count: u64 = layout.identity_count;
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+        bytes,
+        layout.next_semantic_table,
+        @mutable ids[count..count + count],
+        @mutable tables
+    );
+    let identities: @[|prefix|::IdentitySlot] = @ids[..count];
     mutable types: [u32; 1024];
     mutable scalar_types: [|scalar|::ScalarType; 4096];
     mutable graph: |scope|::ScalarGraph;

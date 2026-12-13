@@ -707,7 +707,6 @@ machine structural_catalog_error(
             index < type_count -> {
                 transition {
                     index >= tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
-                    (tables.structural_types[index].highest_name_index as u64) >= identity_count -> SECTION_STRUCTURAL_TYPES,
                     _ -> {
                         names[index] = tables.structural_types[index].header.identity as u64;
                         collect_names(tables, names, type_count, identity_count, index + 1)
@@ -832,12 +831,15 @@ machine structural_reference_error(
 // `first_table_offset` (immediately after `identities`) through exact EOF.
 // On any refusal, returns zero counts, `next == first_table_offset`, and
 // `failed_section` in `2..=15` pinpointing the failing stage.
+// identity_scratch has exactly one slot per prefix entry. The prefix
+// hash table can be reused here while its ordered text spans stay live.
 public machine decode_module_catalog(
     bytes: @[u8],
     first_table_offset: u64,
-    identity_count: u64,
+    identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables
 ) -> ModuleCatalogResult {
+    let identity_count: u64 = identity_scratch.length;
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     match first_table_offset > bytes.length {
         true -> failed_module_catalog(|codec|::CODEC_ERR_UNEXPECTED_END, SECTION_PRELUDE_AND_PROOF_SCOPE, first_table_offset, first_table_offset),
@@ -890,7 +892,8 @@ public machine decode_module_catalog(
                         bytes,
                         structural_offset,
                         @mutable tables.structural_types[..],
-                        @mutable tables.path_scratch[..]
+                        @mutable tables.path_scratch[..],
+                        identity_scratch
                     );
                     match structural_result.status != |codec|::CODEC_OK {
                         true -> failed_module_catalog(structural_result.status, SECTION_STRUCTURAL_TYPES, structural_offset, first_table_offset),
@@ -988,7 +991,10 @@ public machine decode_semantic_module(
             let prefix_result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(bytes, identity_slots, @mutable work);
             match prefix_result {
                 |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
-                    let catalog_result: ModuleCatalogResult = decode_module_catalog(bytes, next, identity_count, tables);
+                    let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count {
+                        true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
+                        false -> decode_module_catalog(bytes, next, @mutable identity_slots[identity_count..identity_count + identity_count], tables)
+                    };
                     match catalog_result.status != |codec|::CODEC_OK {
                         true -> failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
                         false ->
