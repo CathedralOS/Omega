@@ -41,13 +41,7 @@ public data InitialStoreRow [copy] {
     value: u64;
 }
 
-data SignalEntry [copy] {
-    resource: u64;
-    is_local: bool;
-    cond: SpinCond;
-}
-
-data LockEntry [copy] {
+data ResourceEntry [copy] {
     resource: u64;
     is_local: bool;
     cond: SpinCond;
@@ -55,13 +49,8 @@ data LockEntry [copy] {
 
 data CollectResult [copy] {
     ok: bool;
-    sig_count: u64;
+    signal_count: u64;
     lock_count: u64;
-}
-
-data FindRes [copy] {
-    found: bool;
-    index: u64;
 }
 
 data SimState [copy] {
@@ -125,64 +114,27 @@ public machine check_worker_protocols(
     match worker_count > MAX_WORKERS || !valid_events(worker_count, events, 0u64) {
         true -> FAIL_UNPROVED,
         _ -> {
-            let empty_cond: SpinCond = SpinCond { positive: true, target: 0u64 };
-            let z_sig: SignalEntry = SignalEntry { resource: 0u64, is_local: false, cond: empty_cond };
-            let z_lock: LockEntry = LockEntry { resource: 0u64, is_local: false, cond: empty_cond };
-            mutable signals: [SignalEntry; 16] = [
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig,
-                z_sig
-            ];
-            mutable locks: [LockEntry; 16] = [
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock,
-                z_lock
-            ];
+            mutable signals: [ResourceEntry; 16];
+            mutable locks: [ResourceEntry; 16];
             let collected: CollectResult = collect_tables(events, @mutable signals[..], @mutable locks[..], 0u64, 0u64, 0u64);
             match !collected.ok {
                 true -> FAIL_UNPROVED,
                 _ ->
-                    match collected.lock_count > MAX_LOCKS || collected.sig_count > MAX_SIGNALS {
+                    match collected.lock_count > MAX_LOCKS || collected.signal_count > MAX_SIGNALS {
                         true -> FAIL_UNPROVED,
                         _ -> {
                             let lock_err: u8 = check_all_locks(worker_count, events, initial_stores, @locks[..], collected.lock_count, 0u64);
                             match lock_err != PROTO_OK {
                                 true -> lock_err,
                                 _ ->
-                                    match collected.sig_count == 0u64 && collected.lock_count == 0u64 {
+                                    match collected.signal_count == 0u64 && collected.lock_count == 0u64 {
                                         true -> PROTO_OK,
                                         _ -> {
-                                            let reset_mask: u64 = compute_resettable_mask(events, @signals[..], collected.sig_count, 0u64, 0u64);
+                                            let reset_mask: u64 = compute_resettable_mask(events, @signals[..], collected.signal_count, 0u64, 0u64);
                                             let init_sig_mask: u64 = compute_initial_signals(
                                                 initial_stores,
                                                 @signals[..],
-                                                collected.sig_count,
+                                                collected.signal_count,
                                                 reset_mask,
                                                 0u64,
                                                 0u64
@@ -192,7 +144,7 @@ public machine check_worker_protocols(
                                                 worker_count,
                                                 events,
                                                 @signals[..],
-                                                collected.sig_count,
+                                                collected.signal_count,
                                                 @locks[..],
                                                 collected.lock_count,
                                                 reset_mask,
@@ -209,7 +161,7 @@ public machine check_worker_protocols(
                                                             worker_count,
                                                             events,
                                                             @signals[..],
-                                                            collected.sig_count,
+                                                            collected.signal_count,
                                                             @locks[..],
                                                             collected.lock_count,
                                                             reset_mask,
@@ -260,104 +212,135 @@ public machine check_worker_protocols(
         }
     }
 
+    // Lookups return one-based handles. Zero means missing, including
+    // when the first resource itself has identity zero.
+    machine entry_bit(
+        handle: u64
+    ) -> u64 {
+        match handle > 0 {
+            true -> bit_u64(handle - 1),
+            false -> 0
+        }
+    }
+
     machine find_signal(
-        signals: @[SignalEntry],
-        sig_count: u64,
+        signals: @[ResourceEntry],
+        signal_count: u64,
         resource: u64,
         cond: SpinCond,
-        idx: u64
-    ) -> FindRes
-        requires sig_count <= MAX_SIGNALS
+        index: u64
+    ) -> u64
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
-        requires idx <= sig_count
-        terminates by sig_count - idx
+        requires index <= signal_count
+        terminates by signal_count - index
     {
-        transition idx < sig_count {
-            false -> FindRes { found: false, index: 0u64 },
+        transition index < signal_count {
+            false -> 0,
             true ->
-                match signals[idx].resource == resource && cond_equal(signals[idx].cond, cond) {
-                    true -> FindRes { found: true, index: idx },
-                    _ -> find_signal(signals, sig_count, resource, cond, idx + 1u64)
+                match signals[index].resource == resource && cond_equal(signals[index].cond, cond) {
+                    true -> index + 1,
+                    _ -> find_signal(signals, signal_count, resource, cond, index + 1u64)
                 }
         }
     }
 
     machine find_lock(
-        locks: @[LockEntry],
+        locks: @[ResourceEntry],
         lock_count: u64,
         resource: u64,
-        idx: u64
-    ) -> FindRes
+        index: u64
+    ) -> u64
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
-        requires idx <= lock_count
-        terminates by lock_count - idx
+        requires index <= lock_count
+        terminates by lock_count - index
     {
-        transition idx < lock_count {
-            false -> FindRes { found: false, index: 0u64 },
+        transition index < lock_count {
+            false -> 0,
             true ->
-                match locks[idx].resource == resource {
-                    true -> FindRes { found: true, index: idx },
-                    _ -> find_lock(locks, lock_count, resource, idx + 1u64)
+                match locks[index].resource == resource {
+                    true -> index + 1,
+                    _ -> find_lock(locks, lock_count, resource, index + 1u64)
                 }
         }
     }
 
     machine collect_tables(
         events: @[ProtocolEventRow],
-        signals: @mutable [SignalEntry],
-        locks: @mutable [LockEntry],
-        ei: u64,
-        sig_count: u64,
+        signals: @mutable [ResourceEntry],
+        locks: @mutable [ResourceEntry],
+        event_index: u64,
+        signal_count: u64,
         lock_count: u64
     ) -> CollectResult
         requires signals.length == MAX_SIGNALS
         requires locks.length == MAX_LOCKS
-        requires ei <= events.length
-        requires sig_count <= MAX_SIGNALS
+        requires event_index <= events.length
+        requires signal_count <= MAX_SIGNALS
         requires lock_count <= MAX_LOCKS
-        terminates by events.length - ei
+        terminates by events.length - event_index
     {
-        transition ei < events.length {
-            false -> CollectResult { ok: true, sig_count: sig_count, lock_count: lock_count },
+        transition event_index < events.length {
+            false -> CollectResult { ok: true, signal_count: signal_count, lock_count: lock_count },
             true -> {
-                let ev: ProtocolEventRow = events[ei];
-                match ev.kind == EV_WAIT_SIGNAL {
+                let event: ProtocolEventRow = events[event_index];
+                match event.kind == EV_WAIT_SIGNAL {
                     true -> {
-                        let f: FindRes = find_signal(signals, sig_count, ev.resource, ev.cond, 0u64);
-                        match f.found {
-                            true -> collect_tables(events, signals, locks, ei + 1u64, sig_count, lock_count),
+                        let signal_handle: u64 = find_signal(signals, signal_count, event.resource, event.cond, 0u64);
+                        match signal_handle != 0 {
+                            true -> collect_tables(events, signals, locks, event_index + 1u64, signal_count, lock_count),
                             _ ->
-                                match sig_count < MAX_SIGNALS {
+                                match signal_count < MAX_SIGNALS {
                                     true -> {
-                                        signals[sig_count] = SignalEntry { resource: ev.resource, is_local: ev.is_local, cond: ev.cond };
-                                        collect_tables(events, signals, locks, ei + 1u64, sig_count + 1u64, lock_count)
+                                        signals[signal_count] = ResourceEntry {
+                                            resource: event.resource,
+                                            is_local: event.is_local,
+                                            cond: event.cond
+                                        };
+                                        collect_tables(events, signals, locks, event_index + 1u64, signal_count + 1u64, lock_count)
                                     },
-                                    _ -> CollectResult { ok: false, sig_count: sig_count, lock_count: lock_count }
+                                    _ -> CollectResult {
+                                            ok: false,
+                                            signal_count: signal_count,
+                                            lock_count: lock_count
+                                        }
                                 }
                         }
                     },
                     _ ->
-                        match ev.kind == EV_ACQUIRE_LOCK {
+                        match event.kind == EV_ACQUIRE_LOCK {
                             true -> {
-                                let f: FindRes = find_lock(locks, lock_count, ev.resource, 0u64);
-                                match f.found && f.index < MAX_LOCKS {
+                                let lock_handle: u64 = find_lock(locks, lock_count, event.resource, 0u64);
+                                match lock_handle > 0 && lock_handle <= locks.length {
                                     true ->
-                                        match cond_equal(locks[f.index].cond, ev.cond) {
-                                            true -> collect_tables(events, signals, locks, ei + 1u64, sig_count, lock_count),
-                                            _ -> CollectResult { ok: false, sig_count: sig_count, lock_count: lock_count }
+                                        match cond_equal(locks[lock_handle - 1].cond, event.cond) {
+                                            true -> collect_tables(events, signals, locks, event_index + 1u64, signal_count, lock_count),
+                                            _ -> CollectResult {
+                                                    ok: false,
+                                                    signal_count: signal_count,
+                                                    lock_count: lock_count
+                                                }
                                         },
                                     _ ->
                                         match lock_count < MAX_LOCKS {
                                             true -> {
-                                                locks[lock_count] = LockEntry { resource: ev.resource, is_local: ev.is_local, cond: ev.cond };
-                                                collect_tables(events, signals, locks, ei + 1u64, sig_count, lock_count + 1u64)
+                                                locks[lock_count] = ResourceEntry {
+                                                    resource: event.resource,
+                                                    is_local: event.is_local,
+                                                    cond: event.cond
+                                                };
+                                                collect_tables(events, signals, locks, event_index + 1u64, signal_count, lock_count + 1u64)
                                             },
-                                            _ -> CollectResult { ok: false, sig_count: sig_count, lock_count: lock_count }
+                                            _ -> CollectResult {
+                                                    ok: false,
+                                                    signal_count: signal_count,
+                                                    lock_count: lock_count
+                                                }
                                         }
                                 }
                             },
-                            _ -> collect_tables(events, signals, locks, ei + 1u64, sig_count, lock_count)
+                            _ -> collect_tables(events, signals, locks, event_index + 1u64, signal_count, lock_count)
                         }
                 }
             }
@@ -367,17 +350,17 @@ public machine check_worker_protocols(
     machine find_initial_store(
         initial_stores: @[InitialStoreRow],
         resource: u64,
-        idx: u64
-    ) -> FindRes
-        requires idx <= initial_stores.length
-        terminates by initial_stores.length - idx
+        index: u64
+    ) -> u64
+        requires index <= initial_stores.length
+        terminates by initial_stores.length - index
     {
-        transition idx < initial_stores.length {
-            false -> FindRes { found: false, index: 0u64 },
+        transition index < initial_stores.length {
+            false -> 0,
             true ->
-                match initial_stores[idx].resource == resource {
-                    true -> FindRes { found: true, index: idx },
-                    _ -> find_initial_store(initial_stores, resource, idx + 1u64)
+                match initial_stores[index].resource == resource {
+                    true -> index + 1,
+                    _ -> find_initial_store(initial_stores, resource, index + 1u64)
                 }
         }
     }
@@ -387,25 +370,25 @@ public machine check_worker_protocols(
         worker: u64,
         lock_res: u64,
         cond: SpinCond,
-        ei: u64,
+        event_index: u64,
         initialized: bool
     ) -> bool
-        requires ei <= events.length
-        terminates by events.length - ei
+        requires event_index <= events.length
+        terminates by events.length - event_index
     {
-        transition ei < events.length {
+        transition event_index < events.length {
             false -> false,
             true -> {
-                let ev: ProtocolEventRow = events[ei];
-                match ev.worker != worker {
-                    true -> worker_acquires_uninitialized(events, worker, lock_res, cond, ei + 1u64, initialized),
+                let event: ProtocolEventRow = events[event_index];
+                match event.worker != worker {
+                    true -> worker_acquires_uninitialized(events, worker, lock_res, cond, event_index + 1u64, initialized),
                     _ ->
-                        match ev.kind == EV_WRITE_SIGNAL && ev.guaranteed && ev.resource == lock_res && !cond_matches(cond, ev.value) {
-                            true -> worker_acquires_uninitialized(events, worker, lock_res, cond, ei + 1u64, true),
+                        match event.kind == EV_WRITE_SIGNAL && event.guaranteed && event.resource == lock_res && !cond_matches(cond, event.value) {
+                            true -> worker_acquires_uninitialized(events, worker, lock_res, cond, event_index + 1u64, true),
                             _ ->
-                                match ev.kind == EV_ACQUIRE_LOCK && ev.resource == lock_res {
+                                match event.kind == EV_ACQUIRE_LOCK && event.resource == lock_res {
                                     true -> !initialized,
-                                    _ -> worker_acquires_uninitialized(events, worker, lock_res, cond, ei + 1u64, initialized)
+                                    _ -> worker_acquires_uninitialized(events, worker, lock_res, cond, event_index + 1u64, initialized)
                                 }
                         }
                 }
@@ -460,34 +443,34 @@ public machine check_worker_protocols(
         worker_count: u64,
         events: @[ProtocolEventRow],
         initial_stores: @[InitialStoreRow],
-        locks: @[LockEntry],
+        locks: @[ResourceEntry],
         lock_count: u64,
-        li: u64
+        lock_index: u64
     ) -> u8
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
-        requires li <= lock_count
-        terminates by lock_count - li
+        requires lock_index <= lock_count
+        terminates by lock_count - lock_index
     {
-        transition li < lock_count {
+        transition lock_index < lock_count {
             false -> PROTO_OK,
             true -> {
-                let lk: LockEntry = locks[li];
-                let st: FindRes = find_initial_store(initial_stores, lk.resource, 0u64);
-                let init_blocked: bool = match st.found && st.index < initial_stores.length {
-                    true -> cond_matches(lk.cond, initial_stores[st.index].value),
+                let lock: ResourceEntry = locks[lock_index];
+                let store_handle: u64 = find_initial_store(initial_stores, lock.resource, 0u64);
+                let init_blocked: bool = match store_handle > 0 && store_handle <= initial_stores.length {
+                    true -> cond_matches(lock.cond, initial_stores[store_handle - 1].value),
                     _ ->
-                        match lk.is_local && cond_matches(lk.cond, 0u64) {
-                            true -> any_worker_acquires_uninitialized(worker_count, events, lk.resource, lk.cond, 0u64),
+                        match lock.is_local && cond_matches(lock.cond, 0u64) {
+                            true -> any_worker_acquires_uninitialized(worker_count, events, lock.resource, lock.cond, 0u64),
                             _ -> false
                         }
                 };
                 match init_blocked {
                     true -> FAIL_DEADLOCK,
                     _ ->
-                        match has_conflicting_lock_write(events, lk.resource, lk.cond, 0u64) {
+                        match has_conflicting_lock_write(events, lock.resource, lock.cond, 0u64) {
                             true -> FAIL_UNPROVED,
-                            _ -> check_all_locks(worker_count, events, initial_stores, locks, lock_count, li + 1u64)
+                            _ -> check_all_locks(worker_count, events, initial_stores, locks, lock_count, lock_index + 1u64)
                         }
                 }
             }
@@ -496,41 +479,41 @@ public machine check_worker_protocols(
 
     machine mark_signal_resets_for_event(
         ev: ProtocolEventRow,
-        signals: @[SignalEntry],
-        sig_count: u64,
-        si: u64,
+        signals: @[ResourceEntry],
+        signal_count: u64,
+        signal_index: u64,
         mask: u64
     ) -> u64
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
-        requires si <= sig_count
-        terminates by sig_count - si
+        requires signal_index <= signal_count
+        terminates by signal_count - signal_index
     {
-        transition si < sig_count {
+        transition signal_index < signal_count {
             false -> mask,
             true -> {
-                let s: SignalEntry = signals[si];
+                let signal: ResourceEntry = signals[signal_index];
                 let resets: bool = match ev.kind == EV_WRITE_SIGNAL {
-                    true -> s.resource == ev.resource && cond_matches(s.cond, ev.value),
-                    _ -> (ev.kind == EV_ACQUIRE_LOCK || ev.kind == EV_MAY_RESET_SIGNAL) && s.resource == ev.resource
+                    true -> signal.resource == ev.resource && cond_matches(signal.cond, ev.value),
+                    _ -> (ev.kind == EV_ACQUIRE_LOCK || ev.kind == EV_MAY_RESET_SIGNAL) && signal.resource == ev.resource
                 };
                 let next_mask: u64 = match resets {
-                    true -> mask | bit_u64(si),
+                    true -> mask | bit_u64(signal_index),
                     _ -> mask
                 };
-                mark_signal_resets_for_event(ev, signals, sig_count, si + 1u64, next_mask)
+                mark_signal_resets_for_event(ev, signals, signal_count, signal_index + 1u64, next_mask)
             }
         }
     }
 
     machine compute_resettable_mask(
         events: @[ProtocolEventRow],
-        signals: @[SignalEntry],
-        sig_count: u64,
+        signals: @[ResourceEntry],
+        signal_count: u64,
         ei: u64,
         mask: u64
     ) -> u64
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
         requires ei <= events.length
         terminates by events.length - ei
@@ -538,99 +521,102 @@ public machine check_worker_protocols(
         transition ei < events.length {
             false -> mask,
             true -> {
-                let next_mask: u64 = mark_signal_resets_for_event(events[ei], signals, sig_count, 0u64, mask);
-                compute_resettable_mask(events, signals, sig_count, ei + 1u64, next_mask)
+                let next_mask: u64 = mark_signal_resets_for_event(events[ei], signals, signal_count, 0u64, mask);
+                compute_resettable_mask(events, signals, signal_count, ei + 1u64, next_mask)
             }
         }
     }
 
     machine compute_initial_signals(
         initial_stores: @[InitialStoreRow],
-        signals: @[SignalEntry],
-        sig_count: u64,
+        signals: @[ResourceEntry],
+        signal_count: u64,
         reset_mask: u64,
-        si: u64,
+        signal_index: u64,
         mask: u64
     ) -> u64
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
-        requires si <= sig_count
-        terminates by sig_count - si
+        requires signal_index <= signal_count
+        terminates by signal_count - signal_index
     {
-        transition si < sig_count {
+        transition signal_index < signal_count {
             false -> mask,
             true -> {
-                let next_mask: u64 = match (reset_mask & bit_u64(si)) != 0u64 {
+                let next_mask: u64 = match (reset_mask & bit_u64(signal_index)) != 0u64 {
                     true -> mask,
                     _ -> {
-                        let s: SignalEntry = signals[si];
-                        let st: FindRes = find_initial_store(initial_stores, s.resource, 0u64);
-                        let enabled: bool = match st.found && st.index < initial_stores.length {
-                            true -> !cond_matches(s.cond, initial_stores[st.index].value),
-                            _ -> s.is_local && !cond_matches(s.cond, 0u64)
+                        let signal: ResourceEntry = signals[signal_index];
+                        let store_handle: u64 = find_initial_store(initial_stores, signal.resource, 0u64);
+                        let enabled: bool = match store_handle > 0 && store_handle <= initial_stores.length {
+                            true -> !cond_matches(signal.cond, initial_stores[store_handle - 1].value),
+                            _ -> signal.is_local && !cond_matches(signal.cond, 0u64)
                         };
                         match enabled {
-                            true -> mask | bit_u64(si),
+                            true -> mask | bit_u64(signal_index),
                             _ -> mask
                         }
                     }
                 };
-                compute_initial_signals(initial_stores, signals, sig_count, reset_mask, si + 1u64, next_mask)
+                compute_initial_signals(initial_stores, signals, signal_count, reset_mask, signal_index + 1u64, next_mask)
             }
         }
     }
 
     machine enable_signals_for_write(
         ev: ProtocolEventRow,
-        signals: @[SignalEntry],
-        sig_count: u64,
+        signals: @[ResourceEntry],
+        signal_count: u64,
         reset_mask: u64,
-        si: u64,
+        signal_index: u64,
         enabled_mask: u64
     ) -> u64
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
-        requires si <= sig_count
-        terminates by sig_count - si
+        requires signal_index <= signal_count
+        terminates by signal_count - signal_index
     {
-        transition si < sig_count {
+        transition signal_index < signal_count {
             false -> enabled_mask,
             true -> {
-                let s: SignalEntry = signals[si];
-                let fire: bool = ev.guaranteed && (reset_mask & bit_u64(si)) == 0u64 && s.resource == ev.resource && !cond_matches(s.cond, ev.value);
+                let signal: ResourceEntry = signals[signal_index];
+                let fire: bool = ev.guaranteed && (reset_mask & bit_u64(signal_index)) == 0u64 && signal.resource == ev.resource && !cond_matches(
+                    signal.cond,
+                    ev.value
+                );
                 let next_en: u64 = match fire {
-                    true -> enabled_mask | bit_u64(si),
+                    true -> enabled_mask | bit_u64(signal_index),
                     _ -> enabled_mask
                 };
-                enable_signals_for_write(ev, signals, sig_count, reset_mask, si + 1u64, next_en)
+                enable_signals_for_write(ev, signals, signal_count, reset_mask, signal_index + 1u64, next_en)
             }
         }
     }
 
     machine release_locks_for_write(
         ev: ProtocolEventRow,
-        locks: @[LockEntry],
+        locks: @[ResourceEntry],
         lock_count: u64,
         held_mask: u64,
-        li: u64,
+        lock_index: u64,
         released_mask: u64
     ) -> u64
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
-        requires li <= lock_count
-        terminates by lock_count - li
+        requires lock_index <= lock_count
+        terminates by lock_count - lock_index
     {
-        transition li < lock_count {
+        transition lock_index < lock_count {
             false -> released_mask,
             true -> {
-                let lk: LockEntry = locks[li];
-                let lbit: u64 = bit_u64(li);
-                let rel: bool = ev.guaranteed && (held_mask & lbit) != 0u64 && lk.resource == ev.resource && !cond_matches(lk.cond, ev.value);
-                let next_rel: u64 = match rel {
-                    true -> released_mask | lbit,
+                let lock: ResourceEntry = locks[lock_index];
+                let lock_bit: u64 = bit_u64(lock_index);
+                let released: bool = ev.guaranteed && (held_mask & lock_bit) != 0u64 && lock.resource == ev.resource && !cond_matches(lock.cond, ev.value);
+                let next_rel: u64 = match released {
+                    true -> released_mask | lock_bit,
                     _ -> released_mask
                 };
-                release_locks_for_write(ev, locks, lock_count, held_mask, li + 1u64, next_rel)
+                release_locks_for_write(ev, locks, lock_count, held_mask, lock_index + 1u64, next_rel)
             }
         }
     }
@@ -638,19 +624,19 @@ public machine check_worker_protocols(
     machine advance_one_worker(
         worker: u64,
         events: @[ProtocolEventRow],
-        signals: @[SignalEntry],
-        sig_count: u64,
-        locks: @[LockEntry],
+        signals: @[ResourceEntry],
+        signal_count: u64,
+        locks: @[ResourceEntry],
         lock_count: u64,
         reset_mask: u64,
         cursors: @mutable [u64],
         worker_held: @mutable [u64],
         state: SimState,
         parked_worker: u64,
-        parked_signal: u64
+        parked_signal_handle: u64
     ) -> SimState
         requires worker < MAX_WORKERS
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
@@ -660,7 +646,7 @@ public machine check_worker_protocols(
         match worker == parked_worker {
             true -> {
                 let cur: u64 = cursors[worker];
-                match cur == 0u64 && (state.sig_mask & bit_u64(parked_signal)) != 0u64 {
+                match cur == 0u64 && (state.sig_mask & entry_bit(parked_signal_handle)) != 0u64 {
                     true -> {
                         cursors[worker] = 1u64;
                         SimState {
@@ -675,7 +661,7 @@ public machine check_worker_protocols(
             _ -> {
                 let start_ei: u64 = cursors[worker];
                 match start_ei <= events.length {
-                    true -> step_worker(worker, events, signals, sig_count, locks, lock_count, reset_mask, cursors, worker_held, start_ei, state),
+                    true -> step_worker(worker, events, signals, signal_count, locks, lock_count, reset_mask, cursors, worker_held, start_ei, state),
                     _ -> state
                 }
             }
@@ -684,9 +670,9 @@ public machine check_worker_protocols(
         machine step_worker(
             worker: u64,
             events: @[ProtocolEventRow],
-            signals: @[SignalEntry],
-            sig_count: u64,
-            locks: @[LockEntry],
+            signals: @[ResourceEntry],
+            signal_count: u64,
+            locks: @[ResourceEntry],
             lock_count: u64,
             reset_mask: u64,
             cursors: @mutable [u64],
@@ -695,7 +681,7 @@ public machine check_worker_protocols(
             state: SimState
         ) -> SimState
             requires worker < MAX_WORKERS
-            requires sig_count <= MAX_SIGNALS
+            requires signal_count <= MAX_SIGNALS
             requires signals.length == MAX_SIGNALS
             requires lock_count <= MAX_LOCKS
             requires locks.length == MAX_LOCKS
@@ -712,12 +698,12 @@ public machine check_worker_protocols(
                 true -> {
                     let ev: ProtocolEventRow = events[ei];
                     match ev.worker != worker {
-                        true -> step_worker(worker, events, signals, sig_count, locks, lock_count, reset_mask, cursors, worker_held, ei + 1u64, state),
+                        true -> step_worker(worker, events, signals, signal_count, locks, lock_count, reset_mask, cursors, worker_held, ei + 1u64, state),
                         _ ->
                             match ev.kind == EV_WAIT_SIGNAL {
                                 true -> {
-                                    let f: FindRes = find_signal(signals, sig_count, ev.resource, ev.cond, 0u64);
-                                    match f.found && (state.sig_mask & bit_u64(f.index)) != 0u64 {
+                                    let signal_handle: u64 = find_signal(signals, signal_count, ev.resource, ev.cond, 0u64);
+                                    match (state.sig_mask & entry_bit(signal_handle)) != 0u64 {
                                         true -> {
                                             cursors[worker] = ei + 1u64;
                                             SimState {
@@ -735,16 +721,16 @@ public machine check_worker_protocols(
                                 _ ->
                                     match ev.kind == EV_ACQUIRE_LOCK {
                                         true -> {
-                                            let f: FindRes = find_lock(locks, lock_count, ev.resource, 0u64);
-                                            let lbit: u64 = bit_u64(f.index);
-                                            match f.found && (state.free_locks & lbit) != 0u64 {
+                                            let lock_handle: u64 = find_lock(locks, lock_count, ev.resource, 0u64);
+                                            let lock_bit: u64 = entry_bit(lock_handle);
+                                            match (state.free_locks & lock_bit) != 0u64 {
                                                 true -> {
                                                     cursors[worker] = ei + 1u64;
-                                                    worker_held[worker] = worker_held[worker] | lbit;
+                                                    worker_held[worker] = worker_held[worker] | lock_bit;
                                                     SimState {
                                                         progressed: true,
                                                         sig_mask: state.sig_mask,
-                                                        free_locks: state.free_locks & (0xFFFF_FFFF_FFFF_FFFFu64 ^ lbit)
+                                                        free_locks: state.free_locks & (0xFFFF_FFFF_FFFF_FFFFu64 ^ lock_bit)
                                                     }
                                                 },
                                                 _ -> {
@@ -756,7 +742,7 @@ public machine check_worker_protocols(
                                         _ ->
                                             match ev.kind == EV_WRITE_SIGNAL {
                                                 true -> {
-                                                    let next_sig: u64 = enable_signals_for_write(ev, signals, sig_count, reset_mask, 0u64, state.sig_mask);
+                                                    let next_sig: u64 = enable_signals_for_write(ev, signals, signal_count, reset_mask, 0u64, state.sig_mask);
                                                     let rel_mask: u64 = release_locks_for_write(ev, locks, lock_count, worker_held[worker], 0u64, 0u64);
                                                     worker_held[worker] = worker_held[worker] & (0xFFFF_FFFF_FFFF_FFFFu64 ^ rel_mask);
                                                     cursors[worker] = ei + 1u64;
@@ -786,9 +772,9 @@ public machine check_worker_protocols(
     machine advance_round(
         worker_count: u64,
         events: @[ProtocolEventRow],
-        signals: @[SignalEntry],
-        sig_count: u64,
-        locks: @[LockEntry],
+        signals: @[ResourceEntry],
+        signal_count: u64,
+        locks: @[ResourceEntry],
         lock_count: u64,
         reset_mask: u64,
         cursors: @mutable [u64],
@@ -796,10 +782,10 @@ public machine check_worker_protocols(
         w: u64,
         state: SimState,
         parked_worker: u64,
-        parked_signal: u64
+        parked_signal_handle: u64
     ) -> SimState
         requires worker_count <= MAX_WORKERS
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
@@ -815,7 +801,7 @@ public machine check_worker_protocols(
                     w,
                     events,
                     signals,
-                    sig_count,
+                    signal_count,
                     locks,
                     lock_count,
                     reset_mask,
@@ -823,13 +809,13 @@ public machine check_worker_protocols(
                     worker_held,
                     state,
                     parked_worker,
-                    parked_signal
+                    parked_signal_handle
                 );
                 advance_round(
                     worker_count,
                     events,
                     signals,
-                    sig_count,
+                    signal_count,
                     locks,
                     lock_count,
                     reset_mask,
@@ -838,7 +824,7 @@ public machine check_worker_protocols(
                     w + 1u64,
                     next_state,
                     parked_worker,
-                    parked_signal
+                    parked_signal_handle
                 )
             }
         }
@@ -874,18 +860,18 @@ public machine check_worker_protocols(
     machine simulate_progress(
         worker_count: u64,
         events: @[ProtocolEventRow],
-        signals: @[SignalEntry],
-        sig_count: u64,
-        locks: @[LockEntry],
+        signals: @[ResourceEntry],
+        signal_count: u64,
+        locks: @[ResourceEntry],
         lock_count: u64,
         reset_mask: u64,
         init_sig_mask: u64,
         init_free_locks: u64,
         parked_worker: u64,
-        parked_signal: u64
+        parked_signal_handle: u64
     ) -> bool
         requires worker_count <= MAX_WORKERS
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
@@ -900,7 +886,7 @@ public machine check_worker_protocols(
                     worker_count,
                     events,
                     signals,
-                    sig_count,
+                    signal_count,
                     locks,
                     lock_count,
                     reset_mask,
@@ -909,7 +895,7 @@ public machine check_worker_protocols(
                     init_sig_mask,
                     init_free_locks,
                     parked_worker,
-                    parked_signal,
+                    parked_signal_handle,
                     init_rem
                 )
             }
@@ -956,9 +942,9 @@ public machine check_worker_protocols(
         machine run_loop(
             worker_count: u64,
             events: @[ProtocolEventRow],
-            signals: @[SignalEntry],
-            sig_count: u64,
-            locks: @[LockEntry],
+            signals: @[ResourceEntry],
+            signal_count: u64,
+            locks: @[ResourceEntry],
             lock_count: u64,
             reset_mask: u64,
             cursors: @mutable [u64],
@@ -966,12 +952,12 @@ public machine check_worker_protocols(
             sig_mask: u64,
             free_locks: u64,
             parked_worker: u64,
-            parked_signal: u64,
+            parked_signal_handle: u64,
             rem_events: u64
         ) -> bool
             requires worker_count <= MAX_WORKERS
             requires events.length <= 4096u64
-            requires sig_count <= MAX_SIGNALS
+            requires signal_count <= MAX_SIGNALS
             requires signals.length == MAX_SIGNALS
             requires lock_count <= MAX_LOCKS
             requires locks.length == MAX_LOCKS
@@ -984,7 +970,7 @@ public machine check_worker_protocols(
                 worker_count,
                 events,
                 signals,
-                sig_count,
+                signal_count,
                 locks,
                 lock_count,
                 reset_mask,
@@ -997,7 +983,7 @@ public machine check_worker_protocols(
                     free_locks: free_locks
                 },
                 parked_worker,
-                parked_signal
+                parked_signal_handle
             );
             match !next_s.progressed {
                 true -> all_done(worker_count, events.length, cursors, parked_worker, 0u64),
@@ -1009,7 +995,7 @@ public machine check_worker_protocols(
                                 worker_count,
                                 events,
                                 signals,
-                                sig_count,
+                                signal_count,
                                 locks,
                                 lock_count,
                                 reset_mask,
@@ -1018,7 +1004,7 @@ public machine check_worker_protocols(
                                 next_s.sig_mask,
                                 next_s.free_locks,
                                 parked_worker,
-                                parked_signal,
+                                parked_signal_handle,
                                 next_rem
                             ),
                         _ -> all_done(worker_count, events.length, cursors, parked_worker, 0u64)
@@ -1033,9 +1019,9 @@ public machine check_worker_protocols(
     machine check_held_lock_waits(
         worker_count: u64,
         events: @[ProtocolEventRow],
-        signals: @[SignalEntry],
+        signals: @[ResourceEntry],
         signal_count: u64,
-        locks: @[LockEntry],
+        locks: @[ResourceEntry],
         lock_count: u64,
         reset_mask: u64,
         initial_signals: u64,
@@ -1063,13 +1049,8 @@ public machine check_worker_protocols(
                         let held: u64 = held_by_worker[worker];
                         match {
                             event.kind == EV_ACQUIRE_LOCK -> {
-                                let lock: FindRes = find_lock(locks, lock_count, event.resource, 0);
-                                match lock.found {
-                                    true -> {
-                                        held_by_worker[worker] = held | bit_u64(lock.index);
-                                    },
-                                    false -> {}
-                                };
+                                let lock_handle: u64 = find_lock(locks, lock_count, event.resource, 0);
+                                held_by_worker[worker] = held | entry_bit(lock_handle);
                                 true
                             },
                             event.kind == EV_WRITE_SIGNAL && held != 0 -> {
@@ -1078,8 +1059,8 @@ public machine check_worker_protocols(
                                 true
                             },
                             event.kind == EV_WAIT_SIGNAL && held != 0 -> {
-                                let signal: FindRes = find_signal(signals, signal_count, event.resource, event.cond, 0);
-                                match signal.found && (initial_signals & bit_u64(signal.index)) == 0 {
+                                let signal_handle: u64 = find_signal(signals, signal_count, event.resource, event.cond, 0);
+                                match signal_handle != 0 && (initial_signals & entry_bit(signal_handle)) == 0 {
                                     false -> true,
                                     true ->
                                         simulate_progress(
@@ -1093,7 +1074,7 @@ public machine check_worker_protocols(
                                             initial_signals,
                                             initial_free_locks & (0xFFFF_FFFF_FFFF_FFFFu64 ^ held),
                                             worker,
-                                            signal.index
+                                            signal_handle
                                         )
                                 }
                             },
