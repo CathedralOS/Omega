@@ -90,59 +90,99 @@ public machine reject_member_collisions(
     transition total_members <= 1u64 {
         true -> 0u32,
         false -> {
-            insertion_sort_members(members, 1u64, total_members);
+            sort_members_heapsort(members, total_members);
             scan_adjacent_collisions(members, 1u64, total_members, collisions_out, 0u64)
         }
     }
 
-    machine shift_insert(
+    machine sift_down_members(
         table: @mutable [DataMemberEntryRow],
-        position: u64,
-        candidate: DataMemberEntryRow
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        terminates by position
+        requires heap_len <= table.length && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition position == 0u64 || position >= table.length {
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                match position < table.length {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                transition left_child < heap_len && left_child < table.length {
                     true -> {
-                        table[position] = candidate;
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < table.length && member_comes_before(
+                                table[left_child],
+                                table[right_child]
+                            ) {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        transition largest_child < heap_len && largest_child < table.length && member_comes_before(table[root_index], table[largest_child]) {
+                            true -> {
+                                let tmp: DataMemberEntryRow = table[root_index];
+                                table[root_index] = table[largest_child];
+                                table[largest_child] = tmp;
+                                sift_down_members(table, heap_len, largest_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
                     },
-                    false -> {
-                    }
-                };
-            },
-            false -> {
-                let previous_slot: u64 = position - 1u64;
-                let previous: DataMemberEntryRow = table[previous_slot];
-                transition member_comes_before(candidate, previous) {
-                    true -> {
-                        table[position] = previous;
-                        shift_insert(table, previous_slot, candidate)
-                    },
-                    false -> {
-                        table[position] = candidate;
-                    }
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
-    machine insertion_sort_members(
+    machine build_members_heap(
         table: @mutable [DataMemberEntryRow],
-        current_index: u64,
+        total_count: u64,
+        remaining: u64
+    )
+        requires total_count <= table.length && remaining <= total_count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let node_index: u64 = remaining - 1u64;
+                sift_down_members(table, total_count, node_index, total_count);
+                build_members_heap(table, total_count, node_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_members_heap(
+        table: @mutable [DataMemberEntryRow],
+        heap_len: u64
+    )
+        requires heap_len <= table.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_member: DataMemberEntryRow = table[0u64];
+                table[0u64] = table[last_index];
+                table[last_index] = top_member;
+                sift_down_members(table, last_index, 0u64, last_index);
+                extract_members_heap(table, last_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine sort_members_heapsort(
+        table: @mutable [DataMemberEntryRow],
         total_count: u64
     )
-        requires current_index <= total_count
-        terminates by total_count - current_index
+        requires total_count <= table.length
     {
-        transition current_index >= total_count || current_index >= table.length {
-            true -> {
-            },
+        transition total_count <= 1u64 {
+            true -> {},
             false -> {
-                let candidate: DataMemberEntryRow = table[current_index];
-                shift_insert(table, current_index, candidate);
-                insertion_sort_members(table, current_index + 1u64, total_count)
+                build_members_heap(table, total_count, total_count / 2u64);
+                extract_members_heap(table, total_count)
             }
         }
     }
@@ -292,8 +332,7 @@ public machine reject_private_types_in_public_signatures(
         terminates by 16u64 - idx
     {
         transition idx == 16u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 bm[idx] = 0u64;
                 zero_bitmap_16(bm, idx + 1u64)

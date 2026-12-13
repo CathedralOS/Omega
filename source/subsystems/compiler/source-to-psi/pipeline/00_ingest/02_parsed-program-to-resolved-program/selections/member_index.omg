@@ -214,53 +214,107 @@ machine mi_is_strictly_sorted(
     }
 }
 
-machine mi_insert_into_prefix(
+machine mi_sift_down(
     idx: @mutable MemberIndex,
     names: @[u8],
-    j: u64,
-    row: MemberRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < MI_MAX_ROWS
+    requires heap_len <= MI_MAX_ROWS && root_index < heap_len
     reaches none
-    terminates by j
+    terminates by steps_remaining
 {
-    transition j > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let prev: MemberRow = idx.rows[j - 1u64];
-            let cmp: i8 = mi_row_key_cmp(row.key, prev.key, names);
-            transition cmp < 0i8 {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition left_child < heap_len && left_child < MI_MAX_ROWS {
                 true -> {
-                    idx.rows[j] = prev;
-                    mi_insert_into_prefix(idx, names, j - 1u64, row)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < MI_MAX_ROWS && mi_row_key_cmp(
+                            idx.rows[left_child].key,
+                            idx.rows[right_child].key,
+                            names
+                        ) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition largest_child < heap_len && largest_child < MI_MAX_ROWS && mi_row_key_cmp(
+                            idx.rows[root_index].key,
+                            idx.rows[largest_child].key,
+                            names
+                        ) < 0i8 {
+                        true -> {
+                            let tmp: MemberRow = idx.rows[root_index];
+                            idx.rows[root_index] = idx.rows[largest_child];
+                            idx.rows[largest_child] = tmp;
+                            mi_sift_down(idx, names, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        _ -> {}
+                    }
                 },
-                _ -> {
-                    idx.rows[j] = row;
-                }
+                _ -> {}
             }
         },
-        _ -> {
-            idx.rows[0u64] = row;
-        }
+        _ -> {}
     }
 }
 
-machine mi_insertion_sort(
+machine mi_build_heap(
     idx: @mutable MemberIndex,
     names: @[u8],
-    i: u64,
+    len: u64,
+    remaining: u64
+)
+    requires len <= MI_MAX_ROWS && remaining <= len
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            mi_sift_down(idx, names, len, node_index, len);
+            mi_build_heap(idx, names, len, node_index)
+        },
+        _ -> {}
+    }
+}
+
+machine mi_extract_heap(
+    idx: @mutable MemberIndex,
+    names: @[u8],
+    heap_len: u64
+)
+    requires heap_len <= MI_MAX_ROWS
+    reaches none
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: MemberRow = idx.rows[0u64];
+            idx.rows[0u64] = idx.rows[last_index];
+            idx.rows[last_index] = top_row;
+            mi_sift_down(idx, names, last_index, 0u64, last_index);
+            mi_extract_heap(idx, names, last_index)
+        },
+        _ -> {}
+    }
+}
+
+machine mi_heapsort(
+    idx: @mutable MemberIndex,
+    names: @[u8],
     len: u64
 )
-    requires len <= MI_MAX_ROWS && i <= len
+    requires len <= MI_MAX_ROWS
     reaches none
-    terminates by len - i
 {
-    transition i < len {
-        true -> {
-            let row: MemberRow = idx.rows[i];
-            mi_insert_into_prefix(idx, names, i, row);
-            mi_insertion_sort(idx, names, i + 1u64, len)
-        },
+    transition len <= 1u64 {
+        true -> {},
         _ -> {
+            mi_build_heap(idx, names, len, len / 2u64);
+            mi_extract_heap(idx, names, len)
         }
     }
 }
@@ -309,17 +363,15 @@ public machine mi_finalize(
     transition len > 1u64 && len <= MI_MAX_ROWS {
         true -> {
             transition mi_is_strictly_sorted(idx, names, 0u64, len) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
-                    mi_insertion_sort(idx, names, 1u64, len);
+                    mi_heapsort(idx, names, len);
                     let compacted: u64 = mi_compact_duplicates(idx, names, 1u64, 1u64, len);
                     idx.len = compacted;
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
