@@ -333,6 +333,16 @@ and counts each distinct declaration once per dependency. The comparison
 checks the service count on each edge, exact core identities and deferred
 operand paths. It records the planner's package-owned identities separately.
 
+On macOS ARM64 the compiled Epsilon observer at `b89a9058f60` ran twice on
+the `cffe9d4be687` deployment. The 259,355-byte scoped packet retained all
+35 packages and 36 Build files. The 33 ordinary Builds ran 256 statements
+and issued 115 test-group requests. The comparison matched all 72 Product
+edges, the root's 18 group requests and ten optimization choices. The 17
+authored service references contributed 18 entries with the inherited parent.
+Both observations contained the same 5,889 bytes (SHA-256
+`8ba316a5158cd4b4131ca0b569984b22506106b133d426bb23b65563e909141b`).
+The observer stops before full Product admission and platform execution.
+
 The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,
 remaps the entry ordinal, and keeps all 12 packages, 17 edges, 13 Build
