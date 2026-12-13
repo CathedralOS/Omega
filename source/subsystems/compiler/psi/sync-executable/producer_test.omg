@@ -1,4 +1,6 @@
 use psi.omg;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/program_ops.omg as pops;
 use sync-executable/report.omg as sync_report;
 use progress_evidence.omg as evidence;
@@ -15,8 +17,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -184,62 +185,154 @@ machine target_separation()
     satisfies ProducerTests::run
     crashes? Trap
 {
+    mutable prog: |pops|::ProgramArena;
     mutable body: |psi|::TerminalMachine;
     start_worker(@mutable body);
     emit(@mutable body, |psi|::OP_ATOMIC_LOAD, 1);
     emit(@mutable body, |psi|::OP_ATOMIC_FENCE, 1);
     end_worker(@mutable body);
-    require_true(|evidence|::target_rows(@body));
+    require_true(|evidence|::target_rows(@prog, @body));
     // Recognized operations without a discharge route are not executable.
     body.insts[1].op = |psi|::OP_CALL_INDIRECT;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_IRQ_MASK;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_IRQ_ACK;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_CALLBACK_THUNK;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_FOREIGN_CALL;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_LOCK_ACQUIRE;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_LOCK_RELEASE;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_SIGNAL_COMPLETE;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_SIGNAL_WAIT;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_SYNC_CALLBACK;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_IRQ_LOCK_USE;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[1].op = |psi|::OP_ATOMIC_LOAD;
     body.insts[2].op = |psi|::OP_LOCK_TRY;
     body.inst_flags[2] = 1;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     // Both a reserved gap and a future opcode must fail even in erased rows.
     body.insts[2].op = 107;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].op = 181;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].op = |psi|::OP_TASK_CONTROL;
     body.insts[2].imm = 257;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].imm = 2;
-    require_true(|evidence|::target_rows(@body));
+    require_true(|evidence|::target_rows(@prog, @body));
     body.insts[2].op = |psi|::OP_ACT_OP;
     body.insts[2].imm = 17u64 << 8;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].imm = 1u64 << 8;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[2].imm = 1;
     body.insts[2].op = |psi|::OP_ATOMIC_FENCE;
     body.insts[3].op = 255;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.insts[3].op = |psi|::OP_LOCK_ACQUIRE;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
     body.inst_count = |psi|::MAX_INSTS;
-    require_true(!|evidence|::target_rows(@body));
+    require_true(!|evidence|::target_rows(@prog, @body));
+}
+
+machine assembly_call_catalog()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |chk|::CheckState;
+    mutable saved: |chk|::AssemblyProgress;
+    start_worker(@mutable body);
+    body.decl_id = 5;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CALL_INDIRECT, arg0: 1, arg1: 1, imm: 256,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+
+    // Forward selection. One target alone cannot satisfy two distinct rows.
+    start_worker(@mutable body);
+    body.decl_id = 7;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE, arg0: 5,.. }, 0);
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE, arg0: 4095,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    start_worker(@mutable body);
+    body.decl_id = 4095;
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+
+    // Reset must forget the previous selections, including the high bit.
+    start_worker(@mutable body);
+    body.decl_id = 5;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CALL_INDIRECT,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    body.insts[1].op = |psi|::OP_SELECT_MACHINE;
+    body.insts[1].arg0 = 5;
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+    body.insts[1].arg0 = 4096;
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+}
+
+machine local_call_evidence()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |chk|::CheckState;
+    prog.decl_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_CALLABLE_ALIAS;
+    prog.decls[1].param_count = 1;
+    prog.callables.flags[1] = |ptab|::CALLF_IS_CALLABLE | |ptab|::CALLF_TERMINATES;
+    start_worker(@mutable body);
+    body.decl_id = 2;
+    _ = |psi|::push_val(@mutable body, |psi|::Val { type_id: |psi|::TY_CALLABLE_BASE + 1,.. }, 0);
+    _ = |psi|::push_val(@mutable body, |psi|::Val { type_id: |psi|::TY_U64,.. }, 0);
+    _ = |psi|::push_call_arg(@mutable body, 2, 0);
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CALL_INDIRECT, type_id: |psi|::TY_UNIT, arg0: 1, arg1: 1, imm: 257,.. }, 0);
+    end_worker(@mutable body);
+    state.ok = true;
+    require_true(!|evidence|::target_publishable(@prog, @body, @state));
+    require_true(|evidence|::bind_local(@prog, @body, @mutable state.local_progress));
+    require_true(|evidence|::target_publishable(@prog, @body, @state));
+    body.insts[1].arg1 = 2;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.insts[1].arg1 = 1;
+    body.insts[1].imm = 256;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.insts[1].imm = 257;
+    body.vals[1].type_id = |psi|::TY_CALLABLE_BASE + 2;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    body.vals[1].type_id = |psi|::TY_CALLABLE_BASE + 1;
+    prog.callables.flags[1] = prog.callables.flags[1] | |ptab|::CALLF_OPEN_REACHES;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    prog.callables.flags[1] = |ptab|::CALLF_IS_CALLABLE | |ptab|::CALLF_TERMINATES;
+    prog.effects.decl_op_flags[1] = |ptab|::EFF_BLOCKS;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    prog.effects.decl_op_flags[1] = 0;
+    prog.has_atomic_types = true;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    prog.has_atomic_types = false;
+    prog.private_progress_checked = true;
+    require_true(!|evidence|::target_rows(@prog, @body));
 }
 
 machine local_boolean_proposal()
