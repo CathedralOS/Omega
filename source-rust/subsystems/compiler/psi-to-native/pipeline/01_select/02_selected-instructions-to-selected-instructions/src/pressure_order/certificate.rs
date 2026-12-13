@@ -62,6 +62,14 @@ fn check(
     // operand constraints, origins, calls and the complete return contract.
     let mut expected = before.clone();
     let mut fixed = rows[..start].iter().chain(&rows[end..]);
+    // Identical effects and nested crossed suffixes let us test just
+    // the earliest moved reduction against the union of crossed rows.
+    if rows[start..end]
+        .iter()
+        .any(|row| row.clobbers != rows[start].clobbers)
+    {
+        return None;
+    }
     let mut next = start;
     let mut sequence = Vec::with_capacity(rows.len());
     for (position, actual) in candidate.blocks[0].instructions.iter().enumerate() {
@@ -73,11 +81,8 @@ fn check(
             return None;
         }
         let mut row = rows[next].clone();
-        // Exactly the fixed rows starting at position minus prior reductions
-        // and ending before start have been crossed.
-        if rows[position - (next - start)..start]
-            .iter()
-            .any(|crossed| {
+        if next == start
+            && rows[position..start].iter().any(|crossed| {
                 crossed
                     .implicit_uses
                     .iter()
@@ -131,13 +136,12 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
                 target: SelectedCallTarget::Machine(_)
             }
         );
+        // The return reads ABI units but never moves or gets crossed.
         if !direct
+            && !matches!(row.kind, Kind::ReturnScalar)
             && (!row.implicit_uses.is_empty()
                 || (row.kind != kind
-                    && !matches!(
-                        row.kind,
-                        Kind::CopyI64 | Kind::MaterializeI64 { .. } | Kind::ReturnScalar
-                    )))
+                    && !matches!(row.kind, Kind::CopyI64 | Kind::MaterializeI64 { .. })))
         {
             return None;
         }

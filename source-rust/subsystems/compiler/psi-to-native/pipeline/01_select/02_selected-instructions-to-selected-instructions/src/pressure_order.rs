@@ -64,6 +64,7 @@ pub(super) fn experiment(program: &mut SelectedProgram, budget: OptimizationWork
                 function.calls.len()
             )
             .unwrap();
+            writeln!(output, "ids {} memory {} outgoing {} settlements {} direct {} plan {:?} first contract {:?}", function.ids_are_positions(), function.memory_accesses.len(), function.outgoing_arguments.len(),function.boundary_settlements.len(),direct_calls(function), plan(function, Mode::parse("combined").unwrap()).map(|(candidate,_,_,regrouped,_)|certificate::valid(function,&candidate,regrouped,true)),function.calls.first()).unwrap();
             for value in &function.virtual_registers {
                 writeln!(output, "{value:?}").unwrap();
             }
