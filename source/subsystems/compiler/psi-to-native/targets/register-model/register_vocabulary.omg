@@ -310,8 +310,7 @@ public machine sort_dedup_u16(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -358,7 +357,12 @@ public machine sort_dedup_u16(
                 let last_value: u16 = vals[write_index - 1u64];
                 transition current_value != last_value {
                     true -> {
-                        vals[write_index] = current_value;
+                        match write_index != read_index {
+                            true -> {
+                                vals[write_index] = current_value;
+                            },
+                            _ -> {}
+                        };
                         dedup_walk(vals, len, read_index + 1u64, write_index + 1u64)
                     },
                     _ -> dedup_walk(vals, len, read_index + 1u64, write_index)

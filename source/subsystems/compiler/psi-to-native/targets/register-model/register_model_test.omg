@@ -181,6 +181,62 @@ machine test_vocabulary_and_physical_model_validation(
         @view_pool[..]
     );
     require_true(bad_part.error == |rm|::REG_MODEL_ERR_CONVENTION_PARTITION_OVERLAP && bad_part.bad_id == 0u16);
+
+    // Unsorted unique argument_views passes via 256-bit bitset path; duplicate argument_views fails.
+    let view_pool_ext: [u16; 7] = [0u16, 1u16, 1u16, 0u16, 1u16, 0u16, 1u16];
+    mutable unsorted_arg_convs: [|rm|::PreservationConvention; 1] = convs;
+    unsorted_arg_convs[0u64].argument_views = |rv|::slice_range(2u64, 2u64);
+    let ok_unsorted_args: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @unsorted_arg_convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool_ext[..]
+    );
+    require_true(ok_unsorted_args.error == |rm|::REG_MODEL_OK);
+
+    unsorted_arg_convs[0u64].argument_views = |rv|::slice_range(4u64, 3u64);
+    let dup_args: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @unsorted_arg_convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool_ext[..]
+    );
+    require_true(dup_args.error == |rm|::REG_MODEL_ERR_NON_CANONICAL_VIEW_SET);
+
+    // Duplicate unit name is refused.
+    mutable dup_name_units: [|rv|::RegisterUnit; 2] = units;
+    dup_name_units[1u64].name = units[0u64].name;
+    let bad_dup_name: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @dup_name_units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_dup_name.error == |rm|::REG_MODEL_ERR_DUPLICATE_NAME);
 }
 
 machine test_reservation_profiles(

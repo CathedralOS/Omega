@@ -72,10 +72,8 @@ pub fn append_system_call_constraints(
         .iter()
         .flat_map(|name| view(name).units.iter().copied())
         .collect::<Vec<_>>();
-    if clobbers_all.len() > 1 {
-        if !clobbers_all.is_sorted() {
-            clobbers_all.sort_unstable();
-        }
+    if clobbers_all.windows(2).any(|pair| pair[0] >= pair[1]) {
+        clobbers_all.sort_unstable();
         clobbers_all.dedup();
     }
     let clobbers_without_result = clobbers_all
@@ -148,22 +146,36 @@ pub fn append_float_scalar_call_constraints(
     };
     let integer_home = physical.view_named(integer_result);
     let base_len = constraints.len();
-    let mut base_index: Vec<(RegisterConstraintKey, usize)> = constraints
-        .iter()
-        .enumerate()
-        .map(|(position, row)| (row.key, position))
-        .collect();
-    if base_index.len() > 1 && !base_index.is_sorted_by_key(|(key, _)| *key) {
-        base_index.sort_by_key(|(key, _)| *key);
-    }
+    let base_index: Option<Vec<(RegisterConstraintKey, usize)>> =
+        if constraints.is_sorted_by_key(|row| row.key) {
+            None
+        } else {
+            let mut indexed: Vec<(RegisterConstraintKey, usize)> = constraints
+                .iter()
+                .enumerate()
+                .map(|(position, row)| (row.key, position))
+                .collect();
+            indexed.sort_by_key(|(key, _)| *key);
+            Some(indexed)
+        };
     let find_base_row = |constraints: &[RegisterInstructionConstraint],
                          key: RegisterConstraintKey|
      -> Option<RegisterInstructionConstraint> {
-        let pos = base_index.partition_point(|(candidate, _)| *candidate < key);
-        if let Some(&(matched, idx)) = base_index.get(pos)
-            && matched == key
-        {
-            return Some(constraints[idx].clone());
+        if let Some(indexed) = &base_index {
+            let position = indexed.partition_point(|(candidate, _)| *candidate < key);
+            if let Some(&(matched, row_index)) = indexed.get(position)
+                && matched == key
+            {
+                return Some(constraints[row_index].clone());
+            }
+        } else {
+            let base = &constraints[..base_len];
+            let position = base.partition_point(|row| row.key < key);
+            if let Some(row) = base.get(position)
+                && row.key == key
+            {
+                return Some(row.clone());
+            }
         }
         find_register_constraint(&constraints[base_len..], key).cloned()
     };
