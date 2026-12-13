@@ -681,3 +681,56 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 40u32, 50u32));
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 61u32));
 }
+
+public machine test_sort_dedup_reaching_writes_heapsort(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    fill_unsorted_writes(@mutable bufs.ws.reached, 0u64);
+    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.ws.reached, 32u64);
+    require_ok(unique_count == 8u64);
+    verify_sorted_writes(@bufs.ws.reached, 0u64, 8u64);
+
+    machine fill_unsorted_writes(
+        buf: @mutable [|ac|::ReachingWrite; 32],
+        slot_index: u64
+    )
+        requires slot_index <= 32u64
+        terminates by 32u64 - slot_index
+    {
+        match slot_index < 32u64 {
+            false -> {},
+            true -> {
+                let rev_id: u32 = (7u64 - (slot_index & 7u64)) as u32;
+                buf[slot_index] = |ac|::ReachingWrite {
+                    kind: |ac|::WRITE_ATOMIC,
+                    block_or_op: rev_id,
+                    position: rev_id * 2u32
+                };
+                fill_unsorted_writes(buf, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_writes(
+        buf: @[|ac|::ReachingWrite; 32],
+        slot_index: u64,
+        limit: u64
+    )
+        requires slot_index <= limit && limit <= 32u64
+        crashes? Trap
+        terminates by limit - slot_index
+    {
+        match slot_index < limit {
+            false -> {},
+            true -> {
+                let expected_id: u32 = slot_index as u32;
+                let row: |ac|::ReachingWrite = buf[slot_index];
+                require_ok(row.kind == |ac|::WRITE_ATOMIC && row.block_or_op == expected_id && row.position == expected_id * 2u32);
+                verify_sorted_writes(buf, slot_index + 1u64, limit)
+            }
+        }
+    }
+}

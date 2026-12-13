@@ -112,27 +112,176 @@ machine source_lt(
     }
 }
 
-machine write_present(
+machine write_present_sorted(
     buf: @[ReachingWrite; 32],
-    len: u64,
-    target: ReachingWrite,
-    idx: u64
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64,
+    target: ReachingWrite
 ) -> bool
-    requires len <= 32u64 && idx <= len
-    terminates by len - idx
+    requires low_index <= high_index && high_index <= 32u64
+    terminates by steps_remaining
 {
-    transition idx < len {
+    match low_index < high_index && steps_remaining > 0u64 {
+        false -> false,
         true -> {
-            match write_eq(buf[idx], target) {
+            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            let candidate: ReachingWrite = buf[middle_index];
+            match write_eq(candidate, target) {
                 true -> true,
-                _ -> write_present(buf, len, target, idx + 1u64)
+                false ->
+                    match write_lt(candidate, target) {
+                        true -> write_present_sorted(buf, middle_index + 1u64, high_index, steps_remaining - 1u64, target),
+                        false -> write_present_sorted(buf, low_index, middle_index, steps_remaining - 1u64, target)
+                    }
             }
-        },
-        _ -> false
+        }
     }
 }
 
-machine insert_unique_write_fixed(
+machine writes_strictly_sorted(
+    buf: @[ReachingWrite; 32],
+    count: u64,
+    entry_index: u64
+) -> bool
+    requires count <= 32u64 && entry_index >= 1u64 && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> true,
+        true ->
+            match write_lt(buf[entry_index - 1u64], buf[entry_index]) {
+                true -> writes_strictly_sorted(buf, count, entry_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine write_heap_sift_down(
+    buf: @mutable [ReachingWrite; 32],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= 32u64 && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 32u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 32u64 {
+                        true ->
+                            match write_lt(buf[left_child], buf[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match write_lt(buf[root_index], buf[best_child]) {
+                        true -> {
+                            let tmp: ReachingWrite = buf[root_index];
+                            buf[root_index] = buf[best_child];
+                            buf[best_child] = tmp;
+                            write_heap_sift_down(buf, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_heap_build(
+    buf: @mutable [ReachingWrite; 32],
+    count: u64,
+    remaining_parents: u64
+)
+    requires count <= 32u64 && remaining_parents <= count
+    terminates by remaining_parents
+{
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            write_heap_sift_down(buf, parent_index, count, count);
+            write_heap_build(buf, count, parent_index)
+        }
+    }
+}
+
+machine write_heap_extract(
+    buf: @mutable [ReachingWrite; 32],
+    heap_len: u64
+)
+    requires heap_len <= 32u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_write: ReachingWrite = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = max_write;
+            write_heap_sift_down(buf, 0u64, last_index, last_index);
+            write_heap_extract(buf, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_writes(
+    buf: @mutable [ReachingWrite; 32],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= 32u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count && result <= 32u64
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: ReachingWrite = buf[read_index];
+            match write_eq(buf[write_index - 1u64], candidate) {
+                true -> dedup_sorted_writes(buf, count, read_index + 1u64, write_index),
+                false -> {
+                    buf[write_index] = candidate;
+                    dedup_sorted_writes(buf, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine sort_dedup_writes(
+    buf: @mutable [ReachingWrite; 32],
+    count: u64
+) -> u64
+    requires count <= 32u64
+    ensures result <= count && result <= 32u64
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match writes_strictly_sorted(buf, count, 1u64) {
+                true -> count,
+                false -> {
+                    write_heap_build(buf, count, count / 2u64);
+                    write_heap_extract(buf, count);
+                    dedup_sorted_writes(buf, count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine append_write_compacting(
     buf: @mutable [ReachingWrite; 32],
     len: u64,
     value: ReachingWrite
@@ -140,66 +289,21 @@ machine insert_unique_write_fixed(
     requires len <= 32u64
     ensures result <= 32u64
 {
-    match write_present(buf, len, value, 0u64) {
-        true -> len,
-        _ -> {
-            match len < 32u64 {
+    match len < 32u64 {
+        true -> {
+            buf[len] = value;
+            len + 1u64
+        },
+        false -> {
+            let compacted: u64 = sort_dedup_writes(buf, len);
+            match compacted < 32u64 {
                 true -> {
-                    buf[len] = value;
-                    len + 1u64
+                    buf[compacted] = value;
+                    compacted + 1u64
                 },
-                _ -> len
+                false -> compacted
             }
         }
-    }
-}
-
-machine insertion_shift_write(
-    buf: @mutable [ReachingWrite; 32],
-    j: u64,
-    key: ReachingWrite
-) -> u64
-    requires j < 32u64
-    ensures result <= j
-    terminates by j
-{
-    transition j > 0u64 {
-        true -> {
-            let prev: ReachingWrite = buf[j - 1u64];
-            match write_lt(key, prev) {
-                true -> {
-                    buf[j] = prev;
-                    insertion_shift_write(buf, j - 1u64, key)
-                },
-                _ -> j
-            }
-        },
-        _ -> 0u64
-    }
-}
-
-machine sort_writes_loop(
-    buf: @mutable [ReachingWrite; 32],
-    len: u64,
-    idx: u64
-) -> u64
-    requires len <= 32u64 && idx <= len
-    ensures result == len
-    terminates by len - idx
-{
-    transition idx < len {
-        true -> {
-            let key: ReachingWrite = buf[idx];
-            match idx > 0u64 && write_lt(key, buf[idx - 1u64]) {
-                true -> {
-                    let pos: u64 = insertion_shift_write(buf, idx, key);
-                    buf[pos] = key;
-                },
-                _ -> {}
-            };
-            sort_writes_loop(buf, len, idx + 1u64)
-        },
-        _ -> len
     }
 }
 
@@ -354,13 +458,13 @@ machine reaching_writes_loop(
                             let hit: BlockScanHit = scan_block_backward(ops, span.op_start, b_u32, location_id, end_pos);
                             match hit.stopped {
                                 true -> {
-                                    let next_r: u64 = insert_unique_write_fixed(@mutable ws.reached, reached_len, hit.write);
+                                    let next_r: u64 = append_write_compacting(@mutable ws.reached, reached_len, hit.write);
                                     reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, next_r)
                                 },
                                 _ -> {
                                     let after_entry: u64 = match b == entry_block {
                                         true ->
-                                            insert_unique_write_fixed(
+                                            append_write_compacting(
                                                 @mutable ws.reached,
                                                 reached_len,
                                                 ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
@@ -368,7 +472,7 @@ machine reaching_writes_loop(
                                         _ -> {
                                             match span.pred_count == 0u64 {
                                                 true ->
-                                                    insert_unique_write_fixed(
+                                                    append_write_compacting(
                                                         @mutable ws.reached,
                                                         reached_len,
                                                         ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
@@ -389,7 +493,7 @@ machine reaching_writes_loop(
                             }
                         },
                         _ -> {
-                            let next_r: u64 = insert_unique_write_fixed(
+                            let next_r: u64 = append_write_compacting(
                                 @mutable ws.reached,
                                 reached_len,
                                 ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
@@ -431,10 +535,7 @@ public machine compute_reaching_writes(
     ws.pending_block[0u64] = block_idx;
     ws.pending_end[0u64] = op_index;
     let count: u64 = reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, 0u64, 1u64, 0u64);
-    match count > 1u64 {
-        true -> sort_writes_loop(@mutable ws.reached, count, 1u64),
-        _ -> count
-    }
+    sort_dedup_writes(@mutable ws.reached, count)
 }
 
 // =========================================================================
@@ -492,7 +593,13 @@ machine resolve_claimed_write(
                 block_or_op: ev.block_idx,
                 position: ev.position
             };
-            let in_mod_order: bool = ev.joins_modification_order && (ev.location_id == reader_location || write_present(reached, reached_len, target, 0u64));
+            let in_mod_order: bool = ev.joins_modification_order && (ev.location_id == reader_location || write_present_sorted(
+                reached,
+                0u64,
+                reached_len,
+                6u64,
+                target
+            ));
             match in_mod_order {
                 true -> ClaimedWriteResult {
                         violation: VIOL_NONE,
@@ -563,7 +670,7 @@ machine build_frontier_loop(
             let src: ResidencySource = alts[start + idx];
             match src.kind == 0u8 {
                 true -> {
-                    let next_len: u64 = insert_unique_write_fixed(
+                    let next_len: u64 = append_write_compacting(
                         @mutable ws.frontier,
                         frontier_len,
                         ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
@@ -573,7 +680,7 @@ machine build_frontier_loop(
                 _ -> {
                     match src.kind == 1u8 {
                         true -> {
-                            let next_len: u64 = insert_unique_write_fixed(
+                            let next_len: u64 = append_write_compacting(
                                 @mutable ws.frontier,
                                 frontier_len,
                                 ReachingWrite {
@@ -589,7 +696,7 @@ machine build_frontier_loop(
                             match cw.violation != VIOL_NONE {
                                 true -> FrontierBuild { violation: cw.violation, len: frontier_len },
                                 _ -> {
-                                    let next_len: u64 = insert_unique_write_fixed(
+                                    let next_len: u64 = append_write_compacting(
                                         @mutable ws.frontier,
                                         frontier_len,
                                         ReachingWrite {
@@ -759,10 +866,7 @@ public machine check_residency_edge_violation(
                                                             match fb.violation != VIOL_NONE {
                                                                 true -> fb.violation,
                                                                 _ -> {
-                                                                    let sorted_len: u64 = match fb.len > 1u64 {
-                                                                        true -> sort_writes_loop(@mutable ws.frontier, fb.len, 1u64),
-                                                                        _ -> fb.len
-                                                                    };
+                                                                    let sorted_len: u64 = sort_dedup_writes(@mutable ws.frontier, fb.len);
                                                                     match sorted_len == reached_len && writes_equal_loop(
                                                                             @ws.frontier,
                                                                             @ws.reached,

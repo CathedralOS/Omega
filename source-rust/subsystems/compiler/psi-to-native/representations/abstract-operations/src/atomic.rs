@@ -612,46 +612,77 @@ fn hash_visited_state(block: BlockId, end: usize, location: &AbstractAtomicLocat
 
 #[derive(Default)]
 struct FlatVisitedLocations {
-    entries: Vec<(BlockId, usize, AbstractAtomicLocation)>,
+    entries: Vec<(u64, BlockId, usize, AbstractAtomicLocation)>,
     buckets: Vec<usize>,
+    touched_buckets: Vec<usize>,
 }
 
 impl FlatVisitedLocations {
+    const INLINE_LIMIT: usize = 16;
+
     fn clear(&mut self) {
         self.entries.clear();
-        self.buckets.fill(EMPTY_VISITED_BUCKET);
+        for slot in self.touched_buckets.drain(..) {
+            self.buckets[slot] = EMPTY_VISITED_BUCKET;
+        }
     }
 
     fn grow(&mut self) {
-        let next_capacity = self.buckets.len().saturating_mul(2).max(16);
+        let next_capacity = self.buckets.len().saturating_mul(2).max(32);
         self.buckets.clear();
         self.buckets.resize(next_capacity, EMPTY_VISITED_BUCKET);
+        self.touched_buckets.clear();
         let mask = next_capacity - 1;
-        for (entry_index, (block, end, location)) in self.entries.iter().enumerate() {
-            let mut slot = (hash_visited_state(*block, *end, location) as usize) & mask;
+        for (entry_index, &(entry_hash, _, _, _)) in self.entries.iter().enumerate() {
+            let mut slot = (entry_hash as usize) & mask;
             while self.buckets[slot] != EMPTY_VISITED_BUCKET {
                 slot = (slot + 1) & mask;
             }
             self.buckets[slot] = entry_index;
+            self.touched_buckets.push(slot);
         }
     }
 
     fn insert(&mut self, block: BlockId, end: usize, location: &AbstractAtomicLocation) -> bool {
-        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+        let hash = hash_visited_state(block, end, location);
+        if self.buckets.is_empty() {
+            if self.entries.iter().any(
+                |(entry_hash, existing_block, existing_end, existing_location)| {
+                    *entry_hash == hash
+                        && *existing_block == block
+                        && *existing_end == end
+                        && existing_location == location
+                },
+            ) {
+                return false;
+            }
+            self.entries.push((hash, block, end, location.clone()));
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.grow();
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             self.grow();
         }
         let mask = self.buckets.len() - 1;
-        let mut slot = (hash_visited_state(block, end, location) as usize) & mask;
+        let mut slot = (hash as usize) & mask;
         loop {
             let existing_index = self.buckets[slot];
             if existing_index == EMPTY_VISITED_BUCKET {
                 let entry_index = self.entries.len();
-                self.entries.push((block, end, location.clone()));
+                self.entries.push((hash, block, end, location.clone()));
                 self.buckets[slot] = entry_index;
+                self.touched_buckets.push(slot);
                 return true;
             }
-            let (existing_block, existing_end, existing_location) = &self.entries[existing_index];
-            if *existing_block == block && *existing_end == end && existing_location == location {
+            let (entry_hash, existing_block, existing_end, existing_location) =
+                &self.entries[existing_index];
+            if *entry_hash == hash
+                && *existing_block == block
+                && *existing_end == end
+                && existing_location == location
+            {
                 return false;
             }
             slot = (slot + 1) & mask;
@@ -1172,5 +1203,42 @@ mod high_index_trace_tests {
         trace[134].reads_from = Some(op(136));
         trace[135].reads_from = Some(op(135));
         assert!(!publication_synchronizes_with(&trace, op(130), op(140)));
+    }
+
+    #[test]
+    fn flat_visited_locations_promotes_and_clears_only_touched_slots() {
+        use super::{BlockId, EMPTY_VISITED_BUCKET, FlatVisitedLocations, PathSegment};
+        let mut visited = FlatVisitedLocations::default();
+        let root = PlaceId::new(1).unwrap();
+        let loc = |step: usize| AbstractAtomicLocation {
+            root,
+            path: vec![PathSegment::FixedIndex(step as u64)],
+        };
+        let block = BlockId::new(1).unwrap();
+
+        for step in 0..8usize {
+            assert!(visited.insert(block, step, &loc(step)));
+            assert!(!visited.insert(block, step, &loc(step)));
+        }
+        assert!(visited.buckets.is_empty());
+
+        for step in 8..32usize {
+            assert!(visited.insert(block, step, &loc(step)));
+            assert!(!visited.insert(block, step, &loc(step)));
+        }
+        assert!(!visited.buckets.is_empty());
+        assert_eq!(visited.touched_buckets.len(), 32);
+
+        visited.clear();
+        assert!(visited.entries.is_empty());
+        assert!(visited.touched_buckets.is_empty());
+        assert!(
+            visited
+                .buckets
+                .iter()
+                .all(|&slot| slot == EMPTY_VISITED_BUCKET)
+        );
+        assert!(visited.insert(block, 10, &loc(10)));
+        assert!(!visited.insert(block, 10, &loc(10)));
     }
 }
