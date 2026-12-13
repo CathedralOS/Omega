@@ -3,7 +3,8 @@ use crate::aegraph::byte_site_replay::Coverage;
 
 const ZERO: &str = "3![]!!0~MaterializeI64{value:Unsigned(0)}~7.3.Def,~1~5~[]~[]~[]~;!!=";
 const KEEP: &str = "keep 5 5 0/ 0 Const(0)~1@5";
-const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[]~;!1,2,!=";
+const SUBTRACT: &str =
+    "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;!1,2,!=";
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
@@ -1532,4 +1533,94 @@ fn a_shared_literal_needs_its_action_and_both_source_leaves() {
         let folded = format!("keep 6 6 0,0/ 0 Sub(_,_)~1@6,1,1|{literal}");
         assert!(check(&SUBTRACT.replace("!1,2,!", "!!"), &folded).is_err());
     }
+}
+
+#[test]
+fn folded_result_cannot_erase_the_independent_binary_choice() {
+    for (kind, action, result, bytes) in [
+        ("WrappingSubtractI64", "Sub(_,_)~1", 0, 6),
+        ("WrappingAddI64", "Add(_,_)~1", 14, 4),
+        ("WrappingMultiplyI64", "Mul(_,_)~3", 49, 7),
+        ("BitwiseXorI64", "Xor(_,_)~1", 0, 6),
+    ] {
+        for (flags, price, literal) in [
+            ("RegisterUnitId(96)", bytes, 5),
+            ("RegisterUnitId(97)", 4, 4),
+        ] {
+            let premises = super::Premises {
+                literals: vec![(1, 7, 0), (2, 7, 0)],
+                flags: Some(flags),
+                ..Default::default()
+            };
+            let witness = SUBTRACT
+                .replace("WrappingSubtractI64", kind)
+                .replace("~6~", &format!("~{price}~"));
+            let witness = if price == 4 {
+                witness.replace("[RegisterUnitId(96)]", "[]")
+            } else {
+                witness
+            };
+            let root = format!("keep {price} {price}");
+            let folded = format!("Const({result})~1@{literal}");
+            let choice = format!("{action}@{price},1,1");
+            let plan = format!(
+                "{root} 0,1/,0,0 0 {folded};{choice}|Const(7)~1@{literal};input~0@0;input~0@0"
+            );
+            let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
+            check(&witness, &plan).unwrap();
+            let duplicate = plan.replace(&choice, &format!("{choice};{action}@1,1,1"));
+            assert!(check(&witness, &duplicate).is_err());
+            let clobbers = if price == 4 {
+                witness.replace("~[]~;", "~[RegisterUnitId(96)]~;")
+            } else {
+                witness.replace("[RegisterUnitId(96)]", "[]")
+            };
+            assert!(check(&clobbers, &plan).is_err());
+            let deleted = witness.replace("!1,2,!", "!!");
+            assert!(
+                check(&deleted, &format!("{root} 0/ 0 {folded}")).is_err(),
+                "missing {kind}"
+            );
+            assert!(
+                check(
+                    &witness,
+                    &plan.replace(&choice, &format!("{action}@99,1,1"))
+                )
+                .is_err()
+            );
+            let split = format!(
+                "{root} 0,-,-/ 0 {folded};{action}@{price},1,2|Const(7)~1@{literal}|Const(7)~1@{literal}"
+            );
+            assert!(check(&deleted, &split).is_err());
+        }
+    }
+}
+
+#[test]
+fn binary_result_can_share_an_input_only_with_an_independent_identity() {
+    let premises = super::Premises {
+        literals: vec![(1, 0, 0)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let collapsed = "keep 6 6 0/,0 0 input~0@0";
+    for (operation, source, other) in [("BitwiseAndI64", 1, 2), ("BitwiseOrI64", 2, 1)] {
+        let witness = SUBTRACT.replace("WrappingSubtractI64", operation);
+        let check = |register| {
+            let row = witness.replace("!1,2,!", &format!("!{register},!"));
+            super::verify(&row, 1, collapsed, &premises, false)
+        };
+        check(source).unwrap();
+        assert!(check(other).is_err());
+    }
+
+    let shared = super::Premises {
+        literals: vec![(1, 7, 0), (2, 7, 0)],
+        ..premises
+    };
+    let single = SUBTRACT
+        .replace("WrappingSubtractI64", "BitwiseAndI64")
+        .replace("!1,2,!", "!1,!");
+    assert!(super::verify(&single, 1, collapsed, &shared, false).is_err());
+    assert!(super::verify(SUBTRACT, 1, GRAPH, &shared, false).is_err());
 }

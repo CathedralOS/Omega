@@ -1,6 +1,7 @@
 //! Compare each incoming region to every graph alternative and the retained
 //! definitions before grouping, independently of graph construction or DP.
 //! Inputs and use counts are premises, not derived from the graph being tested.
+mod binary;
 mod facts;
 mod groups;
 mod packed;
@@ -209,6 +210,7 @@ fn rows<'row>(
                 return Err(Invalid("literal instruction cost"));
             }
         }
+        binary::effects(kind, flags, clobbers)?;
         let transformed = kind.starts_with("SelectTransformedI64{");
         if transformed
             && (flags != Some("RegisterUnitId(97)") || bytes(cost) != Some(4) || class != "0")
@@ -875,6 +877,13 @@ fn verify_with_transfers(
         return Err(Invalid("unverified transformed select"));
     }
     check_leaf_actions(&region, premises.flags)?;
+    binary::check(
+        &original,
+        &premises.literals,
+        premises.flags,
+        &region,
+        &leaves,
+    )?;
     check_shared_operands(&original, premises, &region, &leaves)?;
     let values = evaluate(&mut algebra, &region, &inputs, &leaves, cutoffs)?;
     for (&root, (register, _)) in region.roots.iter().zip(demands) {
