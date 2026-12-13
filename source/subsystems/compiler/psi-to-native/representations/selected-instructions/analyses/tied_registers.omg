@@ -41,47 +41,118 @@ machine edge_eq(
     a.source == b.source && a.definition == b.definition
 }
 
-machine insert_edge_step(
-    edges: @mutable [TiedEdge],
-    pos: u64
-)
-    requires pos < edges.length
-    terminates by pos
+machine edges_non_decreasing(
+    edges: @[TiedEdge],
+    len: u64,
+    edge_index: u64
+) -> bool
+    requires len <= edges.length && edge_index >= 1u64 && edge_index <= len
+    terminates by len - edge_index
 {
-    transition (pos == 0u64) {
+    match edge_index < len {
+        false -> true,
+        true ->
+            match edge_less(edges[edge_index], edges[edge_index - 1u64]) {
+                true -> false,
+                false -> edges_non_decreasing(edges, len, edge_index + 1u64)
+            }
+    }
+}
+
+machine edge_heap_sift_down(
+    edges: @mutable [TiedEdge],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= edges.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: TiedEdge = edges[pos - 1u64];
-            let cur: TiedEdge = edges[pos];
-            transition (edge_less(cur, prev)) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < edges.length {
+                false -> {},
                 true -> {
-                    edges[pos - 1u64] = cur;
-                    edges[pos] = prev;
-                    insert_edge_step(edges, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < edges.length {
+                        true ->
+                            match edge_less(edges[left_child], edges[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match edge_less(edges[root_index], edges[best_child]) {
+                        true -> {
+                            let tmp: TiedEdge = edges[root_index];
+                            edges[root_index] = edges[best_child];
+                            edges[best_child] = tmp;
+                            edge_heap_sift_down(edges, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_edges_loop(
+machine edge_heap_build(
     edges: @mutable [TiedEdge],
     len: u64,
-    idx: u64
+    remaining_parents: u64
 )
-    requires len <= edges.length && idx <= len
-    terminates by len - idx
+    requires len <= edges.length && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition (idx >= len) {
-        true -> {
-        },
+    match remaining_parents == 0u64 {
+        true -> {},
         false -> {
-            insert_edge_step(edges, idx);
-            sort_edges_loop(edges, len, idx + 1u64)
+            let parent_index: u64 = remaining_parents - 1u64;
+            edge_heap_sift_down(edges, parent_index, len, len);
+            edge_heap_build(edges, len, parent_index)
         }
+    }
+}
+
+machine edge_heap_extract(
+    edges: @mutable [TiedEdge],
+    heap_len: u64
+)
+    requires heap_len <= edges.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_edge: TiedEdge = edges[0u64];
+            edges[0u64] = edges[last_index];
+            edges[last_index] = max_edge;
+            edge_heap_sift_down(edges, 0u64, last_index, last_index);
+            edge_heap_extract(edges, last_index)
+        }
+    }
+}
+
+machine sort_edges_heapsort(
+    edges: @mutable [TiedEdge],
+    len: u64
+)
+    requires len <= edges.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match edges_non_decreasing(@edges[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    edge_heap_build(edges, len, len / 2u64);
+                    edge_heap_extract(edges, len);
+                }
+            }
     }
 }
 
@@ -109,47 +180,118 @@ machine dedup_edges_loop(
     }
 }
 
-machine insert_u32_step(
-    regs: @mutable [u32],
-    pos: u64
-)
-    requires pos < regs.length
-    terminates by pos
+machine u32_non_decreasing(
+    regs: @[u32],
+    len: u64,
+    reg_index: u64
+) -> bool
+    requires len <= regs.length && reg_index >= 1u64 && reg_index <= len
+    terminates by len - reg_index
 {
-    transition (pos == 0u64) {
+    match reg_index < len {
+        false -> true,
+        true ->
+            match regs[reg_index - 1u64] <= regs[reg_index] {
+                true -> u32_non_decreasing(regs, len, reg_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine u32_heap_sift_down(
+    regs: @mutable [u32],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= regs.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: u32 = regs[pos - 1u64];
-            let cur: u32 = regs[pos];
-            transition (cur < prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < regs.length {
+                false -> {},
                 true -> {
-                    regs[pos - 1u64] = cur;
-                    regs[pos] = prev;
-                    insert_u32_step(regs, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < regs.length {
+                        true ->
+                            match regs[left_child] < regs[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match regs[root_index] < regs[best_child] {
+                        true -> {
+                            let tmp: u32 = regs[root_index];
+                            regs[root_index] = regs[best_child];
+                            regs[best_child] = tmp;
+                            u32_heap_sift_down(regs, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u32_loop(
+machine u32_heap_build(
     regs: @mutable [u32],
     len: u64,
-    idx: u64
+    remaining_parents: u64
 )
-    requires len <= regs.length && idx <= len
-    terminates by len - idx
+    requires len <= regs.length && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition (idx >= len) {
-        true -> {
-        },
+    match remaining_parents == 0u64 {
+        true -> {},
         false -> {
-            insert_u32_step(regs, idx);
-            sort_u32_loop(regs, len, idx + 1u64)
+            let parent_index: u64 = remaining_parents - 1u64;
+            u32_heap_sift_down(regs, parent_index, len, len);
+            u32_heap_build(regs, len, parent_index)
         }
+    }
+}
+
+machine u32_heap_extract(
+    regs: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= regs.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_reg: u32 = regs[0u64];
+            regs[0u64] = regs[last_index];
+            regs[last_index] = max_reg;
+            u32_heap_sift_down(regs, 0u64, last_index, last_index);
+            u32_heap_extract(regs, last_index)
+        }
+    }
+}
+
+machine sort_u32_heapsort(
+    regs: @mutable [u32],
+    len: u64
+)
+    requires len <= regs.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match u32_non_decreasing(@regs[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    u32_heap_build(regs, len, len / 2u64);
+                    u32_heap_extract(regs, len);
+                }
+            }
     }
 }
 
@@ -252,8 +394,7 @@ machine init_components_loop(
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             comps[idx] = TiedComponent { root: idx, size: 1u64, early_definitions: 0u64 };
             init_components_loop(comps, len, idx + 1u64)
@@ -318,8 +459,7 @@ machine union_pair(
     let ra: u64 = find_root(comps, len, a);
     let rb: u64 = find_root(comps, len, b);
     transition (ra == rb || ra >= len || rb >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let ca: TiedComponent = comps[ra];
             let cb: TiedComponent = comps[rb];
@@ -369,8 +509,7 @@ machine union_edges_loop(
     terminates by edge_len - idx
 {
     transition (idx >= edge_len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let e: TiedEdge = edges[idx];
             let si: u64 = find_u32_loop(regs, reg_len, e.source, 0u64);
@@ -395,8 +534,7 @@ machine flatten_roots_loop(
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let r: u64 = find_root(comps, len, idx);
             let cur: TiedComponent = comps[idx];
@@ -422,8 +560,7 @@ machine count_early_defs_loop(
     terminates by early_len - idx
 {
     transition (idx >= early_len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let reg_idx: u64 = find_u32_loop(regs, reg_len, early_defs[idx], 0u64);
             transition (reg_idx < reg_len) {
@@ -464,7 +601,7 @@ public machine build_tied_registers(
             let unique_edges: u64 = match edge_count <= 1u64 {
                 true -> edge_count,
                 false -> {
-                    sort_edges_loop(edges, edge_count, 1u64);
+                    sort_edges_heapsort(edges, edge_count);
                     dedup_edges_loop(edges, edge_count, 1u64, 1u64)
                 }
             };
@@ -478,7 +615,7 @@ public machine build_tied_registers(
                             let unique_regs: u64 = match raw_regs <= 1u64 {
                                 true -> raw_regs,
                                 false -> {
-                                    sort_u32_loop(regs, raw_regs, 1u64);
+                                    sort_u32_heapsort(regs, raw_regs);
                                     dedup_u32_loop(regs, raw_regs, 1u64, 1u64)
                                 }
                             };

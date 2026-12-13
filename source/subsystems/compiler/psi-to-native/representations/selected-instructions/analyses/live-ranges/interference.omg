@@ -87,62 +87,118 @@ machine pair_less(
     }
 }
 
-machine insert_pair_step(
-    pairs: @mutable [InterferencePair],
-    key: InterferencePair,
-    slot_index: u64
-)
-    requires slot_index < pairs.length
-    terminates by slot_index
+machine pairs_non_decreasing(
+    pairs: @[InterferencePair],
+    len: u64,
+    pair_index: u64
+) -> bool
+    requires len <= pairs.length && pair_index >= 1u64 && pair_index <= len
+    terminates by len - pair_index
 {
-    transition (slot_index == 0u64) {
+    match pair_index < len {
+        false -> true,
+        true ->
+            match pair_less(pairs[pair_index], pairs[pair_index - 1u64]) {
+                true -> false,
+                false -> pairs_non_decreasing(pairs, len, pair_index + 1u64)
+            }
+    }
+}
+
+machine pair_heap_sift_down(
+    pairs: @mutable [InterferencePair],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= pairs.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            pairs[0u64] = key;
-        },
-        false -> {
-            let prev_index: u64 = slot_index - 1u64;
-            let prev: InterferencePair = pairs[prev_index];
-            transition (pair_less(key, prev)) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < pairs.length {
+                false -> {},
                 true -> {
-                    pairs[slot_index] = prev;
-                    insert_pair_step(pairs, key, prev_index)
-                },
-                false -> {
-                    pairs[slot_index] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < pairs.length {
+                        true ->
+                            match pair_less(pairs[left_child], pairs[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match pair_less(pairs[root_index], pairs[best_child]) {
+                        true -> {
+                            let tmp: InterferencePair = pairs[root_index];
+                            pairs[root_index] = pairs[best_child];
+                            pairs[best_child] = tmp;
+                            pair_heap_sift_down(pairs, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_pairs_loop(
+machine pair_heap_build(
     pairs: @mutable [InterferencePair],
     len: u64,
-    pair_index: u64
+    remaining_parents: u64
 )
-    requires len <= pairs.length && pair_index <= len
-    terminates by len - pair_index
+    requires len <= pairs.length && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition (pair_index >= len) {
+    match remaining_parents == 0u64 {
         true -> {},
         false -> {
-            transition (pair_index > 0u64) {
-                true -> {
-                    let prev_index: u64 = pair_index - 1u64;
-                    let prev: InterferencePair = pairs[prev_index];
-                    let key: InterferencePair = pairs[pair_index];
-                    transition (pair_less(key, prev)) {
-                        true -> {
-                            pairs[pair_index] = prev;
-                            insert_pair_step(pairs, key, prev_index);
-                            sort_pairs_loop(pairs, len, pair_index + 1u64)
-                        },
-                        false -> sort_pairs_loop(pairs, len, pair_index + 1u64)
-                    }
-                },
-                false -> sort_pairs_loop(pairs, len, pair_index + 1u64)
-            }
+            let parent_index: u64 = remaining_parents - 1u64;
+            pair_heap_sift_down(pairs, parent_index, len, len);
+            pair_heap_build(pairs, len, parent_index)
         }
+    }
+}
+
+machine pair_heap_extract(
+    pairs: @mutable [InterferencePair],
+    heap_len: u64
+)
+    requires heap_len <= pairs.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_pair: InterferencePair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = max_pair;
+            pair_heap_sift_down(pairs, 0u64, last_index, last_index);
+            pair_heap_extract(pairs, last_index)
+        }
+    }
+}
+
+machine sort_pairs_heapsort(
+    pairs: @mutable [InterferencePair],
+    len: u64
+)
+    requires len <= pairs.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match pairs_non_decreasing(@pairs[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    pair_heap_build(pairs, len, len / 2u64);
+                    pair_heap_extract(pairs, len);
+                }
+            }
     }
 }
 
@@ -224,7 +280,7 @@ public machine compute_interference(
             let count: u64 = outer_interference_loop(rows, row_len, frags, 0u64, out, 0u64);
             transition (count > 1u64 && count <= out.length) {
                 true -> {
-                    sort_pairs_loop(out, count, 1u64);
+                    sort_pairs_heapsort(out, count);
                     count
                 },
                 false -> count
