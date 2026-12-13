@@ -1246,6 +1246,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     let origin: i32 = self.immutable_value_source(left);
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::MatchExpr -> left_match(origin)
+        OmegaCheckedValueKind::CaseMatch -> left_case_match(origin)
         OmegaCheckedValueKind::JoinedMatchValue ->
             return self.joined_match_meets_bound(source, state_index, self.value_payloads[origin],
                 OmegaMatchBound::ScalarUpper(right, strict))
@@ -1283,6 +1284,19 @@ machine OmegaScalarCompiler::derived_scalar_order(
     }
     machine left_match_check(origin: i32, origin_before: i32) {
         transition self.match_meets_bound(source, state_index, origin_before,
+            self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict)) {
+            1 -> return 1
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine left_case_match(origin: i32) {
+        transition (origin == left) || (self.stable_predicate(state_index, right) == 1) {
+            true -> left_case_match_check(origin, self.value_befores[origin])
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine left_case_match_check(origin: i32, origin_before: i32) {
+        transition self.case_match_meets_bound(source, state_index, origin_before,
             self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict)) {
             1 -> return 1
             _ -> right_sum(self.immutable_value_source(right))
@@ -1454,6 +1468,10 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine right_sum_kind(rhs: i32) {
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::MatchExpr -> right_match(rhs)
+            OmegaCheckedValueKind::CaseMatch -> right_case_match(rhs)
+            OmegaCheckedValueKind::JoinedMatchValue ->
+                return self.joined_match_meets_bound(source, state_index, self.value_payloads[rhs],
+                    OmegaMatchBound::ScalarLower(left, strict))
             OmegaCheckedValueKind::Call -> right_call(rhs, self.value_payloads[rhs],
                 self.parser.call_expressions[self.parser.expressions[rhs].payload0])
             OmegaCheckedValueKind::ExactAddition -> add_contains(self.parser.binary_expressions[self.value_payloads[rhs]])
@@ -1487,6 +1505,19 @@ machine OmegaScalarCompiler::derived_scalar_order(
     }
     machine right_match_check(rhs: i32, rhs_before: i32) {
         transition self.match_meets_bound(source, state_index, rhs_before,
+            self.parser.expressions[rhs], OmegaMatchBound::ScalarLower(left, strict)) {
+            1 -> return 1
+            _ -> shifted_left()
+        }
+    }
+    machine right_case_match(rhs: i32) {
+        transition (rhs == right) || (self.stable_predicate(state_index, left) == 1) {
+            true -> right_case_match_check(rhs, self.value_befores[rhs])
+            _ -> shifted_left()
+        }
+    }
+    machine right_case_match_check(rhs: i32, rhs_before: i32) {
+        transition self.case_match_meets_bound(source, state_index, rhs_before,
             self.parser.expressions[rhs], OmegaMatchBound::ScalarLower(left, strict)) {
             1 -> return 1
             _ -> shifted_left()
@@ -2172,7 +2203,20 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
 ) -> i32 {
     transition self.value_kinds[slice] {
         OmegaCheckedValueKind::ForwardedReference -> forwarded(self.value_payloads[slice])
+        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[slice])
         _ -> known(self.known_slice_length(source, slice))
+    }
+    machine subrange(sub: OmegaSliceSubrange) {
+        transition (sub.end < 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) {
+            true -> subrange_backing(sub.backing)
+            _ -> known(self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forwarded(slot)
+            _ -> known(self.known_slice_length(source, slice))
+        }
     }
     machine known(count: i32) {
         transition (count >= 0) && (count <= 2147483647 - strict) {
@@ -2205,8 +2249,39 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
         _ -> left_known(self.known_slice_length(source, left))
     }
     machine left_subrange(sub: OmegaSliceSubrange) {
+        transition sub.end >= 0 {
+            true -> left_subrange_bounded(sub)
+            _ -> left_subrange_full(sub)
+        }
+    }
+    machine left_subrange_full(sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) || (self.interval_literal(sub.start) == 0) {
+            true -> left_subrange_backing(sub.backing)
+            _ -> left_known(self.known_slice_length(source, left))
+        }
+    }
+    machine left_subrange_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> left_forwarded(slot)
+            _ -> left_known(self.known_slice_length(source, left))
+        }
+    }
+    machine left_subrange_bounded(sub: OmegaSliceSubrange) {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::ForwardedReference -> left_subrange_forwarded(sub, self.value_payloads[right])
+            OmegaCheckedValueKind::SliceSubrange -> left_subrange_right_sub(sub, self.slice_subranges[right])
+            _ -> left_subrange_known(sub, self.known_slice_length(source, right))
+        }
+    }
+    machine left_subrange_right_sub(sub: OmegaSliceSubrange, rsub: OmegaSliceSubrange) {
+        transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
+            true -> left_subrange_right_backing(sub, rsub.backing)
+            _ -> left_subrange_known(sub, self.known_slice_length(source, right))
+        }
+    }
+    machine left_subrange_right_backing(sub: OmegaSliceSubrange, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> left_subrange_forwarded(sub, slot)
             _ -> left_subrange_known(sub, self.known_slice_length(source, right))
         }
     }
@@ -2228,6 +2303,20 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
             OmegaCheckedValueKind::ForwardedReference ->
                 return self.parameter_order(source, state_index, before,
                     left_slot, 8, self.value_payloads[right], 8, guard, truth, strict)
+            OmegaCheckedValueKind::SliceSubrange -> left_forwarded_right_sub(left_slot, self.slice_subranges[right])
+            _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
+        }
+    }
+    machine left_forwarded_right_sub(left_slot: i32, rsub: OmegaSliceSubrange) {
+        transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
+            true -> left_forwarded_right_backing(left_slot, rsub.backing)
+            _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
+        }
+    }
+    machine left_forwarded_right_backing(left_slot: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} ->
+                return self.parameter_order(source, state_index, before, left_slot, 8, slot, 8, guard, truth, strict)
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
         }
     }
@@ -2247,6 +2336,19 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_known_right(count: i32) {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::ForwardedReference -> right_forwarded(count, self.value_payloads[right])
+            OmegaCheckedValueKind::SliceSubrange -> left_known_right_sub(count, self.slice_subranges[right])
+            _ -> both_known(count, self.known_slice_length(source, right))
+        }
+    }
+    machine left_known_right_sub(count: i32, rsub: OmegaSliceSubrange) {
+        transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
+            true -> left_known_right_backing(count, rsub.backing)
+            _ -> both_known(count, self.known_slice_length(source, right))
+        }
+    }
+    machine left_known_right_backing(count: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> right_forwarded(count, slot)
             _ -> both_known(count, self.known_slice_length(source, right))
         }
     }
@@ -2280,6 +2382,18 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
     machine subrange(sub: OmegaSliceSubrange) {
         transition sub.end >= 0 {
             true -> subrange_start(sub)
+            _ -> subrange_full(sub)
+        }
+    }
+    machine subrange_full(sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) || (self.interval_literal(sub.start) == 0) {
+            true -> subrange_backing(sub.backing)
+            _ -> length(self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forward(slot)
             _ -> length(self.known_slice_length(source, slice))
         }
     }
@@ -2465,6 +2579,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
+            OmegaCheckedValueKind::CaseMatch -> case_match_length(expr)
             OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expr], OmegaMatchBound::SliceLength(slot, strict))
             OmegaCheckedValueKind::WordOperation -> word_op_length(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
@@ -2581,6 +2696,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine match_length(expr: i32) {
         transition self.match_meets_bound(source, state_index, before,
+            self.parser.expressions[expr], OmegaMatchBound::SliceLength(slot, strict)) {
+            1 -> return 1
+            _ -> entry_minimum()
+        }
+    }
+    machine case_match_length(expr: i32) {
+        transition self.case_match_meets_bound(source, state_index, before,
             self.parser.expressions[expr], OmegaMatchBound::SliceLength(slot, strict)) {
             1 -> return 1
             _ -> entry_minimum()
