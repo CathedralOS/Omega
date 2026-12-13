@@ -254,30 +254,67 @@ public machine test_call_observations_adapters_and_case_preservation()
     require_true(|coa|::validate_inactive_case_preservation_path(@safe_unchanged[..]) == |coa|::CASE_PRESERVE_OK);
 }
 
+public machine test_borrowed_entry_lookup_across_owned_arguments()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    let indices: [u32; 3] = [0u32, 2u32, 5u32];
+    require_true(returned(@indices[..], 0u32).borrowed_entry_handle == 1u64);
+    require_true(returned(@indices[..], 2u32).borrowed_entry_handle == 2u64);
+    require_true(returned(@indices[..], 5u32).borrowed_entry_handle == 3u64);
+    require_true(returned(@indices[..], 1u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[..], 4u32).borrowed_entry_handle == 0u64);
+    require_true(returned(@indices[..], 4294967295u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[0u64..0u64], 0u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[1u64..], 0u32).borrowed_entry_handle == 0u64);
+
+    let pending: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+        false,
+        |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL,
+        |sobs|::EXECUTION_RESULT_NONE,
+        true,
+        @indices[..],
+        5u32
+    );
+    require_true(pending.status == |sobs|::OBS_OK && pending.borrowed_entry_handle == 3u64);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, true, @indices[..], 1u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, |sobs|::EXECUTION_RESULT_NONE, false, @indices[..], 1u32).status == |sobs|::OBS_ERR_NORMAL_RETURN_REQUIRED);
+
+    machine returned(
+        indices: @[u32],
+        argument_index: u32
+    ) -> |sobs|::ObservationRootAdmitResult {
+        |sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, |sobs|::EXECUTION_RESULT_UNIT, false, indices, argument_index)
+    }
+}
+
 public machine test_storage_observation_roots_walker_and_array_offsets()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
+    let borrowed: [u32; 2] = [0u32, 1u32];
     // 1. Observation root admission across closed, pending host call, and return kinds.
-    require_true(|sobs|::admit_observation_root(true, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, false).status == |sobs|::OBS_ERR_CLOSED);
-    let ret_arg_ok: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+    require_true(|sobs|::admit_observation_root(true, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_CLOSED);
+    let returned: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
         false,
         |sobs|::OBS_ROOT_RETURNED_ARGUMENT,
         |sobs|::EXECUTION_RESULT_UNIT,
         false,
-        true
+        @borrowed[..],
+        1u32
     );
-    require_true(ret_arg_ok.status == |sobs|::OBS_OK && ret_arg_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, false, true).status == |sobs|::OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED);
+    require_true(returned.status == |sobs|::OBS_OK && returned.borrowed_entry_handle == 2u64 && returned.cursor_target_kind == |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, false, @borrowed[..], 2u32).status == |sobs|::OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED);
     let fallback_ok: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
         false,
         |sobs|::OBS_ROOT_RESULT,
         |sobs|::EXECUTION_RESULT_SCALAR_ARRAY,
         false,
-        false
+        @borrowed[..],
+        0u32
     );
-    require_true(fallback_ok.status == |sobs|::OBS_OK && fallback_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_RESULT_FALLBACK);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_SCALAR, false, false).status == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
+    require_true(fallback_ok.status == |sobs|::OBS_OK && fallback_ok.borrowed_entry_handle == 0u64 && fallback_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_RESULT_FALLBACK);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_SCALAR, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
 
     // 2. Direct walker eligibility & root-scoped byte-storage detection.
     let owners: [|sobs|::LiveOwnerEntry; 2] = [

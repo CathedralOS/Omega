@@ -40,6 +40,8 @@ public const OBS_FIELD_NON_SCALAR: u32 = 4u32;
 public data ObservationRootAdmitResult [copy] {
     status: u32;
     cursor_target_kind: u32;
+    // One-based slot in borrowed_indices. Zero for results and rejected requests.
+    borrowed_entry_handle: u64;
 }
 
 public data LiveOwnerEntry [copy] {
@@ -65,87 +67,99 @@ public data ArrayOffsetResult [copy] {
     linear_offset: u64;
 }
 
+// Startup emits strictly increasing argument indices, skipping owned inputs.
+// A borrowed row can only be at its argument index or earlier.
+machine borrowed_entry_handle(
+    indices: @[u32],
+    argument_index: u32
+) -> u64 {
+    let position: u64 = argument_index as u64;
+    transition position < indices.length {
+        true ->
+            match indices[position] == argument_index {
+                true -> position + 1u64,
+                false -> search(indices, argument_index, 0u64, position)
+            },
+        false -> search(indices, argument_index, 0u64, indices.length)
+    }
+
+    machine search(
+        indices: @[u32],
+        argument_index: u32,
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= indices.length && remaining <= indices.length - start
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let last: u64 = remaining - 1u64;
+                let half: u64 = remaining / 2u64;
+                transition half <= last && half < indices.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        let candidate: u32 = indices[middle];
+                        transition {
+                            candidate == argument_index -> middle + 1u64,
+                            candidate < argument_index -> search(indices, argument_index, middle + 1u64, last - half),
+                            _ -> search(indices, argument_index, start, half)
+                        }
+                    },
+                    _ -> 0u64
+                }
+            },
+            _ -> 0u64
+        }
+    }
+}
+
 public machine admit_observation_root(
     instance_closed: bool,
     root_kind: u32,
     execution_result_kind: u32,
     has_unparked_host_call: bool,
-    borrowed_argument_found: bool
+    borrowed_indices: @[u32],
+    argument_index: u32
 ) -> ObservationRootAdmitResult {
-    match instance_closed {
-        true -> ObservationRootAdmitResult {
-                status: OBS_ERR_CLOSED,
-                cursor_target_kind: CURSOR_TARGET_NONE
-            },
-        false ->
-            match root_kind == OBS_ROOT_RETURNED_ARGUMENT {
-                true ->
-                    match execution_result_kind == EXECUTION_RESULT_NONE {
-                        true -> ObservationRootAdmitResult {
-                                status: OBS_ERR_NORMAL_RETURN_REQUIRED,
-                                cursor_target_kind: CURSOR_TARGET_NONE
-                            },
-                        false ->
-                            match borrowed_argument_found {
-                                true -> ObservationRootAdmitResult {
-                                        status: OBS_OK,
-                                        cursor_target_kind: CURSOR_TARGET_BORROWED_ARGUMENT
-                                    },
-                                false -> ObservationRootAdmitResult {
-                                        status: OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT,
-                                        cursor_target_kind: CURSOR_TARGET_NONE
-                                    }
-                            }
-                    },
-                false ->
-                    match root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL {
-                        true ->
-                            match !has_unparked_host_call {
-                                true -> ObservationRootAdmitResult {
-                                        status: OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED,
-                                        cursor_target_kind: CURSOR_TARGET_NONE
-                                    },
-                                false ->
-                                    match borrowed_argument_found {
-                                        true -> ObservationRootAdmitResult {
-                                                status: OBS_OK,
-                                                cursor_target_kind: CURSOR_TARGET_BORROWED_ARGUMENT
-                                            },
-                                        false ->
-                                            ObservationRootAdmitResult {
-                                                status: OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT,
-                                                cursor_target_kind: CURSOR_TARGET_NONE
-                                            }
-                                    }
-                            },
-                        false ->
-                            match execution_result_kind == EXECUTION_RESULT_NONE {
-                                true -> ObservationRootAdmitResult {
-                                        status: OBS_ERR_NORMAL_RETURN_REQUIRED,
-                                        cursor_target_kind: CURSOR_TARGET_NONE
-                                    },
-                                false ->
-                                    match execution_result_kind == EXECUTION_RESULT_STRUCTURAL {
-                                        true -> ObservationRootAdmitResult {
-                                                status: OBS_OK,
-                                                cursor_target_kind: CURSOR_TARGET_STRUCTURAL_RESULT
-                                            },
-                                        false ->
-                                            match execution_result_kind == EXECUTION_RESULT_SCALAR_CASE || execution_result_kind == EXECUTION_RESULT_SCALAR_ARRAY {
-                                                true -> ObservationRootAdmitResult {
-                                                        status: OBS_OK,
-                                                        cursor_target_kind: CURSOR_TARGET_RESULT_FALLBACK
-                                                    },
-                                                false ->
-                                                    ObservationRootAdmitResult {
-                                                        status: OBS_ERR_NOT_STRUCTURAL_RESULT,
-                                                        cursor_target_kind: CURSOR_TARGET_NONE
-                                                    }
-                                            }
-                                    }
-                            }
+    transition {
+        instance_closed -> rejected(OBS_ERR_CLOSED),
+        root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL && !has_unparked_host_call -> rejected(OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED),
+        root_kind != OBS_ROOT_ARGUMENT_AT_HOST_CALL && execution_result_kind == EXECUTION_RESULT_NONE -> rejected(OBS_ERR_NORMAL_RETURN_REQUIRED),
+        root_kind == OBS_ROOT_RETURNED_ARGUMENT || root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL -> {
+            let handle: u64 = borrowed_entry_handle(borrowed_indices, argument_index);
+            match handle == 0u64 {
+                true -> rejected(OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT),
+                false -> ObservationRootAdmitResult {
+                        status: OBS_OK,
+                        cursor_target_kind: CURSOR_TARGET_BORROWED_ARGUMENT,
+                        borrowed_entry_handle: handle
                     }
             }
+        },
+        execution_result_kind == EXECUTION_RESULT_STRUCTURAL -> result_target(CURSOR_TARGET_STRUCTURAL_RESULT),
+        execution_result_kind == EXECUTION_RESULT_SCALAR_CASE || execution_result_kind == EXECUTION_RESULT_SCALAR_ARRAY ->
+            result_target(CURSOR_TARGET_RESULT_FALLBACK),
+        _ -> rejected(OBS_ERR_NOT_STRUCTURAL_RESULT)
+    }
+
+    machine rejected(
+        status: u32
+    ) -> ObservationRootAdmitResult {
+        ObservationRootAdmitResult {
+            status: status,
+            cursor_target_kind: CURSOR_TARGET_NONE,
+            borrowed_entry_handle: 0u64
+        }
+    }
+    machine result_target(
+        kind: u32
+    ) -> ObservationRootAdmitResult {
+        ObservationRootAdmitResult {
+            status: OBS_OK,
+            cursor_target_kind: kind,
+            borrowed_entry_handle: 0u64
+        }
     }
 }
 

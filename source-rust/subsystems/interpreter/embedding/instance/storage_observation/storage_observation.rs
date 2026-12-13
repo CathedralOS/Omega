@@ -546,11 +546,7 @@ impl TerminalInstance<'_, '_> {
                 "projected host identity observation requires normal return",
             ));
         }
-        let (_, _, root) = execution
-            .borrowed_entry_storage
-            .iter()
-            .find(|(index, _, _)| *index == argument_index)
-            .ok_or_else(malformed)?;
+        let (_, root) = borrowed_entry(execution, argument_index).ok_or_else(malformed)?;
         let types = execution.structural_types();
         let mut home = StructuralRuntimePlace::from(root);
         home.path.reserve(path.len());
@@ -676,6 +672,27 @@ impl TerminalInstance<'_, '_> {
     }
 }
 
+fn borrowed_entry<'storage>(
+    execution: &'storage TerminalExecution<'_>,
+    argument_index: u32,
+) -> Option<(PlaceId, &'storage TerminalStructuralValue)> {
+    let entries = &execution.borrowed_entry_storage;
+    let position = argument_index as usize;
+    if let Some((index, place, value)) = entries.get(position)
+        && *index == argument_index
+    {
+        return Some((*place, value));
+    }
+
+    // Skipping owned arguments can only move a borrowed row to an earlier slot.
+    let prefix = &entries[..position.min(entries.len())];
+    let slot = prefix
+        .binary_search_by_key(&argument_index, |entry| entry.0)
+        .ok()?;
+    let (_, place, value) = &prefix[slot];
+    Some((*place, value))
+}
+
 fn borrowed_argument<'a>(
     execution: &'a TerminalExecution<'_>,
     root: TerminalObservationRoot,
@@ -696,11 +713,8 @@ fn borrowed_argument<'a>(
         TerminalObservationRoot::ReturnedArgument(index)
         | TerminalObservationRoot::ArgumentAtHostCall(index) => index,
     };
-    execution
-        .borrowed_entry_storage
-        .iter()
-        .find(|(index, _, _)| *index == argument_index)
-        .map(|(_, place, value)| Some((*place, value)))
+    borrowed_entry(execution, argument_index)
+        .map(Some)
         .ok_or(TerminalStorageObservationError::NotBorrowedEntryArgument { argument_index })
 }
 

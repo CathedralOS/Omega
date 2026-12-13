@@ -40,7 +40,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>,
     pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    pub(crate) borrowed_entry_storage: Vec<(u32, PlaceId, TerminalStructuralValue)>,
+    /// Strictly increasing entry argument indices. Owned arguments have no row.
+    pub(crate) borrowed_entry_storage: Box<[(u32, PlaceId, TerminalStructuralValue)]>,
     pub(crate) private_entry_ram: Vec<crate::storage::reference::placed::PrivateEntryRamAllocation>,
     pub(crate) aggregate_argument_backings: RuntimeRows<PlaceId, AggregateBacking>,
     pub(crate) original_storage_roots:

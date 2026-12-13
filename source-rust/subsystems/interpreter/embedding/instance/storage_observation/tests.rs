@@ -210,6 +210,88 @@ fn projected_accounted_instance(
 }
 
 #[test]
+fn borrowed_storage_keeps_argument_indices_across_owned_inputs() {
+    let (mut program, mut atom) = projected_fixture(true);
+    let module = std::sync::Arc::get_mut(&mut program.program)
+        .unwrap()
+        .fixture_module_mut();
+    // The owned inputs are unused by this machine and need no affine cleanup.
+    for declaration in &mut module.types.structural_types {
+        declaration.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    let machine = &mut module.machines[0];
+    machine.structural_parameters[0].multiplicity = StructuralMultiplicity::Unrestricted;
+    let first = machine.structural_parameters[0].clone();
+    for position in 1..=5 {
+        let place = PlaceId::new(u64::from(position) + 1).unwrap();
+        let access = match position {
+            2 => StructuralAccess::MutableBorrow,
+            5 => StructuralAccess::SharedBorrow,
+            _ => StructuralAccess::Owned,
+        };
+        machine
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place,
+                position,
+                access,
+                ..first.clone()
+            });
+        machine
+            .structural_places
+            .push(terminal_psi::StructuralPlaceDeclaration {
+                id: place,
+                kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position },
+            });
+        machine
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+    }
+    atom.argument_index = 2;
+    let program = publish_fixture(&program.program);
+    let mut instance = projected_instance(&program, std::slice::from_ref(&atom)).unwrap();
+    let execution = instance.execution.as_ref().unwrap();
+    assert_eq!(execution.borrowed_entry_storage.len(), 3);
+    for index in [0, 2, 5] {
+        let (place, value) = borrowed_entry(execution, index).unwrap();
+        assert_eq!(place, PlaceId::new(u64::from(index) + 1).unwrap());
+        assert_eq!(value.opaque_identity, 42 + u64::from(index));
+    }
+    assert_eq!(
+        borrowed_argument(execution, TerminalObservationRoot::ReturnedArgument(1)).unwrap_err(),
+        TerminalStorageObservationError::NormalReturnRequired
+    );
+    assert_eq!(
+        borrowed_argument(execution, TerminalObservationRoot::ArgumentAtHostCall(1)).unwrap_err(),
+        TerminalStorageObservationError::PendingHostComputationRequired
+    );
+
+    instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100))
+        .unwrap();
+    assert_eq!(
+        instance.borrowed_entry_host_atom(2, &atom.path).unwrap(),
+        Some(atom.value)
+    );
+    for argument_index in [1, 3, 4, 6, u32::MAX] {
+        assert_eq!(
+            instance
+                .observe_storage(
+                    TerminalObservationRoot::ReturnedArgument(argument_index),
+                    &[]
+                )
+                .unwrap_err(),
+            TerminalStorageObservationError::NotBorrowedEntryArgument { argument_index }
+        );
+        assert!(
+            instance
+                .borrowed_entry_host_atom(argument_index, &atom.path)
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn whole_borrowed_marker_copies_keep_the_issued_value_and_distinct_homes() {
     let (mut program, mut marker) = projected_fixture(true);
     marker.path.clear();
