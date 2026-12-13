@@ -18,8 +18,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -875,4 +874,26 @@ public machine test_original_residence_capture_roots_and_graph_edges()
         true
     );
     require_true(cyclic.status == |orig|::RESIDENCE_ERR_CYCLIC_GRAPH);
+}
+
+public machine test_type_contents_requirements_bitset_and_union()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    mutable reqs: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
+    require_true(!|sfbc|::type_contents_lookup(@reqs, 1u64).known);
+    |sfbc|::type_contents_record(@mutable reqs, 1u64, true);
+    let hit1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
+    require_true(hit1.known && hit1.required);
+
+    // Bitwise-OR union marks visited closed subgraph (ids 2 and 130) as known non-requiring.
+    let visited_words: [u64; 4] = [1u64 << 2u64, 0u64, 1u64 << 2u64, 0u64];
+    |sfbc|::type_contents_mark_non_requiring(@mutable reqs, @visited_words);
+    let hit2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 2u64);
+    let hit130: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 130u64);
+    let hit1_after: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
+    require_true(hit2.known && !hit2.required);
+    require_true(hit130.known && !hit130.required);
+    require_true(hit1_after.known && hit1_after.required);
+    require_true(!|sfbc|::type_contents_lookup(@reqs, 4u64).known);
 }

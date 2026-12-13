@@ -476,3 +476,180 @@ public machine summarize_sum_aggregate(
 {
     summarize_sum_cases_loop(cases, case_count, 0u64, case_fields, sorted_nodes, node_count, 1u64, false)
 }
+
+// Inline-16-to-open-addressed structural-type identity -> node-index table
+// (mirrors `embedding/boundary_values/values/aggregates.rs::IdentityNodeTable`).
+public const IDENTITY_NODE_INLINE_LIMIT: u64 = 16u64;
+public const IDENTITY_NODE_MAX_ENTRIES: u64 = 64u64;
+public const IDENTITY_NODE_SLOT_COUNT: u64 = 128u64;
+
+public data IdentityNodeEntry [copy] {
+    type_id: u64;
+    node_index: u64;
+}
+
+public data IdentityNodeTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [IdentityNodeEntry; 64];
+    slots: [u16; 128];
+}
+
+public data IdentityNodeLookup [copy] {
+    found: bool;
+    node_index: u64;
+}
+
+public machine identity_node_table_empty(
+) -> IdentityNodeTable {
+    zero_value::<IdentityNodeTable>()
+}
+
+machine identity_node_hash_slot(
+    type_id: u64
+) -> u64
+    ensures result < IDENTITY_NODE_SLOT_COUNT
+{
+    let low_half: u64 = type_id & 4294967295u64;
+    let high_half: u64 = (type_id >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    folded & (IDENTITY_NODE_SLOT_COUNT - 1u64)
+}
+
+machine identity_node_linear_find(
+    table: @IdentityNodeTable,
+    type_id: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= IDENTITY_NODE_MAX_ENTRIES
+    ensures result <= IDENTITY_NODE_MAX_ENTRIES
+    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < IDENTITY_NODE_MAX_ENTRIES {
+        false -> IDENTITY_NODE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].type_id == type_id {
+                true -> entry_index,
+                false -> identity_node_linear_find(table, type_id, entry_index + 1u64)
+            }
+    }
+}
+
+machine identity_node_probe_find(
+    table: @IdentityNodeTable,
+    type_id: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < IDENTITY_NODE_SLOT_COUNT
+    requires probe_step <= IDENTITY_NODE_SLOT_COUNT
+    ensures result <= IDENTITY_NODE_MAX_ENTRIES
+    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step
+{
+    match probe_step < IDENTITY_NODE_SLOT_COUNT {
+        false -> IDENTITY_NODE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> IDENTITY_NODE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < IDENTITY_NODE_MAX_ENTRIES && table.entries[entry_index].type_id == type_id {
+                        true -> entry_index,
+                        false -> identity_node_probe_find(table, type_id, (slot_position + 1u64) & (IDENTITY_NODE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine identity_node_place_slot(
+    table: @mutable IdentityNodeTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < IDENTITY_NODE_MAX_ENTRIES
+    requires slot_position < IDENTITY_NODE_SLOT_COUNT
+    requires probe_step <= IDENTITY_NODE_SLOT_COUNT
+    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step
+{
+    transition probe_step < IDENTITY_NODE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> identity_node_place_slot(table, entry_index, (slot_position + 1u64) & (IDENTITY_NODE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine identity_node_rebuild_slots(
+    table: @mutable IdentityNodeTable,
+    entry_index: u64
+)
+    requires entry_index <= IDENTITY_NODE_MAX_ENTRIES
+    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < IDENTITY_NODE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = identity_node_hash_slot(table.entries[entry_index].type_id);
+            identity_node_place_slot(table, entry_index, slot_position, 0u64);
+            identity_node_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine identity_node_table_get(
+    table: @IdentityNodeTable,
+    type_id: u64
+) -> IdentityNodeLookup {
+    let entry_index: u64 = match table.use_slots {
+        false -> identity_node_linear_find(table, type_id, 0u64),
+        true -> identity_node_probe_find(table, type_id, identity_node_hash_slot(type_id), 0u64)
+    };
+    match entry_index < IDENTITY_NODE_MAX_ENTRIES {
+        false -> IdentityNodeLookup { found: false, node_index: 0u64 },
+        true -> IdentityNodeLookup {
+                found: true,
+                node_index: table.entries[entry_index].node_index
+            }
+    }
+}
+
+public machine identity_node_table_insert(
+    table: @mutable IdentityNodeTable,
+    type_id: u64,
+    node_index: u64
+) -> bool {
+    match table.entry_count < IDENTITY_NODE_MAX_ENTRIES {
+        false -> false,
+        true -> {
+            let entry_index: u64 = table.entry_count;
+            table.entries[entry_index] = IdentityNodeEntry { type_id: type_id, node_index: node_index };
+            table.entry_count = entry_index + 1u64;
+            match table.use_slots {
+                true -> {
+                    identity_node_place_slot(table, entry_index, identity_node_hash_slot(type_id), 0u64);
+                },
+                false -> {
+                    match table.entry_count > IDENTITY_NODE_INLINE_LIMIT {
+                        false -> {},
+                        true -> {
+                            table.use_slots = true;
+                            identity_node_rebuild_slots(table, 0u64);
+                        }
+                    };
+                }
+            };
+            true
+        }
+    }
+}
