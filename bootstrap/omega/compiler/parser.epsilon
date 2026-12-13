@@ -7281,6 +7281,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_match_after_save(position: OmegaMatchPosition) {
         // Each match owns one already-admitted suspended expression frame.
         let frame: i32 = self.match_depth;
+        self.match_frames[frame].enclosing_call = self.capture_call_frame();
         self.match_frames[frame].consumer = self.expression_consumer;
         self.match_frames[frame].enclosing_has_subject = self.transition_has_subject;
         self.match_frames[frame].start = self.scan.token_start;
@@ -8115,6 +8116,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine finish_match_statement() {
         self.match_depth = self.match_depth - 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth];
+        self.resume_call_frame(frame.enclosing_call);
         transition (frame.binder_arm >= 0) && (self.arm_scope_ends[frame.binder_arm] <= frame.binder_arm) {
             true -> close_binder_scope(frame)
             _ -> close_match_chain(frame, frame.block_test)
@@ -8336,6 +8338,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine match_after_comma() {
+        // A nested transition can use the opposite form. Resume the
+        // enclosing match's own subject mode before reading its next arm.
+        self.transition_has_subject = 1 - self.match_frames[self.match_depth - 1].guarded;
         self.cursor = self.scan.next_cursor;
         transition self.match_frames[self.match_depth - 1].guarded {
             1 -> scan_semantic(184)
@@ -8486,6 +8491,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine finish_match_expression_bounded(false_expr: i32) {
         self.match_depth = self.match_depth - 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth];
+        self.resume_call_frame(frame.enclosing_call);
         let index: i32 = self.expression_count;
         let node: OmegaExpressionSyntax = self.expressions[index];
         transition frame.named_patterns {
@@ -10295,19 +10301,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine save_enclosing_call(context: OmegaCallParseContext) {
         let frame: i32 = self.call_parse_frame_count;
-        self.call_parse_frames[frame].owner_type = self.call_owner_type;
-        self.call_parse_frames[frame].first_machine_argument = self.call_first_machine_argument;
-        self.call_parse_frames[frame].machine_argument_count = self.call_machine_argument_count;
-        self.call_parse_frames[frame].context = self.call_context;
-        self.call_parse_frames[frame].result_consumer = self.call_result_consumer;
-        self.call_parse_frames[frame].first_path_member = self.call_first_path_member;
-        self.call_parse_frames[frame].path_member_count = self.call_path_member_count;
-        self.call_parse_frames[frame].starts_at_self = self.call_starts_at_self;
-        self.call_parse_frames[frame].name_member_count = self.call_name_member_count;
-        self.call_parse_frames[frame].start = self.call_start;
-        self.call_parse_frames[frame].acknowledgements = self.call_acknowledgements;
-        self.call_parse_frames[frame].pending_head = self.call_pending_head;
-        self.call_parse_frames[frame].pending_tail = self.call_pending_tail;
+        self.call_parse_frames[frame] = self.capture_call_frame();
         self.call_parse_frame_count = frame + 1;
         transition context {
             OmegaCallParseContext::ValueCall{callee} -> begin_operand_list(context, self.expression_result_start)
@@ -11420,19 +11414,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine restore_enclosing_call_bounded(after: i32) {
         self.call_parse_frame_count = self.call_parse_frame_count - 1;
         let frame: OmegaCallParseFrame = self.call_parse_frames[self.call_parse_frame_count];
-        self.call_owner_type = frame.owner_type;
-        self.call_first_machine_argument = frame.first_machine_argument;
-        self.call_machine_argument_count = frame.machine_argument_count;
-        self.call_context = frame.context;
-        self.call_result_consumer = frame.result_consumer;
-        self.call_first_path_member = frame.first_path_member;
-        self.call_path_member_count = frame.path_member_count;
-        self.call_starts_at_self = frame.starts_at_self;
-        self.call_name_member_count = frame.name_member_count;
-        self.call_start = frame.start;
-        self.call_acknowledgements = frame.acknowledgements;
-        self.call_pending_head = frame.pending_head;
-        self.call_pending_tail = frame.pending_tail;
+        self.resume_call_frame(frame);
         transition after {
             1 -> begin_struct_literal()
             _ -> scan_semantic(54)
@@ -17321,6 +17303,43 @@ machine omega_bindable_operator(token: OmegaPunctuationKind) -> i32 {
         OmegaPunctuationKind::GreaterEqual -> return 1
         _ -> return 0
     }
+}
+
+// A match inside an argument can call other machines in its subject or arms.
+// Save the same callee and pending argument chain as a nested call. Completed
+// arguments stay in their published arena and are never rolled back.
+machine OmegaParser::capture_call_frame(@mutable self) -> OmegaCallParseFrame {
+    let frame: OmegaCallParseFrame = self.call_parse_frames[0];
+    frame.owner_type = self.call_owner_type;
+    frame.first_machine_argument = self.call_first_machine_argument;
+    frame.machine_argument_count = self.call_machine_argument_count;
+    frame.context = self.call_context;
+    frame.result_consumer = self.call_result_consumer;
+    frame.first_path_member = self.call_first_path_member;
+    frame.path_member_count = self.call_path_member_count;
+    frame.starts_at_self = self.call_starts_at_self;
+    frame.name_member_count = self.call_name_member_count;
+    frame.start = self.call_start;
+    frame.acknowledgements = self.call_acknowledgements;
+    frame.pending_head = self.call_pending_head;
+    frame.pending_tail = self.call_pending_tail;
+    return frame;
+}
+
+machine OmegaParser::resume_call_frame(@mutable self, frame: OmegaCallParseFrame) {
+    self.call_owner_type = frame.owner_type;
+    self.call_first_machine_argument = frame.first_machine_argument;
+    self.call_machine_argument_count = frame.machine_argument_count;
+    self.call_context = frame.context;
+    self.call_result_consumer = frame.result_consumer;
+    self.call_first_path_member = frame.first_path_member;
+    self.call_path_member_count = frame.path_member_count;
+    self.call_starts_at_self = frame.starts_at_self;
+    self.call_name_member_count = frame.name_member_count;
+    self.call_start = frame.start;
+    self.call_acknowledgements = frame.acknowledgements;
+    self.call_pending_head = frame.pending_head;
+    self.call_pending_tail = frame.pending_tail;
 }
 
 machine OmegaParser::capture_deferred_expression_mark(@mutable self) -> OmegaDeferredExpressionMark {

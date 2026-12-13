@@ -243,11 +243,24 @@ machine Main::check_static_domains(@mutable self) {
     }
 }
 
+machine Main::check_subject_after_guard(@mutable self) {
+    self.parser.parse_view("machine unwrap(item: Choice) -> u8 { match item { Choice::Empty -> { transition { _ -> 9 } }, Choice::Found { value } -> value } }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> fields()
+        _ -> self.console.exit_process(40)
+    }
+    machine fields() {
+        assert self.parser.transition_pattern_field_count == 1;
+        assert self.parser.transition_statements[0].has_subject == 0;
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
     self.check_arm_calls();
     self.check_qualified_indices();
     self.check_static_domains();
+    self.check_subject_after_guard();
     self.console.write_byte(80);
 }
