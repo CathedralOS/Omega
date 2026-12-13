@@ -39,10 +39,10 @@ pub(crate) mod entry {
                 continue;
             }
             let root = crate::engine::custody::verified_structural_place(roots, parameter.place)?;
-            if !requires_contents(types, root.structural_type, &mut contents_requirements) {
+            if !contents_requirements.requires_contents(types, root.structural_type) {
                 continue;
             }
-            validate_type(
+            validate_required_type(
                 types,
                 root.structural_type,
                 &mut StructuralRuntimePlace::from(root),
@@ -55,7 +55,7 @@ pub(crate) mod entry {
         Ok(())
     }
 
-    fn validate_type(
+    fn validate_required_type(
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         current: StructuralTypeId,
         parent: &mut StructuralRuntimePlace,
@@ -64,9 +64,6 @@ pub(crate) mod entry {
         active: &mut Vec<StructuralTypeId>,
         contents_requirements: &mut TypeContentsRequirements,
     ) -> Result<(), TerminalInterpretError> {
-        if !requires_contents(types, current, contents_requirements) {
-            return Ok(());
-        }
         if active.contains(&current) {
             return Err(malformed());
         }
@@ -97,12 +94,12 @@ pub(crate) mod entry {
                             }
                         }
                         StructuralFieldType::Structural(child)
-                            if requires_contents(types, *child, contents_requirements) =>
+                            if contents_requirements.requires_contents(types, *child) =>
                         {
                             parent
                                 .path
                                 .push(StructuralPathSegment::Field(field.identity));
-                            validate_type(
+                            validate_required_type(
                                 types,
                                 *child,
                                 parent,
@@ -119,12 +116,12 @@ pub(crate) mod entry {
             }
             StructuralTypeShape::FixedArray { element, length } => {
                 let length = length.literal().ok_or(malformed())?;
-                if length > 0 && requires_contents(types, *element, contents_requirements) {
+                if length > 0 && contents_requirements.requires_contents(types, *element) {
                     for position in 0..length {
                         parent
                             .path
                             .push(StructuralPathSegment::FixedIndex(position));
-                        validate_type(
+                        validate_required_type(
                             types,
                             *element,
                             parent,
@@ -204,6 +201,8 @@ pub(crate) mod entry {
     struct TypeContentsRequirements {
         known: arena::IdSet<StructuralTypeId>,
         requiring: arena::IdSet<StructuralTypeId>,
+        pending: Vec<StructuralTypeId>,
+        visited: arena::IdSet<StructuralTypeId>,
     }
 
     impl TypeContentsRequirements {
@@ -220,54 +219,44 @@ pub(crate) mod entry {
             }
         }
 
-        fn mark_non_requiring(&mut self, visited: &arena::IdSet<StructuralTypeId>) {
-            self.known.union_with(visited);
+        fn mark_non_requiring(&mut self) {
+            self.known.union_with(&self.visited);
         }
-    }
 
-    fn requires_contents(
-        types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-        root: StructuralTypeId,
-        contents_requirements: &mut TypeContentsRequirements,
-    ) -> bool {
-        if let Some(required) = contents_requirements.lookup(root) {
-            return required;
-        }
-        let mut pending = Vec::new();
-        if inspect_type_contents_requirement(types, root, &mut pending) {
-            contents_requirements.record(root, true);
-            return true;
-        }
-        if pending.is_empty() {
-            contents_requirements.record(root, false);
-            return false;
-        }
-        let mut visited = arena::IdSet::<StructuralTypeId>::new();
-        visited.insert(root);
-        let mut required = false;
-        while let Some(current) = pending.pop() {
-            if let Some(known_required) = contents_requirements.lookup(current) {
-                if known_required {
-                    required = true;
-                    break;
+        fn requires_contents(
+            &mut self,
+            types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+            root: StructuralTypeId,
+        ) -> bool {
+            if let Some(required) = self.lookup(root) {
+                return required;
+            }
+            // An earlier walk can stop at a required leaf with siblings still pending.
+            self.pending.clear();
+            self.visited.clear();
+            let required = inspect_type_contents_requirement(types, root, &mut self.pending);
+            if required || self.pending.is_empty() {
+                self.record(root, required);
+                return required;
+            }
+            self.visited.insert(root);
+            while let Some(current) = self.pending.pop() {
+                let required = match self.lookup(current) {
+                    Some(required) => required,
+                    None if self.visited.insert(current) => {
+                        inspect_type_contents_requirement(types, current, &mut self.pending)
+                    }
+                    None => continue,
+                };
+                if required {
+                    self.record(root, true);
+                    return true;
                 }
-                continue;
             }
-            if !visited.insert(current) {
-                continue;
-            }
-            if inspect_type_contents_requirement(types, current, &mut pending) {
-                required = true;
-                break;
-            }
+            // Only a fully explored subgraph proves every visited type needs no contents.
+            self.mark_non_requiring();
+            false
         }
-        if required {
-            contents_requirements.record(root, true);
-        } else {
-            // Every visited type in this closed subgraph cannot reach a required leaf.
-            contents_requirements.mark_non_requiring(&visited);
-        }
-        required
     }
 
     #[cfg(test)]
@@ -286,14 +275,73 @@ pub(crate) mod entry {
             requirements.record(t1, true);
             assert_eq!(requirements.lookup(t1), Some(true));
 
-            let mut visited = arena::IdSet::new();
-            visited.insert(t2);
-            visited.insert(t3);
-            requirements.mark_non_requiring(&visited);
+            requirements.visited.insert(t2);
+            requirements.visited.insert(t3);
+            requirements.mark_non_requiring();
             assert_eq!(requirements.lookup(t2), Some(false));
             assert_eq!(requirements.lookup(t3), Some(false));
             assert_eq!(requirements.lookup(t1), Some(true));
             assert_eq!(requirements.lookup(t4), None);
+        }
+
+        #[test]
+        fn a_required_leaf_does_not_leak_pending_or_visited_types_into_the_next_walk() {
+            use terminal_psi::{
+                ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralRecordStorage,
+                TerminalIdentityIndex,
+            };
+            let id = |raw| StructuralTypeId::new(raw).unwrap();
+            let declaration = |raw, shape| StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: id(raw),
+                identity: TerminalIdentityIndex(raw as u32),
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+            };
+            let child = |raw| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: semantic_vocabulary::StructuralFieldId::new(raw).unwrap(),
+                identity: TerminalIdentityIndex(raw as u32),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(id(raw)),
+                storage: None,
+            };
+            let array = |element| StructuralTypeShape::FixedArray {
+                element: id(element),
+                length: ArrayExtent::Literal(1),
+            };
+            let declarations = [
+                declaration(
+                    1,
+                    StructuralTypeShape::Record {
+                        fields: vec![child(2), child(3)],
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                ),
+                declaration(2, StructuralTypeShape::TypeParameter),
+                declaration(3, StructuralTypeShape::TypeParameter),
+                declaration(4, array(5)),
+                declaration(5, array(4)),
+            ];
+            let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+            let mut requirements = TypeContentsRequirements::default();
+            assert!(requirements.requires_contents(&types, id(1)));
+            assert!(!requirements.requires_contents(&types, id(4)));
+            assert_eq!(requirements.lookup(id(5)), Some(false));
+            assert_eq!(requirements.lookup(id(1)), Some(true));
+            for leaf in [id(2), id(3)] {
+                assert_eq!(requirements.lookup(leaf), None);
+                assert!(requirements.requires_contents(&types, leaf));
+            }
         }
     }
 }
