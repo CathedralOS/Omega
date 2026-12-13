@@ -73,7 +73,7 @@ fn push_target_scalars(
         for (position, field) in block.iter().enumerate() {
             if !field.relevance.is_erased()
                 && selected
-                    .field(field)?
+                    .field_ref(field)?
                     .is_some_and(|storage| storage.stored_scalar().is_some())
             {
                 mask |= 1u64 << position;

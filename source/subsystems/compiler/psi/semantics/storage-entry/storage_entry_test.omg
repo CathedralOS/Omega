@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -208,6 +207,160 @@ machine foreign_extent_deps_and_callback_slots_test()
     // Callback storage slots: T4 -> NO_SLOTS, T5 -> HAS_SLOTS (via T6).
     expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 4u32) == |cs|::CB_NO_SLOTS);
     expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 5u32) == |cs|::CB_HAS_SLOTS);
+}
+
+data BoundaryFields {
+    rows: [|cs|::CallingFieldRow; 128];
+}
+
+machine wide_record_dependencies_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+{
+    let types: [|cs|::CallingTypeRow; 4] = [
+        |cs|::CallingTypeRow {
+            type_id: 91u32,
+            shape: |cs|::CS_SHAPE_RECORD,
+            fields_len: 128u64,
+            ..
+        },
+        |cs|::CallingTypeRow {
+            type_id: 17u32,
+            shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+            has_extent_app: true,
+            extent_app_id: 77u32,
+            element_type_id: 50u32,
+            ..
+        },
+        |cs|::CallingTypeRow { type_id: 50u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. },
+        |cs|::CallingTypeRow { .. }
+    ];
+    mutable fields: BoundaryFields = BoundaryFields { .. };
+    fill(@mutable fields.rows[..], 0u64);
+    fields.rows[127u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 17u32, .. };
+    mutable applications: [u32; 1] = [0u32];
+    let found: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
+    expect(found.status == |cs|::CS_OK && found.count == 1u64 && applications[0u64] == 77u32);
+    let short: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..127u64], @mutable applications[..]);
+    expect(short.status == |cs|::CS_ERR_CAPACITY);
+    let full: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..0u64]);
+    expect(full.status == |cs|::CS_ERR_CAPACITY);
+    fields.rows[0u64].child_type_id = 91u32;
+    fields.rows[127u64].child_type_id = 0u32;
+    let cycle: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
+    expect(cycle.status == |cs|::CS_ERR_CYCLE);
+    fields.rows[0u64].child_type_id = 50u32;
+    let missing: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
+    expect(missing.status == |cs|::CS_ERR_MISSING_DECL);
+    expect(|cs|::callback_storage_has_slots(@types[..], 4u64, @fields.rows[..], 0u32) == |cs|::CB_ERR_MISSING_DECL);
+    fields.rows[127u64].has_stored_scalar = true;
+    fields.rows[126u64] = |cs|::CallingFieldRow { is_erased: true, is_structural: true, .. };
+    let skipped: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
+    expect(skipped.status == |cs|::CS_OK && skipped.count == 0u64)
+
+    machine collect(
+        types: @[|cs|::CallingTypeRow],
+        fields: @[|cs|::CallingFieldRow],
+        applications: @mutable [u32]
+    ) -> |cs|::ExtentDepsResult {
+        let roots: [u32; 1] = [91u32];
+        |cs|::collect_foreign_extent_dependencies(types, types.length, fields, @roots[..], 1u64, applications)
+    }
+
+    machine fill(
+        fields: @mutable [|cs|::CallingFieldRow],
+        position: u64
+    )
+        requires position <= fields.length
+        terminates by fields.length - position
+    {
+        transition position < fields.length {
+            true -> {
+                fields[position] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 50u32, .. };
+                fill(fields, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+data BoundaryCatalog {
+    rows: [|cs|::CallingTypeRow; 65];
+}
+
+machine full_depth_extent_dependencies_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+{
+    mutable catalog: BoundaryCatalog = BoundaryCatalog { .. };
+    chain(@mutable catalog.rows[..63u64], 0u64, 1u32);
+    catalog.rows[63u64] = |cs|::CallingTypeRow { type_id: 64u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. };
+    // The selected carrier overrides the logical array and its extent.
+    catalog.rows[0u64].has_opaque_carrier = true;
+    catalog.rows[0u64].opaque_carrier_id = 2u32;
+    catalog.rows[0u64].element_type_id = 1u32;
+    catalog.rows[0u64].extent_app_id = 99u32;
+    let roots: [u32; 2] = [1u32, 1u32];
+    let fields: [|cs|::CallingFieldRow; 1] = [|cs|::CallingFieldRow { .. }];
+    mutable applications: [u32; 1] = [0u32];
+    let found: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
+        @catalog.rows[..],
+        64u64,
+        @fields[..],
+        @roots[..],
+        2u64,
+        @mutable applications[..]
+    );
+    expect(found.status == |cs|::CS_OK && found.count == 1u64 && applications[0u64] == 77u32);
+    let overflow: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
+        @catalog.rows[..],
+        65u64,
+        @fields[..],
+        @roots[..],
+        2u64,
+        @mutable applications[..]
+    );
+    expect(overflow.status == |cs|::CS_ERR_CAPACITY);
+    catalog.rows[63u64] = |cs|::CallingTypeRow {
+        type_id: 64u32,
+        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+        element_type_id: 1u32,
+        ..
+    };
+    let cycle: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
+        @catalog.rows[..],
+        64u64,
+        @fields[..],
+        @roots[..],
+        2u64,
+        @mutable applications[..]
+    );
+    expect(cycle.status == |cs|::CS_ERR_CYCLE)
+
+    machine chain(
+        rows: @mutable [|cs|::CallingTypeRow],
+        position: u64,
+        identity: u32
+    )
+        requires position <= rows.length
+        terminates by rows.length - position
+    {
+        transition position < rows.length {
+            true -> {
+                let next: u32 = identity +% 1u32;
+                rows[position] = |cs|::CallingTypeRow {
+                    type_id: identity,
+                    shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+                    element_type_id: next,
+                    has_extent_app: identity == 1u32 || identity == 63u32,
+                    extent_app_id: 77u32,
+                    ..
+                };
+                chain(rows, position + 1u64, next)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine run_custody_contracts_and_zero_initializable_test()
