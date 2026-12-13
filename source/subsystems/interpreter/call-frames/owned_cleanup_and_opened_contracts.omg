@@ -29,40 +29,42 @@ public const BYTE_ARG_ROUTE_BOUNDED_OWNED: u8 = 3u8;
 public const BYTE_ARG_ROUTE_MALFORMED: u8 = 4u8;
 
 public data OwnedCleanupTargetCheck [copy] {
-    has_nominal_cleanup_selection: bool;
     selection_cleanup_machine_id: u64;
     invocation_cleanup_machine_id: u64;
     selection_declaration_identity: u64;
     declaration_identity: u64;
-    subject_access: u8;
     declaration_type_id: u64;
-    declaration_multiplicity: u8;
-    target_result_is_unit: bool;
     target_scalar_parameter_count: u64;
     target_structural_parameter_count: u64;
     target_parameter_position: u64;
     target_parameter_type_id: u64;
+    has_nominal_cleanup_selection: bool;
+    subject_access: u8;
+    declaration_multiplicity: u8;
+    target_result_is_unit: bool;
     target_parameter_access: u8;
     target_parameter_multiplicity: u8;
 }
 
 public data OpenedContractResultCheck [copy] {
-    has_opened_contract: bool;
     public_type_id: u64;
     concrete_type_id: u64;
     result_type_id: u64;
+    public_declaration_identity: u64;
+    concrete_declaration_identity: u64;
+    has_opened_contract: bool;
     result_multiplicity: u8;
     public_multiplicity: u8;
     qualifications_match_public: bool;
     projected_qualifications_match_public: bool;
     qualification_establishments_empty: bool;
     public_declaration_identity_present: bool;
-    public_declaration_identity: u64;
-    concrete_declaration_identity: u64;
     public_shape_is_record: bool;
 }
 
 public data ByteSequenceArgumentRouteCheck [copy] {
+    snapshot_length: u64;
+    carrier_capacity: u64;
     is_byte_sequence_shape: bool;
     is_borrowed_storage_parameter: bool;
     has_stored_reference_access: bool;
@@ -76,8 +78,6 @@ public data ByteSequenceArgumentRouteCheck [copy] {
     type_ids_match: bool;
     projected_qualifications_empty: bool;
     argument_path_empty: bool;
-    snapshot_length: u64;
-    carrier_capacity: u64;
     qualifications_hold: bool;
 }
 

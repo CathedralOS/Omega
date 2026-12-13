@@ -40,13 +40,13 @@ public data SummaryContext [copy] {
 }
 
 public data SummaryArg [copy] {
-    present: bool;
     bound: |wa|::WorkBound;
-    has_transfer: bool;
     transfer_origin: u64;
+    successor_serial: u64;
+    present: bool;
+    has_transfer: bool;
     transfer_step: i8;
     has_successor: bool;
-    successor_serial: u64;
 }
 
 public data SummaryLength [copy] {
@@ -55,19 +55,19 @@ public data SummaryLength [copy] {
 }
 
 public data SummaryRecord [copy] {
-    occupied: bool;
     context: SummaryContext;
     arg_count: u64;
     args: [SummaryArg; 8];
     len_count: u64;
     lengths: [SummaryLength; 8];
     channels: |wa|::WorkChannels;
+    occupied: bool;
     traversed: bool;
 }
 
 public data SummaryLookup [copy] {
-    hit: bool;
     channels: |wa|::WorkChannels;
+    hit: bool;
     traversed: bool;
 }
 
@@ -144,8 +144,7 @@ machine shift_left_from(
     terminates by last - pos
 {
     transition pos == last {
-        true -> {
-        },
+        true -> {},
         false -> {
             entries[pos] = entries[pos + 1u64];
             shift_left_from(entries, pos + 1u64, last)
@@ -163,8 +162,7 @@ machine shift_right_to(
     terminates by dst - stop
 {
     transition dst == stop {
-        true -> {
-        },
+        true -> {},
         false -> {
             entries[dst] = entries[dst - 1u64];
             shift_right_to(entries, dst - 1u64, stop)
@@ -400,8 +398,7 @@ machine copy_summary_args(
     terminates by count - idx
 {
     transition idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[idx] = src[idx];
             copy_summary_args(dst, src, idx + 1u64, count)
@@ -421,8 +418,7 @@ machine copy_summary_lengths(
     terminates by count - idx
 {
     transition idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[idx] = src[idx];
             copy_summary_lengths(dst, src, idx + 1u64, count)

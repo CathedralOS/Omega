@@ -35,16 +35,16 @@ public data CaptureCorrelationResult [copy] {
 }
 
 public data LifetimeDependencyRow [copy] {
-    kind: u8;
     argument_index: u64;
     anchor_prefix_key: u64;
+    kind: u8;
     access: u8;
 }
 
 public data ResultRegionRow [copy] {
+    origin_argument_index: u64;
     path_empty: bool;
     access: u8;
-    origin_argument_index: u64;
     source_prefix_matches: bool;
 }
 

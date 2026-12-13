@@ -218,8 +218,7 @@ public machine native_provider_locator(
                     locator.version_length = version.length;
                     locator.absolute_image = object[0] == 47;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             locator
         },
@@ -249,14 +248,14 @@ public machine native_provider_locator(
 // Parameter IDs belong to the checked program's type arena.
 public data NativeProviderSignature [copy] {
     requirement: u64;
-    result_type: u16;
     parameter_count: u64;
-    parameter_types: [u16; 16];
-    retained_parameters: u16;
-    lifetime_parameters: u16;
     result_abi: |provider_abi|::NativeValueAbi;
     parameter_abis: [|provider_abi|::NativeValueAbi; 16];
     locator: NativeProviderLocator;
+    parameter_types: [u16; 16];
+    result_type: u16;
+    retained_parameters: u16;
+    lifetime_parameters: u16;
 }
 
 public machine checked_native_provider_signature(
@@ -280,8 +279,7 @@ public machine checked_native_provider_signature(
                     signature.result_abi = |provider_abi|::checked_native_value_abi(program, result_type);
                     collect_parameter_abis(program, @mutable signature, 0);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             signature
         },
@@ -303,8 +301,7 @@ public machine checked_native_provider_signature(
                     _ -> collect_parameter_abis(program, signature, parameter_index + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -330,8 +327,7 @@ public machine checked_native_provider_signature(
                             true -> {
                                 signature.lifetime_parameters = signature.lifetime_parameters | ((1u64 << parameter_index) as u16);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         collect_parameter_types(program, start, count, parameter_index + 1, signature)
                     },
@@ -507,12 +503,12 @@ public machine reset_psi_module(
     m: @mutable PsiModule
 ) {
     match m.has_memset_admission || m.has_native_provider_calls {
-        true -> {
-            clear_live_foreign_calls(m, 0);
-            clear_native_provider_signatures(m, 0);
-        },
-        _ -> {
-        }
+        true -> clear_live_foreign_calls(m, 0),
+        _ -> {}
+    };
+    match m.has_native_provider_calls {
+        true -> clear_native_provider_signatures(m, 0),
+        _ -> {}
     };
     m.has_memset_admission = false;
     m.has_native_provider_calls = false;
@@ -526,8 +522,7 @@ public machine reset_psi_module(
     m.call_arg_count = 0;
     match m.has_decl_sizes {
         true -> zero_dsizes(m, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     m.has_decl_sizes = false;
     m.big_place_count = 0;
@@ -546,8 +541,7 @@ public machine reset_psi_module(
                 m.op_native_provider_import[i] = 0;
                 clear_live_foreign_calls(m, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_native_provider_signatures(
@@ -562,8 +556,7 @@ public machine reset_psi_module(
                 module.native_provider_signatures[import_index].requirement = 0;
                 clear_native_provider_signatures(module, import_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine zero_dsizes(
@@ -579,8 +572,7 @@ public machine reset_psi_module(
                 m.decl_is_boundary_stub[i] = false;
                 zero_dsizes(m, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1792,13 +1784,11 @@ public machine reset_shapes(
         true -> {
             st.task_count = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition i <= PSI_MAX_MACHINES {
         true -> loop_reset(st, i),
-        _ -> {
-        }
+        _ -> {}
     }
     machine loop_reset(
         st: @mutable PsiExecState,
@@ -1812,8 +1802,7 @@ public machine reset_shapes(
                 st.shapes[idx] = FrameShape { places: 0, values: 0 };
                 loop_reset(st, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1859,8 +1848,7 @@ public machine set_val(
             st.val_width[i] = st.result_width;
             st.val_is_ptr[i] = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine get_val_ptr(
@@ -1889,8 +1877,7 @@ public machine set_val_ptr(
         true -> {
             st.val_is_ptr[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine value_width(
@@ -1941,8 +1928,7 @@ public machine set_val_agg(
         true -> {
             st.val_is_agg[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine get_val_agg_size(
@@ -1971,8 +1957,7 @@ public machine set_val_agg_size(
         true -> {
             st.val_agg_size[i] = sz as u32;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2028,8 +2013,7 @@ public machine set_place_ptr(
         true -> {
             st.place_is_ptr[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2101,8 +2085,7 @@ public machine mem_write_le(
     };
     match addr <= PSI_MAX_MEM && addr <= PSI_MAX_MEM - n {
         true -> walk(st, addr, n, 0, v),
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2116,8 +2099,7 @@ public machine mem_write_le(
     {
         transition k < n && k < 8 && pos < PSI_MAX_MEM {
             true -> step(st, pos, n, k, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2145,8 +2127,7 @@ public machine mem_copy_n(
 ) {
     match n > 0 && dst_addr <= PSI_MAX_MEM && src_addr <= PSI_MAX_MEM && n <= PSI_MAX_MEM - dst_addr && n <= PSI_MAX_MEM - src_addr {
         true -> walk(st, dst_addr, src_addr, n),
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2159,8 +2140,7 @@ public machine mem_copy_n(
     {
         transition rem > 0 && d < PSI_MAX_MEM && s < PSI_MAX_MEM {
             true -> step(st, d, s, rem),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2692,8 +2672,7 @@ public machine set_vec_hi(
         true -> {
             st.vec_hi[i] = hi;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2804,8 +2783,7 @@ public machine reset_act_pool(
     {
         transition i < 8 {
             true -> step_p(pool, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -3003,16 +2981,16 @@ public machine psi_validate_struct_pred_canon(
 public const PSI_MAX_SUMMARY_DECLS: u64 = 64;
 
 public data PsiPublicDeclSummary [copy] {
-    decl_id: u32;
     name_hash: u64;
-    kind: u8;
-    ret_type: u16;
-    param_count: u8;
-    field_count: u8;
     contract_mask: u64;
     effect_mask: u64;
-    wcsu_bytes: u32;
     write_frame_mask: u64;
+    decl_id: u32;
+    wcsu_bytes: u32;
+    ret_type: u16;
+    kind: u8;
+    param_count: u8;
+    field_count: u8;
 }
 
 public data PsiInterfaceSummary {
@@ -3041,43 +3019,126 @@ public machine link_psi_packages_into_output(
     out_bytes: @mutable [u8]
 ) -> u8 {
     let base_b: u64 = pkg_a_code.length;
+    let hashes_bound: u64 = match export_count < export_hashes.length {
+        true -> export_count,
+        false -> export_hashes.length
+    };
+    let effective_export_count: u64 = match hashes_bound < export_offsets.length {
+        true -> hashes_bound,
+        false -> export_offsets.length
+    };
+    let exports_are_sorted: bool = match effective_export_count <= 1 {
+        true -> true,
+        false -> exports_strictly_sorted(export_hashes, effective_export_count, 1)
+    };
     transition copy_blob(pkg_a_code, 0, out_view, out_bytes) && copy_blob(pkg_b_code, 0, out_view, out_bytes) {
-        true -> patch_loop(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, 0, out_view, out_bytes),
+        true ->
+            patch_loop(
+                base_b,
+                export_hashes,
+                export_offsets,
+                effective_export_count,
+                exports_are_sorted,
+                fixup_local_pos,
+                fixup_target_hashes,
+                fixup_count,
+                0,
+                out_view,
+                out_bytes
+            ),
         _ -> |arena|::CHK_SLAB_CAPACITY
     }
     machine copy_blob(
         src: @[u8],
-        i: u64,
+        byte_index: u64,
         out_view: @mutable |slab|::OutputView,
         out_bytes: @mutable [u8]
     ) -> bool
-        requires i <= src.length
-        terminates by src.length - i
+        requires byte_index <= src.length
+        terminates by src.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < src.length {
             true ->
-                match |slab|::out_view_push_u8(out_view, out_bytes, src[i]) {
-                    true -> copy_blob(src, i + 1, out_view, out_bytes),
+                match |slab|::out_view_push_u8(out_view, out_bytes, src[byte_index]) {
+                    true -> copy_blob(src, byte_index + 1, out_view, out_bytes),
                     _ -> false
                 },
             _ -> true
         }
     }
-    machine find_export(
+    machine exports_strictly_sorted(
+        export_hashes: @[u64],
+        count: u64,
+        entry_index: u64
+    ) -> bool
+        requires count <= export_hashes.length
+        requires entry_index >= 1
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        transition entry_index == count {
+            true -> true,
+            false ->
+                match export_hashes[entry_index - 1] < export_hashes[entry_index] {
+                    true -> exports_strictly_sorted(export_hashes, count, entry_index + 1),
+                    false -> false
+                }
+        }
+    }
+    machine find_export_binary(
         export_hashes: @[u64],
         export_offsets: @[u64],
-        export_count: u64,
-        target_h: u64,
-        j: u64
+        count: u64,
+        target_hash: u64,
+        low_index: u64,
+        span: u64
     ) -> u64
-        requires j <= export_hashes.length
-        terminates by export_hashes.length - j
+        requires count <= export_hashes.length
+        requires count <= export_offsets.length
+        requires low_index <= count
+        requires span <= count - low_index
+        terminates by span
     {
-        transition j < export_count && j < export_hashes.length && j < export_offsets.length {
+        transition span == 0 {
+            true -> 18446744073709551615u64,
+            false -> {
+                let span_minus_one: u64 = span - 1;
+                let half: u64 = span / 2;
+                transition half <= span_minus_one && half < count - low_index {
+                    false -> 18446744073709551615u64,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        let mid_hash: u64 = export_hashes[mid_index];
+                        match mid_hash == target_hash {
+                            true -> export_offsets[mid_index],
+                            false ->
+                                match mid_hash < target_hash {
+                                    true -> find_export_binary(export_hashes, export_offsets, count, target_hash, mid_index + 1, span_minus_one - half),
+                                    false -> find_export_binary(export_hashes, export_offsets, count, target_hash, low_index, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine find_export_linear(
+        export_hashes: @[u64],
+        export_offsets: @[u64],
+        count: u64,
+        target_hash: u64,
+        entry_index: u64
+    ) -> u64
+        requires count <= export_hashes.length
+        requires count <= export_offsets.length
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        transition entry_index < count {
             true ->
-                match export_hashes[j] == target_h {
-                    true -> export_offsets[j],
-                    _ -> find_export(export_hashes, export_offsets, export_count, target_h, j + 1)
+                match export_hashes[entry_index] == target_hash {
+                    true -> export_offsets[entry_index],
+                    _ -> find_export_linear(export_hashes, export_offsets, count, target_hash, entry_index + 1)
                 },
             _ -> 18446744073709551615u64
         }
@@ -3086,31 +3147,46 @@ public machine link_psi_packages_into_output(
         base_b: u64,
         export_hashes: @[u64],
         export_offsets: @[u64],
-        export_count: u64,
+        effective_export_count: u64,
+        exports_are_sorted: bool,
         fixup_local_pos: @[u64],
         fixup_target_hashes: @[u64],
         fixup_count: u64,
-        k: u64,
+        fixup_index: u64,
         out_view: @mutable |slab|::OutputView,
         out_bytes: @mutable [u8]
     ) -> u8
-        requires k <= fixup_local_pos.length
-        terminates by fixup_local_pos.length - k
+        requires effective_export_count <= export_hashes.length
+        requires effective_export_count <= export_offsets.length
+        requires fixup_index <= fixup_local_pos.length
+        terminates by fixup_local_pos.length - fixup_index
     {
-        transition k < fixup_count && k < fixup_local_pos.length && k < fixup_target_hashes.length {
+        transition fixup_index < fixup_count && fixup_index < fixup_local_pos.length && fixup_index < fixup_target_hashes.length {
             true -> {
-                let err: u8 = step_patch(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, k, out_view, out_bytes);
+                let err: u8 = step_patch(
+                    base_b,
+                    export_hashes,
+                    export_offsets,
+                    effective_export_count,
+                    exports_are_sorted,
+                    fixup_local_pos,
+                    fixup_target_hashes,
+                    fixup_index,
+                    out_view,
+                    out_bytes
+                );
                 match err == 0 {
                     true ->
                         patch_loop(
                             base_b,
                             export_hashes,
                             export_offsets,
-                            export_count,
+                            effective_export_count,
+                            exports_are_sorted,
                             fixup_local_pos,
                             fixup_target_hashes,
                             fixup_count,
-                            k + 1,
+                            fixup_index + 1,
                             out_view,
                             out_bytes
                         ),
@@ -3124,17 +3200,24 @@ public machine link_psi_packages_into_output(
         base_b: u64,
         export_hashes: @[u64],
         export_offsets: @[u64],
-        export_count: u64,
+        effective_export_count: u64,
+        exports_are_sorted: bool,
         fixup_local_pos: @[u64],
         fixup_target_hashes: @[u64],
-        k: u64,
+        fixup_index: u64,
         out_view: @mutable |slab|::OutputView,
         out_bytes: @mutable [u8]
     ) -> u8
-        requires k < fixup_local_pos.length, k < fixup_target_hashes.length
+        requires effective_export_count <= export_hashes.length
+        requires effective_export_count <= export_offsets.length
+        requires fixup_index < fixup_local_pos.length, fixup_index < fixup_target_hashes.length
     {
-        let tgt_off: u64 = find_export(export_hashes, export_offsets, export_count, fixup_target_hashes[k], 0);
-        let lpos: u64 = fixup_local_pos[k];
+        let target_hash: u64 = fixup_target_hashes[fixup_index];
+        let tgt_off: u64 = match exports_are_sorted {
+            true -> find_export_binary(export_hashes, export_offsets, effective_export_count, target_hash, 0, effective_export_count),
+            false -> find_export_linear(export_hashes, export_offsets, effective_export_count, target_hash, 0)
+        };
+        let lpos: u64 = fixup_local_pos[fixup_index];
         transition tgt_off != 18446744073709551615u64 && base_b <= 1073741824 && lpos <= 1073741824 && base_b + lpos <= out_view.len {
             true -> write_rel32(base_b + lpos, tgt_off, out_view, out_bytes),
             _ -> |arena|::CHK_PSI_LINK_UNRESOLVED

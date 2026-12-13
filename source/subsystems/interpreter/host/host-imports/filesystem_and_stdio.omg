@@ -70,9 +70,9 @@ public data WindowsStandardHandleResult [copy] {
 }
 
 public data WindowsWriteRequestDecision [copy] {
-    status: u8;
     stream_descriptor: i64;
     last_error: u32;
+    status: u8;
 }
 
 machine acquire_guest_descriptor_scan(
@@ -199,15 +199,12 @@ public machine mark_guest_descriptor_uncertain(
                         true -> {
                             slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_UNCERTAIN, native_descriptor: -1i64 };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     },
-                false -> {
-                }
+                false -> {}
             };
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 

@@ -27,10 +27,10 @@ public const SEQ_SHAPE_BOUNDED_CAPACITY: u8 = 1u8;
 public const SEQ_SHAPE_FIXED_ARRAY: u8 = 2u8;
 
 public data RequiresClause [copy] {
-    kind: u8;
     subject_id: u64;
-    has_literal: bool;
     upper_literal: u64;
+    kind: u8;
+    has_literal: bool;
 }
 
 public data MaximumOutcome [copy] {
@@ -41,15 +41,15 @@ public data MaximumOutcome [copy] {
 }
 
 public data NumberFact [copy] {
-    present: bool;
     bound: |wa|::WorkBound;
-    has_literal: bool;
     literal: u64;
-    has_transfer: bool;
     transfer_origin: u64;
+    successor_serial: u64;
+    present: bool;
+    has_literal: bool;
+    has_transfer: bool;
     transfer_step: i8;
     has_successor: bool;
-    successor_serial: u64;
 }
 
 public data FactSetOutcome [copy] {
@@ -64,27 +64,27 @@ public data HeaderParam [copy] {
 
 public data BlockOp [copy] {
     op_id: u64;
-    kind: u8;
-    has_unsigned_result: bool;
     result_id: u64;
     left_id: u64;
     right_id: u64;
     const_value: u64;
     seq_slot_id: u64;
+    seq_capacity: u64;
+    kind: u8;
+    has_unsigned_result: bool;
     seq_path_empty: bool;
     seq_access: u8;
     seq_shape: u8;
-    seq_capacity: u64;
 }
 
 public data TraversalSpec [copy] {
-    found: bool;
     serial: u64;
     counter: u64;
-    step: i8;
     count: |wa|::WorkBound;
-    has_parent: bool;
     parent_serial: u64;
+    found: bool;
+    step: i8;
+    has_parent: bool;
     repeat_on_true: bool;
 }
 

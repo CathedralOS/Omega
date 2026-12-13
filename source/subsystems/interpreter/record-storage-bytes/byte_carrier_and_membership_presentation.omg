@@ -24,20 +24,20 @@ const TYPE_INDEX_ABSENT: u64 = 18446744073709551615u64;
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
 public data ByteCarrierFieldSpec [copy] {
+    bit_width: u64;
+    byte_offset: u64;
     is_erased: bool;
     carrier_kind: u8;
     has_known_bit_width: bool;
-    bit_width: u64;
     logical_matches_stored: bool;
-    byte_offset: u64;
 }
 
 public data SortedArrayTypeRow [copy] {
     type_id: u64;
-    shape_kind: u8;
     element_type_id: u64;
-    has_literal_length: bool;
     literal_length: u64;
+    shape_kind: u8;
+    has_literal_length: bool;
 }
 
 public data DomainTheoryRow [copy] {

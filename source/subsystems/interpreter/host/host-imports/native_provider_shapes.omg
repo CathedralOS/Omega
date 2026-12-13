@@ -54,9 +54,9 @@ public data IntegerRecordContract [copy] {
 public data OffsetFieldEntry [copy] {
     byte_offset: u64;
     field_id: u64;
-    has_element_index: bool;
     element_index: u64;
     bit_width: u16;
+    has_element_index: bool;
 }
 
 public data OffsetReferenceEntry [copy] {
@@ -83,10 +83,10 @@ public data ScalarOffsetResult [copy] {
 }
 
 public data ReferenceDependency [copy] {
-    is_stored: bool;
     argument_index: u64;
-    dependency_access: u8;
     anchor_prefix_length: u64;
+    is_stored: bool;
+    dependency_access: u8;
 }
 
 machine verify_public_intervals_loop(
@@ -274,6 +274,30 @@ machine find_field_index_by_offset_loop(
                 }
             }
         }
+    }
+}
+
+machine find_field_index_by_offset(
+    fields_by_offset: @[OffsetFieldEntry],
+    count: u64,
+    hint: u64,
+    target_offset: u64
+) -> u64
+    requires count <= fields_by_offset.length
+{
+    match hint < count && fields_by_offset[hint].byte_offset == target_offset {
+        true -> hint,
+        false ->
+            match hint < count && fields_by_offset[hint].byte_offset < target_offset {
+                true -> find_field_index_by_offset_loop(fields_by_offset, count, hint + 1u64, count - (hint + 1u64), target_offset),
+                false -> {
+                    let prefix_limit: u64 = match hint < count {
+                        true -> hint,
+                        false -> count
+                    };
+                    find_field_index_by_offset_loop(fields_by_offset, count, 0u64, prefix_limit, target_offset)
+                }
+            }
     }
 }
 
@@ -553,24 +577,31 @@ machine match_integer_record_loop(
                             match codec_alignment < element_bytes {
                                 true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                 false -> {
-                                    let first_slot: u64 = find_field_index_by_offset_loop(fields_by_offset, field_count, 0u64, field_count, current_offset);
+                                    let first_slot: u64 = find_field_index_by_offset(fields_by_offset, field_count, matched_leaves, current_offset);
                                     match first_slot == SCHEMA_NODE_NOT_FOUND || first_slot >= field_count {
                                         true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                         false -> {
                                             let first_entry: OffsetFieldEntry = fields_by_offset[first_slot];
-                                            let elements_ok: bool = match_array_elements_loop(
-                                                fields_by_offset,
-                                                field_count,
-                                                first_slot,
-                                                first_entry.field_id,
-                                                is_array,
-                                                0u64,
-                                                element_count,
-                                                current_offset,
-                                                element_bytes,
-                                                contract.bit_width
-                                            );
-                                            let span_bytes: u64 = checked_mul_u64_loop(element_bytes, element_count, 0u64);
+                                            let elements_ok: bool = match is_scalar {
+                                                true -> !first_entry.has_element_index && (first_entry.bit_width == contract.bit_width),
+                                                false ->
+                                                    match_array_elements_loop(
+                                                        fields_by_offset,
+                                                        field_count,
+                                                        first_slot,
+                                                        first_entry.field_id,
+                                                        true,
+                                                        0u64,
+                                                        element_count,
+                                                        current_offset,
+                                                        element_bytes,
+                                                        contract.bit_width
+                                                    )
+                                            };
+                                            let span_bytes: u64 = match is_scalar {
+                                                true -> element_bytes,
+                                                false -> checked_mul_u64_loop(element_bytes, element_count, 0u64)
+                                            };
                                             let can_advance: bool = elements_ok && (span_bytes != SCHEMA_NODE_NOT_FOUND) && (current_offset <= (18446744073709551615u64 - span_bytes))
                                                 && (matched_leaves <= (18446744073709551615u64 - element_count));
                                             match can_advance {

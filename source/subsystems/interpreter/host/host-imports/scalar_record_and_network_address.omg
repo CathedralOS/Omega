@@ -34,10 +34,10 @@ public const MULTIPLICITY_LINEAR: u8 = 2u8;
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 
 public data AuthoredFieldStorageSpec [copy] {
-    storage_form: u8;
     byte_offset: u64;
-    has_stored_scalar: bool;
     stored_scalar_tag: u32;
+    storage_form: u8;
+    has_stored_scalar: bool;
 }
 
 public data NativeWordFieldGeometry [copy] {
@@ -49,10 +49,10 @@ public data NativeWordFieldGeometry [copy] {
 }
 
 public data AddressOccurrenceSlot [copy] {
-    is_occupied: bool;
     application_commitment: u64;
-    multiplicity: u8;
     host_number: u32;
+    is_occupied: bool;
+    multiplicity: u8;
 }
 
 public data MintOccurrenceResult [copy] {

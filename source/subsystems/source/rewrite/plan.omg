@@ -44,9 +44,9 @@ public data ByteSpan [copy] {
 }
 
 public data RewriteCandidateRow [copy] {
+    anchor: ByteSpan;
     rule: u8;
     target_kind: u8;
-    anchor: ByteSpan;
     strip_suspend: bool;
     strip_block: bool;
 }
@@ -260,8 +260,7 @@ public machine compute_line_starts(
                     _ -> scan_newlines(source, table, next_index)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1042,8 +1041,7 @@ machine insert_planned_edit(
                 table.edits[move_index] = table.edits[move_index - 1u64];
                 shift_edits_right(table, insert_index, move_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1450,8 +1448,7 @@ public machine apply_deletion_edits(
                     output_buffer[dst_base + offset] = source[src_base + offset];
                     copy_checked(source, output_buffer, src_base, dst_base, count, offset + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
