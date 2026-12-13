@@ -131,6 +131,58 @@ public machine encode_structural_referent(
     }
 }
 
+// Encode one `ServiceDeclaration` row (`id: u64`, `identity: u32`,
+// `parents: List<u64>`) into `buffer`. Rejects a zero `service_id` or zero
+// parent ID and restores `writer.offset` on any error.
+public machine encode_service(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    service_id: u64,
+    identity: u32,
+    parents: @[u64]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let s0: u8 = |wire|::write_id(writer, buffer, service_id);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, identity),
+        false -> s0
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |wire|::write_ids(writer, buffer, parents),
+        false -> s1
+    };
+    match s2 == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            s2
+        }
+    }
+}
+
+// Encode `RootServiceReach` with concrete service IDs and empty
+// `installation_dependencies` (`concrete: List<u64>`, `0u32`). Rejects any
+// zero concrete service ID and restores `writer.offset` on any error.
+public machine encode_root_service_reach_concrete(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    concrete: @[u64]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let s0: u8 = |wire|::write_ids(writer, buffer, concrete);
+    let s1: u8 = match s0 == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, 0u32),
+        false -> s0
+    };
+    match s1 == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            s1
+        }
+    }
+}
+
 // Decode `structural_referents: List<Referent>` starting at `offset` and
 // verify strictly increasing `referent_id` canonical order.
 public machine decode_structural_referents(

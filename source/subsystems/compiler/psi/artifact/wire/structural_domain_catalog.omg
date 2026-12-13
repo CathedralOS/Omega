@@ -59,6 +59,162 @@ public data DomainCatalogResult [copy] {
     next: u64;
 }
 
+public data EstablishmentRouteWire [copy] {
+    tag: u8;
+    declaration_identity: u32;
+    target_identity: u32;
+}
+
+machine is_valid_byte_predicate_mask(
+    mask: u8
+) -> bool {
+    mask == BYTE_PREDICATE_NONE || mask == BYTE_PREDICATE_VALID_UTF8 || mask == BYTE_PREDICATE_NO_NUL || mask == BYTE_PREDICATE_ASCII_ONLY || mask == BYTE_PREDICATE_NON_EMPTY
+}
+
+machine is_valid_route_tag(
+    tag: u8
+) -> bool {
+    tag == ROUTE_CHECKED_REQUIREMENT || tag == ROUTE_EXACT_MACHINE || tag == ROUTE_BOUNDARY_REQUIREMENT
+}
+
+// Encode one `StructuralDomainDeclaration` row without predicate, content
+// projection, or access policy (`complete_predicate_theory = false`).
+// Matches `decode_domain_row` and Rust `domains.rs::Domain` byte-for-byte.
+// Rejects zero IDs, invalid byte-predicate masks, and invalid route tags,
+// restoring `writer.offset` on any error.
+public machine encode_structural_domain_minimal(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    domain_id: u64,
+    semantic_domain: u64,
+    has_required_memberships: bool,
+    required_memberships: @[u64],
+    identity: u32,
+    carrier: u64,
+    subject_identity: u32,
+    byte_predicate_mask: u8,
+    has_establishment_routes: bool,
+    establishment_routes: @[EstablishmentRouteWire]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let status: u8 = match domain_id == 0u64 || semantic_domain == 0u64 || carrier == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false ->
+            match !is_valid_byte_predicate_mask(byte_predicate_mask) {
+                true -> |codec|::CODEC_ERR_INVALID_TAG,
+                false -> {
+                    let s0: u8 = |wire|::write_id(writer, buffer, domain_id);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(writer, buffer, semantic_domain),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, has_required_memberships),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK && has_required_memberships {
+                        true -> |wire|::write_ids(writer, buffer, required_memberships),
+                        false -> s2
+                    };
+                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, false),
+                        false -> s3
+                    };
+                    let s5: u8 = match s4 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u32(writer, buffer, identity),
+                        false -> s4
+                    };
+                    let s6: u8 = match s5 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(writer, buffer, carrier),
+                        false -> s5
+                    };
+                    let s7: u8 = match s6 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u32(writer, buffer, subject_identity),
+                        false -> s6
+                    };
+                    let s8: u8 = match s7 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, false),
+                        false -> s7
+                    };
+                    let s9: u8 = match s8 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(writer, buffer, byte_predicate_mask),
+                        false -> s8
+                    };
+                    let s10: u8 = match s9 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, false),
+                        false -> s9
+                    };
+                    let s11: u8 = match s10 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, has_establishment_routes),
+                        false -> s10
+                    };
+                    let s12: u8 = match s11 == |codec|::CODEC_OK && has_establishment_routes {
+                        true -> encode_route_list(writer, buffer, establishment_routes),
+                        false -> s11
+                    };
+                    match s12 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bool(writer, buffer, false),
+                        false -> s12
+                    }
+                }
+            }
+    };
+    match status == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            status
+        }
+    }
+
+    machine encode_route_list(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        routes: @[EstablishmentRouteWire]
+    ) -> u8 {
+        let len_status: u8 = |wire|::write_len(writer, buffer, routes.length);
+        match len_status == |codec|::CODEC_OK {
+            true -> encode_routes(writer, buffer, routes, 0u64),
+            false -> len_status
+        }
+    }
+
+    machine encode_routes(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        routes: @[EstablishmentRouteWire],
+        route_index: u64
+    ) -> u8
+        requires route_index <= routes.length
+        terminates by routes.length - route_index
+    {
+        match route_index == routes.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let route: EstablishmentRouteWire = routes[route_index];
+                match !is_valid_route_tag(route.tag) {
+                    true -> |codec|::CODEC_ERR_INVALID_TAG,
+                    false -> {
+                        let r0: u8 = |wire|::write_u8(writer, buffer, route.tag);
+                        let r1: u8 = match r0 == |codec|::CODEC_OK {
+                            true -> |wire|::write_u32(writer, buffer, route.declaration_identity),
+                            false -> r0
+                        };
+                        let r2: u8 = match r1 == |codec|::CODEC_OK {
+                            true -> |wire|::write_u32(writer, buffer, route.target_identity),
+                            false -> r1
+                        };
+                        match r2 == |codec|::CODEC_OK {
+                            true -> encode_routes(writer, buffer, routes, route_index + 1u64),
+                            false -> r2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Only a successful result publishes rows. On any refusal, domain_count resets
 // to zero and next resets to the caller's starting offset.
 public machine decode_structural_domain_catalog(

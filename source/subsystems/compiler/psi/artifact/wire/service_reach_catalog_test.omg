@@ -765,3 +765,85 @@ public machine test_encode_structural_referent_roundtrip_and_refusals()
     let short_status: u8 = |catalog|::encode_structural_referent(@mutable short_writer, @mutable short_buf[..], 1u64, 1u32, false, false);
     require_true(short_status != |codec|::CODEC_OK);
 }
+
+public machine test_encode_service_and_root_reach_roundtrip_and_refusals()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    let p_one: [u64; 1] = [2u64];
+    let p_two: [u64; 2] = [2u64, 5u64];
+    let p_empty: @[u64] = @p_one[0u64..0u64];
+
+    mutable svc_buf: [u8; 128];
+    mutable svc_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable svc_writer, @mutable svc_buf[..], 3u32));
+    write_ok(|catalog|::encode_service(@mutable svc_writer, @mutable svc_buf[..], 2u64, 10u32, p_empty));
+    write_ok(|catalog|::encode_service(@mutable svc_writer, @mutable svc_buf[..], 5u64, 11u32, @p_one[..]));
+    write_ok(|catalog|::encode_service(@mutable svc_writer, @mutable svc_buf[..], 9u64, 12u32, @p_two[..]));
+    require_true(svc_writer.offset == 76u64);
+
+    mutable services: [|catalog|::ServiceDeclarationRow; 3];
+    mutable parents: [u64; 3];
+    let decoded_svcs: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@svc_buf[0u64..76u64], 0u64, @mutable services[..], @mutable parents[..]);
+    require_true(decoded_svcs.status == |codec|::CODEC_OK && decoded_svcs.service_count == 3u64 && decoded_svcs.parent_count == 3u64 && decoded_svcs.next == 76u64);
+    require_true(services[0u64].service_id == 2u64 && services[0u64].identity == 10u32 && services[0u64].parents_count == 0u64);
+    require_true(services[1u64].service_id == 5u64 && services[1u64].identity == 11u32 && services[1u64].parents_start == 0u64 && services[1u64].parents_count == 1u64);
+    require_true(services[2u64].service_id == 9u64 && services[2u64].identity == 12u32 && services[2u64].parents_start == 1u64 && services[2u64].parents_count == 2u64);
+    require_true(parents[0u64] == 2u64 && parents[1u64] == 2u64 && parents[2u64] == 5u64);
+
+    // Negative twins for encode_service: zero service_id, zero parent, short buffer.
+    let zero_svc: u8 = |catalog|::encode_service(@mutable svc_writer, @mutable svc_buf[..], 0u64, 1u32, p_empty);
+    require_true(zero_svc == |codec|::CODEC_ERR_ZERO_IDENTITY && svc_writer.offset == 76u64);
+
+    let bad_parents: [u64; 2] = [2u64, 0u64];
+    let zero_parent: u8 = |catalog|::encode_service(@mutable svc_writer, @mutable svc_buf[..], 12u64, 1u32, @bad_parents[..]);
+    require_true(zero_parent == |codec|::CODEC_ERR_ZERO_IDENTITY && svc_writer.offset == 76u64);
+
+    mutable short_svc_buf: [u8; 10];
+    mutable short_svc_writer: |wire|::WireWriter = |wire|::writer_new();
+    let short_svc: u8 = |catalog|::encode_service(@mutable short_svc_writer, @mutable short_svc_buf[..], 2u64, 10u32, p_empty);
+    require_true(short_svc == |codec|::CODEC_ERR_UNEXPECTED_END && short_svc_writer.offset == 0u64);
+
+    // Positive round-trip for encode_root_service_reach_concrete: empty and populated.
+    mutable reach_buf: [u8; 64];
+    mutable reach_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|catalog|::encode_root_service_reach_concrete(@mutable reach_writer, @mutable reach_buf[..], p_empty));
+    require_true(reach_writer.offset == 8u64);
+
+    mutable concrete_out: [u64; 2];
+    mutable deps_out: [|catalog|::ReachDependencyRow; 1];
+    mutable bounds_out: [u64; 1];
+    let empty_reach: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @reach_buf[0u64..8u64],
+        0u64,
+        @mutable concrete_out[..],
+        @mutable deps_out[..],
+        @mutable bounds_out[..]
+    );
+    require_true(empty_reach.status == |codec|::CODEC_OK && empty_reach.concrete_count == 0u64 && empty_reach.dependency_count == 0u64 && empty_reach.upper_bound_count == 0u64
+        && empty_reach.next == 8u64);
+
+    let reach_ids: [u64; 2] = [2u64, 9u64];
+    reach_writer = |wire|::writer_new();
+    write_ok(|catalog|::encode_root_service_reach_concrete(@mutable reach_writer, @mutable reach_buf[..], @reach_ids[..]));
+    require_true(reach_writer.offset == 24u64);
+    let pop_reach: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @reach_buf[0u64..24u64],
+        0u64,
+        @mutable concrete_out[..],
+        @mutable deps_out[..],
+        @mutable bounds_out[..]
+    );
+    require_true(pop_reach.status == |codec|::CODEC_OK && pop_reach.concrete_count == 2u64 && pop_reach.dependency_count == 0u64 && pop_reach.upper_bound_count == 0u64
+        && pop_reach.next == 24u64);
+    require_true(concrete_out[0u64] == 2u64 && concrete_out[1u64] == 9u64);
+
+    // Negative twins for encode_root_service_reach_concrete: zero ID and short buffer.
+    let zero_reach: u8 = |catalog|::encode_root_service_reach_concrete(@mutable reach_writer, @mutable reach_buf[..], @bad_parents[..]);
+    require_true(zero_reach == |codec|::CODEC_ERR_ZERO_IDENTITY && reach_writer.offset == 24u64);
+
+    mutable short_reach_buf: [u8; 6];
+    mutable short_reach_writer: |wire|::WireWriter = |wire|::writer_new();
+    let short_reach: u8 = |catalog|::encode_root_service_reach_concrete(@mutable short_reach_writer, @mutable short_reach_buf[..], p_empty);
+    require_true(short_reach == |codec|::CODEC_ERR_UNEXPECTED_END && short_reach_writer.offset == 0u64);
+}
