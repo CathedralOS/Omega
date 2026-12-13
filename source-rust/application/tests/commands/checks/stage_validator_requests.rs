@@ -267,7 +267,9 @@ fn every_validator_reports_what_ran_and_what_was_inapplicable() {
         report
             .lines()
             .any(|line| line.starts_with("stage validator roster (omega ")
-                && line.ends_with(&format!("): {NAME}, FixedFrameCorrespondence"))),
+                && line.ends_with(&format!(
+                    "): {NAME}, FixedFrameCorrespondence, FactTransportAccounting"
+                ))),
         "{report}"
     );
     let (success, console, report) = compile(
