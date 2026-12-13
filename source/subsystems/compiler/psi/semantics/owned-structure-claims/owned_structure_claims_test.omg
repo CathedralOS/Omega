@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -70,6 +69,60 @@ public machine test_intrinsic_claim_and_zero_init_sum()
     };
     let g_active: [|cri|::TypeNode; 8] = [linear_leaf, e, sum_active_first, e, e, e, e, e];
     assert_true(|cri|::zero_establishes_linear(g_active, 3u64, 2u64));
+}
+
+public machine test_shared_empty_siblings()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    // Each level shares the same empty first child. Pending sibling and
+    // exit markers used to fill the stack before reaching slot 7.
+    let nodes: [|cri|::TypeNode; 8] = [
+        |cri|::empty_node(),
+        branch(2u64),
+        branch(3u64),
+        branch(4u64),
+        branch(5u64),
+        branch(6u64),
+        branch(7u64),
+        |cri|::TypeNode {
+            owns_linear_claim: true,
+            unknown_owned: false,
+            is_sum: false,
+            c0: 8u64,
+            c1: 8u64
+        }
+    ];
+    let outcome: |cri|::RosterOutcome = |cri|::type_contains_claim(nodes, 8u64, 1u64);
+    assert_true(outcome.ok && outcome.has_claim);
+    assert_true(|cri|::zero_establishes_linear(nodes, 8u64, 1u64));
+
+    // The first child now holds a claim. The other branch must still be
+    // checked all the way to the back edge in the final row.
+    let cycle: [|cri|::TypeNode; 8] = [
+        nodes[7],
+        nodes[1],
+        nodes[2],
+        nodes[3],
+        nodes[4],
+        nodes[5],
+        nodes[6],
+        nodes[1]
+    ];
+    let invalid: |cri|::RosterOutcome = |cri|::type_contains_claim(cycle, 8u64, 1u64);
+    assert_true(!invalid.ok);
+
+    machine branch(
+        next: u64
+    ) -> |cri|::TypeNode {
+        |cri|::TypeNode {
+            owns_linear_claim: false,
+            unknown_owned: false,
+            is_sum: false,
+            c0: 0u64,
+            c1: next
+        }
+    }
 }
 
 public machine test_claim_roster_cycle_detection()

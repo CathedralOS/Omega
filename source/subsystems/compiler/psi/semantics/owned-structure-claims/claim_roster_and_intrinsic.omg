@@ -49,121 +49,69 @@ public data RosterOutcome [copy] {
     has_claim: bool;
 }
 
-data WorkStack [copy] {
-    items: [u64; 8];
-    sp: u64;
+// Each active type owns one frame. A child is scheduled only after the
+// preceding child returns, so shared siblings cannot crowd out a later edge.
+data ClaimFrame [copy] {
+    slot: u64;
+    next_child: u64;
 }
 
-machine pick_u64(
-    cond: bool,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_u64_8(
-    arr: [u64; 8],
-    slot: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(slot == 0u64, val, arr[0u64]),
-        pick_u64(slot == 1u64, val, arr[1u64]),
-        pick_u64(slot == 2u64, val, arr[2u64]),
-        pick_u64(slot == 3u64, val, arr[3u64]),
-        pick_u64(slot == 4u64, val, arr[4u64]),
-        pick_u64(slot == 5u64, val, arr[5u64]),
-        pick_u64(slot == 6u64, val, arr[6u64]),
-        pick_u64(slot == 7u64, val, arr[7u64])
-    ]
-}
-
-machine push_if(
-    st: WorkStack,
-    cond: bool,
-    val: u64
-) -> WorkStack
-    requires st.sp <= 8u64
-    ensures result.sp <= 8u64
-{
-    transition (cond && st.sp < 8u64) {
-        true -> WorkStack { items: set_u64_8(st.items, st.sp, val), sp: st.sp + 1u64 },
-        false -> st
-    }
-}
-
-// Explicit-stack 3-color cycle-checked DFS (tail-recursive).
-// Stack frame encoding: `node_idx` (entering) or `node_idx + 16` (exiting).
-// Colors tracked via two bitmasks: `active_mask` (grey) and `done_mask` (black).
-machine contains_claim_loop(
-    nodes: [TypeNode; 8],
-    count: u64,
-    st: WorkStack,
-    active_mask: u64,
-    done_mask: u64,
-    found_claim: bool,
-    rem_unentered: u64
+machine walk_claims(
+    nodes: @[TypeNode],
+    zero_init: bool,
+    path: @mutable [ClaimFrame],
+    depth: u64,
+    active: u64,
+    done: u64,
+    found: bool,
+    remaining: u64
 ) -> RosterOutcome
-    requires count <= 8u64
-    requires st.sp <= 8u64
-    requires rem_unentered <= 8u64
-    terminates by 9u64 * rem_unentered + st.sp
+    requires nodes.length <= 8u64 && nodes.length <= path.length
+    requires depth <= path.length
+    terminates by remaining
 {
-    transition (st.sp == 0u64) {
-        true -> RosterOutcome { ok: true, has_claim: found_claim },
-        false -> {
-            let popped_sp: u64 = st.sp - 1u64;
-            let top: u64 = st.items[popped_sp];
-            let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
-            transition (top >= 16u64) {
+    let invalid: RosterOutcome = RosterOutcome { ok: false, has_claim: false };
+    transition {
+        depth == 0u64 -> RosterOutcome { ok: true, has_claim: found },
+        remaining == 0u64 -> invalid,
+        _ -> {
+            let top: u64 = depth - 1u64;
+            let frame: ClaimFrame = path[top];
+            transition frame.slot < nodes.length {
+                false -> invalid,
                 true -> {
-                    let exit_idx: u64 = top - 16u64;
-                    transition (exit_idx < 8u64) {
-                        false -> RosterOutcome { ok: false, has_claim: false },
-                        true -> {
-                            let bit: u64 = 1u64 << exit_idx;
-                            let cleared_active: u64 = active_mask & (18446744073709551615u64 ^ bit);
-                            contains_claim_loop(nodes, count, popped, cleared_active, done_mask | bit, found_claim, rem_unentered)
-                        }
-                    }
-                },
-                false -> {
-                    transition (top < count) {
-                        false -> RosterOutcome { ok: false, has_claim: false },
-                        true -> {
-                            let bit: u64 = 1u64 << top;
-                            let n: TypeNode = nodes[top];
-                            transition (n.owns_linear_claim || n.unknown_owned) {
-                                true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask | bit, true, rem_unentered),
-                                false -> {
-                                    transition ((active_mask & bit) != 0u64) {
-                                        true -> RosterOutcome { ok: false, has_claim: false },
-                                        false -> {
-                                            transition ((done_mask & bit) != 0u64) {
-                                                true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask, found_claim, rem_unentered),
-                                                false -> {
-                                                    transition (rem_unentered == 0u64) {
-                                                        true -> RosterOutcome { ok: false, has_claim: false },
-                                                        false -> {
-                                                            let st1: WorkStack = push_if(popped, true, top + 16u64);
-                                                            let st2: WorkStack = push_if(st1, n.c0 < count, n.c0);
-                                                            let st3: WorkStack = push_if(st2, n.c1 < count, n.c1);
-                                                            let next_rem: u64 = rem_unentered - 1u64;
-                                                            transition (st3.sp <= 8u64 && 9u64 * next_rem + st3.sp < 9u64 * rem_unentered + st.sp) {
-                                                                true ->
-                                                                    contains_claim_loop(nodes, count, st3, active_mask | bit, done_mask, found_claim, next_rem),
-                                                                false -> RosterOutcome { ok: false, has_claim: false }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                    let node: TypeNode = nodes[frame.slot];
+                    let terminal: bool = node.owns_linear_claim || node.unknown_owned;
+                    let next: u64 = remaining - 1u64;
+                    let first: bool = frame.next_child == 0u64;
+                    transition {
+                        terminal && zero_init -> RosterOutcome { ok: true, has_claim: true },
+                        terminal || frame.next_child >= 2u64 || (zero_init && node.is_sum && !first) -> {
+                            let bit: u64 = 1u64 << frame.slot;
+                            walk_claims(nodes, zero_init, path, top, active ^ bit, done | bit, found || terminal, next)
+                        },
+                        _ -> {
+                            let child: u64 = match first {
+                                true -> node.c0,
+                                false -> node.c1
+                            };
+                            let resume: u64 = match first {
+                                true -> 1u64,
+                                false -> 2u64
+                            };
+                            path[top] = ClaimFrame { slot: frame.slot, next_child: resume };
+                            let child_bit: u64 = match child < nodes.length {
+                                true -> 1u64 << child,
+                                false -> 0u64
+                            };
+                            transition {
+                                !zero_init && (active & child_bit) != 0u64 -> invalid,
+                                child_bit == 0u64 || ((active | done) & child_bit) != 0u64 ->
+                                    walk_claims(nodes, zero_init, path, depth, active, done, found, next),
+                                depth == path.length -> invalid,
+                                _ -> {
+                                    path[depth] = ClaimFrame { slot: child, next_child: 0u64 };
+                                    walk_claims(nodes, zero_init, path, depth + 1u64, active | child_bit, done, found, next)
                                 }
                             }
                         }
@@ -172,6 +120,19 @@ machine contains_claim_loop(
             }
         }
     }
+}
+
+machine claim_reachability(
+    nodes: @[TypeNode],
+    root: u64,
+    zero_init: bool
+) -> RosterOutcome
+    requires nodes.length <= 8u64 && root < nodes.length
+{
+    mutable path: [ClaimFrame; 8];
+    path[0] = ClaimFrame { slot: root, next_child: 0u64 };
+    // Each node enters once, examines at most two edges and exits once.
+    walk_claims(nodes, zero_init, @mutable path[..], 1u64, 1u64 << root, 0u64, false, 3u64 * nodes.length)
 }
 
 public machine type_contains_claim(
@@ -182,66 +143,10 @@ public machine type_contains_claim(
     requires count <= 8u64
     requires root < count
 {
-    let st: WorkStack = WorkStack {
-        items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        sp: 1u64
-    };
-    contains_claim_loop(nodes, count, st, 0u64, 0u64, false, count)
+    claim_reachability(@nodes[..count], root, false)
 }
 
-// Iterative worklist port of `zero_establishes_linear_claim`: for Sum nodes,
-// inspects ONLY `c0` (zero-initialized first case) and ignores inactive `c1`.
-machine zero_linear_loop(
-    nodes: [TypeNode; 8],
-    count: u64,
-    st: WorkStack,
-    visited_mask: u64,
-    rem_unvisited: u64
-) -> bool
-    requires count <= 8u64
-    requires st.sp <= 8u64
-    requires rem_unvisited <= 8u64
-    terminates by 9u64 * rem_unvisited + st.sp
-{
-    transition (st.sp == 0u64) {
-        true -> false,
-        false -> {
-            let popped_sp: u64 = st.sp - 1u64;
-            let cur: u64 = st.items[popped_sp];
-            let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
-            transition (cur < count) {
-                false -> false,
-                true -> {
-                    let bit: u64 = 1u64 << cur;
-                    transition ((visited_mask & bit) != 0u64) {
-                        true -> zero_linear_loop(nodes, count, popped, visited_mask, rem_unvisited),
-                        false -> {
-                            let n: TypeNode = nodes[cur];
-                            transition (n.owns_linear_claim || n.unknown_owned) {
-                                true -> true,
-                                false -> {
-                                    transition (rem_unvisited == 0u64) {
-                                        true -> false,
-                                        false -> {
-                                            let st1: WorkStack = push_if(popped, n.c0 < count, n.c0);
-                                            let st2: WorkStack = push_if(st1, (!n.is_sum) && (n.c1 < count), n.c1);
-                                            let next_rem: u64 = rem_unvisited - 1u64;
-                                            transition (st2.sp <= 8u64 && 9u64 * next_rem + st2.sp < 9u64 * rem_unvisited + st.sp) {
-                                                true -> zero_linear_loop(nodes, count, st2, visited_mask | bit, next_rem),
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Zero-initializing a sum activates only its first case.
 public machine zero_establishes_linear(
     nodes: [TypeNode; 8],
     count: u64,
@@ -250,9 +155,6 @@ public machine zero_establishes_linear(
     requires count <= 8u64
     requires root < count
 {
-    let st: WorkStack = WorkStack {
-        items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        sp: 1u64
-    };
-    zero_linear_loop(nodes, count, st, 0u64, count)
+    let outcome: RosterOutcome = claim_reachability(@nodes[..count], root, true);
+    !outcome.ok || outcome.has_claim
 }
