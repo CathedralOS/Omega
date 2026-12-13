@@ -303,3 +303,73 @@ public machine test_loop_pressure_liveness_worklist_backedges_and_params()
     require_true(live_in[0u64] == 58u64 && live_in[1u64] == 59u64 && live_in[2u64] == 56u64);
     require_true(peak == 5u64);
 }
+
+public machine test_unknown_pointer_writes_and_untracked_copy_escape()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. CopyI64 into a multi-def dst loses origin tracking -> source Local(2) must escape.
+    mutable init_origs: [|wpa|::PtrOrigin; 32];
+    init_origs[5u64] = |wpa|::PtrOrigin {
+        root_kind: |wpa|::PTR_EXTERNAL,
+        root_id: 5u32,
+        byte_offset: 0u32
+    };
+    mutable insts: [|wpa|::PtrAnalysisInst; 16];
+    insts[0u64].instruction_id = 1u32;
+    insts[0u64].in_loop = false;
+    insts[0u64].kind_tag = |wpa|::OP_FRAME_ADDRESS_LOCAL;
+    insts[0u64].slot_or_place_id = 2u32;
+    insts[0u64].has_dst = true;
+    insts[0u64].dst_vreg = 1u32;
+
+    insts[1u64].instruction_id = 2u32;
+    insts[1u64].in_loop = false;
+    insts[1u64].kind_tag = |wpa|::OP_COPY_I64;
+    insts[1u64].has_operand_0 = true;
+    insts[1u64].operand_0 = 1u32;
+    insts[1u64].has_dst = true;
+    insts[1u64].dst_vreg = 3u32;
+
+    // Store through unrostered unknown-origin pointer v3 (multi-def).
+    insts[2u64].instruction_id = 10u32;
+    insts[2u64].in_loop = true;
+    insts[2u64].kind_tag = |wpa|::OP_PTR_STORE;
+    insts[2u64].has_operand_0 = true;
+    insts[2u64].operand_0 = 3u32;
+
+    let multi_def_v3: u64 = 1u64 << 3u64;
+    let ptr_summary: |wpa|::PtrOriginSummary = |wpa|::build_pointer_origins(@init_origs, @insts, 3u64, multi_def_v3);
+    require_true(ptr_summary.origins[3u64].root_kind == |wpa|::PTR_NONE);
+    require_true((ptr_summary.escaped_locals_mask & (1u64 << 2u64)) != 0u64);
+
+    // Unrostered write via unknown pointer v3 must set has_unknown_write.
+    mutable no_accesses: [|wpa|::MemoryAccessEntry; 16];
+    let unknown_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@insts, 3u64, @ptr_summary.origins, @no_accesses, 0u64);
+    require_true(unknown_w.has_any_write && unknown_w.has_unknown_write);
+
+    // Same write when explicitly rostered in memory_accesses as WriteBacking(place=4) is accounted for.
+    mutable rostered: [|wpa|::MemoryAccessEntry; 16];
+    rostered[0u64] = |wpa|::MemoryAccessEntry {
+        instruction_id: 10u32,
+        role: |wpa|::MEM_ROLE_WRITE_BACKING,
+        slot_id: 0u32,
+        place_id: 4u32
+    };
+    let rostered_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@insts, 3u64, @ptr_summary.origins, @rostered, 1u64);
+    require_true(rostered_w.has_any_write && !rostered_w.has_unknown_write && rostered_w.written_places_mask == (1u64 << 4u64));
+
+    // 2. Unrostered write through PTR_EXTERNAL (v5) must set has_unknown_write.
+    insts[2u64].operand_0 = 5u32;
+    let ext_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@insts, 3u64, @ptr_summary.origins, @no_accesses, 0u64);
+    require_true(ext_w.has_any_write && ext_w.has_unknown_write);
+
+    // 3. Direct local store to slot_id >= 64 (unrepresentable in u64 mask) must fail closed with has_unknown_write.
+    mutable big_insts: [|wpa|::PtrAnalysisInst; 16];
+    big_insts[0u64].instruction_id = 20u32;
+    big_insts[0u64].in_loop = true;
+    big_insts[0u64].kind_tag = |wpa|::OP_DIRECT_FRAME_STORE_LOCAL;
+    big_insts[0u64].slot_or_place_id = 64u32;
+    let big_w: |wpa|::LoopWriteSummary = |wpa|::analyze_loop_writes(@big_insts, 1u64, @ptr_summary.origins, @no_accesses, 0u64);
+    require_true(big_w.has_any_write && big_w.has_unknown_write);
+}

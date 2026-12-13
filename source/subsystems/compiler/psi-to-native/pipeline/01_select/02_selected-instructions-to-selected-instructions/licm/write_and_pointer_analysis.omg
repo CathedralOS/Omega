@@ -192,13 +192,11 @@ machine assign_rpo_positions_loop(
                 true -> {
                     rpo_pos[node] = step_index;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             assign_rpo_positions_loop(postorder, post_len, step_index + 1u64, rpo_pos)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -328,25 +326,21 @@ machine seed_inst_origins_loop(
                                                         byte_offset: inst.byte_offset
                                                     };
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                         }
                                     };
                                 }
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             seed_inst_origins_loop(insts, inst_count, inst_index + 1u64, multi_def_mask, origins)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -421,12 +415,10 @@ machine propagate_origins_rounds(
             let changed: bool = propagate_origins_once(insts, inst_count, 0u64, multi_def_mask, origins, false);
             match changed {
                 true -> propagate_origins_rounds(insts, inst_count, multi_def_mask, origins, remaining_rounds - 1u64),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -449,8 +441,7 @@ machine mark_root_escaped(
                         true -> {
                             summary.escaped_owned_places_mask = summary.escaped_owned_places_mask | bit;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
@@ -459,12 +450,15 @@ machine mark_root_escaped(
 }
 
 machine is_safe_ptr_use(
-    kind_tag: u8,
-    operand_position: u8
+    inst: PtrAnalysisInst,
+    operand_position: u8,
+    origins: @[PtrOrigin; 32]
 ) -> bool {
-    let safe_pos0: bool = operand_position == 0u8 && (kind_tag == OP_COPY_I64 || kind_tag == OP_ADDRESS_OFFSET || kind_tag == OP_COPY_BYTES || kind_tag == OP_PTR_STORE
-        || kind_tag == OP_PTR_LOAD || kind_tag == OP_PACKED_MEM_OP);
-    let safe_pos1: bool = operand_position == 1u8 && (kind_tag == OP_COPY_BYTES || kind_tag == OP_PACKED_MEM_OP);
+    let safe_copy_or_offset: bool = (inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET) && inst.has_dst && (inst.dst_vreg as u64) < MAX_VREGS
+        && origins[inst.dst_vreg as u64].root_kind != PTR_NONE;
+    let safe_pos0: bool = operand_position == 0u8 && (safe_copy_or_offset || inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PTR_STORE || inst.kind_tag == OP_PTR_LOAD
+        || inst.kind_tag == OP_PACKED_MEM_OP);
+    let safe_pos1: bool = operand_position == 1u8 && (inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PACKED_MEM_OP);
     safe_pos0 || safe_pos1
 }
 
@@ -483,49 +477,42 @@ machine scan_escapes_loop(
             match inst.has_operand_0 {
                 true -> {
                     let v0: u64 = inst.operand_0 as u64;
-                    match v0 < MAX_VREGS && !is_safe_ptr_use(inst.kind_tag, 0u8) {
+                    match v0 < MAX_VREGS && !is_safe_ptr_use(inst, 0u8, @summary.origins) {
                         true -> {
                             let o0: PtrOrigin = summary.origins[v0];
                             match o0.root_kind != PTR_NONE {
                                 true -> {
                                     mark_root_escaped(o0, summary);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match inst.has_operand_1 {
                 true -> {
                     let v1: u64 = inst.operand_1 as u64;
-                    match v1 < MAX_VREGS && !is_safe_ptr_use(inst.kind_tag, 1u8) {
+                    match v1 < MAX_VREGS && !is_safe_ptr_use(inst, 1u8, @summary.origins) {
                         true -> {
                             let o1: PtrOrigin = summary.origins[v1];
                             match o1.root_kind != PTR_NONE {
                                 true -> {
                                     mark_root_escaped(o1, summary);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             scan_escapes_loop(insts, inst_count, inst_index + 1u64, summary)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -540,7 +527,7 @@ public machine build_pointer_origins(
     mutable summary: PtrOriginSummary;
     copy_initial_origins_loop(initial_origins, 0u64, @mutable summary.origins);
     seed_inst_origins_loop(insts, inst_count, 0u64, multi_def_mask, @mutable summary.origins);
-    propagate_origins_rounds(insts, inst_count, multi_def_mask, @mutable summary.origins, 4u64);
+    propagate_origins_rounds(insts, inst_count, multi_def_mask, @mutable summary.origins, inst_count);
     scan_escapes_loop(insts, inst_count, 0u64, @mutable summary);
     summary
 
@@ -557,8 +544,7 @@ public machine build_pointer_origins(
                 dst[idx] = src[idx];
                 copy_initial_origins_loop(src, idx + 1u64, dst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -567,33 +553,93 @@ public machine build_pointer_origins(
 // Loop write summary (`analyze_loop_writes`)
 // =========================================================================
 
+machine inst_has_rostered_write(
+    accesses: @[MemoryAccessEntry; 16],
+    access_count: u64,
+    access_index: u64,
+    target_id: u32
+) -> bool
+    requires access_count <= MAX_MEM_ACCESSES && access_index <= access_count
+    terminates by access_count - access_index
+{
+    transition access_index < access_count {
+        true -> {
+            let entry: MemoryAccessEntry = accesses[access_index];
+            let is_write: bool = entry.role == MEM_ROLE_WRITE_LOCAL || entry.role == MEM_ROLE_WRITE_PLACE || entry.role == MEM_ROLE_WRITE_BACKING;
+            match entry.instruction_id == target_id && is_write {
+                true -> true,
+                false -> inst_has_rostered_write(accesses, access_count, access_index + 1u64, target_id)
+            }
+        },
+        _ -> false
+    }
+}
+
 machine record_ptr_write_origin(
+    inst_id: u32,
     ptr_vreg: u32,
     origins: @[PtrOrigin; 32],
+    accesses: @[MemoryAccessEntry; 16],
+    access_count: u64,
     summary: @mutable LoopWriteSummary
-) {
+)
+    requires access_count <= MAX_MEM_ACCESSES
+{
     summary.has_any_write = true;
     let idx: u64 = ptr_vreg as u64;
     match idx < MAX_VREGS {
         true -> {
             let orig: PtrOrigin = origins[idx];
-            let bit: u64 = bit_if_small(orig.root_id as u64);
+            let id64: u64 = orig.root_id as u64;
+            let bit: u64 = bit_if_small(id64);
             match orig.root_kind == PTR_LOCAL {
                 true -> {
-                    summary.written_locals_mask = summary.written_locals_mask | bit;
+                    match id64 < 64u64 {
+                        true -> {
+                            summary.written_locals_mask = summary.written_locals_mask | bit;
+                        },
+                        false -> {
+                            summary.has_unknown_write = true;
+                        }
+                    };
                 },
                 false -> {
                     match orig.root_kind == PTR_INCOMING {
                         true -> {
-                            summary.written_incoming_mask = summary.written_incoming_mask | bit;
+                            match id64 < 64u64 {
+                                true -> {
+                                    summary.written_incoming_mask = summary.written_incoming_mask | bit;
+                                },
+                                false -> {
+                                    summary.has_unknown_write = true;
+                                }
+                            };
                         },
                         false -> {
                             match orig.root_kind == PTR_STRUCTURAL_SHARED || orig.root_kind == PTR_STRUCTURAL_OWNED || orig.root_kind == PTR_STRUCTURAL_MUTABLE {
                                 true -> {
-                                    summary.written_places_mask = summary.written_places_mask | bit;
-                                    summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | bit;
+                                    match id64 < 64u64 {
+                                        true -> {
+                                            summary.written_places_mask = summary.written_places_mask | bit;
+                                            summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | bit;
+                                        },
+                                        false -> {
+                                            summary.has_unknown_write = true;
+                                        }
+                                    };
                                 },
-                                _ -> {
+                                false -> {
+                                    match orig.root_kind == PTR_READ_ONLY_STATIC {
+                                        true -> {},
+                                        false -> {
+                                            match !inst_has_rostered_write(accesses, access_count, 0u64, inst_id) {
+                                                true -> {
+                                                    summary.has_unknown_write = true;
+                                                },
+                                                _ -> {}
+                                            };
+                                        }
+                                    };
                                 }
                             };
                         }
@@ -601,7 +647,13 @@ machine record_ptr_write_origin(
                 }
             };
         },
-        _ -> {
+        false -> {
+            match !inst_has_rostered_write(accesses, access_count, 0u64, inst_id) {
+                true -> {
+                    summary.has_unknown_write = true;
+                },
+                _ -> {}
+            };
         }
     }
 }
@@ -632,27 +684,45 @@ machine scan_loop_inst_writes_loop(
     inst_count: u64,
     inst_index: u64,
     origins: @[PtrOrigin; 32],
+    accesses: @[MemoryAccessEntry; 16],
+    access_count: u64,
     summary: @mutable LoopWriteSummary
 )
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count
+    requires inst_count <= MAX_INSTS && inst_index <= inst_count && access_count <= MAX_MEM_ACCESSES
     terminates by inst_count - inst_index
 {
     transition inst_index < inst_count {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match !inst.in_loop {
-                true -> scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, summary),
+                true -> scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, accesses, access_count, summary),
                 false -> {
                     match inst.kind_tag == OP_DIRECT_FRAME_STORE_LOCAL {
                         true -> {
                             summary.has_any_write = true;
-                            summary.written_locals_mask = summary.written_locals_mask | bit_if_small(inst.slot_or_place_id as u64);
+                            let sid: u64 = inst.slot_or_place_id as u64;
+                            match sid < 64u64 {
+                                true -> {
+                                    summary.written_locals_mask = summary.written_locals_mask | bit_if_small(sid);
+                                },
+                                false -> {
+                                    summary.has_unknown_write = true;
+                                }
+                            };
                         },
                         false -> {
                             match inst.kind_tag == OP_DIRECT_FRAME_STORE_INCOMING {
                                 true -> {
                                     summary.has_any_write = true;
-                                    summary.written_incoming_mask = summary.written_incoming_mask | bit_if_small(inst.slot_or_place_id as u64);
+                                    let sid: u64 = inst.slot_or_place_id as u64;
+                                    match sid < 64u64 {
+                                        true -> {
+                                            summary.written_incoming_mask = summary.written_incoming_mask | bit_if_small(sid);
+                                        },
+                                        false -> {
+                                            summary.has_unknown_write = true;
+                                        }
+                                    };
                                 },
                                 false -> {
                                     match inst.kind_tag == OP_DIRECT_FRAME_STORE_OUTGOING || inst.kind_tag == OP_UNROSTERED_STORE {
@@ -665,7 +735,14 @@ machine scan_loop_inst_writes_loop(
                                                 true -> {
                                                     match inst.has_operand_1 {
                                                         true -> {
-                                                            record_ptr_write_origin(inst.operand_1, origins, summary);
+                                                            record_ptr_write_origin(
+                                                                inst.instruction_id,
+                                                                inst.operand_1,
+                                                                origins,
+                                                                accesses,
+                                                                access_count,
+                                                                summary
+                                                            );
                                                         },
                                                         false -> {
                                                             summary.has_any_write = true;
@@ -678,7 +755,14 @@ machine scan_loop_inst_writes_loop(
                                                         true -> {
                                                             match inst.has_operand_0 {
                                                                 true -> {
-                                                                    record_ptr_write_origin(inst.operand_0, origins, summary);
+                                                                    record_ptr_write_origin(
+                                                                        inst.instruction_id,
+                                                                        inst.operand_0,
+                                                                        origins,
+                                                                        accesses,
+                                                                        access_count,
+                                                                        summary
+                                                                    );
                                                                 },
                                                                 false -> {
                                                                     summary.has_any_write = true;
@@ -686,8 +770,7 @@ machine scan_loop_inst_writes_loop(
                                                                 }
                                                             };
                                                         },
-                                                        _ -> {
-                                                        }
+                                                        _ -> {}
                                                     };
                                                 }
                                             };
@@ -697,12 +780,11 @@ machine scan_loop_inst_writes_loop(
                             };
                         }
                     };
-                    scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, summary)
+                    scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, accesses, access_count, summary)
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -722,42 +804,62 @@ machine scan_loop_mem_accesses_loop(
             let entry: MemoryAccessEntry = accesses[access_index];
             match inst_is_in_loop_lookup(insts, inst_count, 0u64, entry.instruction_id) {
                 true -> {
-                    let place_bit: u64 = bit_if_small(entry.place_id as u64);
+                    let pid: u64 = entry.place_id as u64;
+                    let sid: u64 = entry.slot_id as u64;
+                    let place_bit: u64 = bit_if_small(pid);
                     match entry.role == MEM_ROLE_WRITE_LOCAL {
                         true -> {
                             summary.has_any_write = true;
-                            summary.written_locals_mask = summary.written_locals_mask | bit_if_small(entry.slot_id as u64);
-                            summary.written_places_mask = summary.written_places_mask | place_bit;
-                            summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | place_bit;
+                            match sid < 64u64 && pid < 64u64 {
+                                true -> {
+                                    summary.written_locals_mask = summary.written_locals_mask | bit_if_small(sid);
+                                    summary.written_places_mask = summary.written_places_mask | place_bit;
+                                    summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | place_bit;
+                                },
+                                false -> {
+                                    summary.has_unknown_write = true;
+                                }
+                            };
                         },
                         false -> {
                             match entry.role == MEM_ROLE_WRITE_PLACE {
                                 true -> {
                                     summary.has_any_write = true;
-                                    summary.written_places_mask = summary.written_places_mask | place_bit;
-                                    summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | place_bit;
+                                    match pid < 64u64 {
+                                        true -> {
+                                            summary.written_places_mask = summary.written_places_mask | place_bit;
+                                            summary.written_descriptor_places_mask = summary.written_descriptor_places_mask | place_bit;
+                                        },
+                                        false -> {
+                                            summary.has_unknown_write = true;
+                                        }
+                                    };
                                 },
                                 false -> {
                                     match entry.role == MEM_ROLE_WRITE_BACKING {
                                         true -> {
                                             summary.has_any_write = true;
-                                            summary.written_places_mask = summary.written_places_mask | place_bit;
+                                            match pid < 64u64 {
+                                                true -> {
+                                                    summary.written_places_mask = summary.written_places_mask | place_bit;
+                                                },
+                                                false -> {
+                                                    summary.has_unknown_write = true;
+                                                }
+                                            };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 }
                             };
                         }
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             scan_loop_mem_accesses_loop(insts, inst_count, accesses, access_count, access_index + 1u64, summary)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -771,7 +873,7 @@ public machine analyze_loop_writes(
     requires inst_count <= MAX_INSTS && access_count <= MAX_MEM_ACCESSES
 {
     mutable summary: LoopWriteSummary;
-    scan_loop_inst_writes_loop(insts, inst_count, 0u64, origins, @mutable summary);
+    scan_loop_inst_writes_loop(insts, inst_count, 0u64, origins, accesses, access_count, @mutable summary);
     scan_loop_mem_accesses_loop(insts, inst_count, accesses, access_count, 0u64, @mutable summary);
     summary
 }
