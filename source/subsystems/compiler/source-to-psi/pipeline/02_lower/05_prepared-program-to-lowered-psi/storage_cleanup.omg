@@ -1,0 +1,246 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+
+// The right side is complete. A whole-value replacement through an exclusive
+// loan takes the old value, restores the place, then discharges the old owner.
+// Only the checked replacement may expose the new referent to the cleanup.
+public machine write_referent(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pid: u64,
+    ty: u16,
+    rhs: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
+    let copy_kind: u8 = |lcor|::type_copy_kind(prog, ty);
+    let replace: bool = cleanup > 0 && (ir.erased_mode & |psi|::INST_ERASED) == 0 && pid > 0 && pid < |psi|::MAX_PLACES && |psi|::strip_domains(
+        prog,
+        ir.places[pid].type_id
+    ) == |psi|::TY_BORROW_MUT && !refills_loan(ir, pid, copy_kind);
+    let shape: |mcor|::ResolvedType = match replace && pid < |psi|::MAX_PLACES {
+        true ->
+            |mcor|::ResolvedType {
+                type_id: ty,
+                elem_type: ir.places[pid].elem_type,
+                array_len: ir.places[pid].field_count,
+                copy_kind: copy_kind,
+                ok: ir.borrowed_array_params[pid]
+            },
+        _ -> |mcor|::ResolvedType { ok: false, .. }
+    };
+    let op: u8 = match replace {
+        true -> |psi|::ACC_OP_TAKE,
+        _ -> |psi|::ACC_OP_WRITE
+    };
+    let result: Replacement = write_value(src, prog, pid, ty, shape, rhs, |psi|::FIELD_WHOLE, op, pos, ir);
+    result.ok && (!replace || |lcst|::cleanup_moved_value(src, prog, result.displaced, cleanup, pos, ir))
+}
+
+public data Replacement [copy] {
+    ok: bool;
+    displaced: u64;
+}
+
+// A swap returns the displaced value and an ordinary replacement consumes
+// it in cleanup. Both must snapshot aggregates before the write, then read
+// the saved storage after restoration so its field facts reach the consumer.
+public machine write_value(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pid: u64,
+    ty: u16,
+    shape: |mcor|::ResolvedType,
+    rhs: u64,
+    field: u64,
+    op: u8,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> Replacement
+    terminates?
+{
+    let exchange: bool = op == |psi|::ACC_OP_SWAP || op == |psi|::ACC_OP_TAKE;
+    let old: u64 = match exchange {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, ty, pid, 0, 0, pos, ir),
+        _ -> 0
+    };
+    let read: u64 = ir.inst_count;
+    match {
+        old > 0 && op == |psi|::ACC_OP_SWAP -> |lcor|::stamp_inst_field(ir, read, field, op),
+        old > 0 && read < |psi|::MAX_INSTS -> {
+            ir.inst_acc_op[read] = op;
+        },
+        _ -> {
+        }
+    };
+    let carrier: u16 = |psi|::strip_domains(prog, ty);
+    let aggregate: bool = exchange && (|psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_ARRAY);
+    let saved: u64 = match aggregate && old > 0 {
+        true -> capture_aggregate(src, prog, old, ty, carrier, shape, pos, ir),
+        _ -> 0
+    };
+    let write: u64 = match (!exchange || old > 0) && (!aggregate || saved > 0) {
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_WRITE, type_id: ty, dst: pid, arg0: rhs, src_tok: pos,.. }, pos),
+        _ -> 0
+    };
+    match field != |psi|::FIELD_WHOLE {
+        true -> |lcor|::stamp_inst_field(ir, write, field, op),
+        _ -> {
+        }
+    };
+    let displaced: u64 = match {
+        write == 0 -> 0,
+        !aggregate -> old,
+        saved > 0 && saved < |psi|::MAX_PLACES && ir.places[saved].copy_kind == |arena|::COPY_COPY ->
+            |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, saved, 0, 0, pos, ir),
+        _ -> |lcor|::emit_val_inst_local(|psi|::OP_MOVE, ty, saved, |psi|::FIELD_WHOLE, 0, pos, ir)
+    };
+    Replacement {
+        ok: write > 0 && (!exchange || displaced > 0),
+        displaced: displaced
+    }
+}
+
+// A write refills a loan only if every incoming path has consumed its
+// resident. The source CFG is emitted in forward order. Branches distribute
+// the same state to both successors and joins keep both possibilities.
+const OCCUPIED: u8 = 1;
+const VACANT: u8 = 2;
+
+machine refills_loan(
+    ir: @|psi|::TerminalMachine,
+    place: u64,
+    copy_kind: u8
+) -> bool
+    terminates?
+{
+    mutable incoming: [u8; |psi|::MAX_BLOCKS];
+    incoming[1] = OCCUPIED;
+    walk(ir, place, copy_kind, @mutable incoming, 1, 1)
+
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        place: u64,
+        copy_kind: u8,
+        incoming: @mutable [u8; |psi|::MAX_BLOCKS],
+        block: u64,
+        at: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            block > ir.cur_blk || block >= |psi|::MAX_BLOCKS -> false,
+            at > ir.inst_count && block < |psi|::MAX_BLOCKS -> (block == ir.cur_blk && incoming[block] == VACANT),
+            at < |psi|::MAX_INSTS && block < |psi|::MAX_BLOCKS -> {
+                let op: |psi|::Inst = ir.insts[at];
+                let state: u8 = incoming[block];
+                let erased: bool = (ir.inst_flags[at] & |psi|::INST_ERASED) != 0;
+                let end: bool = ir.blocks[block].term_inst == at;
+                match {
+                    state == 0 || erased -> {
+                    },
+                    end && op.op == |psi|::OP_JUMP -> join(incoming, op.arg0, state),
+                    end && op.op == |psi|::OP_BRANCH -> {
+                        join(incoming, op.arg1, state);
+                        join(incoming, op.imm, state);
+                    },
+                    (op.op == |psi|::OP_DEREF_WRITE || op.op == |psi|::OP_STORE) && op.dst == place -> {
+                        incoming[block] = OCCUPIED;
+                    },
+                    op.op == |psi|::OP_DEREF_READ && op.arg0 == place && |psi|::deref_takes_owner(erased, ir.inst_acc_op[at], true, copy_kind == |arena|::COPY_COPY, copy_kind == |arena|::COPY_LINEAR) -> {
+                        incoming[block] = VACANT;
+                    },
+                    _ -> {
+                    }
+                };
+                let next: u64 = match end {
+                    true -> block + 1,
+                    _ -> block
+                };
+                walk(ir, place, copy_kind, incoming, next, at + 1)
+            },
+            _ -> false
+        }
+    }
+
+    machine join(
+        incoming: @mutable [u8; |psi|::MAX_BLOCKS],
+        target: u64,
+        state: u8
+    ) {
+        match target > 0 && target < |psi|::MAX_BLOCKS {
+            true -> {
+                incoming[target] = incoming[target] | state;
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine capture_aggregate(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    value: u64,
+    value_type: u16,
+    carrier: u16,
+    shape: |mcor|::ResolvedType,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let fixed_array: bool = carrier == |psi|::TY_ARRAY;
+    let copy_kind: u8 = match fixed_array {
+        true -> shape.copy_kind,
+        _ -> |lcor|::type_copy_kind(program, value_type)
+    };
+    let temporary: u64 = match !fixed_array || (shape.ok && shape.type_id == value_type && shape.elem_type != |psi|::TY_NONE && shape.array_len > 0) {
+        true ->
+            |llfp|::push_named_place_typed(
+                source,
+                program,
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    type_id: value_type,
+                    elem_type: match fixed_array {
+                        true -> shape.elem_type,
+                        _ -> |psi|::TY_NONE
+                    },
+                    field_count: match fixed_array {
+                        true -> shape.array_len,
+                        _ -> 1
+                    },
+                    copy_kind: copy_kind,
+                    ..
+                },
+                position
+            ),
+        _ -> 0
+    };
+    let stored: bool = temporary > 0 && |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_STORE,
+            type_id: value_type,
+            dst: temporary,
+            arg0: value,
+            src_tok: position,
+            ..
+        },
+        position
+    ) > 0;
+    transition stored {
+        true -> temporary,
+        _ -> 0
+    }
+}

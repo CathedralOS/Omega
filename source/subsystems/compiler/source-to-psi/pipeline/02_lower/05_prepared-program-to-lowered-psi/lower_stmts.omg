@@ -1,3 +1,4 @@
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/storage_cleanup.omg as storage;
 // Pass 2 match expression, statement, assignment, let, transition, and record/array initialization lowering.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -8350,24 +8351,13 @@ public machine lower_deref_assign(
     {
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, ety, ir);
         transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> emit_dw(rhs.next_tok + 1, pid, rhs.val_id, ety, n_pos, ir),
+            true -> {
+                match |storage|::write_referent(src, prog, pid, ety, rhs.val_id, n_pos, ir) {
+                    true -> rhs.next_tok + 1,
+                    _ -> 0
+                }
+            },
             _ -> |lcor|::fail_zero_d(ir, 197, n_pos)
-        }
-    }
-    machine emit_dw(
-        next_i: u64,
-        pid: u64,
-        val_id: u64,
-        ety: u16,
-        pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> u64
-        terminates?
-    {
-        let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_WRITE, type_id: ety, dst: pid, arg0: val_id, arg1: 0, imm: 0, src_tok: pos }, pos);
-        transition iid > 0 {
-            true -> next_i,
-            _ -> 0
         }
     }
 }

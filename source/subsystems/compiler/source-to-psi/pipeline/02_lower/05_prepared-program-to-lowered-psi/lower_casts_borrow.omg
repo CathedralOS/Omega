@@ -645,7 +645,7 @@ machine retire_owned_place(
     ok
 }
 
-machine cleanup_moved_value(
+public machine cleanup_moved_value(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     value: u64,

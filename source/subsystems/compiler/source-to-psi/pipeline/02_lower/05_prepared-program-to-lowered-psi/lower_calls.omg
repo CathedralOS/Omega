@@ -1,3 +1,4 @@
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/storage_cleanup.omg as storage;
 // Pass 2 record/slice/sum literals, acyclic calls, generic calls, and path calls.
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/call_emission.omg as commit_call;
 use {omega_source}/lexer.omg as lex;
@@ -6688,116 +6689,23 @@ public machine lower_layout_acc_tf(
             true -> vty,
             _ -> rhs.type_id
         };
-        let old_v: u64 = match aop == |psi|::ACC_OP_SWAP && rhs.val_id > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, out_ty, apid, 0, 0, pos, ir),
-            _ -> 0
-        };
-        let siid: u64 = ir.inst_count;
-        match old_v > 0 {
-            true -> |lcor|::stamp_inst_field(ir, siid, fidx, aop),
-            _ -> {
-            }
-        };
-        let carrier: u16 = |psi|::strip_domains(prog, out_ty);
-        let displaced: u64 = match old_v > 0 && (|psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_ARRAY) {
-            true -> capture_displaced_aggregate(src, prog, old_v, out_ty, carrier, value_shape, pos, ir),
-            _ -> old_v
-        };
         let ok_rp: bool = rhs.val_id > 0 && rhs.next_tok < 4095 && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_RPAREN;
-        let wiid: u64 = match ok_rp && (aop != |psi|::ACC_OP_SWAP || displaced > 0) {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_DEREF_WRITE,
-                        type_id: out_ty,
-                        dst: apid,
-                        arg0: rhs.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: pos
-                    },
-                    pos
-                ),
-            _ -> 0
+        let result: |storage|::Replacement = match ok_rp {
+            true -> |storage|::write_value(src, prog, apid, out_ty, value_shape, rhs.val_id, fidx, aop, pos, ir),
+            _ -> |storage|::Replacement { ok: false, .. }
         };
-        |lcor|::stamp_inst_field(ir, wiid, fidx, aop);
-        let ret_v: u64 = match aop == |psi|::ACC_OP_SWAP {
-            true -> displaced,
-            _ ->
-                match wiid > 0 {
-                    true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_UNIT, 0, 0, 0, pos, ir),
-                    _ -> 0
-                }
+        let ret_v: u64 = match {
+            !result.ok -> 0,
+            aop == |psi|::ACC_OP_SWAP -> result.displaced,
+            _ -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_UNIT, 0, 0, 0, pos, ir)
         };
         let ret_ty: u16 = match aop == |psi|::ACC_OP_SWAP {
             true -> out_ty,
             _ -> |psi|::TY_UNIT
         };
-        transition wiid > 0 && ret_v > 0 {
+        transition ret_v > 0 {
             true -> |lcor|::ExprResult { val_id: ret_v, type_id: ret_ty, next_tok: rhs.next_tok + 1 },
             _ -> |lcor|::err_expr_d(ir, 165, pos)
-        }
-    }
-    // A dereferenced aggregate can still refer to the accessor's storage.
-    // Materialize the displaced value before the replacement writes there.
-    machine capture_displaced_aggregate(
-        source: @[u8],
-        program: @|pops|::ProgramArena,
-        value: u64,
-        value_type: u16,
-        carrier: u16,
-        shape: |mcor|::ResolvedType,
-        position: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> u64
-        terminates?
-    {
-        let fixed_array: bool = carrier == |psi|::TY_ARRAY;
-        let copy_kind: u8 = match fixed_array {
-            true -> shape.copy_kind,
-            _ -> |lcor|::type_copy_kind(program, value_type)
-        };
-        let temporary: u64 = match !fixed_array || (shape.ok && shape.type_id == value_type && shape.elem_type != |psi|::TY_NONE && shape.array_len > 0) {
-            true ->
-                |llfp|::push_named_place_typed(
-                    source,
-                    program,
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        type_id: value_type,
-                        elem_type: match fixed_array {
-                            true -> shape.elem_type,
-                            _ -> |psi|::TY_NONE
-                        },
-                        field_count: match fixed_array {
-                            true -> shape.array_len,
-                            _ -> 1
-                        },
-                        copy_kind: copy_kind,
-                        ..
-                    },
-                    position
-                ),
-            _ -> 0
-        };
-        let stored: bool = temporary > 0 && |psi|::push_inst(
-            ir,
-            |psi|::Inst {
-                op: |psi|::OP_STORE,
-                type_id: value_type,
-                dst: temporary,
-                arg0: value,
-                src_tok: position,
-                ..
-            },
-            position
-        ) > 0;
-        transition {
-            !stored -> 0,
-            copy_kind == |arena|::COPY_COPY -> |lcor|::emit_val_inst_local(|psi|::OP_READ, value_type, temporary, 0, 0, position, ir),
-            _ -> |lcor|::emit_val_inst_local(|psi|::OP_MOVE, value_type, temporary, |psi|::FIELD_WHOLE, 0, position, ir)
         }
     }
 }

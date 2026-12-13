@@ -4556,6 +4556,8 @@ public machine check_deref_read_inst(
             !erased && !is_write_handle_copy && cs.loan_kind[lid] == (|psi|::ACCESS_WRITE as u8) ->
                 |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != |cst|::LOAN_ACTIVE && act != |cst|::LOAN_FROZEN -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            !erased && eff_op == |psi|::ACC_OP_TAKE && !|cown|::type_is_copy(prog, ins.type_id) && (act != |cst|::LOAN_ACTIVE || cs.loan_kind[lid] != (|psi|::ACCESS_MUT as u8)) ->
+                |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.place_rest_mask[pid] != 0 || root_taken -> |cint|::reject(cs, |cst|::CHK_RESTORE_MISSING, idx, ins.src_tok),
             true -> {
                 apply_lin_take(prog, ir, ins.type_id, pid, lid, root, rfidx, fmask, erased, eff_op, cs);
@@ -4629,8 +4631,13 @@ public machine check_deref_read_inst(
         )
             requires pid < |psi|::MAX_PLACES, lid < 32
         {
-            let take_ok: bool = !erased && ((eff_op == |psi|::ACC_OP_TAKE && !|cown|::type_is_copy(prog, ty)) || (cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8)
-                && |cown|::type_is_linear(prog, ty)));
+            let take_ok: bool = |psi|::deref_takes_owner(
+                erased,
+                eff_op,
+                cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8),
+                |cown|::type_is_copy(prog, ty),
+                |cown|::type_is_linear(prog, ty)
+            );
             transition {
                 take_ok && root > 0 && root < 128 && (ir.place_is_accessor[pid] != 0 || rfidx < 65535) -> {
                     cs.place_rest_mask[root] = cs.place_rest_mask[root] | fmask;

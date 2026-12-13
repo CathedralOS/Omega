@@ -2446,6 +2446,18 @@ public const ACC_OP_SWAP: u8 = 4;
 public const ACC_OP_ATOMIC: u8 = 5;
 public const ACC_OP_VIEW_BORROW: u8 = 6;
 
+// A consuming dereference opens a restoration obligation on this loan.
+// Lowering uses the same disposition when classifying later stores.
+public machine deref_takes_owner(
+    erased: bool,
+    operation: u8,
+    exclusive: bool,
+    copyable: bool,
+    linear: bool
+) -> bool {
+    !erased && ((operation == ACC_OP_TAKE && !copyable) || (exclusive && linear))
+}
+
 // OP_BYTE_VIEW_EST imm est_kind (imm >> 4):
 public const BV_WHOLE_COLL: u64 = 0; // @[T; N] -> @[T] (or u8 -> byte view)
 public const BV_WHOLE_REPR: u64 = 1; // @[S] -> @[T] exact tiling

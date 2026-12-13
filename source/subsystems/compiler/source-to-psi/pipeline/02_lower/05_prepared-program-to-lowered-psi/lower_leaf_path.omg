@@ -2016,13 +2016,18 @@ public machine lower_leaf_slice(
     src: @[u8],
     toks: @[|lex|::Token],
     tcnt: u64,
-    i: u64,
+    start: u64,
     base: u64,
     expected_ty: u16,
     ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
+    let take: bool = start < 4093 && |lcor|::stok_kind(toks, tcnt, start) == |lex|::TOK_MOVE && |lcor|::stok_kind(toks, tcnt, start + 1) == |lex|::TOK_DOLLAR;
+    let i: u64 = match take && start < 4093 {
+        true -> start + 1,
+        _ -> start
+    };
     let k: u16 = |lcor|::stok_kind(toks, tcnt, i);
     let pos: u64 = |lcor|::stok_abs_start(toks, tcnt, i, base);
     let len: u64 = |lcor|::stok_len(toks, tcnt, i);
@@ -2092,7 +2097,8 @@ public machine lower_leaf_slice(
             },
         64 ->
             match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
-                true -> lower_deref_read_leaf(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, ir),
+                true ->
+                    lower_deref_read_leaf(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), leaf_ty, take, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
         _ -> |lcor|::err_expr_d(ir, 123, pos)
@@ -2666,13 +2672,14 @@ public machine lower_leaf_slice(
         pos: u64,
         len: u64,
         expected_ty: u16,
+        take: bool,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, len);
         transition pid > 0 && pid < |psi|::MAX_PLACES && i < |lex|::TOK_LAST {
-            true -> check_deref_type(i + 1, pos, pid, expected_ty, ir),
+            true -> check_deref_type(i + 1, pos, pid, expected_ty, take, ir),
             _ -> |lcor|::err_expr_d(ir, 214, pos)
         }
     }
@@ -2682,6 +2689,7 @@ public machine lower_leaf_slice(
         pos: u64,
         pid: u64,
         expected_ty: u16,
+        take: bool,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pid < |psi|::MAX_PLACES
@@ -2696,7 +2704,7 @@ public machine lower_leaf_slice(
         let cur_ic: u64 = ir.inst_count;
         transition (|psi|::is_borrow_type(p.type_id) || is_qual_br) && ety != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || ety == expected_ty
                 || (expected_ty == |psi|::TY_DATA_BASE && |psi|::is_data_type(ety))) && cur_ic < |psi|::MAX_INSTS - 1 {
-            true -> emit_dr(next_i, pos, cur_ic + 1, pid, ety, ir),
+            true -> emit_dr(next_i, pos, cur_ic + 1, pid, ety, take, ir),
             _ -> |lcor|::err_expr_d(ir, 215, pos)
         }
     }
@@ -2707,6 +2715,7 @@ public machine lower_leaf_slice(
         next_inst_id: u64,
         pid: u64,
         ty: u16,
+        take: bool,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
@@ -2715,6 +2724,16 @@ public machine lower_leaf_slice(
         let iid: u64 = match vid > 0 {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_READ, type_id: ty, dst: vid, arg0: pid, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
+        };
+        // A by-value record leaf transfers ownership even without the move
+        // keyword. The checker decides whether the actual carrier is copyable.
+        let by_value: bool = take || |psi|::is_data_type(ty) || |psi|::is_layout_storage_type(ty);
+        match by_value && ir.erased_mode == 0 && iid > 0 && iid < |psi|::MAX_INSTS {
+            true -> {
+                ir.inst_acc_op[iid] = |psi|::ACC_OP_TAKE;
+            },
+            _ -> {
+            }
         };
         transition iid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
@@ -2742,7 +2761,7 @@ public machine lower_leaf_slice(
         let is_dom_mis: bool = expected_ty != |psi|::TY_NONE && pty != expected_ty && (actual_qualified || expected_qualified);
         let cur_ic: u64 = ir.inst_count;
         transition {
-            is_auto_dr && cur_ic < |psi|::MAX_INSTS - 1 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, ir),
+            is_auto_dr && cur_ic < |psi|::MAX_INSTS - 1 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, false, ir),
             (expected_ty == |psi|::TY_NONE || pty == expected_ty || (expected_ty == |psi|::TY_DATA_BASE && |psi|::is_data_type(pty))) ->
                 do_rm(next_i, pos, pid, pty, do_move, ir),
             ir.inst_count >= |psi|::MAX_INSTS - 1 || ir.val_count >= |psi|::MAX_VALS - 1 -> |lcor|::err_expr_d(ir, 216, pos),
