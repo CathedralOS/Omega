@@ -115,6 +115,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.data_payload_field_count = 0;
     self.data_case_count = 0;
     self.type_reference_count = 0;
+    self.build_array_count = 0;
     self.type_domain_count = 0;
     self.deferred_expr_mark.active = 0;
     self.deferred_impl_mark.active = 0;
@@ -474,7 +475,7 @@ machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
 machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
     return (needed >= 0) && (needed <= 16384) &&
         (self.type_reference_count - self.unit_first_type_reference <= 16384 - needed) &&
-        (self.type_reference_count <= 65536 - needed);
+        (self.type_reference_count <= 131072 - needed);
 }
 
 // Build lookup retains paths from earlier declarations and deferred helpers.
@@ -16326,6 +16327,24 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_fixed_array_type_node(member_end: i32, next_cursor: i32) {
+        transition self.type_reference_count >= 16384 {
+            true -> pooled_array(member_end, next_cursor)
+            _ -> fixed_array_node(member_end, next_cursor)
+        }
+    }
+    machine pooled_array(member_end: i32, next_cursor: i32) {
+        transition self.build_array_count < 49152 {
+            true -> retain_array_handle(member_end, next_cursor, self.build_array_count)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 49152, self.build_array_count + 1)
+        }
+    }
+    machine retain_array_handle(member_end: i32, next_cursor: i32, index: i32) {
+        self.type_references[self.type_reference_count].payload3 = 16384 + index;
+        self.build_array_types[index] = self.type_reference_count;
+        self.build_array_count = index + 1;
+        transition true { true -> fixed_array_node(member_end, next_cursor) }
+    }
+    machine fixed_array_node(member_end: i32, next_cursor: i32) {
         self.type_references[self.type_reference_count].kind =
             OmegaTypeReferenceKind::FixedArray;
         self.type_references[self.type_reference_count].payload0 =
@@ -16717,7 +16736,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let local: i32 = self.type_reference_count - self.unit_first_type_reference + needed;
         transition local > 16384 {
             true -> resource_failure(OmegaParserResource::TypeNodes, 16384, local)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 65536, self.type_reference_count + needed)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 131072, self.type_reference_count + needed)
         }
     }
     machine resource_failure(
@@ -17182,6 +17201,7 @@ machine OmegaParser::capture_deferred_expression_mark(@mutable self) -> OmegaDef
     mark.active = 1;
     mark.member_count = self.member_count;
     mark.type_reference_count = self.type_reference_count;
+    mark.build_array_count = self.build_array_count;
     mark.type_domain_count = self.type_domain_count;
     mark.static_machine_argument_count = self.static_machine_argument_count;
     mark.expression_count = self.expression_count;
@@ -17201,6 +17221,7 @@ machine OmegaParser::capture_deferred_expression_mark(@mutable self) -> OmegaDef
 machine OmegaParser::apply_deferred_expression_mark(@mutable self, mark: OmegaDeferredExpressionMark) {
     self.member_count = mark.member_count;
     self.type_reference_count = mark.type_reference_count;
+    self.build_array_count = mark.build_array_count;
     self.type_domain_count = mark.type_domain_count;
     self.static_machine_argument_count = mark.static_machine_argument_count;
     self.expression_count = mark.expression_count;

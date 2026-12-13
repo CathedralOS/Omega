@@ -334,13 +334,19 @@ the resolver can check names from earlier files. Constants and mathematical
 4,096 roots. Ordinary compilation keeps its 4,096 constant rows.
 [Constant storage controls](../../../tests/bootstrap/independent/build_constant_rows.epsilon)
 
-Build lookup retains up to 65,536 type references across its demanded Product
+Build lookup retains up to 131,072 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between
-nodes in a nested type. During Build lookup, fixed array types below row
-65,536 retrieve their element type and length from the parser. Row 65,536
-starts the reserved synthetic array shapes. Product compilation still uses
-its separate per-file directory for cross-file array shapes.
+nodes in a nested type. In the 570-file CLI selection at `cffe9d4be687`,
+the first 258 files contributed 65,361 type references. The first argument
+of `br_eq` in `source/foundation/bignum/bignum.omg` needed row 65,537.
+
+The scalar checker uses the first 16,384 type indices directly. During
+Build lookup, later fixed arrays get compact handles from 16,384 through
+65,535. Each handle points back to the parser row with the element type
+and length. This keeps borrowed arrays inside the reference encoding
+and leaves synthetic shapes starting at 65,536. Product compilation still
+uses its separate per-file directory for cross-file array shapes.
 
 The 357-file construction input at `a675929dc4bc` exposed this boundary.
 The system Build demanded 246 files. The 220 before unit 315 contributed
@@ -371,7 +377,7 @@ request = epsilon_request((evaluator / "epsilon.delta").read_bytes(), source, b"
 (work / "check.eereq").write_bytes(request)
 PYTHON
 "$evaluator_dir/deployed-evaluator" < "$work/check.eereq" > "$work/observation"
-printf '\000\000\000\000\000' | cmp - "$work/observation"
+printf '\000\052\000\000\000' | cmp - "$work/observation"
 ```
 
 Build lookup also retains up to 32,768 path members. The ordinary parser
@@ -388,7 +394,7 @@ reproduces that position. The larger table holds all 72 statements and
 ends at 16,979 path members. The
 [path control](../../../tests/bootstrap/independent/build_path_rows.epsilon)
 runs with the same command above by substituting `build_path_rows.epsilon`
-for `build_type_rows.epsilon`.
+for `build_type_rows.epsilon` and expecting five zero bytes (guest exit 0).
 
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
