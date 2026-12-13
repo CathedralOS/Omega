@@ -221,6 +221,16 @@ machine OmegaScalarCompiler::check_exact_width(
                 self.value_guard.condition, self.value_guard.truth) == 1) ||
             (self.quotient_mul_fits(state_index, before, row, 64) == 1) {
             true -> proved(64)
+            _ -> fallback_mul_upper()
+        }
+    }
+    machine fallback_mul_upper() {
+        transition omega_u64_mul_upper(
+            self.expr_u64_upper(source, state_index, before, row.left,
+                self.value_guard.condition, self.value_guard.truth, 6),
+            self.expr_u64_upper(source, state_index, before, row.right,
+                self.value_guard.condition, self.value_guard.truth, 6)) {
+            OmegaWordUpper::AtMost{low, high} -> proved(64)
             _ -> unsupported()
         }
     }
@@ -1286,6 +1296,79 @@ machine OmegaScalarCompiler::compare_word_upper(
     }
 }
 
+// Compute the tightest entry ceiling on `(root, offset, field)` from direct
+// bounds or any transitive entry order chain `root <= ... <= target <= U`.
+machine OmegaScalarCompiler::entry_word_upper(
+    @mutable self, state_index: i32, root: i32, offset: i32, field: i32
+) -> OmegaWordUpper {
+    transition true { true -> next(0, OmegaWordUpper::Unbounded) }
+    machine next(index: i32, best: OmegaWordUpper) {
+        transition index < self.bound_count[state_index] {
+            true -> check(index, self.entry_bounds[self.bound_first[state_index] + index], best)
+            _ -> return best
+        }
+    }
+    machine check(index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
+        transition row.kind {
+            OmegaEntryBoundKind::UnsignedCeiling -> apply_bound(index, row, row.maximum, row.ceiling_high, best)
+            OmegaEntryBoundKind::Interval -> apply_small(index, row, best)
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> apply_small(index, row, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_small(index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
+        transition row.maximum >= 0 {
+            true -> apply_bound(index, row, row.maximum, 0, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_bound(index: i32, row: OmegaEntryBound, low: i32, high: i32, best: OmegaWordUpper) {
+        transition (row.root == root) && (row.offset == offset) && ((field < 0) || (row.field == field)) {
+            true -> next(index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(low, high)))
+            _ -> try_strict(index, row, low, high, best)
+        }
+    }
+    machine try_strict(index: i32, row: OmegaEntryBound, low: i32, high: i32, best: OmegaWordUpper) {
+        transition self.entry_order_path(state_index, root, offset, row.root, row.offset, row.field, 1) == 1 {
+            true -> apply_strict(index, low, high, best)
+            _ -> try_inclusive(index, row, low, high, best)
+        }
+    }
+    machine apply_strict(index: i32, low: i32, high: i32, best: OmegaWordUpper) {
+        transition (low != 0) || (high != 0) {
+            true -> next(index + 1, omega_word_upper_min(best,
+                OmegaWordUpper::AtMost(omega_previous_limb(low), omega_previous_high(low, high))))
+            _ -> next(index + 1, best)
+        }
+    }
+    machine try_inclusive(index: i32, row: OmegaEntryBound, low: i32, high: i32, best: OmegaWordUpper) {
+        transition self.entry_order_path(state_index, root, offset, row.root, row.offset, row.field, 0) == 1 {
+            true -> next(index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(low, high)))
+            _ -> next(index + 1, best)
+        }
+    }
+}
+
+// Tightest sound upper bound over two branches (Unbounded if either branch is Unbounded).
+machine omega_word_upper_max(a: OmegaWordUpper, b: OmegaWordUpper) -> OmegaWordUpper {
+    transition a {
+        OmegaWordUpper::AtMost{a_low, a_high} -> with_b(a_low, a_high)
+        _ -> return OmegaWordUpper::Unbounded
+    }
+    machine with_b(a_low: i32, a_high: i32) {
+        transition b {
+            OmegaWordUpper::AtMost{b_low, b_high} -> choose(a_low, a_high, b_low, b_high)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine choose(a_low: i32, a_high: i32, b_low: i32, b_high: i32) {
+        transition omega_word_at_most(a_low, a_high, b_low, b_high) {
+            1 -> return OmegaWordUpper::AtMost(b_low, b_high)
+            _ -> return OmegaWordUpper::AtMost(a_low, a_high)
+        }
+    }
+}
+
 // Compute a structural 64-bit unsigned upper bound for a checked unsigned
 // expression without calling prove_word_ceiling (guaranteed acyclic).
 machine OmegaScalarCompiler::expr_u64_upper(
@@ -1308,11 +1391,42 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaCheckedValueKind::LowBits -> cast(carrier, self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place(carrier)
             OmegaCheckedValueKind::Call -> call_upper(carrier, self.value_payloads[expression])
+            OmegaCheckedValueKind::MatchExpr -> match_upper(carrier, self.parser.expressions[expression])
+            OmegaCheckedValueKind::CaseMatch -> case_match_upper(carrier, self.parser.expressions[expression])
             OmegaCheckedValueKind::ExactAddition -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::ExactWordArithmetic -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::ExactSubtraction -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::WordOperation -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> return carrier
+        }
+    }
+    machine match_upper(carrier: OmegaWordUpper, row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> match_arms(carrier, row.payload0,
+                self.expr_u64_upper(source, state_index, before, row.payload1, -1, 0, depth - 1), 1)
+            _ -> return carrier
+        }
+    }
+    machine case_match_upper(carrier: OmegaWordUpper, row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> match_upper(carrier, row)
+            _ -> match_arms(carrier, row.payload0, OmegaWordUpper::AtMost(0, 0), 0)
+        }
+    }
+    machine match_arms(carrier: OmegaWordUpper, idx: i32, acc: OmegaWordUpper, seen: i32) {
+        transition idx >= 0 {
+            true -> match_arm(carrier, self.parser.match_arms[idx], acc)
+            _ -> match_done(carrier, acc, seen)
+        }
+    }
+    machine match_arm(carrier: OmegaWordUpper, choice: OmegaValueMatchArm, acc: OmegaWordUpper) {
+        let arm_up: OmegaWordUpper = self.expr_u64_upper(source, state_index, before, choice.value, -1, 0, depth - 1);
+        transition true { true -> match_arms(carrier, choice.next_arm, omega_word_upper_max(acc, arm_up), 1) }
+    }
+    machine match_done(carrier: OmegaWordUpper, acc: OmegaWordUpper, seen: i32) {
+        transition seen {
+            1 -> return omega_word_upper_min(carrier, acc)
             _ -> return carrier
         }
     }
@@ -1358,7 +1472,8 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let guarded: OmegaWordUpper = omega_word_upper_min(carrier,
             self.place_guard_upper(source, state_index, before, root, offset, guard, truth, depth - 1));
         transition self.preserve_entry_place(state_index, before, root, offset) {
-            1 -> entry_next(root, offset, 0, guarded)
+            1 -> entry_next(root, offset, 0, omega_word_upper_min(guarded,
+                self.entry_word_upper(state_index, root, offset, self.place_fields[expression])))
             _ -> local(root, guarded)
         }
     }
@@ -1369,82 +1484,31 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine entry_bound(root: i32, offset: i32, index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
-        transition (row.root == root) && (row.offset == offset) {
+        transition (row.root == root) && (row.offset == offset) && (row.right >= 0) {
             true -> entry_kind(root, offset, index, row, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
     machine entry_kind(root: i32, offset: i32, index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
         transition row.kind {
-            OmegaEntryBoundKind::UnsignedCeiling ->
-                entry_next(root, offset, index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(row.maximum, row.ceiling_high)))
-            OmegaEntryBoundKind::Interval -> entry_interval(root, offset, index, row, best)
-            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> entry_interval(root, offset, index, row, best)
-            OmegaEntryBoundKind::StrictOrder -> entry_order(root, offset, index, row, 1, best)
-            OmegaEntryBoundKind::InclusiveOrder -> entry_order(root, offset, index, row, 0, best)
-            OmegaEntryBoundKind::EqualOrder -> entry_order(root, offset, index, row, 0, best)
+            OmegaEntryBoundKind::ScaledOrder{scale} -> entry_scaled(root, offset, index, row, scale, best)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> entry_offset(root, offset, index, row, shift, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
-    machine entry_order(root: i32, offset: i32, index: i32, row: OmegaEntryBound, strict: i32, best: OmegaWordUpper) {
-        transition row.right >= 0 {
-            true -> entry_order_scan(root, offset, index, row.right, row.right_offset, row.right_field, strict, 0, best)
+    machine entry_scaled(root: i32, offset: i32, index: i32, row: OmegaEntryBound, scale: i32, best: OmegaWordUpper) {
+        transition scale >= 1 {
+            true -> entry_next(root, offset, index + 1, omega_word_upper_min(best,
+                omega_u64_mul_upper(self.entry_word_upper(state_index, row.right, row.right_offset, row.right_field),
+                    OmegaWordUpper::AtMost(scale, 0))))
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
-    machine entry_order_scan(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, best: OmegaWordUpper) {
-        transition j < self.bound_count[state_index] {
-            true -> entry_order_check(root, offset, index, target_root, target_off, target_fld, strict, j,
-                self.entry_bounds[self.bound_first[state_index] + j], best)
-            _ -> entry_next(root, offset, index + 1, best)
-        }
-    }
-    machine entry_order_check(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, other: OmegaEntryBound, best: OmegaWordUpper) {
-        transition (other.root == target_root) && (other.offset == target_off) && (other.field == target_fld) {
-            true -> entry_order_kind(root, offset, index, target_root, target_off, target_fld, strict, j, other, best)
-            _ -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1, best)
-        }
-    }
-    machine entry_order_kind(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, other: OmegaEntryBound, best: OmegaWordUpper) {
-        transition other.kind {
-            OmegaEntryBoundKind::UnsignedCeiling ->
-                entry_order_apply(root, offset, index, target_root, target_off, target_fld, strict, j, other.maximum, other.ceiling_high, best)
-            OmegaEntryBoundKind::Interval ->
-                entry_order_interval(root, offset, index, target_root, target_off, target_fld, strict, j, other.maximum, best)
-            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} ->
-                entry_order_interval(root, offset, index, target_root, target_off, target_fld, strict, j, other.maximum, best)
-            _ -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1, best)
-        }
-    }
-    machine entry_order_interval(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, maximum: i32, best: OmegaWordUpper) {
-        transition maximum >= 0 {
-            true -> entry_order_apply(root, offset, index, target_root, target_off, target_fld, strict, j, maximum, 0, best)
-            _ -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1, best)
-        }
-    }
-    machine entry_order_apply(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, low: i32, high: i32, best: OmegaWordUpper) {
-        transition strict {
-            0 -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1,
-                omega_word_upper_min(best, OmegaWordUpper::AtMost(low, high)))
-            _ -> entry_order_strict(root, offset, index, target_root, target_off, target_fld, strict, j, low, high, best)
-        }
-    }
-    machine entry_order_strict(root: i32, offset: i32, index: i32, target_root: i32, target_off: i32, target_fld: i32,
-        strict: i32, j: i32, low: i32, high: i32, best: OmegaWordUpper) {
-        transition (low != 0) || (high != 0) {
-            true -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1,
-                omega_word_upper_min(best, OmegaWordUpper::AtMost(omega_previous_limb(low), omega_previous_high(low, high))))
-            _ -> entry_order_scan(root, offset, index, target_root, target_off, target_fld, strict, j + 1, best)
-        }
-    }
-    machine entry_interval(root: i32, offset: i32, index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
-        transition row.maximum >= 0 {
-            true -> entry_next(root, offset, index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(row.maximum, 0)))
+    machine entry_offset(root: i32, offset: i32, index: i32, row: OmegaEntryBound, shift: i32, best: OmegaWordUpper) {
+        transition shift >= 0 {
+            true -> entry_next(root, offset, index + 1, omega_word_upper_min(best,
+                omega_u64_add_upper(self.entry_word_upper(state_index, row.right, row.right_offset, row.right_field),
+                    OmegaWordUpper::AtMost(shift, 0))))
             _ -> entry_next(root, offset, index + 1, best)
         }
     }

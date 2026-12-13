@@ -13513,6 +13513,210 @@ machine main() -> u8 {
     )
 
 
+def wide_mul_transitive_ceilings_scaled_order_converging_rank_and_bool_exits_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data State [copy] {
+    flag: bool;
+    count: u64;
+}
+
+data Found [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine mul_bounded(a: u64, b: u64) -> u64
+    requires a <= 1048576u64
+    requires b <= 1048576u64
+{
+    a * b
+}
+
+machine double_step(x: u64, p: u64, limit: u64) -> u64
+    requires p <= limit
+    requires limit <= 1048576u64
+    requires x <= p + p
+    terminates by limit - p
+{
+    match p < limit {
+        false -> x,
+        true -> match x % 2u64 == 0u64 {
+            true -> double_step(x, p + 1u64, limit),
+            false -> double_step(x + 2u64, p + 1u64, limit)
+        }
+    }
+}
+
+machine large_scale_step(x: u64, cursor: u64, limit: u64) -> u64
+    requires cursor <= limit
+    requires limit <= 1024u64
+    requires x <= cursor * 65536u64
+    terminates by limit - cursor
+{
+    match cursor < limit {
+        false -> x + 1u64,
+        true -> large_scale_step(x, cursor + 1u64, limit)
+    }
+}
+
+machine reverse_range(buf: @mutable [u64], left: u64, right: u64)
+    requires left <= right
+    requires right <= buf.length
+    requires buf.length <= 1048576u64
+    terminates by right - left
+{
+    transition left + 1u64 >= right {
+        true -> {},
+        false -> {
+            let hi: u64 = right - 1u64;
+            let tmp: u64 = buf[left];
+            buf[left] = buf[hi];
+            buf[hi] = tmp;
+            reverse_range(buf, left + 1u64, hi)
+        }
+    }
+}
+
+machine empty_state() -> State
+    ensures result.count == 0u64 && !result.flag
+{
+    State { flag: false, count: 0u64 }
+}
+
+machine active_state() -> State
+    ensures result.flag && result.count == 3u64
+{
+    State { flag: true, count: 3u64 }
+}
+
+machine find_val(s: @[u64], key: u64, idx: u64) -> Found
+    requires idx <= s.length
+    ensures !result.found || result.idx < s.length
+{
+    match idx < s.length {
+        false -> Found { found: false, idx: 0u64 },
+        true -> match s[idx] == key {
+            false -> Found { found: false, idx: 0u64 },
+            true -> {
+                let dup: bool = match idx + 1u64 < s.length {
+                    true -> s[idx + 1u64] == key,
+                    false -> false
+                };
+                match dup {
+                    true -> Found { found: false, idx: 0u64 },
+                    false -> Found { found: true, idx: idx }
+                }
+            }
+        }
+    }
+}
+
+machine direct_probe(s: @[u64], idx: u64) -> Found
+    ensures !result.found || result.idx < s.length
+{
+    Found { found: idx < s.length, idx: idx }
+}
+
+machine main() -> u8 {
+    let m: u64 = mul_bounded(3u64, 7u64);
+    let d: u64 = double_step(1u64, 1u64, 4u64);
+    let sc: u64 = large_scale_step(10u64, 1u64, 3u64);
+    mutable arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    reverse_range(@mutable arr[..], 0u64, 4u64);
+    let st0: State = empty_state();
+    let st1: State = active_state();
+    let f1: Found = find_val(@arr[..], 30u64, 1u64);
+    let f2: Found = direct_probe(@arr[..], 2u64);
+    transition (m == 21u64) && (d == 7u64) && (sc == 11u64) &&
+        (arr[0u64] == 40u64) && (arr[3u64] == 10u64) &&
+        (!st0.flag) && (st0.count == 0u64) &&
+        st1.flag && (st1.count == 3u64) &&
+        f1.found && (f1.idx == 1u64) &&
+        f2.found && (f2.idx == 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "wide-mul-overflow-refused",
+            rb"machine bad(a: u64, b: u64) -> u64 requires a <= 256u64 && b <= 72057594037927936u64 { a * b }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"* b",
+        ),
+        neg_case(
+            "transitive-ceiling-missing-bound-refused",
+            rb"machine bad(s: @[u64], a: u64, b: u64) -> u64 requires a <= b && b <= s.length { a + 1u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "scaled-order-exceeds-scale-refused",
+            rb"machine need(x: u64, p: u64) -> u64 requires x <= p + p { x }" + b"\n"
+            + rb"machine bad(x: u64, p: u64) -> u64 requires p < 100u64 && x <= p + p { need(x + 3u64, p + 1u64) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(x + 3u64, p + 1u64)",
+        ),
+        neg_case(
+            "sub-one-right-off-by-one-refused",
+            rb"machine need(a: u64, b: u64) -> u64 requires a <= b { a }" + b"\n"
+            + rb"machine bad(lo: u64, hi: u64) -> u64 requires lo < hi && hi < 100u64 { need(lo + 1u64, hi - 1u64) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(lo + 1u64, hi - 1u64)",
+        ),
+        neg_case(
+            "converging-rank-decreasing-lo-refused",
+            rb"machine bad(lo: u64, hi: u64) -> u64 requires lo <= hi terminates by hi - lo {" + b"\n"
+            + rb"    match lo > 0u64 && lo < hi { true -> bad(lo - 1u64, hi - 1u64), false -> lo }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(lo - 1u64, hi - 1u64)",
+        ),
+        neg_case(
+            "result-bool-exit-wrong-flag-refused",
+            rb"data State [copy] { flag: bool; }" + b"\n"
+            + rb"machine bad() -> State ensures !result.flag { State { flag: true } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures !result.flag",
+        ),
+        neg_case(
+            "result-exact-const-wrong-val-refused",
+            rb"data State [copy] { count: u64; }" + b"\n"
+            + rb"machine bad() -> State ensures result.count == 0u64 { State { count: 1u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.count == 0u64",
+        ),
+        neg_case(
+            "result-flag-disj-true-oob-refused",
+            rb"data Found [copy] { found: bool; idx: u64; }" + b"\n"
+            + rb"machine bad(s: @[u64]) -> Found ensures !result.found || result.idx < s.length { Found { found: true, idx: s.length } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures !result.found || result.idx < s.length",
+        ),
+    ]
+
+    return (
+        [("wide-mul-transitive-ceilings-scaled-order-converging-rank-and-bool-exits", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -13771,6 +13975,9 @@ if __name__ == "__main__":
     eq_pr85_pos, eq_pr85_neg = equation_difference_and_general_case_arm_body_cases()
     programs.extend(eq_pr85_pos)
     refusals.extend(eq_pr85_neg)
+    wm_pr86_pos, wm_pr86_neg = wide_mul_transitive_ceilings_scaled_order_converging_rank_and_bool_exits_cases()
+    programs.extend(wm_pr86_pos)
+    refusals.extend(wm_pr86_neg)
     run_cases(__doc__, programs, refusals)
 
 
