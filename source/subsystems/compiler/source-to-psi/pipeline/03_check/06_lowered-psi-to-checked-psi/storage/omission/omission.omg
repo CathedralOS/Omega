@@ -33,12 +33,9 @@ public data Seg [copy] {
 }
 
 public data OpInfo [copy] {
-    kind: u8;
     block_id: u64;
     pos_in_block: u64;
-    has_result_place: bool;
     result_place: u64;
-    has_case: bool;
     result_case: u64;
     field_start: u64;
     field_end: u64;
@@ -46,14 +43,17 @@ public data OpInfo [copy] {
     store_dest_seg_start: u64;
     store_dest_seg_end: u64;
     store_val_place: u64;
+    kind: u8;
+    has_result_place: bool;
+    has_case: bool;
     store_val_owned: bool;
     store_val_path_empty: bool;
 }
 
 public data FieldInitEntry [copy] {
     field_id: u64;
-    is_structural: bool;
     source_place: u64;
+    is_structural: bool;
     is_owned: bool;
     path_empty: bool;
 }
@@ -90,11 +90,11 @@ public data TransferLookup [copy] {
 
 public data InitializationDebt [copy] {
     opened_by: u64;
-    has_transferred_to: bool;
     transferred_to: u64;
     root: u64;
     seg_start: u64;
     seg_end: u64;
+    has_transferred_to: bool;
     is_open: bool;
 }
 
@@ -105,8 +105,8 @@ public data DebtBuildResult [copy] {
 }
 
 public data TouchInfo [copy] {
-    at_kind: u8;
     at_id: u64;
+    at_kind: u8;
     how: u8;
     has_cleanup: bool;
     releases: bool;
@@ -653,8 +653,7 @@ machine sort_transfers_step(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let val: TransferRow = transfers[idx];
             insert_transfer_sorted(transfers, idx, val);

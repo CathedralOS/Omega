@@ -55,11 +55,11 @@ public data PatternVisitedEntry [copy] {
 }
 
 public data PatternFrame [copy] {
-    kind: u8;
-    expr_idx: u32;
-    generation: u32;
     next_arm: u64;
     arm_end: u64;
+    expr_idx: u32;
+    generation: u32;
+    kind: u8;
     selected: u8;
 }
 
@@ -71,8 +71,8 @@ public data PatternVisitedTable [copy] {
 }
 
 data VisitedLookup [copy] {
-    found: bool;
     pos: u64;
+    found: bool;
     component: u8;
 }
 
@@ -175,8 +175,7 @@ machine pv_shift_right(
             tbl.entries[cur] = tbl.entries[cur - 1u64];
             pv_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -209,8 +208,7 @@ machine pv_upsert(
                                     };
                                     tbl.len = len + 1u64;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         }
                     }
@@ -226,14 +224,12 @@ machine pv_upsert(
                             };
                             tbl.len = len + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

@@ -18,20 +18,20 @@ public const CV_INVALID_SLOT: u32 = 4294967295u32;
 public const CV_MAX_FILES: u64 = 64u64;
 
 public data CallingTraitRow [copy] {
-    symbol: u32;
     source_id: u64;
-    name_kind: u8;
-    is_boundary: bool;
-    has_refines: bool;
+    symbol: u32;
     type_param_count: u32;
-    binder_kind: u8;
     // For Implementation binder: bound matches policy.symbol with empty args/lifetimes.
     // For Const binder: empty conformance bounds and unconstrained type_ref names policy.symbol.
     policy_target_symbol: u32;
-    conformance_bounds_valid: bool;
     machine_sig_count: u32;
     // For CallingPolicy: unique `plan(BoundarySignature) -> BoundaryPlanResult` check.
     plan_sig_count: u32;
+    name_kind: u8;
+    is_boundary: bool;
+    has_refines: bool;
+    binder_kind: u8;
+    conformance_bounds_valid: bool;
     plan_valid_signature: bool;
 }
 
@@ -114,8 +114,7 @@ machine cv_shift_right(
             tbl.per_file[cur] = tbl.per_file[cur - 1u64];
             cv_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -163,8 +162,7 @@ machine cv_record_file_slot(
                                     };
                                     tbl.per_file_len = len + 1u64;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         }
                     }
@@ -188,14 +186,12 @@ machine cv_record_file_slot(
                             };
                             tbl.per_file_len = len + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -232,8 +228,7 @@ machine cv_scan_traits(
                 _ -> cv_scan_traits(traits, tbl, i + 1u64)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -269,8 +264,7 @@ machine cv_emit_pairs(
                 _ -> cv_emit_pairs(traits, tbl, i + 1u64, n)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

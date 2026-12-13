@@ -16,10 +16,11 @@ public const SHAPE_CONCRETE: u8 = 0u8;
 public const SHAPE_TYPE_PARAMETER: u8 = 1u8;
 
 public data StructuralTypeRow [copy] {
-    type_id: u32;
-    shape: u8;
     identity_hash: u64;
     declaration_identity_hash: u64;
+    type_id: u32;
+    requires_count: u32;
+    shape: u8;
     multiplicity: u8;
     owns_linear_claim: bool;
     no_code_affine_cleanup: bool;
@@ -27,16 +28,15 @@ public data StructuralTypeRow [copy] {
     has_nominal_cleanup: bool;
     has_quotient_carrier: bool;
     has_scalar_restriction: bool;
-    requires_count: u32;
 }
 
 public data GenericStorageSource [copy] {
+    identity_hash: u64;
     storage_type_id: u32;
     parameter_id: u32;
-    parameter_valid: bool;
     ordinal: u32;
+    parameter_valid: bool;
     identity_non_empty: bool;
-    identity_hash: u64;
     multiplicity: u8;
 }
 

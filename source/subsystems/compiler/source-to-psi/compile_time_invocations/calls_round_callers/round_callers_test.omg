@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -111,4 +110,29 @@ public machine test_policy_judging_and_shared_layout_policies()
     require_true(|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_a));
     require_true(|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_b));
     require_true(!|rc|::covers_shared_policy(@shared_out[..], sp_res.count, pol_noschema));
+
+    // Interleaved multi-partition batch in reverse key order:
+    // Part A (target=9, pub=NONE): 2 unique valid plans (total=3 demands) -> 2 adds, 2 callers.
+    // Part B (target=2, pub=INVOCATION): 2 valid + 1 refused (total=3) -> 3 probes + 2 replays = 5 adds, 2 callers.
+    // Part C (target=5, pub=NONE): 1 singleton -> bypassed (0 adds, 0 callers).
+    let pa1: |rc|::PlannedCallRow = make_plan(50u64, 500u64, 1u64, true, 9u64, |rc|::PUB_NONE, false, false);
+    let pa2: |rc|::PlannedCallRow = make_plan(40u64, 400u64, 2u64, true, 9u64, |rc|::PUB_NONE, false, false);
+    let pb1: |rc|::PlannedCallRow = make_plan(30u64, 300u64, 3u64, true, 2u64, |rc|::PUB_INVOCATION, false, false);
+    let pb_bad: |rc|::PlannedCallRow = make_plan(25u64, 250u64, 4u64, true, 2u64, |rc|::PUB_INVOCATION, true, false);
+    let pb2: |rc|::PlannedCallRow = make_plan(20u64, 200u64, 5u64, true, 2u64, |rc|::PUB_INVOCATION, false, false);
+    let pc_single: |rc|::PlannedCallRow = make_plan(10u64, 100u64, 6u64, true, 5u64, |rc|::PUB_NONE, false, false);
+    let interleaved: [|rc|::PlannedCallRow; 7] = [pa1, pb1, pc_single, pb_bad, pa2, pb2, pa1];
+    mutable multi_groups: [|rc|::FrozenGroupRow; 8];
+    mutable multi_callers: [|rc|::FrozenCallerRow; 16];
+    let mres: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@interleaved[..], @mutable multi_groups[..], @mutable multi_callers[..]);
+    require_true(mres.group_count == 2u64 && mres.caller_count == 4u64 && mres.add_invocations == 7u64);
+    require_true(multi_groups[0u64].target_id == 9u64 && multi_groups[0u64].caller_len == 2u64);
+    require_true(multi_groups[1u64].target_id == 2u64 && multi_groups[1u64].caller_len == 2u64);
+    require_true(|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pa1, |rc|::PUB_NONE).found);
+    require_true(|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pa1, |rc|::PUB_NONE).found);
+    require_true(!|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pa1, |rc|::PUB_NONE).found);
+    require_true(|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pa2, |rc|::PUB_NONE).found);
+    require_true(|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pb2, |rc|::PUB_INVOCATION).found);
+    require_true(!|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pb_bad, |rc|::PUB_INVOCATION).found);
+    require_true(!|rc|::take_round_caller(@multi_groups[..], mres.group_count, @mutable multi_callers[..], pc_single, |rc|::PUB_NONE).found);
 }

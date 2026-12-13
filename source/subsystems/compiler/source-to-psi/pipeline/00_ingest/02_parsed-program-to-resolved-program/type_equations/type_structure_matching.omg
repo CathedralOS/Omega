@@ -65,26 +65,26 @@ public data TemplateParam [copy] {
 }
 
 public data TypeNode [copy] {
-    kind: u32;
     name_hash: u64;
+    lifetime_hash: u64;
+    length_param_hash: u64;
+    length_value: i64;
+    kind: u32;
     decl_id: u32;
     closed_identity: u32;
-    is_integer_family: bool;
     integer_sign: u32;
     element_or_carrier: u32;
     access: u32;
-    has_lifetime: bool;
-    lifetime_hash: u64;
-    length_is_param: bool;
-    length_param_hash: u64;
-    length_value: i64;
-    bool_value: bool;
-    is_bool_literal: bool;
-    is_int_literal: bool;
     arg_start: u32;
     arg_count: u32;
     param_spec_start: u32;
     param_spec_count: u32;
+    is_integer_family: bool;
+    has_lifetime: bool;
+    length_is_param: bool;
+    bool_value: bool;
+    is_bool_literal: bool;
+    is_int_literal: bool;
 }
 
 public data ConstructorParamSpec [copy] {

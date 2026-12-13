@@ -10,15 +10,20 @@ public const PROG_NONE: u8 = 0u8;
 public const PROG_FROZEN: u8 = 1u8;
 public const PROG_CHECKED: u8 = 2u8;
 
+const CMP_LT: u8 = 0u8;
+const CMP_EQ: u8 = 1u8;
+const CMP_GT: u8 = 2u8;
+const NO_MEMBER_LINK: u8 = 32u8;
+
 public data PlannedCallRow [copy] {
     requester: u64;
-    callee_is_requirement: bool;
     callee_symbol: u64;
     args_hash: u64;
-    has_selected: bool;
     selected_symbol: u64;
-    has_target: bool;
     target_id: u64;
+    callee_is_requirement: bool;
+    has_selected: bool;
+    has_target: bool;
     publication: u8;
     will_refuse: bool;
     has_schema_type: bool;
@@ -26,11 +31,11 @@ public data PlannedCallRow [copy] {
 
 public data SharedPolicyRow [copy] {
     requester: u64;
-    callee_is_requirement: bool;
     callee_symbol: u64;
-    has_selected: bool;
     selected_symbol: u64;
     caller_id: u64;
+    callee_is_requirement: bool;
+    has_selected: bool;
 }
 
 public data SharedPolicyBuildResult [copy] {
@@ -46,12 +51,12 @@ public data FrozenCallerRow [copy] {
 }
 
 public data FrozenGroupRow [copy] {
-    has_target: bool;
     target_id: u64;
-    publication: u8;
-    checked: bool;
     caller_start: u64;
     caller_len: u64;
+    has_target: bool;
+    publication: u8;
+    checked: bool;
 }
 
 public data FreezeRoundResult [copy] {
@@ -66,7 +71,162 @@ public data TakeResult [copy] {
     caller_index: u64;
 }
 
-// --- Plan identity predicates ---
+// --- Plan identity predicates & total-order comparators ---
+
+machine cmp_u64(
+    left: u64,
+    right: u64
+) -> u8 {
+    match left < right {
+        true -> CMP_LT,
+        false ->
+            match left > right {
+                true -> CMP_GT,
+                false -> CMP_EQ
+            }
+    }
+}
+
+machine cmp_u8(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left < right {
+        true -> CMP_LT,
+        false ->
+            match left > right {
+                true -> CMP_GT,
+                false -> CMP_EQ
+            }
+    }
+}
+
+machine cmp_bool(
+    left: bool,
+    right: bool
+) -> u8 {
+    match left == right {
+        true -> CMP_EQ,
+        false ->
+            match right {
+                true -> CMP_LT,
+                false -> CMP_GT
+            }
+    }
+}
+
+machine shared_policy_key_cmp(
+    left: PlannedCallRow,
+    right: PlannedCallRow
+) -> u8 {
+    let req_cmp: u8 = cmp_u64(left.requester, right.requester);
+    match req_cmp != CMP_EQ {
+        true -> req_cmp,
+        false -> {
+            let is_req_cmp: u8 = cmp_bool(left.callee_is_requirement, right.callee_is_requirement);
+            match is_req_cmp != CMP_EQ {
+                true -> is_req_cmp,
+                false -> {
+                    let callee_cmp: u8 = cmp_u64(left.callee_symbol, right.callee_symbol);
+                    match callee_cmp != CMP_EQ {
+                        true -> callee_cmp,
+                        false -> {
+                            let has_sel_cmp: u8 = cmp_bool(left.has_selected, right.has_selected);
+                            match has_sel_cmp != CMP_EQ {
+                                true -> has_sel_cmp,
+                                false ->
+                                    match left.has_selected {
+                                        true -> cmp_u64(left.selected_symbol, right.selected_symbol),
+                                        false -> CMP_EQ
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_key_cmp(
+    left_has_target: bool,
+    left_target_id: u64,
+    left_publication: u8,
+    right_has_target: bool,
+    right_target_id: u64,
+    right_publication: u8
+) -> u8 {
+    let has_target_cmp: u8 = cmp_bool(left_has_target, right_has_target);
+    match has_target_cmp != CMP_EQ {
+        true -> has_target_cmp,
+        false -> {
+            let target_cmp: u8 = match left_has_target {
+                true -> cmp_u64(left_target_id, right_target_id),
+                false -> CMP_EQ
+            };
+            match target_cmp != CMP_EQ {
+                true -> target_cmp,
+                false -> cmp_u8(left_publication, right_publication)
+            }
+        }
+    }
+}
+
+machine planned_call_cmp(
+    left: PlannedCallRow,
+    right: PlannedCallRow
+) -> u8 {
+    let policy_cmp: u8 = shared_policy_key_cmp(left, right);
+    match policy_cmp != CMP_EQ {
+        true -> policy_cmp,
+        false -> {
+            let args_cmp: u8 = cmp_u64(left.args_hash, right.args_hash);
+            match args_cmp != CMP_EQ {
+                true -> args_cmp,
+                false -> {
+                    let has_target_cmp: u8 = cmp_bool(left.has_target, right.has_target);
+                    match has_target_cmp != CMP_EQ {
+                        true -> has_target_cmp,
+                        false ->
+                            match left.has_target {
+                                true -> cmp_u64(left.target_id, right.target_id),
+                                false -> CMP_EQ
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_sorted_indices_right(
+    sorted_indices: @mutable [u64],
+    insert_pos: u64,
+    cursor: u64
+)
+    requires insert_pos <= cursor && cursor < sorted_indices.length
+    terminates by cursor - insert_pos
+{
+    match cursor > insert_pos {
+        false -> {},
+        true -> {
+            sorted_indices[cursor] = sorted_indices[cursor - 1u64];
+            shift_sorted_indices_right(sorted_indices, insert_pos, cursor - 1u64)
+        }
+    }
+}
+
+machine insert_sorted_index(
+    sorted_indices: @mutable [u64],
+    count: u64,
+    insert_pos: u64,
+    new_index: u64
+)
+    requires insert_pos <= count && count < sorted_indices.length
+{
+    shift_sorted_indices_right(sorted_indices, insert_pos, count);
+    sorted_indices[insert_pos] = new_index;
+}
 
 public machine shared_policy_key_eq(
     a: PlannedCallRow,
@@ -94,47 +254,87 @@ machine target_eq(
 
 // --- SharedLayoutPolicies (`SharedLayoutPolicies::build`, `covers`, `lookup`) ---
 
-machine contains_policy_plan_loop(
+machine lower_bound_policy_plan(
     unique: @[PlannedCallRow],
-    len: u64,
+    sorted_indices: @[u64],
+    unique_len: u64,
     plan: PlannedCallRow,
-    idx: u64
-) -> bool
-    requires len <= unique.length && idx <= len
-    terminates by len - idx
+    low: u64,
+    span: u64
+) -> u64
+    requires unique_len <= unique.length
+    requires unique_len <= sorted_indices.length
+    requires low <= unique_len
+    requires span <= unique_len - low
+    ensures result <= unique_len
+    terminates by span
 {
-    match idx < len {
-        false -> false,
-        true ->
-            match shared_policy_key_eq(unique[idx], plan) {
-                true -> true,
-                false -> contains_policy_plan_loop(unique, len, plan, idx + 1u64)
+    match span > 0u64 {
+        false -> low,
+        true -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < unique_len - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    let slot: u64 = sorted_indices[mid];
+                    let go_right: bool = match slot < unique_len && slot < unique.length {
+                        false -> true,
+                        true -> shared_policy_key_cmp(unique[slot], plan) == CMP_LT
+                    };
+                    match go_right {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_low <= unique_len && rem <= unique_len - next_low {
+                                true -> lower_bound_policy_plan(unique, sorted_indices, unique_len, plan, next_low, rem),
+                                false -> low
+                            }
+                        },
+                        false -> lower_bound_policy_plan(unique, sorted_indices, unique_len, plan, low, half)
+                    }
+                }
             }
+        }
     }
 }
 
 machine dedup_policy_plans_loop(
     plans: @[PlannedCallRow],
-    idx: u64,
+    plan_index: u64,
     unique: @mutable [PlannedCallRow],
-    ulen: u64
+    sorted_indices: @mutable [u64],
+    unique_len: u64
 ) -> u64
-    requires idx <= plans.length && ulen <= unique.length
+    requires plan_index <= plans.length && unique_len <= unique.length && unique_len <= sorted_indices.length
     ensures result <= unique.length
-    terminates by plans.length - idx
+    terminates by plans.length - plan_index
 {
-    match idx < plans.length {
-        false -> ulen,
+    match plan_index < plans.length {
+        false -> unique_len,
         true -> {
-            let p: PlannedCallRow = plans[idx];
-            match contains_policy_plan_loop(@unique[..], ulen, p, 0u64) {
-                true -> dedup_policy_plans_loop(plans, idx + 1u64, unique, ulen),
+            let plan: PlannedCallRow = plans[plan_index];
+            let pos: u64 = lower_bound_policy_plan(@unique[..], @sorted_indices[..], unique_len, plan, 0u64, unique_len);
+            let already_present: bool = match pos < unique_len {
+                false -> false,
+                true -> {
+                    let slot: u64 = sorted_indices[pos];
+                    match slot < unique_len {
+                        true -> shared_policy_key_eq(unique[slot], plan),
+                        false -> false
+                    }
+                }
+            };
+            match already_present {
+                true -> dedup_policy_plans_loop(plans, plan_index + 1u64, unique, sorted_indices, unique_len),
                 false ->
-                    match ulen < unique.length {
-                        false -> ulen,
+                    match unique_len < unique.length && unique_len < sorted_indices.length {
+                        false -> unique_len,
                         true -> {
-                            unique[ulen] = p;
-                            dedup_policy_plans_loop(plans, idx + 1u64, unique, ulen + 1u64)
+                            unique[unique_len] = plan;
+                            insert_sorted_index(sorted_indices, unique_len, pos, unique_len);
+                            dedup_policy_plans_loop(plans, plan_index + 1u64, unique, sorted_indices, unique_len + 1u64)
                         }
                     }
             }
@@ -195,7 +395,8 @@ public machine build_shared_layout_policies(
         true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
         false -> {
             mutable unique: [PlannedCallRow; 32];
-            let ulen: u64 = dedup_policy_plans_loop(plans, 0u64, @mutable unique[..], 0u64);
+            mutable sorted_indices: [u64; 32];
+            let ulen: u64 = dedup_policy_plans_loop(plans, 0u64, @mutable unique[..], @mutable sorted_indices[..], 0u64);
             match ulen == 0u64 {
                 true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
                 false -> {
@@ -256,58 +457,130 @@ public machine covers_shared_policy(
 // --- RoundCallers partitioning, deduplication & single clean replay (`RoundCallers::freeze`) ---
 
 data PartitionMeta [copy] {
-    has_target: bool;
     target_id: u64;
-    publication: u8;
     total_count: u64;
+    has_target: bool;
+    publication: u8;
+    first_member: u8;
+    last_member: u8;
 }
 
 data MemberBucket [copy] {
-    part_idx: u64;
     plan: PlannedCallRow;
     count: u64;
+    part_idx: u32;
+    next_member: u8;
 }
 
-machine find_partition_loop(
+machine lower_bound_partition(
     parts: @[PartitionMeta],
-    plen: u64,
+    part_sorted: @[u64],
+    part_len: u64,
     has_target: bool,
     target_id: u64,
     publication: u8,
-    idx: u64
+    low: u64,
+    span: u64
 ) -> u64
-    requires plen <= parts.length && idx <= plen
-    terminates by plen - idx
+    requires part_len <= parts.length
+    requires part_len <= part_sorted.length
+    requires low <= part_len
+    requires span <= part_len - low
+    ensures result <= part_len
+    terminates by span
 {
-    match idx < plen {
-        false -> plen,
+    match span > 0u64 {
+        false -> low,
         true -> {
-            let pm: PartitionMeta = parts[idx];
-            match target_eq(pm.has_target, pm.target_id, has_target, target_id) && pm.publication == publication {
-                true -> idx,
-                false -> find_partition_loop(parts, plen, has_target, target_id, publication, idx + 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < part_len - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    let slot: u64 = part_sorted[mid];
+                    let go_right: bool = match slot < part_len && slot < parts.length {
+                        false -> true,
+                        true -> {
+                            let meta: PartitionMeta = parts[slot];
+                            partition_key_cmp(meta.has_target, meta.target_id, meta.publication, has_target, target_id, publication) == CMP_LT
+                        }
+                    };
+                    match go_right {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_low <= part_len && rem <= part_len - next_low {
+                                true -> lower_bound_partition(parts, part_sorted, part_len, has_target, target_id, publication, next_low, rem),
+                                false -> low
+                            }
+                        },
+                        false -> lower_bound_partition(parts, part_sorted, part_len, has_target, target_id, publication, low, half)
+                    }
+                }
             }
         }
     }
 }
 
-machine find_member_loop(
+machine member_key_cmp(
+    left_part_index: u64,
+    left_plan: PlannedCallRow,
+    right_part_index: u64,
+    right_plan: PlannedCallRow
+) -> u8 {
+    let part_cmp: u8 = cmp_u64(left_part_index, right_part_index);
+    match part_cmp != CMP_EQ {
+        true -> part_cmp,
+        false -> planned_call_cmp(left_plan, right_plan)
+    }
+}
+
+machine lower_bound_member(
     members: @[MemberBucket],
-    mlen: u64,
-    part_idx: u64,
+    member_sorted: @[u64],
+    member_len: u64,
+    part_index: u64,
     plan: PlannedCallRow,
-    idx: u64
+    low: u64,
+    span: u64
 ) -> u64
-    requires mlen <= members.length && idx <= mlen
-    terminates by mlen - idx
+    requires member_len <= members.length
+    requires member_len <= member_sorted.length
+    requires low <= member_len
+    requires span <= member_len - low
+    ensures result <= member_len
+    terminates by span
 {
-    match idx < mlen {
-        false -> mlen,
+    match span > 0u64 {
+        false -> low,
         true -> {
-            let mb: MemberBucket = members[idx];
-            match mb.part_idx == part_idx && planned_call_eq(mb.plan, plan) {
-                true -> idx,
-                false -> find_member_loop(members, mlen, part_idx, plan, idx + 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < member_len - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    let slot: u64 = member_sorted[mid];
+                    let go_right: bool = match slot < member_len && slot < members.length {
+                        false -> true,
+                        true -> {
+                            let bucket: MemberBucket = members[slot];
+                            member_key_cmp(bucket.part_idx as u64, bucket.plan, part_index, plan) == CMP_LT
+                        }
+                    };
+                    match go_right {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_low <= member_len && rem <= member_len - next_low {
+                                true -> lower_bound_member(members, member_sorted, member_len, part_index, plan, next_low, rem),
+                                false -> low
+                            }
+                        },
+                        false -> lower_bound_member(members, member_sorted, member_len, part_index, plan, low, half)
+                    }
+                }
             }
         }
     }
@@ -320,63 +593,152 @@ data PartitionAccum [copy] {
 
 machine partition_plans_loop(
     plans: @[PlannedCallRow],
-    idx: u64,
+    plan_index: u64,
     parts: @mutable [PartitionMeta],
-    plen: u64,
+    part_sorted: @mutable [u64],
+    part_len: u64,
     members: @mutable [MemberBucket],
-    mlen: u64
+    member_sorted: @mutable [u64],
+    member_len: u64
 ) -> PartitionAccum
-    requires idx <= plans.length && plen <= parts.length && mlen <= members.length
+    requires plan_index <= plans.length
+    requires part_len <= parts.length && part_len <= part_sorted.length && part_len <= 32u64
+    requires member_len <= members.length && member_len <= member_sorted.length && member_len <= 32u64
     ensures result.part_count <= parts.length && result.member_count <= members.length
-    terminates by plans.length - idx
+    terminates by plans.length - plan_index
 {
-    match idx < plans.length {
-        false -> PartitionAccum { part_count: plen, member_count: mlen },
+    match plan_index < plans.length {
+        false -> PartitionAccum { part_count: part_len, member_count: member_len },
         true -> {
-            let p: PlannedCallRow = plans[idx];
-            let pidx: u64 = find_partition_loop(@parts[..], plen, p.has_target, p.target_id, p.publication, 0u64);
-            match pidx < plen {
+            let plan: PlannedCallRow = plans[plan_index];
+            let part_pos: u64 = lower_bound_partition(@parts[..], @part_sorted[..], part_len, plan.has_target, plan.target_id, plan.publication, 0u64, part_len);
+            let found_part_index: u64 = match part_pos < part_len {
+                false -> part_len,
                 true -> {
-                    let old_pm: PartitionMeta = parts[pidx];
-                    parts[pidx] = PartitionMeta {
-                        has_target: old_pm.has_target,
-                        target_id: old_pm.target_id,
-                        publication: old_pm.publication,
-                        total_count: old_pm.total_count +% 1u64
-                    };
-                    let midx: u64 = find_member_loop(@members[..], mlen, pidx, p, 0u64);
-                    match midx < mlen {
+                    let candidate: u64 = part_sorted[part_pos];
+                    match candidate < part_len {
+                        false -> part_len,
                         true -> {
-                            let old_m: MemberBucket = members[midx];
-                            members[midx] = MemberBucket {
-                                part_idx: old_m.part_idx,
-                                plan: old_m.plan,
-                                count: old_m.count +% 1u64
+                            let meta: PartitionMeta = parts[candidate];
+                            match target_eq(meta.has_target, meta.target_id, plan.has_target, plan.target_id) && meta.publication == plan.publication {
+                                true -> candidate,
+                                false -> part_len
+                            }
+                        }
+                    }
+                }
+            };
+            match found_part_index < part_len {
+                true -> {
+                    let old_meta: PartitionMeta = parts[found_part_index];
+                    let member_pos: u64 = lower_bound_member(@members[..], @member_sorted[..], member_len, found_part_index, plan, 0u64, member_len);
+                    let found_member_index: u64 = match member_pos < member_len {
+                        false -> member_len,
+                        true -> {
+                            let candidate: u64 = member_sorted[member_pos];
+                            match candidate < member_len {
+                                false -> member_len,
+                                true -> {
+                                    let bucket: MemberBucket = members[candidate];
+                                    match (bucket.part_idx as u64) == found_part_index && planned_call_eq(bucket.plan, plan) {
+                                        true -> candidate,
+                                        false -> member_len
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match found_member_index < member_len {
+                        true -> {
+                            parts[found_part_index] = PartitionMeta {
+                                target_id: old_meta.target_id,
+                                total_count: old_meta.total_count +% 1u64,
+                                has_target: old_meta.has_target,
+                                publication: old_meta.publication,
+                                first_member: old_meta.first_member,
+                                last_member: old_meta.last_member
                             };
-                            partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen)
+                            let old_bucket: MemberBucket = members[found_member_index];
+                            members[found_member_index] = MemberBucket {
+                                plan: old_bucket.plan,
+                                count: old_bucket.count +% 1u64,
+                                part_idx: old_bucket.part_idx,
+                                next_member: old_bucket.next_member
+                            };
+                            partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len)
                         },
                         false ->
-                            match mlen < members.length {
-                                false -> partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen),
+                            match member_len < members.length && member_len < member_sorted.length && member_len < 32u64 {
+                                false -> {
+                                    parts[found_part_index] = PartitionMeta {
+                                        target_id: old_meta.target_id,
+                                        total_count: old_meta.total_count +% 1u64,
+                                        has_target: old_meta.has_target,
+                                        publication: old_meta.publication,
+                                        first_member: old_meta.first_member,
+                                        last_member: old_meta.last_member
+                                    };
+                                    partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len)
+                                },
                                 true -> {
-                                    members[mlen] = MemberBucket { part_idx: pidx, plan: p, count: 1u64 };
-                                    partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen + 1u64)
+                                    let new_member_u8: u8 = member_len as u8;
+                                    let tail_index: u64 = old_meta.last_member as u64;
+                                    match tail_index < member_len {
+                                        true -> {
+                                            let tail_bucket: MemberBucket = members[tail_index];
+                                            members[tail_index] = MemberBucket {
+                                                plan: tail_bucket.plan,
+                                                count: tail_bucket.count,
+                                                part_idx: tail_bucket.part_idx,
+                                                next_member: new_member_u8
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    parts[found_part_index] = PartitionMeta {
+                                        target_id: old_meta.target_id,
+                                        total_count: old_meta.total_count +% 1u64,
+                                        has_target: old_meta.has_target,
+                                        publication: old_meta.publication,
+                                        first_member: old_meta.first_member,
+                                        last_member: new_member_u8
+                                    };
+                                    members[member_len] = MemberBucket {
+                                        plan: plan,
+                                        count: 1u64,
+                                        part_idx: found_part_index as u32,
+                                        next_member: NO_MEMBER_LINK
+                                    };
+                                    insert_sorted_index(member_sorted, member_len, member_pos, member_len);
+                                    partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len + 1u64)
                                 }
                             }
                     }
                 },
                 false ->
-                    match plen < parts.length && mlen < members.length {
-                        false -> partition_plans_loop(plans, idx + 1u64, parts, plen, members, mlen),
+                    match part_len < parts.length && part_len < part_sorted.length && part_len < 32u64 && member_len < members.length && member_len < member_sorted.length
+                            && member_len < 32u64 {
+                        false -> partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len),
                         true -> {
-                            parts[plen] = PartitionMeta {
-                                has_target: p.has_target,
-                                target_id: p.target_id,
-                                publication: p.publication,
-                                total_count: 1u64
+                            let new_member_u8: u8 = member_len as u8;
+                            parts[part_len] = PartitionMeta {
+                                target_id: plan.target_id,
+                                total_count: 1u64,
+                                has_target: plan.has_target,
+                                publication: plan.publication,
+                                first_member: new_member_u8,
+                                last_member: new_member_u8
                             };
-                            members[mlen] = MemberBucket { part_idx: plen, plan: p, count: 1u64 };
-                            partition_plans_loop(plans, idx + 1u64, parts, plen + 1u64, members, mlen + 1u64)
+                            insert_sorted_index(part_sorted, part_len, part_pos, part_len);
+                            let member_pos: u64 = lower_bound_member(@members[..], @member_sorted[..], member_len, part_len, plan, 0u64, member_len);
+                            members[member_len] = MemberBucket {
+                                plan: plan,
+                                count: 1u64,
+                                part_idx: part_len as u32,
+                                next_member: NO_MEMBER_LINK
+                            };
+                            insert_sorted_index(member_sorted, member_len, member_pos, member_len);
+                            partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len + 1u64, members, member_sorted, member_len + 1u64)
                         }
                     }
             }
@@ -393,10 +755,10 @@ data ProbePartitionResult [copy] {
 
 machine probe_partition_members_loop(
     members: @[MemberBucket],
-    mlen: u64,
-    pidx: u64,
-    group_idx: u64,
-    idx: u64,
+    member_len: u64,
+    group_index: u64,
+    current_member: u64,
+    remaining_budget: u64,
     out_callers: @mutable [FrozenCallerRow],
     out_cursor: u64,
     valid_unique: u64,
@@ -404,10 +766,10 @@ machine probe_partition_members_loop(
     probed_unique: u64,
     had_refusal: bool
 ) -> ProbePartitionResult
-    requires mlen <= members.length && idx <= mlen && out_cursor <= out_callers.length
-    terminates by mlen - idx
+    requires member_len <= members.length && out_cursor <= out_callers.length
+    terminates by remaining_budget
 {
-    match idx < mlen {
+    match remaining_budget > 0u64 && current_member < member_len {
         false -> ProbePartitionResult {
                 valid_unique: valid_unique,
                 valid_total: valid_total,
@@ -415,32 +777,33 @@ machine probe_partition_members_loop(
                 had_refusal: had_refusal
             },
         true -> {
-            let mb: MemberBucket = members[idx];
-            match mb.part_idx != pidx {
+            let bucket: MemberBucket = members[current_member];
+            let next_member: u64 = bucket.next_member as u64;
+            let next_probed: u64 = probed_unique +% 1u64;
+            match bucket.plan.will_refuse {
                 true ->
                     probe_partition_members_loop(
                         members,
-                        mlen,
-                        pidx,
-                        group_idx,
-                        idx + 1u64,
+                        member_len,
+                        group_index,
+                        next_member,
+                        remaining_budget - 1u64,
                         out_callers,
                         out_cursor,
                         valid_unique,
                         valid_total,
-                        probed_unique,
-                        had_refusal
+                        next_probed,
+                        true
                     ),
-                false -> {
-                    let next_probed: u64 = probed_unique +% 1u64;
-                    match mb.plan.will_refuse {
-                        true ->
+                false ->
+                    match out_cursor < out_callers.length {
+                        false ->
                             probe_partition_members_loop(
                                 members,
-                                mlen,
-                                pidx,
-                                group_idx,
-                                idx + 1u64,
+                                member_len,
+                                group_index,
+                                next_member,
+                                remaining_budget - 1u64,
                                 out_callers,
                                 out_cursor,
                                 valid_unique,
@@ -448,41 +811,27 @@ machine probe_partition_members_loop(
                                 next_probed,
                                 true
                             ),
-                        false ->
-                            match out_cursor < out_callers.length {
-                                false ->
-                                    probe_partition_members_loop(
-                                        members,
-                                        mlen,
-                                        pidx,
-                                        group_idx,
-                                        idx + 1u64,
-                                        out_callers,
-                                        out_cursor,
-                                        valid_unique,
-                                        valid_total,
-                                        next_probed,
-                                        true
-                                    ),
-                                true -> {
-                                    out_callers[out_cursor] = FrozenCallerRow { group_index: group_idx, plan: mb.plan, remaining: mb.count };
-                                    probe_partition_members_loop(
-                                        members,
-                                        mlen,
-                                        pidx,
-                                        group_idx,
-                                        idx + 1u64,
-                                        out_callers,
-                                        out_cursor + 1u64,
-                                        valid_unique +% 1u64,
-                                        valid_total +% mb.count,
-                                        next_probed,
-                                        had_refusal
-                                    )
-                                }
-                            }
+                        true -> {
+                            out_callers[out_cursor] = FrozenCallerRow {
+                                group_index: group_index,
+                                plan: bucket.plan,
+                                remaining: bucket.count
+                            };
+                            probe_partition_members_loop(
+                                members,
+                                member_len,
+                                group_index,
+                                next_member,
+                                remaining_budget - 1u64,
+                                out_callers,
+                                out_cursor + 1u64,
+                                valid_unique +% 1u64,
+                                valid_total +% bucket.count,
+                                next_probed,
+                                had_refusal
+                            )
+                        }
                     }
-                }
             }
         }
     }
@@ -516,7 +865,19 @@ machine materialize_partitions_loop(
             match pm.total_count <= 1u64 || glen >= out_groups.length {
                 true -> materialize_partitions_loop(parts, plen, members, mlen, pidx + 1u64, out_groups, glen, out_callers, clen, add_invocations),
                 false -> {
-                    let pr: ProbePartitionResult = probe_partition_members_loop(members, mlen, pidx, glen, 0u64, out_callers, clen, 0u64, 0u64, 0u64, false);
+                    let pr: ProbePartitionResult = probe_partition_members_loop(
+                        members,
+                        mlen,
+                        glen,
+                        pm.first_member as u64,
+                        mlen,
+                        out_callers,
+                        clen,
+                        0u64,
+                        0u64,
+                        0u64,
+                        false
+                    );
                     let adds_after_probe: u64 = add_invocations +% pr.probed_unique;
                     match pr.valid_total <= 1u64 || pr.valid_unique > out_callers.length - clen {
                         true -> materialize_partitions_loop(parts, plen, members, mlen, pidx + 1u64, out_groups, glen, out_callers, clen, adds_after_probe),
@@ -565,8 +926,19 @@ public machine partition_and_freeze_round_callers(
         true -> FreezeRoundResult { group_count: 0u64, caller_count: 0u64, add_invocations: 0u64 },
         false -> {
             mutable parts: [PartitionMeta; 32];
+            mutable part_sorted: [u64; 32];
             mutable members: [MemberBucket; 32];
-            let acc: PartitionAccum = partition_plans_loop(plans, 0u64, @mutable parts[..], 0u64, @mutable members[..], 0u64);
+            mutable member_sorted: [u64; 32];
+            let acc: PartitionAccum = partition_plans_loop(
+                plans,
+                0u64,
+                @mutable parts[..],
+                @mutable part_sorted[..],
+                0u64,
+                @mutable members[..],
+                @mutable member_sorted[..],
+                0u64
+            );
             materialize_partitions_loop(@parts[..], acc.part_count, @members[..], acc.member_count, 0u64, out_groups, 0u64, out_callers, 0u64, 0u64)
         }
     }
@@ -606,8 +978,7 @@ machine judge_policy_groups_loop(
     terminates by glen - idx
 {
     match idx < glen {
-        false -> {
-        },
+        false -> {},
         true -> {
             let g: FrozenGroupRow = groups[idx];
             match g.publication != PUB_NONE {
@@ -624,12 +995,10 @@ machine judge_policy_groups_loop(
                                 caller_len: g.caller_len
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             judge_policy_groups_loop(groups, glen, callers, idx + 1u64)
         }

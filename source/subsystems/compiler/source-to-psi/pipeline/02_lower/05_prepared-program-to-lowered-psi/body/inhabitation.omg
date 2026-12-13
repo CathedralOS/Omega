@@ -23,14 +23,14 @@ const MAX_TABLE_COUNT: u64 = 4294967295u64;
 
 public data TypeContractRow [copy] {
     type_id: u64;
-    shape_kind: u8;
-    case_count: u32;
     array_length: u64;
     element_type_id: u64;
-    requires_false: bool;
     excluded_case_mask: u64;
+    case_count: u32;
     field_start: u32;
     field_end: u32;
+    shape_kind: u8;
+    requires_false: bool;
 }
 
 public data OwnedFieldEdge [copy] {
@@ -469,16 +469,14 @@ machine init_types_step(
     terminates by total_len - index
 {
     transition index == total_len {
-        true -> {
-        },
+        true -> {},
         false -> {
             let row: TypeContractRow = contracts[index];
             match index >= dense_count && index - dense_count < sparse_ids.length {
                 true -> {
                     sparse_ids[index - dense_count] = row.type_id;
                 },
-                false -> {
-                }
+                false -> {}
             };
             let is_sum: bool = row.shape_kind == SHAPE_SUM;
             let declared_cases: u32 = match is_sum {

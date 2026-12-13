@@ -22,15 +22,15 @@ public const MAX_REQUIRED_PATHS: u64 = 16u64;
 
 public data RetainedProviderEntry [copy] {
     selection_id: u64;
+    subject_path_id: u64;
+    record_path_id: u64;
+    application_path_id: u64;
     has_target: bool;
     target_kind: u8;
-    subject_path_id: u64;
     subject_stratum: u8;
-    record_path_id: u64;
     record_stratum: u8;
     has_application_anchor: bool;
     application_source_present: bool;
-    application_path_id: u64;
     application_stratum: u8;
 }
 
@@ -226,8 +226,7 @@ machine insert_sorted_unique_path(
         terminates by write_index - stop_index
     {
         match write_index == stop_index {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let prev_index: u64 = write_index - 1u64;
                 items[write_index] = items[prev_index];
