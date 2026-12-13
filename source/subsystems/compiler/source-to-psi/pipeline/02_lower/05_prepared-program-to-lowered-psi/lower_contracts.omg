@@ -10,6 +10,29 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 
+// finish_ch copies the enclosing tuple into a distinct child row and
+// registers its concrete declaration. read_specialization checks that
+// exact row and declaration before inspecting the shared template.
+// The concrete parent and the template parent must identify the same owner.
+machine owns_contract_types(
+    program: @|pops|::ProgramArena,
+    declaration: u64,
+    template: u64
+) -> bool {
+    transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS && template > 0 && template <= program.decl_count
+            && template < |arena|::MAX_DECLS {
+        true -> {
+            let selected: |ptab|::Decl = program.decls[declaration];
+            let origin: u64 = selected.mono_origin_decl;
+            let parent: u64 = selected.parent_decl;
+            origin == template || (origin > 0 && origin <= program.decl_count && origin < |arena|::MAX_DECLS && parent > 0 && parent <= program.decl_count
+                && parent < |arena|::MAX_DECLS && selected.kind == |arena|::DECL_MACHINE && program.decls[origin].parent_decl == template && program.decls[parent].mono_origin_decl == template
+                && program.decls[parent].mono_id > 0)
+        },
+        _ -> false
+    }
+}
+
 // Contract substitutions are valid only for the declaration that owns the
 // specialization. A MonoId can refer to another declaration in a fresh table.
 public machine machine_contract_substitution(
@@ -32,7 +55,11 @@ public machine machine_contract_substitution(
         let machine_decl: |ptab|::Decl = program.decls[declaration];
         let specialization: u64 = machine_decl.mono_id;
         transition machine_decl.mono_origin_decl > 0 && specialization > 0 && specialization <= specializations.mono_count && specialization < |mcor|::MAX_MONOS
-                && specializations.concrete_decl[specialization] == declaration && specializations.template_decl[specialization] == machine_decl.mono_origin_decl {
+                && specializations.concrete_decl[specialization] == declaration && owns_contract_types(
+                program,
+                declaration,
+                specializations.template_decl[specialization]
+            ) {
             true -> |mcor|::load_subst(specializations, specialization),
             _ -> |mono|::empty_subst()
         }
@@ -903,6 +930,69 @@ machine hash_pred_tf_args(
     }
 }
 
+// A type equation inside a runtime predicate observes the closed generic
+// substitution. Keep it as an erased Boolean so the ordinary checker
+// still proves the entire predicate, including every runtime conjunct.
+machine scalar_type_equation(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    tokens: @|lex|::SmallTokenStream,
+    token: u64,
+    base: u64,
+    owner: u64,
+    arguments: u64,
+    substitution: @|mcor|::TypeSubst,
+    ir: @|psi|::TerminalMachine
+) -> u8
+    terminates?
+{
+    let declaration: u64 = match owner > 0 {
+        true -> owner,
+        _ -> ir.decl_id
+    };
+    let template: u64 = substitution.template_decl;
+    transition template > 0 && token < 126 && token + 2 <= tokens.count && |lcor|::ctok_kind(tokens, token + 1) == |lex|::TOK_EQ2 && |lcor|::ctok_kind(
+            tokens,
+            token + 2
+        ) == |lex|::TOK_IDENT && owns_contract_types(prog, declaration, template) {
+        true -> {
+            let name: u64 = |lcor|::ctok_abs_start(tokens, token, base);
+            let length: u64 = |lcor|::ctok_len(tokens, token);
+            let slot: u64 = |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, name, length);
+            let right: u64 = |lcor|::ctok_abs_start(tokens, token + 2, base);
+            let size: u64 = |lcor|::ctok_len(tokens, token + 2);
+            let expected: u16 = |lcor|::resolve_builtin_type(src, right, size);
+            let shadowed: bool = match owner > 0 {
+                true ->
+                    |lcor|::lookup_callee_param_arg(src, prog, ir, owner, arguments, name, length) > 0 || |lcor|::lookup_callee_param_arg(
+                        src,
+                        prog,
+                        ir,
+                        owner,
+                        arguments,
+                        right,
+                        size
+                    ) > 0,
+                _ -> |lcor|::lookup_place(src, ir, name, length) > 0 || |lcor|::lookup_place(src, ir, right, size) > 0
+            };
+            transition !shadowed && slot > 0 && slot <= 16 && slot <= (substitution.arg_count as u64) && substitution.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE
+                    && (expected == |psi|::TY_BOOL || |psi|::int_bit_width(expected) > 0) && |lcor|::lookup_const_decl(src, prog, right, size) == 0
+                    && |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, right, size) == 0 {
+                true -> {
+                    let selected: u16 = substitution.arg_types[slot - 1];
+                    match {
+                        selected == expected -> 2,
+                        selected == |psi|::TY_BOOL || |psi|::int_bit_width(selected) > 0 -> 1,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine lower_contract_cmp(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -932,7 +1022,19 @@ machine lower_contract_cmp(
         true -> after_fields(ts, i + 1),
         false -> 0
     };
+    let equation: u8 = match k0 == |lex|::TOK_IDENT && rval_sub.template_decl > 0 {
+        true -> scalar_type_equation(src, prog, ts, i, base, subst_did, subst_ca, rval_sub, ir),
+        _ -> 0
+    };
     transition {
+        equation > 0 && i < 126 -> {
+            let truth: u64 = match equation == 2 {
+                true -> 1,
+                _ -> 0
+            };
+            let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, truth, pos0, ir);
+            |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_BOOL, next_tok: i + 3 }
+        },
         after > 0 && after < 4092 && |lcor|::ctok_kind(ts, after) == |lex|::TOK_IN && |lcor|::ctok_kind(ts, after + 1) == |lex|::TOK_IDENT ->
             projected_membership(src, prog, ts, i, after, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_in_qvar -> do_in_qual_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
