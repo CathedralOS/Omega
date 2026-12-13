@@ -30,7 +30,79 @@ pub(super) struct Input {
     blocks: Vec<usize>,
     registers: Vec<Register>,
     rows: Vec<Site>,
-    fresh: Vec<usize>,
+    fresh: Vec<(usize, u32)>,
+    largest_input_id: u32,
+}
+
+// A temporary that only saves an input has no source instruction.
+// The first computation or named output carries the region union. Merging
+// adds each absent reference once and preserves the carrier's own repeats.
+fn check_placement(
+    region: &[Site],
+    retained: &str,
+    registers: usize,
+    largest_input_id: u32,
+    scratch: &mut Vec<(usize, u32)>,
+) {
+    let mut attached = false;
+    let mut writes = Vec::new();
+    for record in retained.split_terminator(';') {
+        let fields = record.split('~').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 9);
+        let id = fields[0].parse::<u32>().expect("instruction identity");
+        assert_eq!(fields[0], id.to_string());
+        let destination = fields[2]
+            .split_terminator(',')
+            .next_back()
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(!writes.contains(&destination), "repeated output");
+        writes.push(destination);
+        let own = if destination < registers {
+            let site = region
+                .iter()
+                .find(|row| row.writes == [destination])
+                .expect("unrelated register overwritten");
+            assert_eq!(id, site.id, "wrong output identity");
+            site.operations.as_str()
+        } else {
+            assert!(
+                id > largest_input_id,
+                "scratch overwrites input instruction"
+            );
+            for &(other, instruction) in scratch.iter() {
+                assert_ne!(other, destination, "reused scratch definition");
+                assert_ne!(instruction, id, "reused scratch instruction");
+            }
+            scratch.push((destination, id));
+            ""
+        };
+        if attached
+            || destination >= registers && matches!(fields[1], "CopyI64" | "PackedCopy128Reg")
+        {
+            assert_eq!(fields[8], own, "changed output references");
+        } else {
+            let mut expected = own.split_terminator(',').collect::<Vec<_>>();
+            for item in region
+                .iter()
+                .flat_map(|row| row.operations.split_terminator(','))
+            {
+                if !expected.contains(&item) {
+                    expected.push(item);
+                }
+            }
+            let mut actual = fields[8].split_terminator(',').collect::<Vec<_>>();
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected, "changed provenance in retained rows");
+            attached = true;
+        }
+    }
+    assert!(attached || retained.is_empty(), "missing reference carrier");
 }
 
 fn numbers(text: &str) -> Vec<usize> {
@@ -171,11 +243,18 @@ impl Input {
             }
         }
         assert!(parts.next().is_none());
+        let mut identities = rows.iter().map(|site| site.id).collect::<Vec<_>>();
+        identities.sort_unstable();
+        assert!(
+            identities.windows(2).all(|pair| pair[0] != pair[1]),
+            "duplicate instruction identity"
+        );
         Self {
             serial,
             remaining,
             blocks,
             registers,
+            largest_input_id: identities.last().copied().unwrap_or(0),
             rows,
             fresh: Vec::new(),
         }
@@ -398,47 +477,67 @@ impl Input {
         assert!(observed.next().is_none());
         assert_eq!(*constants, expected, "wrong literal premises");
         if *retained != "=" {
-            // A fold can consolidate many references on its first row.
-            // Empty rewrites have no carrier and are counted separately.
-            let mut references = Vec::new();
-            for record in retained.split_terminator(';') {
-                references.extend(record.split('~').nth(8).unwrap().split_terminator(','));
-                let operands = record.split('~').nth(2).unwrap();
-                let destination = operands
-                    .split_terminator(',')
-                    .next_back()
-                    .unwrap()
-                    .split('.')
-                    .next()
-                    .unwrap()
-                    .parse::<usize>()
-                    .unwrap();
-                if destination < self.registers.len() {
-                    assert!(
-                        region.iter().any(|row| row.writes == [destination]),
-                        "unrelated register overwritten"
-                    );
-                } else {
-                    assert!(
-                        !self.fresh.contains(&destination),
-                        "reused scratch definition"
-                    );
-                    self.fresh.push(destination);
-                }
-            }
-            if !retained.is_empty() {
-                let mut originals = region
-                    .iter()
-                    .flat_map(|site| site.operations.split_terminator(','))
-                    .collect::<Vec<_>>();
-                for identities in [&mut references, &mut originals] {
-                    identities.sort_unstable();
-                    identities.dedup();
-                }
-                assert_eq!(references, originals, "changed provenance in retained rows");
-            }
+            check_placement(
+                region,
+                retained,
+                self.registers.len(),
+                self.largest_input_id,
+                &mut self.fresh,
+            );
         }
         self.remaining -= 1;
         self.remaining == 0
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::{Site, check_placement};
+
+    #[test]
+    #[should_panic(expected = "duplicate instruction identity")]
+    fn an_excluded_site_cannot_own_another_instruction() {
+        super::Input::new(1, 1, "b4,p4,t5,", "!~~~;~~~;~~~;!");
+    }
+
+    #[test]
+    fn output_references_remain_attached_to_their_instruction() {
+        let region = [1, 2, 3].map(|number| Site {
+            id: number,
+            operations: format!("v{number},"),
+            writes: vec![number as usize],
+            reads: Vec::new(),
+            kind: String::new(),
+        });
+        let valid = concat!(
+            "6~PackedCopy128Reg~0.2.Use,4.2.Def,~0~4~[]~[]~[]~;",
+            "1~PackedCopy128Reg~4.2.Use,1.2.Def,~0~4~[]~[]~[]~v1,v2,v3,;",
+            "2~PackedCopy128Reg~1.2.Use,2.2.Def,~0~4~[]~[]~[]~v2,;",
+            "3~PackedCopy128Reg~2.2.Use,3.2.Def,~0~4~[]~[]~[]~v3,;"
+        );
+        let check = |text: &str| check_placement(&region, text, 4, 5, &mut Vec::new());
+        check(valid);
+        for changed in [
+            valid.replace("6~Packed", "5~Packed"),
+            valid.replace("2~Packed", "9~Packed"),
+            valid
+                .replace("~v2,;", "~v3,;")
+                .replace("3.2.Def,~0~4~[]~[]~[]~v3,;", "3.2.Def,~0~4~[]~[]~[]~v2,;"),
+            valid.replace("~v2,;", "~;").replace("~v3,;", "~;"),
+            valid.replace("v1,v2,v3,", "v1,v2,"),
+            valid.replace("v1,v2,v3,", "v1,v2,v2,v3,"),
+            valid.replace("~;1~Packed", "~v1,;1~Packed"),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
+        }
+        let mut scratch = Vec::new();
+        check_placement(&region, valid, 4, 5, &mut scratch);
+        let second = valid.replace("4.2.", "5.2.");
+        assert!(
+            std::panic::catch_unwind(move || {
+                check_placement(&region, &second, 4, 5, &mut scratch);
+            })
+            .is_err()
+        );
     }
 }
