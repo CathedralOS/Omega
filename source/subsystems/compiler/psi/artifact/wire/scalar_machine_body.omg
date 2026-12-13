@@ -1744,8 +1744,9 @@ machine validate_tails(
             let source: u64 = jump(table, body, tails.edges[index], 0, MAX_BLOCKS);
             transition source < MAX_BLOCKS {
                 false -> false,
-                _ ->
-                    match table.rows[source].exit {
+                _ -> {
+                    let exit: ScalarExit = table.rows[source].exit;
+                    match exit {
                         ScalarExit::Jump { successor } -> {
                             let target: u64 = block_index(table, body, successor.target, body.block_count);
                             transition {
@@ -1756,6 +1757,7 @@ machine validate_tails(
                         },
                         _ -> false
                     }
+                }
             }
         }
     }
