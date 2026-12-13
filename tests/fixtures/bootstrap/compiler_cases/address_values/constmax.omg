@@ -1,0 +1,1 @@
+const A:address = 18446744073709551615; machine main()->u8 { transition A == 18446744073709551615 { true -> 42, _ -> 0 } }

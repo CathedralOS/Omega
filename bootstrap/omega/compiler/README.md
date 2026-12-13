@@ -632,8 +632,19 @@ invocation writes Alpha tape; a refusal writes its source coordinate and exits
 nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
+An [address](../../../wiki/spec/language/counts_and_addresses.md) in the
+Alpha constructor is a distinct 64-bit scalar. It accepts unsuffixed
+magnitudes through 18446744073709551615 and preserves all bits in named
+constants, calls and stored values. Explicit casts from supported unsigned
+integers to `address` and from `address` to `u64` preserve the representation.
+Address comparisons use unsigned order. A numeric address supplies no
+reference, live storage or permission to access memory. Address arithmetic,
+narrowing and signed conversions remain outside this subset.
+[Address controls](../../../tests/fixtures/bootstrap/compiler_cases/address_values/cases.tsv)
+exercise these boundaries.
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established

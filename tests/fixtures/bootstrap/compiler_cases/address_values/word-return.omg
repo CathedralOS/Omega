@@ -1,0 +1,1 @@
+machine emit()->address { 42 } machine main()->u8 { transition emit() == 42 { true -> 42, _ -> 0 } }

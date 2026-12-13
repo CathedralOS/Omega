@@ -1,0 +1,1 @@
+machine main()->u8 { let x:[address;2] = [42, 0]; transition (x[0] as u64) == 42 { true -> 42, _ -> 7 } }

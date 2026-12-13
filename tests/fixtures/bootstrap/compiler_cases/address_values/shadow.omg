@@ -1,0 +1,1 @@
+data address [copy] { n:u8; } machine main()->u8{42}

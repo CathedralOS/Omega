@@ -1,0 +1,2 @@
+machine identity(a:address)->address { a }
+machine main()->u8 { let a:address = identity(42u64 as address); transition (a as u64) == 42 { true -> 42, _ -> 7 } }

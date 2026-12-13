@@ -204,6 +204,27 @@ The directory now has 32,768 state slots. Parameters of nested states
 reuse space between files. These counts measure declaration capacity.
 They do not establish that the Product passes checking.
 
+The directory prototype with packed compiler SHA-256
+`03c3ad5a58987df8b3bf298e5c47a1ce87564632af503ee72d2919c9f3ca0d99`
+ran the diagnostic above on the same frozen packet in 4,634.28 seconds.
+The directory was active after compilation. It installed 10,766 machines
+including inline members and all 25,224 states. The 38,734 root parameters
+and peak 2,256 nested parameters required 40,990 simultaneous slots.
+Service admission succeeded. The first `Incomplete` moved to source byte
+438,787, unit 15, byte 9,984 of `source/application/cli/live_runner.omg`.
+That is the declaration of `ProjectStorage`, a two-argument application
+of `Run`. The diagnostic guest's exit 42 records completion of the probe.
+It produced no CLI executable.
+
+To isolate the declaration, use the `ProjectPages` domain and `ProjectStorage`
+alias from that file in a two-file caller of the core memory library. Bind
+`lr_stm` to a file declaring `public data ProjectWorkspace { value: u8; }`
+and include the 91 core files. On this reduced input the constructor at
+`f2837d9a3481` passed the alias and reported `Incomplete` at byte 421 of
+`memory/run.omg`, the first type parameter of the linear record. Its
+storage field requires an `Extent` qualified by `Granted`. A numeric
+address by itself cannot establish that grant.
+
 ### Hosted package inventory
 
 The CLI added a direct dependency on `source_acquisition_selection`
