@@ -1,0 +1,158 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/embedding/instance/errors.rs`.
+// Defines TerminalBindingRejection, TerminalInstanceError,
+// TerminalInstanceCloseError, and sponsor exhaustion chain traversal without
+// heap allocation.
+
+public const BIND_REJ_EXTERNAL_COMPLETION_REQUIRES_DOMAIN_ADMISSION: u8 = 1u8;
+public const BIND_REJ_EXTERNAL_COMPLETION_DOMAIN_MISMATCH: u8 = 2u8;
+public const BIND_REJ_DOMAIN_DEATH_CROSSING_ADMISSION_MISSING: u8 = 3u8;
+public const BIND_REJ_UNKNOWN_IMPORT: u8 = 4u8;
+public const BIND_REJ_NOT_REQUIRED_IMPORT: u8 = 5u8;
+public const BIND_REJ_PROVIDER_REALIZED: u8 = 6u8;
+public const BIND_REJ_DUPLICATE_BINDING: u8 = 7u8;
+public const BIND_REJ_SIGNATURE_MISMATCH: u8 = 8u8;
+public const BIND_REJ_UNCONTAINED_ADAPTER: u8 = 9u8;
+public const BIND_REJ_INSTANCE_CLOSED: u8 = 10u8;
+
+public const INST_ERR_CLOSED: u8 = 1u8;
+public const INST_ERR_DISCARDED: u8 = 2u8;
+public const INST_ERR_UNBOUND_IMPORTS: u8 = 3u8;
+public const INST_ERR_UNBOUND_EXTERNAL_COMPLETIONS: u8 = 4u8;
+public const INST_ERR_SYNCHRONIZATION: u8 = 5u8;
+public const INST_ERR_EXECUTION: u8 = 6u8;
+
+public const CLOSE_ERR_OK: u8 = 0u8;
+public const CLOSE_ERR_BUSY: u8 = 1u8;
+
+public const CHAIN_EXECUTION_SITE: u8 = 1u8;
+public const CHAIN_STRUCTURAL_REPLACEMENT: u8 = 2u8;
+public const CHAIN_EFFECT_REJECTED: u8 = 3u8;
+public const CHAIN_OTHER: u8 = 4u8;
+
+public data BindingRejectionRecord [copy] {
+    kind: u8;
+    has_boundary: bool;
+    boundary_id: u64;
+}
+
+public data InstanceErrorSummary [copy] {
+    kind: u8;
+    missing_count: u64;
+    cause_code: u32;
+}
+
+public data ExecutionErrorChainNode [copy] {
+    node_kind: u8;
+    has_exhaustion: bool;
+    exhaustion_code: u32;
+    has_next: bool;
+    next_index: u64;
+}
+
+public data SponsorExhaustionResult [copy] {
+    found: bool;
+    exhaustion_code: u32;
+    depth_traversed: u64;
+}
+
+public machine binding_rejection_for_boundary(
+    kind: u8,
+    boundary_id: u64
+) -> BindingRejectionRecord {
+    BindingRejectionRecord { kind: kind, has_boundary: true, boundary_id: boundary_id }
+}
+
+public machine binding_rejection_instance_closed(
+) -> BindingRejectionRecord {
+    BindingRejectionRecord {
+        kind: BIND_REJ_INSTANCE_CLOSED,
+        has_boundary: false,
+        boundary_id: 0u64
+    }
+}
+
+public machine binding_rejection_is_valid(
+    record: BindingRejectionRecord
+) -> bool {
+    match record.kind == BIND_REJ_INSTANCE_CLOSED {
+        true -> !record.has_boundary,
+        false -> record.kind >= 1u8 && record.kind <= 9u8 && record.has_boundary
+    }
+}
+
+public machine instance_close_check(
+    active_invocation_count: u64
+) -> u8 {
+    match active_invocation_count > 0u64 {
+        true -> CLOSE_ERR_BUSY,
+        false -> CLOSE_ERR_OK
+    }
+}
+
+public machine instance_error_allows_resume(
+    summary: InstanceErrorSummary
+) -> bool {
+    summary.kind != INST_ERR_CLOSED && summary.kind != INST_ERR_DISCARDED
+}
+
+// Mirrors `TerminalInstanceError::sponsor_exhaustion`:
+// follows `ExecutionSite` and `StructuralReplacement` wrappers until an
+// `EffectRejected` node with an exhaustion reason is found (or another leaf
+// error is reached). Bounded by `chain.length` steps so cyclic tables fail closed.
+public machine instance_error_sponsor_exhaustion(
+    instance_error_kind: u8,
+    chain: @[ExecutionErrorChainNode],
+    root_index: u64
+) -> SponsorExhaustionResult {
+    match instance_error_kind == INST_ERR_EXECUTION && root_index < chain.length {
+        false -> SponsorExhaustionResult { found: false, exhaustion_code: 0u32, depth_traversed: 0u64 },
+        true -> walk_chain(chain, root_index, chain.length)
+    }
+
+    machine walk_chain(
+        nodes: @[ExecutionErrorChainNode],
+        current_index: u64,
+        remaining_steps: u64
+    ) -> SponsorExhaustionResult
+        requires current_index < nodes.length && remaining_steps <= nodes.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            true -> {
+                let next_remaining: u64 = remaining_steps - 1u64;
+                let traversed: u64 = nodes.length - next_remaining;
+                let node: ExecutionErrorChainNode = nodes[current_index];
+                match node.node_kind == CHAIN_EXECUTION_SITE || node.node_kind == CHAIN_STRUCTURAL_REPLACEMENT {
+                    true ->
+                        match node.has_next && node.next_index < nodes.length {
+                            true -> walk_chain(nodes, node.next_index, next_remaining),
+                            false -> SponsorExhaustionResult {
+                                    found: false,
+                                    exhaustion_code: 0u32,
+                                    depth_traversed: traversed
+                                }
+                        },
+                    false ->
+                        match node.node_kind == CHAIN_EFFECT_REJECTED && node.has_exhaustion {
+                            true -> SponsorExhaustionResult {
+                                    found: true,
+                                    exhaustion_code: node.exhaustion_code,
+                                    depth_traversed: traversed
+                                },
+                            false -> SponsorExhaustionResult {
+                                    found: false,
+                                    exhaustion_code: 0u32,
+                                    depth_traversed: traversed
+                                }
+                        }
+                }
+            },
+            false -> SponsorExhaustionResult {
+                    found: false,
+                    exhaustion_code: 0u32,
+                    depth_traversed: nodes.length
+                }
+        }
+    }
+}

@@ -1,0 +1,395 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/embedding/boundary_values/errors.rs`.
+// Defines the closed TerminalInterpretError and TerminalArtifactInterpretError
+// code catalog, context wrapping (`in_reference_formation`,
+// `in_argument_preparation`, `ExecutionSite`, `StructuralReplacement`), and
+// error classification predicates without heap allocation.
+
+public const ERR_NONE: u16 = 0u16;
+public const ERR_UNSUPPLIED_ERASED_ENTRY_INPUTS: u16 = 1u16;
+public const ERR_ZERO_INITIALIZED_ARGUMENT_INVALID: u16 = 2u16;
+public const ERR_STRUCTURAL_CONTENTS_ARGUMENT_INVALID: u16 = 3u16;
+public const ERR_STRUCTURAL_CONTENTS_RESULT_INVALID: u16 = 4u16;
+public const ERR_UNBOUND_EXTERNAL_COMPLETIONS: u16 = 5u16;
+public const ERR_EXTERNAL_COMPLETION: u16 = 6u16;
+public const ERR_EXTERNAL_COMPLETION_PROVIDER_RETURNED: u16 = 7u16;
+public const ERR_NO_NORMAL_INVOCATION_RETURNED: u16 = 8u16;
+public const ERR_SCALAR_ENTRY_QUALIFICATION_UNSUPPORTED: u16 = 9u16;
+public const ERR_HOST_ADDRESS_MIXED: u16 = 10u16;
+public const ERR_UNSUPPORTED_CAPABILITY: u16 = 11u16;
+public const ERR_UNSUPPORTED_SEMANTIC_VARIANT: u16 = 12u16;
+public const ERR_SCALAR_DESCRIPTOR_NOT_RETAINED: u16 = 13u16;
+public const ERR_RESIDENT_STORAGE: u16 = 14u16;
+public const ERR_AFFINE_FRONTIER_MISMATCH: u16 = 15u16;
+public const ERR_NOMINAL_CLEANUP_HAS_LIVE_LOANS: u16 = 16u16;
+public const ERR_STRUCTURAL_RETURN_AFFINE_FRONTIER_MISMATCH: u16 = 17u16;
+public const ERR_UNSETTLED_RETURN_FRONTIER: u16 = 18u16;
+public const ERR_STRUCTURAL_RETURN_CLAIMS_MISMATCH: u16 = 19u16;
+public const ERR_AFFINE_PROJECTION_NOT_REPRESENTABLE: u16 = 20u16;
+public const ERR_ACCESS_VIEW_INPUTS_REQUIRE_CUSTODY: u16 = 21u16;
+public const ERR_ACCESS_REFERENCE: u16 = 22u16;
+public const ERR_ACCESS_VIEW_INPUT_ESTABLISHMENT_DUPLICATE: u16 = 23u16;
+public const ERR_ACCESS_VIEW_INPUT_ESTABLISHMENT_UNEXPECTED: u16 = 24u16;
+public const ERR_ACCESS_VIEW_INPUT_ESTABLISHMENT_ALIASING: u16 = 25u16;
+public const ERR_ACCESS_VIEW_REFERENT: u16 = 26u16;
+public const ERR_ACCESS_VIEW_INPUT: u16 = 27u16;
+public const ERR_ARGUMENT_COUNT: u16 = 28u16;
+public const ERR_ARGUMENT_TYPE: u16 = 29u16;
+public const ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE: u16 = 30u16;
+public const ERR_STRUCTURAL_ARGUMENT_COUNT: u16 = 31u16;
+public const ERR_STRUCTURAL_ARGUMENT_TYPE: u16 = 32u16;
+public const ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL: u16 = 33u16;
+public const ERR_STRUCTURAL_CALL_RESULT_CONTRACT: u16 = 34u16;
+public const ERR_STRUCTURAL_ARGUMENT_PREPARATION: u16 = 35u16;
+public const ERR_STRUCTURAL_STORE_PREPARATION: u16 = 36u16;
+public const ERR_REFERENCE_FORMATION: u16 = 37u16;
+public const ERR_STRUCTURAL_QUALIFICATION_MISSING: u16 = 38u16;
+public const ERR_STRUCTURAL_ARGUMENT_ALIASING: u16 = 39u16;
+public const ERR_STRUCTURAL_PRIMITIVE_VALUE_COUNT: u16 = 40u16;
+public const ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID: u16 = 41u16;
+public const ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE: u16 = 42u16;
+public const ERR_STRUCTURAL_PRIMITIVE_STORAGE_MISSING: u16 = 43u16;
+public const ERR_STRUCTURAL_IDENTITY_EXHAUSTED: u16 = 44u16;
+public const ERR_STRUCTURAL_SCALAR_FIELD_MISSING: u16 = 45u16;
+public const ERR_STRUCTURAL_SCALAR_FIELD_ARGUMENT_INVALID: u16 = 46u16;
+public const ERR_STRUCTURAL_BOOLEAN_FIELD_ARGUMENT_INVALID: u16 = 47u16;
+public const ERR_STRUCTURAL_BOOLEAN_FIELD_MISSING: u16 = 48u16;
+public const ERR_BOUNDARY_QUALIFICATION_MISSING: u16 = 49u16;
+public const ERR_CLAIM_TRANSFER_MISMATCH: u16 = 50u16;
+public const ERR_OWNED_VALUE_CUSTODY_MISMATCH: u16 = 51u16;
+public const ERR_CONTENT_TRANSFORMATION_MISMATCH: u16 = 52u16;
+public const ERR_RESOURCE_PROFILE: u16 = 53u16;
+public const ERR_VALUE_IMAGE: u16 = 54u16;
+public const ERR_VALUE_IMAGE_GEOMETRY: u16 = 55u16;
+public const ERR_COMPLETION_RECEIPT_MISMATCH: u16 = 56u16;
+public const ERR_PROVIDER_INSTALLATION_IDENTITY_MISMATCH: u16 = 57u16;
+public const ERR_FOLDED_CONSTANT_CLOSURE: u16 = 58u16;
+public const ERR_INSTALLATION_SERVICE_REACH: u16 = 59u16;
+public const ERR_ENTRY_RESULT_OBSERVATION: u16 = 60u16;
+public const ERR_UNCLOSED_SCALAR_APPLICATION: u16 = 61u16;
+public const ERR_SCALAR_APPLICATION_EVALUATION: u16 = 62u16;
+public const ERR_UNCLOSED_ARRAY_EXTENT: u16 = 63u16;
+public const ERR_TARGET_CONTEXT_IDENTITY_MISMATCH: u16 = 64u16;
+public const ERR_TARGET_LAYOUT_SELECTION_IDENTITY_MISMATCH: u16 = 65u16;
+public const ERR_TARGET_LAYOUT_SELECTION_MISSING: u16 = 66u16;
+public const ERR_TARGET_LAYOUT_SELECTION: u16 = 67u16;
+public const ERR_TERMINAL_ENTRY: u16 = 68u16;
+public const ERR_RUNTIME_SUPPLY_SELECTION_REJECTED: u16 = 69u16;
+public const ERR_PROVIDER_INSTALLATION_MISSING: u16 = 70u16;
+public const ERR_VERIFIED_ENTRY_MACHINE_MISSING: u16 = 71u16;
+public const ERR_VERIFIED_CALL_TARGET_MISSING: u16 = 72u16;
+public const ERR_VERIFIED_BOUNDARY_MACHINE_MISSING: u16 = 73u16;
+public const ERR_VERIFIED_BLOCK_MISSING: u16 = 74u16;
+public const ERR_VERIFIED_OPERATION_MALFORMED: u16 = 75u16;
+public const ERR_SCALAR_OBLIGATION_VIOLATED: u16 = 76u16;
+public const ERR_VERIFIED_OPERATION_CONTRACT_INVALID: u16 = 77u16;
+public const ERR_EXECUTION_SITE: u16 = 78u16;
+public const ERR_STRUCTURAL_REPLACEMENT: u16 = 79u16;
+public const ERR_VERIFIED_STRUCTURAL_PLACE_MISSING: u16 = 80u16;
+public const ERR_VERIFIED_VALUE_MISSING: u16 = 81u16;
+public const ERR_EFFECT_REJECTED: u16 = 82u16;
+public const ERR_BOUNDARY_CRASH_NOT_PERMITTED: u16 = 83u16;
+public const ERR_CRASH: u16 = 84u16;
+public const ERR_WORK: u16 = 85u16;
+public const ERR_STORAGE: u16 = 86u16;
+public const ERR_STORAGE_ALLOCATION_FAILED: u16 = 87u16;
+
+public const MAX_INTERPRET_ERROR_KIND: u16 = 87u16;
+
+public const VARIANT_REASON_NONE: u16 = 0u16;
+public const VARIANT_REASON_UNDETERMINED_NAN_BITS: u16 = 1u16;
+
+public const ARTIFACT_ERR_SYNCHRONIZATION: u8 = 1u8;
+public const ARTIFACT_ERR_ARTIFACT_DECODE: u8 = 2u8;
+public const ARTIFACT_ERR_SEMANTIC_DECODE: u8 = 3u8;
+public const ARTIFACT_ERR_EXECUTION: u8 = 4u8;
+
+public data InterpretErrorRecord [copy] {
+    kind: u16;
+    primary_id: u64;
+    secondary_id: u64;
+    tertiary_id: u64;
+    has_operation: bool;
+    has_operation_tag: bool;
+    operation_tag: u32;
+    check_line: u32;
+    stage_code: u16;
+    wrapped_kind: u16;
+}
+
+public data ArtifactErrorRecord [copy] {
+    layer: u8;
+    cause_code: u32;
+    execution_error: InterpretErrorRecord;
+}
+
+public machine interpret_error_empty(
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_NONE,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_malformed(
+    check_line: u32
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_VERIFIED_OPERATION_MALFORMED,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: check_line,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_undetermined_nan_bits(
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_UNSUPPORTED_SEMANTIC_VARIANT,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: VARIANT_REASON_UNDETERMINED_NAN_BITS,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_host_address_mixed(
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_HOST_ADDRESS_MIXED,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_scalar_obligation_violated(
+    obligation_id: u64
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_SCALAR_OBLIGATION_VIOLATED,
+        primary_id: obligation_id,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_effect_rejected(
+    operation_id: u64,
+    rejection_code: u32
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_EFFECT_REJECTED,
+        primary_id: operation_id,
+        secondary_id: rejection_code as u64,
+        tertiary_id: 0u64,
+        has_operation: true,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_from_work_meter(
+    work_error_code: u32
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_WORK,
+        primary_id: work_error_code as u64,
+        secondary_id: 0u64,
+        tertiary_id: 0u64,
+        has_operation: false,
+        has_operation_tag: false,
+        operation_tag: 0u32,
+        check_line: 0u32,
+        stage_code: 0u16,
+        wrapped_kind: ERR_NONE
+    }
+}
+
+public machine interpret_error_in_reference_formation(
+    cause: InterpretErrorRecord,
+    stage_code: u16
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_REFERENCE_FORMATION,
+        primary_id: cause.primary_id,
+        secondary_id: cause.secondary_id,
+        tertiary_id: cause.tertiary_id,
+        has_operation: cause.has_operation,
+        has_operation_tag: cause.has_operation_tag,
+        operation_tag: cause.operation_tag,
+        check_line: cause.check_line,
+        stage_code: stage_code,
+        wrapped_kind: cause.kind
+    }
+}
+
+// Mirrors `TerminalInterpretError::in_argument_preparation`:
+// preserves `EffectRejected` directly since a host refusal already names the
+// operation and reason; otherwise wraps into `StructuralArgumentPreparation`.
+public machine interpret_error_in_argument_preparation(
+    cause: InterpretErrorRecord,
+    stage_code: u16
+) -> InterpretErrorRecord {
+    match cause.kind == ERR_EFFECT_REJECTED {
+        true -> cause,
+        false -> {
+            let preserved_cause_kind: u16 = match cause.kind == ERR_STRUCTURAL_ARGUMENT_PREPARATION {
+                true -> cause.wrapped_kind,
+                false -> cause.kind
+            };
+            InterpretErrorRecord {
+                kind: ERR_STRUCTURAL_ARGUMENT_PREPARATION,
+                primary_id: cause.primary_id,
+                secondary_id: cause.secondary_id,
+                tertiary_id: cause.tertiary_id,
+                has_operation: cause.has_operation,
+                has_operation_tag: cause.has_operation_tag,
+                operation_tag: cause.operation_tag,
+                check_line: cause.check_line,
+                stage_code: stage_code,
+                wrapped_kind: preserved_cause_kind
+            }
+        }
+    }
+}
+
+public machine interpret_error_at_execution_site(
+    machine_id: u64,
+    block_id: u64,
+    has_operation: bool,
+    operation_id: u64,
+    has_operation_tag: bool,
+    operation_tag: u32,
+    cause: InterpretErrorRecord
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_EXECUTION_SITE,
+        primary_id: machine_id,
+        secondary_id: block_id,
+        tertiary_id: operation_id,
+        has_operation: has_operation,
+        has_operation_tag: has_operation_tag,
+        operation_tag: operation_tag,
+        check_line: cause.check_line,
+        stage_code: cause.stage_code,
+        wrapped_kind: cause.kind
+    }
+}
+
+public machine interpret_error_in_structural_replacement(
+    operation_id: u64,
+    phase_code: u16,
+    cause: InterpretErrorRecord
+) -> InterpretErrorRecord {
+    InterpretErrorRecord {
+        kind: ERR_STRUCTURAL_REPLACEMENT,
+        primary_id: operation_id,
+        secondary_id: cause.secondary_id,
+        tertiary_id: cause.tertiary_id,
+        has_operation: true,
+        has_operation_tag: cause.has_operation_tag,
+        operation_tag: cause.operation_tag,
+        check_line: cause.check_line,
+        stage_code: phase_code,
+        wrapped_kind: cause.kind
+    }
+}
+
+public machine interpret_error_is_valid_kind(
+    kind: u16
+) -> bool {
+    kind >= 1u16 && kind <= MAX_INTERPRET_ERROR_KIND
+}
+
+public machine interpret_error_is_proof_defect(
+    error: InterpretErrorRecord
+) -> bool {
+    error.kind == ERR_SCALAR_OBLIGATION_VIOLATED
+}
+
+public machine interpret_error_is_context_wrapper(
+    error: InterpretErrorRecord
+) -> bool {
+    error.kind == ERR_EXECUTION_SITE || error.kind == ERR_STRUCTURAL_REPLACEMENT
+}
+
+public machine interpret_error_is_host_refusal(
+    error: InterpretErrorRecord
+) -> bool {
+    error.kind == ERR_EFFECT_REJECTED || error.kind == ERR_RESIDENT_STORAGE || error.kind == ERR_STORAGE_ALLOCATION_FAILED
+}
+
+public machine artifact_error_from_synchronization(
+    sync_code: u32
+) -> ArtifactErrorRecord {
+    ArtifactErrorRecord {
+        layer: ARTIFACT_ERR_SYNCHRONIZATION,
+        cause_code: sync_code,
+        execution_error: interpret_error_empty()
+    }
+}
+
+public machine artifact_error_from_artifact_decode(
+    decode_code: u32
+) -> ArtifactErrorRecord {
+    ArtifactErrorRecord {
+        layer: ARTIFACT_ERR_ARTIFACT_DECODE,
+        cause_code: decode_code,
+        execution_error: interpret_error_empty()
+    }
+}
+
+public machine artifact_error_from_semantic_decode(
+    codec_code: u32
+) -> ArtifactErrorRecord {
+    ArtifactErrorRecord {
+        layer: ARTIFACT_ERR_SEMANTIC_DECODE,
+        cause_code: codec_code,
+        execution_error: interpret_error_empty()
+    }
+}
+
+public machine artifact_error_from_execution(
+    execution_error: InterpretErrorRecord
+) -> ArtifactErrorRecord {
+    ArtifactErrorRecord {
+        layer: ARTIFACT_ERR_EXECUTION,
+        cause_code: execution_error.kind as u32,
+        execution_error: execution_error
+    }
+}

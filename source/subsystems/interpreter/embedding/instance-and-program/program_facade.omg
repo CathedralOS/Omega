@@ -1,0 +1,444 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/embedding/program/program.rs`.
+// Complements `declarations_and_instance.omg` and `program_execution.omg`
+// without duplicating symbols: mirrors prepared primitive-store binary lookup,
+// provider candidate dense/binary probing, boundary execution ownership, entry
+// resolution, layout selection validation, and entry precondition evaluation.
+
+public const PROGRAM_ENTRY_OK: u8 = 0u8;
+public const PROGRAM_ENTRY_ERR_INSTALLATION_IDENTITY_MISMATCH: u8 = 1u8;
+public const PROGRAM_ENTRY_ERR_FOLDED_CONSTANT_CLOSURE_MISSING: u8 = 2u8;
+public const PROGRAM_ENTRY_ERR_FOLDED_CONSTANT_TARGET_MISMATCH: u8 = 3u8;
+public const PROGRAM_ENTRY_ERR_MISSING_MACHINE: u8 = 4u8;
+public const PROGRAM_ENTRY_ERR_TARGET_CONTEXT_REJECTED: u8 = 5u8;
+
+public const LAYOUT_SELECT_OK: u8 = 0u8;
+public const LAYOUT_SELECT_ERR_IDENTITY_MISMATCH: u8 = 1u8;
+public const LAYOUT_SELECT_ERR_MISSING_APPLICATION: u8 = 2u8;
+public const LAYOUT_SELECT_ERR_LIFECYCLE_REQUIRES_GEOMETRY: u8 = 3u8;
+
+public const CALLABLE_EXEC_PROVIDER: u8 = 1u8;
+public const CALLABLE_EXEC_NUMERIC_PRIMITIVE: u8 = 2u8;
+public const CALLABLE_EXEC_INTERPRETER: u8 = 3u8;
+
+public const PRECOND_TRUE: u8 = 1u8;
+public const PRECOND_FALSE: u8 = 2u8;
+public const PRECOND_UNDECIDED: u8 = 3u8;
+public const PRECOND_ERROR: u8 = 4u8;
+
+public data PreparedPrimitiveStoreEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    destination_place: u64;
+    path_fingerprint: u64;
+    has_plan: bool;
+    plan_index: u64;
+}
+
+public data PreparedStoreLookupResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+public data ProviderCandidateEntry [copy] {
+    boundary_id: u64;
+}
+
+public data BoundaryCallableInfo [copy] {
+    boundary_id: u64;
+    role_is_callable: bool;
+    has_callable_declaration: bool;
+    execution_kind: u8;
+}
+
+public data EntryResolutionInput [copy] {
+    has_installation: bool;
+    installation_identity_matches: bool;
+    has_folded_constant_target: bool;
+    folded_constant_target_id: u64;
+    installation_folded_target_matches: bool;
+    has_target_machines: bool;
+    target_machines_target_id: u64;
+    has_installation_entry: bool;
+    installation_entry_machine: u64;
+    has_module_entry: bool;
+    module_entry_machine: u64;
+    target_context_resolved: bool;
+    target_context_missing_machine: bool;
+    resolved_machine_id: u64;
+    resolved_machine_exists: bool;
+}
+
+public data EntryResolutionResult [copy] {
+    status: u8;
+    machine_id: u64;
+}
+
+public data LayoutSelectionValidationInput [copy] {
+    has_target_layouts: bool;
+    layouts_semantic_matches: bool;
+    has_target_machines: bool;
+    machines_semantic_matches: bool;
+    machines_target_matches_layouts: bool;
+    has_target_layout_application: bool;
+    first_missing_application_id: u64;
+    has_targeted_access_lifecycle_plan: bool;
+}
+
+public data LayoutSelectionValidationResult [copy] {
+    status: u8;
+    missing_application_id: u64;
+}
+
+public data EntryClause [copy] {
+    clause_id: u64;
+    closed_verdict: u8;
+}
+
+machine store_key_lt(
+    left_machine: u64,
+    left_operation: u64,
+    right_machine: u64,
+    right_operation: u64
+) -> bool {
+    left_machine < right_machine || (left_machine == right_machine && left_operation < right_operation)
+}
+
+machine store_key_eq(
+    left_machine: u64,
+    left_operation: u64,
+    right_machine: u64,
+    right_operation: u64
+) -> bool {
+    left_machine == right_machine && left_operation == right_operation
+}
+
+// Mirrors `lookup_prepared_primitive_store` in `program.rs`:
+// O(1) endpoint checks followed by narrowed binary search on `(machine_id, operation_id)`.
+public machine lookup_prepared_primitive_store(
+    stores: @[PreparedPrimitiveStoreEntry],
+    count: u64,
+    machine_id: u64,
+    operation_id: u64
+) -> PreparedStoreLookupResult {
+    match count == 0u64 || count > stores.length {
+        true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+        false -> {
+            let first: PreparedPrimitiveStoreEntry = stores[0u64];
+            match store_key_lt(machine_id, operation_id, first.machine_id, first.operation_id) {
+                true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+                false ->
+                    match store_key_eq(machine_id, operation_id, first.machine_id, first.operation_id) {
+                        true -> PreparedStoreLookupResult { found: true, entry_index: 0u64 },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+                                false -> {
+                                    let last: PreparedPrimitiveStoreEntry = stores[last_index];
+                                    match store_key_lt(last.machine_id, last.operation_id, machine_id, operation_id) {
+                                        true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+                                        false ->
+                                            match store_key_eq(machine_id, operation_id, last.machine_id, last.operation_id) {
+                                                true -> PreparedStoreLookupResult { found: true, entry_index: last_index },
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+                                                        false -> binary_search_stores(stores, last_index, machine_id, operation_id, 1u64, last_index - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search_stores(
+        entries: @[PreparedPrimitiveStoreEntry],
+        upper_bound: u64,
+        wanted_machine: u64,
+        wanted_operation: u64,
+        low_index: u64,
+        span: u64
+    ) -> PreparedStoreLookupResult
+        requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_minus_one && half < upper_bound - low_index {
+                    false -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        let candidate: PreparedPrimitiveStoreEntry = entries[mid_index];
+                        match store_key_eq(candidate.machine_id, candidate.operation_id, wanted_machine, wanted_operation) {
+                            true -> PreparedStoreLookupResult { found: true, entry_index: mid_index },
+                            false ->
+                                match store_key_lt(candidate.machine_id, candidate.operation_id, wanted_machine, wanted_operation) {
+                                    true ->
+                                        binary_search_stores(entries, upper_bound, wanted_machine, wanted_operation, mid_index + 1u64, span_minus_one - half),
+                                    false -> binary_search_stores(entries, upper_bound, wanted_machine, wanted_operation, low_index, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AdmittedTerminalProgram::has_provider`:
+// O(1) endpoint checks + dense offset direct probe + narrowed binary search.
+public machine program_has_provider(
+    candidates: @[ProviderCandidateEntry],
+    count: u64,
+    boundary_id: u64
+) -> bool {
+    match count == 0u64 || count > candidates.length {
+        true -> false,
+        false -> {
+            let first_id: u64 = candidates[0u64].boundary_id;
+            match boundary_id < first_id {
+                true -> false,
+                false ->
+                    match boundary_id == first_id {
+                        true -> true,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last_id: u64 = candidates[last_index].boundary_id;
+                                    match boundary_id > last_id {
+                                        true -> false,
+                                        false ->
+                                            match boundary_id == last_id {
+                                                true -> true,
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let dense_offset: u64 = boundary_id - first_id;
+                                                            let dense_hit: bool = match dense_offset < count && dense_offset < candidates.length {
+                                                                true -> candidates[dense_offset].boundary_id == boundary_id,
+                                                                false -> false
+                                                            };
+                                                            match dense_hit {
+                                                                true -> true,
+                                                                false -> binary_search_candidates(candidates, last_index, boundary_id, 1u64, last_index - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search_candidates(
+        entries: @[ProviderCandidateEntry],
+        upper_bound: u64,
+        wanted_boundary: u64,
+        low_index: u64,
+        span: u64
+    ) -> bool
+        requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_minus_one && half < upper_bound - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        let candidate_id: u64 = entries[mid_index].boundary_id;
+                        match candidate_id == wanted_boundary {
+                            true -> true,
+                            false ->
+                                match candidate_id < wanted_boundary {
+                                    true -> binary_search_candidates(entries, upper_bound, wanted_boundary, mid_index + 1u64, span_minus_one - half),
+                                    false -> binary_search_candidates(entries, upper_bound, wanted_boundary, low_index, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine interpreter_owns_boundary_execution(
+    info: BoundaryCallableInfo
+) -> bool {
+    info.has_callable_declaration && info.execution_kind != CALLABLE_EXEC_PROVIDER && info.execution_kind != CALLABLE_EXEC_NUMERIC_PRIMITIVE
+}
+
+public machine program_is_host_import(
+    candidates: @[ProviderCandidateEntry],
+    candidate_count: u64,
+    info: BoundaryCallableInfo
+) -> bool {
+    match program_has_provider(candidates, candidate_count, info.boundary_id) {
+        true -> false,
+        false -> info.role_is_callable && !interpreter_owns_boundary_execution(info)
+    }
+}
+
+// Mirrors `AdmittedTerminalProgram::resolve_entry`.
+public machine resolve_program_entry(
+    input: EntryResolutionInput
+) -> EntryResolutionResult {
+    match input.has_installation && !input.installation_identity_matches {
+        true -> EntryResolutionResult {
+                status: PROGRAM_ENTRY_ERR_INSTALLATION_IDENTITY_MISMATCH,
+                machine_id: 0u64
+            },
+        false ->
+            match input.has_folded_constant_target && (!input.has_installation || !input.installation_folded_target_matches) {
+                true -> EntryResolutionResult {
+                        status: PROGRAM_ENTRY_ERR_FOLDED_CONSTANT_CLOSURE_MISSING,
+                        machine_id: 0u64
+                    },
+                false ->
+                    match input.has_folded_constant_target && (!input.has_target_machines || input.target_machines_target_id != input.folded_constant_target_id) {
+                        true -> EntryResolutionResult {
+                                status: PROGRAM_ENTRY_ERR_FOLDED_CONSTANT_TARGET_MISMATCH,
+                                machine_id: 0u64
+                            },
+                        false -> {
+                            let has_root: bool = (input.has_installation && input.has_installation_entry) || input.has_module_entry;
+                            match !has_root {
+                                true -> EntryResolutionResult { status: PROGRAM_ENTRY_ERR_MISSING_MACHINE, machine_id: 0u64 },
+                                false ->
+                                    match !input.target_context_resolved {
+                                        true ->
+                                            match input.target_context_missing_machine {
+                                                true -> EntryResolutionResult { status: PROGRAM_ENTRY_ERR_MISSING_MACHINE, machine_id: 0u64 },
+                                                false -> EntryResolutionResult {
+                                                        status: PROGRAM_ENTRY_ERR_TARGET_CONTEXT_REJECTED,
+                                                        machine_id: 0u64
+                                                    }
+                                            },
+                                        false ->
+                                            match input.resolved_machine_exists {
+                                                true -> EntryResolutionResult {
+                                                        status: PROGRAM_ENTRY_OK,
+                                                        machine_id: input.resolved_machine_id
+                                                    },
+                                                false -> EntryResolutionResult { status: PROGRAM_ENTRY_ERR_MISSING_MACHINE, machine_id: 0u64 }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `AdmittedTerminalProgram::validate_layout_selection`.
+public machine validate_program_layout_selection(
+    input: LayoutSelectionValidationInput
+) -> LayoutSelectionValidationResult {
+    match input.has_target_layouts {
+        true ->
+            match !input.layouts_semantic_matches || !input.has_target_machines || !input.machines_semantic_matches || !input.machines_target_matches_layouts {
+                true -> LayoutSelectionValidationResult {
+                        status: LAYOUT_SELECT_ERR_IDENTITY_MISMATCH,
+                        missing_application_id: 0u64
+                    },
+                false -> LayoutSelectionValidationResult { status: LAYOUT_SELECT_OK, missing_application_id: 0u64 }
+            },
+        false ->
+            match input.has_target_layout_application {
+                true ->
+                    LayoutSelectionValidationResult {
+                        status: LAYOUT_SELECT_ERR_MISSING_APPLICATION,
+                        missing_application_id: input.first_missing_application_id
+                    },
+                false ->
+                    match input.has_targeted_access_lifecycle_plan {
+                        true -> LayoutSelectionValidationResult {
+                                status: LAYOUT_SELECT_ERR_LIFECYCLE_REQUIRES_GEOMETRY,
+                                missing_application_id: 0u64
+                            },
+                        false -> LayoutSelectionValidationResult { status: LAYOUT_SELECT_OK, missing_application_id: 0u64 }
+                    }
+            }
+    }
+}
+
+// Mirrors `TerminalProgramEntry::precondition_with` and `unconditional_precondition`.
+public machine evaluate_entry_precondition(
+    clauses: @[EntryClause],
+    established_ids: @[u64],
+    has_membership_requires: bool
+) -> u8 {
+    scan_clauses(clauses, established_ids, has_membership_requires, 0u64)
+
+    machine is_established(
+        established: @[u64],
+        wanted_id: u64,
+        slot_index: u64
+    ) -> bool
+        requires slot_index <= established.length
+        terminates by established.length - slot_index
+    {
+        transition slot_index < established.length {
+            true ->
+                match established[slot_index] == wanted_id {
+                    true -> true,
+                    false -> is_established(established, wanted_id, slot_index + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine scan_clauses(
+        clause_table: @[EntryClause],
+        established: @[u64],
+        undecided: bool,
+        clause_index: u64
+    ) -> u8
+        requires clause_index <= clause_table.length
+        terminates by clause_table.length - clause_index
+    {
+        transition clause_index < clause_table.length {
+            true -> {
+                let clause: EntryClause = clause_table[clause_index];
+                match is_established(established, clause.clause_id, 0u64) {
+                    true -> scan_clauses(clause_table, established, undecided, clause_index + 1u64),
+                    false ->
+                        match clause.closed_verdict == PRECOND_ERROR {
+                            true -> PRECOND_ERROR,
+                            false ->
+                                match clause.closed_verdict == PRECOND_FALSE {
+                                    true -> PRECOND_FALSE,
+                                    false -> {
+                                        let next_undecided: bool = undecided || clause.closed_verdict != PRECOND_TRUE;
+                                        scan_clauses(clause_table, established, next_undecided, clause_index + 1u64)
+                                    }
+                                }
+                        }
+                }
+            },
+            false ->
+                match undecided {
+                    true -> PRECOND_UNDECIDED,
+                    false -> PRECOND_TRUE
+                }
+        }
+    }
+}

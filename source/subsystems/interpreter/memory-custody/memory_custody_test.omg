@@ -3,6 +3,7 @@
 // complete-value component prefix resolution.
 
 use affine_frontier.omg as af;
+use argument_binding.omg as ab;
 use complete_values.omg as cv;
 use field_stores.omg as fs;
 
@@ -17,8 +18,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -172,4 +172,279 @@ machine test_complete_value_component_prefix()
     let all_place4_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_empty);
     assert_true(all_place4_removed.removed_count == 3u64 && all_place4_removed.table.count == 2u64);
     assert_true(all_place4_removed.table.entries[0u64].place == 2u64 && all_place4_removed.table.entries[1u64].place == 7u64);
+}
+
+machine test_argument_binding_scalar_structural_and_retained_lenders()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    // 1. Scalar argument binding: happy path, count mismatch, type mismatch, integer range violation.
+    let scalar_params: [|ab|::ScalarParameterDecl; 2] = [
+        |ab|::ScalarParameterDecl { value_id: 10u64, scalar_type: 1u32 },
+        |ab|::ScalarParameterDecl { value_id: 20u64, scalar_type: 2u32 }
+    ];
+    let valid_scalar_args: [|ab|::ScalarArgumentInput; 2] = [
+        |ab|::ScalarArgumentInput {
+            scalar_type: 1u32,
+            is_integer: true,
+            integer_admitted: true,
+            raw_value: 7u64
+        },
+        |ab|::ScalarArgumentInput {
+            scalar_type: 2u32,
+            is_integer: false,
+            integer_admitted: true,
+            raw_value: 1u64
+        }
+    ];
+    mutable bound_ids: [u64; 4];
+    let ok_scalar: |ab|::ScalarBindResult = |ab|::bind_scalar_arguments(@scalar_params[..], @valid_scalar_args[..], @mutable bound_ids[..]);
+    assert_true(ok_scalar.status == |ab|::BIND_OK && ok_scalar.bound_count == 2u64);
+    assert_true(bound_ids[0u64] == 10u64 && bound_ids[1u64] == 20u64);
+
+    let bad_count: |ab|::ScalarBindResult = |ab|::bind_scalar_arguments(@scalar_params[..], @valid_scalar_args[0u64..1u64], @mutable bound_ids[..]);
+    assert_true(bad_count.status == |ab|::BIND_ERR_ARGUMENT_COUNT && bad_count.expected_count == 2u64 && bad_count.actual_count == 1u64);
+
+    let wrong_type_args: [|ab|::ScalarArgumentInput; 2] = [
+        |ab|::ScalarArgumentInput {
+            scalar_type: 1u32,
+            is_integer: true,
+            integer_admitted: true,
+            raw_value: 7u64
+        },
+        |ab|::ScalarArgumentInput {
+            scalar_type: 9u32,
+            is_integer: false,
+            integer_admitted: true,
+            raw_value: 1u64
+        }
+    ];
+    let bad_type: |ab|::ScalarBindResult = |ab|::bind_scalar_arguments(@scalar_params[..], @wrong_type_args[..], @mutable bound_ids[..]);
+    assert_true(bad_type.status == |ab|::BIND_ERR_ARGUMENT_TYPE && bad_type.offending_value_id == 20u64 && bad_type.expected_type == 2u32 && bad_type.actual_type == 9u32);
+
+    let out_of_range_args: [|ab|::ScalarArgumentInput; 2] = [
+        |ab|::ScalarArgumentInput {
+            scalar_type: 1u32,
+            is_integer: true,
+            integer_admitted: false,
+            raw_value: 999u64
+        },
+        |ab|::ScalarArgumentInput {
+            scalar_type: 2u32,
+            is_integer: false,
+            integer_admitted: true,
+            raw_value: 1u64
+        }
+    ];
+    let bad_range: |ab|::ScalarBindResult = |ab|::bind_scalar_arguments(@scalar_params[..], @out_of_range_args[..], @mutable bound_ids[..]);
+    assert_true(bad_range.status == |ab|::BIND_ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE && bad_range.offending_value_id == 10u64);
+
+    // Boundary scalar checks
+    let boundary_types: [u32; 2] = [1u32, 2u32];
+    assert_true(|ab|::bind_boundary_scalar_arguments(@boundary_types[..], @valid_scalar_args[..]) == |ab|::BIND_OK);
+    assert_true(|ab|::bind_boundary_scalar_arguments(@boundary_types[..], @wrong_type_args[..]) == |ab|::BIND_ERR_MALFORMED);
+
+    // 2. Structural arguments: qualifications canonicality, missing qualification, aliasing vs retained lender.
+    let empty_path: |af|::PathKey = |af|::empty_path();
+    let field_0_path: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
+    let field_1_path: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+
+    let non_canon_params: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 1u64, structural_type: 10u64, access: |af|::ACCESS_SHARED_BORROW, multiplicity: |af|::MULT_UNRESTRICTED, qual_count: 1u64, qual_0: 3u64, qual_1: 0u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
+    let non_canon_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qual_count: 2u64, qual_0: 5u64, qual_1: 3u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
+    let empty_sources: [|ab|::StructuralArgumentSource; 1] = [|ab|::StructuralArgumentSource { place_id: 0u64, access: |af|::ACCESS_SHARED_BORROW, path: empty_path, inline_storage_valid: true }];
+    let empty_provs: [|ab|::StructuralArgumentProvenance; 1] = [|ab|::empty_provenance()];
+    mutable bound_places: [u64; 4];
+
+    let non_canon_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @non_canon_params[..],
+        @non_canon_args[..],
+        @empty_sources[..],
+        @empty_provs[..],
+        false,
+        @mutable bound_places[..]
+    );
+    assert_true(non_canon_res.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
+
+    // Missing required qualification
+    let missing_qual_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qual_count: 1u64, qual_0: 7u64, qual_1: 0u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
+    let missing_qual_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @non_canon_params[..],
+        @missing_qual_args[..],
+        @empty_sources[..],
+        @empty_provs[..],
+        false,
+        @mutable bound_places[..]
+    );
+    assert_true(missing_qual_res.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && missing_qual_res.offending_place_id == 1u64);
+
+    // Overlapping mutable borrow + child shared borrow: rejected without retained lender, accepted with retained lender!
+    let lender_params: [|ab|::StructuralParameterSpec; 2] = [
+        |ab|::StructuralParameterSpec {
+            place_id: 1u64,
+            structural_type: 10u64,
+            access: |af|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |af|::MULT_UNRESTRICTED,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        },
+        |ab|::StructuralParameterSpec {
+            place_id: 2u64,
+            structural_type: 11u64,
+            access: |af|::ACCESS_SHARED_BORROW,
+            multiplicity: |af|::MULT_UNRESTRICTED,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        }
+    ];
+    let overlap_args: [|ab|::StructuralArgumentValue; 2] = [
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 42u64,
+            structural_type: 10u64,
+            path: empty_path,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        },
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 42u64,
+            structural_type: 11u64,
+            path: field_0_path,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        }
+    ];
+    let retained_sources: [|ab|::StructuralArgumentSource; 2] = [
+        |ab|::StructuralArgumentSource {
+            place_id: 5u64,
+            access: |af|::ACCESS_MUTABLE_BORROW,
+            path: empty_path,
+            inline_storage_valid: true
+        },
+        |ab|::StructuralArgumentSource {
+            place_id: 5u64,
+            access: |af|::ACCESS_SHARED_BORROW,
+            path: field_0_path,
+            inline_storage_valid: true
+        }
+    ];
+    let retained_provs: [|ab|::StructuralArgumentProvenance; 2] = [
+        |ab|::StructuralArgumentProvenance {
+            has_parameter: true,
+            parameter_access: |af|::ACCESS_MUTABLE_BORROW,
+            parameter_multiplicity: |af|::MULT_UNRESTRICTED,
+            has_reference_projection: false,
+            reference_identity: 0u64,
+            reference_path: empty_path,
+            suffix_has_non_view_segment: false,
+            suffix_stays_inline: true
+        },
+        |ab|::StructuralArgumentProvenance {
+            has_parameter: false,
+            parameter_access: |af|::ACCESS_OWNED,
+            parameter_multiplicity: |af|::MULT_UNRESTRICTED,
+            has_reference_projection: false,
+            reference_identity: 0u64,
+            reference_path: empty_path,
+            suffix_has_non_view_segment: true,
+            suffix_stays_inline: true
+        }
+    ];
+    let alias_err: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @lender_params[..],
+        @overlap_args[..],
+        @retained_sources[..],
+        @retained_provs[..],
+        false,
+        @mutable bound_places[..]
+    );
+    assert_true(alias_err.status == |ab|::BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING && alias_err.offending_identity == 42u64);
+
+    let retained_ok: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @lender_params[..],
+        @overlap_args[..],
+        @retained_sources[..],
+        @retained_provs[..],
+        true,
+        @mutable bound_places[..]
+    );
+    assert_true(retained_ok.status == |ab|::BIND_OK && retained_ok.bound_count == 2u64);
+
+    // Disjoint sibling fields on same identity never alias
+    let disjoint_args: [|ab|::StructuralArgumentValue; 2] = [
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 42u64,
+            structural_type: 10u64,
+            path: field_0_path,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        },
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 42u64,
+            structural_type: 11u64,
+            path: field_1_path,
+            qual_count: 0u64,
+            qual_0: 0u64,
+            qual_1: 0u64,
+            proj_qual_count: 0u64,
+            proj_qual_0: 0u64,
+            proj_qual_1: 0u64
+        }
+    ];
+    let disjoint_ok: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
+        @lender_params[..],
+        @disjoint_args[..],
+        @retained_sources[..],
+        @retained_provs[..],
+        false,
+        @mutable bound_places[..]
+    );
+    assert_true(disjoint_ok.status == |ab|::BIND_OK);
+
+    // 3. Structural primitive values binding: zero-init storage check, count, duplicate, type mismatch.
+    let prim_params: [|ab|::PrimitiveParameterEntry; 2] = [
+        |ab|::PrimitiveParameterEntry {
+            argument_index: 0u32,
+            place_id: 1u64,
+            expected_scalar_type: 4u32,
+            zero_initialized: true,
+            has_existing_storage: true
+        },
+        |ab|::PrimitiveParameterEntry {
+            argument_index: 2u32,
+            place_id: 2u64,
+            expected_scalar_type: 8u32,
+            zero_initialized: false,
+            has_existing_storage: false
+        }
+    ];
+    let prim_args_ok: [|ab|::PrimitiveValueArgument; 1] = [|ab|::PrimitiveValueArgument { argument_index: 2u32, scalar_type: 8u32, belongs_to_type: true }];
+    let prim_ok: |ab|::PrimitiveBindResult = |ab|::bind_structural_primitive_values(@prim_params[..], @prim_args_ok[..]);
+    assert_true(prim_ok.status == |ab|::BIND_OK && prim_ok.bound_count == 1u64);
+
+    let prim_args_bad_type: [|ab|::PrimitiveValueArgument; 1] = [|ab|::PrimitiveValueArgument { argument_index: 2u32, scalar_type: 4u32, belongs_to_type: true }];
+    let prim_type_err: |ab|::PrimitiveBindResult = |ab|::bind_structural_primitive_values(@prim_params[..], @prim_args_bad_type[..]);
+    assert_true(prim_type_err.status == |ab|::BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE && prim_type_err.offending_argument_index == 2u32);
+
+    let prim_args_wrong_index: [|ab|::PrimitiveValueArgument; 1] = [|ab|::PrimitiveValueArgument { argument_index: 0u32, scalar_type: 4u32, belongs_to_type: true }];
+    let prim_invalid_err: |ab|::PrimitiveBindResult = |ab|::bind_structural_primitive_values(@prim_params[..], @prim_args_wrong_index[..]);
+    assert_true(prim_invalid_err.status == |ab|::BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID);
 }
