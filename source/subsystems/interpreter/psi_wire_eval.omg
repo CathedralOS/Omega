@@ -8,6 +8,8 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
 use execution_layouts.omg as layouts;
+// An omitted extent must fit in the slot that alloc_places will reserve.
+const DEFAULT_PLACE_BYTES: u64 = 16;
 
 public machine r_scalar_type(
     buf: @mutable |pw_cod|::PsiBuffer
@@ -259,7 +261,7 @@ public machine append_checked_ir_to_psi(
                 true -> fc,
                 _ -> 1
             };
-            let need_rec: bool = (|pw_cod|::is_agg_ir_type_id(ptype) || span > 64) && rec_sz > 0;
+            let need_rec: bool = (|pw_cod|::is_agg_ir_type_id(ptype) || rec_sz > DEFAULT_PLACE_BYTES) && rec_sz > 0;
             transition {
                 rec_sz > |pw_cod|::PSI_MAX_MEM -> false,
                 need_rec -> add_bp(prog, ir, m, mslot, p, rec_sz, def_ty, def_fc, next_prev),
@@ -468,12 +470,10 @@ public machine append_checked_ir_to_psi(
                             |psi|::FIELD_INFO_IS_ERASED -> {
                                 m.op_imm[emitted] = 4;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok
             }
@@ -2336,7 +2336,7 @@ public machine reserve_frame(
                     true -> raw_sz,
                     _ -> |pw_cod|::PSI_MAX_MEM
                 },
-            _ -> 16
+            _ -> DEFAULT_PLACE_BYTES
         };
         let alloc_sz: u64 = match psz <= |pw_cod|::PSI_MAX_MEM - 8 {
             true -> ((psz + 7) / 8) * 8,
@@ -2360,8 +2360,7 @@ public machine reserve_frame(
     ) {
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS {
             true -> do_w(st, slot_p, off, sz),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_w(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2404,8 +2403,7 @@ public machine mem_copy_safe(
     n: u64
 ) {
     transition {
-        n == 0 || dst_addr == src_addr -> {
-        },
+        n == 0 || dst_addr == src_addr -> {},
         dst_addr < src_addr -> |pw_cod|::mem_copy_n(st, dst_addr, src_addr, n),
         _ -> mem_copy_rev(st, dst_addr, src_addr, n)
     }
@@ -2417,8 +2415,7 @@ public machine mem_copy_safe(
     ) {
         match dst_addr <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - dst_addr && n <= |pw_cod|::PSI_MAX_MEM - src_addr {
             true -> walk(st, dst_addr, src_addr, n),
-            _ -> {
-            }
+            _ -> {}
         };
         machine walk(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2435,8 +2432,7 @@ public machine mem_copy_safe(
                     st.mem[d + idx] = st.mem[s + idx];
                     walk(st, d, s, idx)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2480,8 +2476,7 @@ public machine copy_call_params(
     {
         transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < cnt && k < 64 && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2505,8 +2500,7 @@ public machine copy_call_params(
             true -> {
                 st.places_hi[param] = hi;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_agg != 0 {
             true -> {
@@ -3005,8 +2999,7 @@ public machine reset_psi_summary(
     {
         transition i < 32 {
             true -> step_z(s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -3171,8 +3164,7 @@ public machine exec_build_host_call(
     {
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
         |pw_cod|::StepRes { status: 0, exit_code: 0 }
     }
@@ -3443,8 +3435,7 @@ public machine psi_host_write_ret(
 ) {
     transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
         true -> do_wr(m, st, f, oidx, rval),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_wr(
         m: @|pw_cod|::PsiModule,
@@ -3458,8 +3449,7 @@ public machine psi_host_write_ret(
         let dst: u64 = m.op_dst[oidx];
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
