@@ -99,7 +99,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             *slot = capture_argument_binding(places, arg);
                         }
                     }
-                    if let Err(failure) = super::checks::bind_constraints(
+                    if let Err(failure) = super::checks::push_bound_constraints(
                         all_constraints,
                         &cb_body.summary.constraints,
                         |subject| substitute_in_bindings(subject, &cb_bindings),
@@ -497,7 +497,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                         for (held_lock, _) in held.iter() {
-                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                            all_unmasked.push((held_lock.clone(), machine.id, op.id));
                         }
                     }
                     def_stores.clear();
@@ -578,7 +578,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                         for (held_lock, _) in held.iter() {
-                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                            all_unmasked.push((held_lock.clone(), machine.id, op.id));
                         }
                     }
                     def_stores.clear();
@@ -738,7 +738,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if !held.is_empty() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                     for (held_lock, _) in held.iter() {
-                        insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                        all_unmasked.push((held_lock.clone(), machine.id, op.id));
                     }
                 }
                 def_stores.clear();
@@ -797,7 +797,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                         for (held_lock, _) in held.iter() {
-                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                            all_unmasked.push((held_lock.clone(), machine.id, op.id));
                         }
                     }
                 }
@@ -864,12 +864,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         *enables_interrupts = true;
                         *mask = MaskState::MayUnmasked;
                         for (held_lock, _) in held.iter() {
-                            insert_unmasked(
-                                all_unmasked,
+                            all_unmasked.push((
                                 held_lock.clone(),
                                 caller_machine,
                                 caller_operation,
-                            );
+                            ));
                         }
                     }
                     if destructor.summary.prepares_workers {
@@ -910,12 +909,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                         for (held_lock, _) in held.iter() {
-                            insert_unmasked(
-                                all_unmasked,
+                            all_unmasked.push((
                                 held_lock.clone(),
                                 caller_machine,
                                 caller_operation,
-                            );
+                            ));
                         }
                     }
                     def_stores.clear();
@@ -1006,12 +1004,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if !held.is_empty() {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));
                     for (held_lock, _) in held.iter() {
-                        insert_unmasked(
-                            all_unmasked,
-                            held_lock.clone(),
-                            caller_machine,
-                            caller_operation,
-                        );
+                        all_unmasked.push((held_lock.clone(), caller_machine, caller_operation));
                     }
                 }
                 def_stores.clear();

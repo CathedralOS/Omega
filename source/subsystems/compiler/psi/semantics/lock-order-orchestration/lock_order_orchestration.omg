@@ -502,6 +502,156 @@ machine missing_edge(
     }
 }
 
+machine lock_key_lt(
+    left: LockKey,
+    right: LockKey
+) -> bool {
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        false ->
+            match left.root_id != right.root_id {
+                true -> left.root_id < right.root_id,
+                false -> left.field_id < right.field_id
+            }
+    }
+}
+
+machine order_edge_lt(
+    left: OrderEdge,
+    right: OrderEdge
+) -> bool {
+    match !lock_key_conflicts(left.before, right.before) {
+        true -> lock_key_lt(left.before, right.before),
+        false -> lock_key_lt(left.after, right.after)
+    }
+}
+
+machine order_edge_sift_down(
+    edges: @mutable [OrderEdge],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= edges.length
+    requires root_index < heap_len && root_index < edges.length
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < edges.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < edges.length {
+                        true ->
+                            match order_edge_lt(edges[left_child], edges[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match order_edge_lt(edges[root_index], edges[best_child]) {
+                        true -> {
+                            let saved: OrderEdge = edges[root_index];
+                            edges[root_index] = edges[best_child];
+                            edges[best_child] = saved;
+                            order_edge_sift_down(edges, heap_len, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine order_edge_build_heap(
+    edges: @mutable [OrderEdge],
+    len: u64,
+    cursor: u64
+)
+    requires len <= edges.length
+    requires cursor <= len
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        false -> {},
+        true -> {
+            let parent_index: u64 = cursor - 1u64;
+            order_edge_sift_down(edges, len, parent_index, len);
+            order_edge_build_heap(edges, len, parent_index)
+        }
+    }
+}
+
+machine order_edge_drain_heap(
+    edges: @mutable [OrderEdge],
+    remaining: u64
+)
+    requires remaining <= edges.length
+    terminates by remaining
+{
+    match remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = remaining - 1u64;
+            let top_edge: OrderEdge = edges[0u64];
+            edges[0u64] = edges[last_index];
+            edges[last_index] = top_edge;
+            order_edge_sift_down(edges, last_index, 0u64, last_index);
+            order_edge_drain_heap(edges, last_index)
+        }
+    }
+}
+
+machine order_edge_compact_sorted(
+    edges: @mutable [OrderEdge],
+    len: u64,
+    read_index: u64,
+    write_len: u64
+) -> u64
+    requires len <= edges.length
+    requires write_len >= 1u64 && write_len <= read_index && read_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition read_index < len {
+        false -> write_len,
+        true -> {
+            let current_edge: OrderEdge = edges[read_index];
+            let prev_edge: OrderEdge = edges[write_len - 1u64];
+            match lock_key_conflicts(prev_edge.before, current_edge.before) && lock_key_conflicts(prev_edge.after, current_edge.after) {
+                true -> order_edge_compact_sorted(edges, len, read_index + 1u64, write_len),
+                false -> {
+                    edges[write_len] = current_edge;
+                    order_edge_compact_sorted(edges, len, read_index + 1u64, write_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `checks.rs::dedup_edges`: sort appended edges in O(N log N) by `(before, after)`
+// and compact duplicates in a single pass.
+public machine dedup_order_edges(
+    edges: @mutable [OrderEdge],
+    len: u64
+) -> u64
+    requires len <= edges.length
+    ensures result <= len
+{
+    match len <= 1u64 {
+        true -> len,
+        false -> {
+            order_edge_build_heap(edges, len, len / 2u64);
+            order_edge_drain_heap(edges, len);
+            order_edge_compact_sorted(edges, len, 1u64, 1u64)
+        }
+    }
+}
+
 // Mirrors `find_cycle` over lock-order edges: self-loop -> Deadlock, multi-edge cycle -> LockOrderCycle.
 public machine find_order_cycle(
     edges: @[OrderEdge],

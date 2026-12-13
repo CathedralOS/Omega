@@ -772,15 +772,12 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
                 match op {
                     Op::Acq(l) => {
                         for &h in &held {
-                            insert_edge(
-                                &mut combined_edges,
-                                LockOrderEdge {
-                                    before: lock_res[h].clone(),
-                                    after: lock_res[l].clone(),
-                                    machine: m,
-                                    operation: o,
-                                },
-                            );
+                            combined_edges.push(LockOrderEdge {
+                                before: lock_res[h].clone(),
+                                after: lock_res[l].clone(),
+                                machine: m,
+                                operation: o,
+                            });
                         }
                         if !held.contains(&l) {
                             held.push(l);
@@ -840,6 +837,7 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
             initial_stores.push((sig_res[s].clone(), if init_sigs[s] { one } else { zero }));
         }
 
+        dedup_edges(&mut combined_edges);
         let checker_rejected = find_cycle(&combined_edges).is_some()
             || check_worker_protocols(&worker_protocols, &initial_stores).is_some();
         let model_deadlocks = has_reachable_deadlock(&worker_ops, init_sigs);
