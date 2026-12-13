@@ -1,0 +1,6 @@
+use {types}/items.omg;
+data Local = |items|::Token<u8>;
+machine main() -> u8 {
+    let x: Local = |items|::Token { value: 42 };
+    |items|::read(@x)
+}

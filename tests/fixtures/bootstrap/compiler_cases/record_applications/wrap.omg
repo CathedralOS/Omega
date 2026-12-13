@@ -1,0 +1,4 @@
+data Token<T> [copy] { value: u8; }
+data Byte = Token<u8>;
+machine read(x: Byte) -> u8 { x.value }
+machine main() -> u8 { let x: Token<u8> = Token { value: 42 }; read(x) }

@@ -1,0 +1,5 @@
+use {types}/items.omg;
+machine main() -> u8 {
+    let x: |items|::Token<u8> = |items|::Token { value: 42 };
+    x.value
+}

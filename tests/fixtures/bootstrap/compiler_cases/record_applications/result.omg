@@ -1,0 +1,3 @@
+data Token<T> [copy] { value: u8; }
+machine token() -> Token<u8> { Token { value: 42 } }
+machine main() -> u8 { let x: Token<u8> = token(); x.value }

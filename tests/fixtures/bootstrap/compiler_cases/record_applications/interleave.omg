@@ -1,0 +1,4 @@
+data Token<T> [copy] { value: u8; }
+data Key = Token<u32>;
+machine add(x: Token<u8>, y: Key) -> u8 { x.value +% y.value }
+machine main() -> u8 { add(Token { value: 40 }, Key { value: 2 }) }

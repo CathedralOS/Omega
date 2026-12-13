@@ -501,10 +501,15 @@ scalar or a non-generic record with an optional predicate-free marker family.
 Each application uses one of the 4,096 record slots. Its key includes the
 record declaration and each argument's carrier and family in order. Only
 the declaring record supplies field offsets, size and copy permission.
-Use the closed alias in signatures and literals. Direct applications in
-signatures, dependent fields, linear custody, stored lifetimes and explicit
+Signatures, fields and locals can name the closed application directly.
+Given a destination of type `Token<u8>`, the literal `Token { value: 42 }`
+selects the same arguments. A bare type annotation still lacks that
+selection, and a literal naming a different alias keeps its own arguments.
+Public interfaces check visibility of the declaration, carriers and marker
+families. Dependent fields, linear custody, stored lifetimes and explicit
 multiplicity assertions still require additional checking.
-[Closed applications](../../../tests/fixtures/bootstrap/compiler_cases/applied_aliases/cases.tsv)
+[Direct record applications](../../../tests/fixtures/bootstrap/compiler_cases/record_applications/cases.tsv)
+· [Closed applications](../../../tests/fixtures/bootstrap/compiler_cases/applied_aliases/cases.tsv)
 · [Transparent aliases](../../../wiki/spec/language/generics.md#transparent-type-aliases)
 
 [Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)

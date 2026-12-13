@@ -1,0 +1,4 @@
+public data Token<T> [copy] { value: u8; }
+data Private [copy] { y: u8; }
+public machine read(x: Token<Private>) -> u8 { x.value }
+machine main() -> u8 { read(Token { value: 42 }) }

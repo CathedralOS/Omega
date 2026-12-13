@@ -7538,6 +7538,7 @@ machine OmegaScalarCompiler::scalar_type(
     machine compound(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Named -> record(row)
+            OmegaTypeReferenceKind::Applied -> return self.direct_record(source, row)
             OmegaTypeReferenceKind::Unit -> return 2
             OmegaTypeReferenceKind::Reference -> reference(row)
             OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(self.array_handle(type_index), 0)
@@ -7585,6 +7586,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine referent(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition target.kind {
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
+            OmegaTypeReferenceKind::Applied -> record_name(row, self.direct_record(source, target) - 100000)
             OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
             OmegaTypeReferenceKind::Slice -> slice(row, target)
             OmegaTypeReferenceKind::Constrained -> qualified(row, target)
@@ -7614,6 +7616,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine slice(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition self.parser.type_references[target.payload0].kind {
             OmegaTypeReferenceKind::Named -> return omega_slice_type(self.scalar_type(source, target.payload0), row.payload1)
+            OmegaTypeReferenceKind::Applied -> return omega_slice_type(self.scalar_type(source, target.payload0), row.payload1)
             OmegaTypeReferenceKind::Constrained -> return omega_slice_type(self.primitive_type(source, target.payload0), row.payload1)
             OmegaTypeReferenceKind::FixedArray -> return omega_slice_type(self.array_row_type(source, target.payload0), row.payload1)
             _ -> return 0
@@ -8058,9 +8061,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine share(owner: i32) {
-        self.data_layouts[index] = self.data_layouts[owner];
-        self.data_sizes[index] = self.data_sizes[owner];
-        self.data_copy[index] = self.data_copy[owner];
+        self.share_record_layout(index, owner);
         return 1;
     }
     machine declaration() {
@@ -9062,10 +9063,19 @@ machine OmegaScalarCompiler::check_record_literal(
         transition true { true -> coverage(row, self.parser.data_cases[slot].payload_field_count) }
     }
     machine name(row: OmegaStructLiteralSyntax, name: OmegaRelativeSpan) {
-        transition self.resolve_data(source, name.start,
-            self.parser.members[row.first_type_member + row.type_member_count - 1].end) == expected - 100000 {
+        let end: i32 = self.parser.members[row.first_type_member + row.type_member_count - 1].end;
+        transition self.resolve_data(source, name.start, end) == expected - 100000 {
             true -> count(row)
-            _ -> rejected(name.start)
+            _ -> inferred(row, name.start, end, expected - 100000)
+        }
+    }
+    // An exact expected application can supply the omitted arguments of
+    // its own declaration. Another alias already selected its arguments.
+    machine inferred(row: OmegaStructLiteralSyntax, start: i32, end: i32, slot: i32) {
+        transition (slot >= self.parser.data_count) && (slot < self.parser.data_count + self.application_count) &&
+            (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == self.record_applications[slot].declaration) {
+            true -> count(row)
+            _ -> rejected(start)
         }
     }
     machine count(row: OmegaStructLiteralSyntax) {

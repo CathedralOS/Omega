@@ -1,0 +1,8 @@
+data Token<T> [copy] { value: u8; }
+machine first(x: @[Token<u8>]) -> u8
+requires x.length == 1
+{ x[0].value }
+machine main() -> u8 {
+    let xs: [Token<u32>; 1] = [Token { value: 42 }];
+    first(@xs[0..1])
+}
