@@ -86,33 +86,73 @@ enum SchemaVisit<'declaration> {
     Complete(usize, &'declaration StructuralTypeDeclaration),
 }
 
-fn search_node_by_identity(
-    nodes: &[(StructuralTypeId, usize)],
-    identity: StructuralTypeId,
-) -> Result<usize, usize> {
-    let Some(&(first, _)) = nodes.first() else {
-        return Err(0);
-    };
-    match first.cmp(&identity) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
+const IDENTITY_NODE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn splitmix64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+#[derive(Default)]
+struct IdentityNodeTable {
+    entries: Vec<(StructuralTypeId, usize)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl IdentityNodeTable {
+    fn get(&self, type_id: StructuralTypeId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .find(|(existing_id, _)| *existing_id == type_id)
+                .map(|(_, node_index)| *node_index);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == type_id {
+                return Some(self.entries[entry_index].1);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
     }
-    let last_index = nodes.len() - 1;
-    if last_index == 0 {
-        return Err(1);
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(type_id, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
-    match nodes[last_index].0.cmp(&identity) {
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Less => return Err(nodes.len()),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match nodes[1..last_index].binary_search_by_key(&identity, |(node_id, _)| *node_id) {
-        Ok(offset) => Ok(offset + 1),
-        Err(offset) => Err(offset + 1),
+
+    fn insert(&mut self, type_id: StructuralTypeId, node_index: usize) {
+        let entry_index = self.entries.len();
+        self.entries.push((type_id, node_index));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > IDENTITY_NODE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
     }
 }
 
@@ -122,24 +162,19 @@ impl Schema {
         structural_type: StructuralTypeId,
     ) -> Result<Self, TerminalEffectRejection> {
         let mut nodes: Vec<Node> = Vec::new();
-        let mut node_index_by_identity: Vec<(StructuralTypeId, usize)> = Vec::new();
+        let mut node_index_by_identity = IdentityNodeTable::default();
         let mut pending = vec![SchemaVisit::Type(structural_type)];
         while let Some(visit) = pending.pop() {
             match visit {
                 SchemaVisit::Type(identity) => {
-                    let insert_index =
-                        match search_node_by_identity(&node_index_by_identity, identity) {
-                            Ok(entry_index) => {
-                                let existing_node_index = node_index_by_identity[entry_index].1;
-                                if nodes[existing_node_index].shape.is_none() {
-                                    return Err(rejection(
-                                        "native embedded record has cyclic semantic storage",
-                                    ));
-                                }
-                                continue;
-                            }
-                            Err(insert_index) => insert_index,
-                        };
+                    if let Some(existing_node_index) = node_index_by_identity.get(identity) {
+                        if nodes[existing_node_index].shape.is_none() {
+                            return Err(rejection(
+                                "native embedded record has cyclic semantic storage",
+                            ));
+                        }
+                        continue;
+                    }
                     let declaration = declaration_for(identity)
                         .filter(|declaration| declaration.id == identity)
                         .ok_or_else(|| {
@@ -153,7 +188,7 @@ impl Schema {
                         shape: None,
                         leaves: None,
                     });
-                    node_index_by_identity.insert(insert_index, (identity, index));
+                    node_index_by_identity.insert(identity, index);
                     pending.push(SchemaVisit::Complete(index, declaration));
                     match &declaration.shape {
                         StructuralTypeShape::PrimitiveScalar(_)
@@ -192,42 +227,8 @@ impl Schema {
                 }
                 SchemaVisit::Complete(index, declaration) => {
                     let child = |identity: StructuralTypeId| {
-                        let node_index = (|| {
-                            let &(first_id, first_node) = node_index_by_identity.first()?;
-                            if identity < first_id {
-                                return None;
-                            }
-                            if identity == first_id {
-                                return Some(first_node);
-                            }
-                            let last_index = node_index_by_identity.len() - 1;
-                            if last_index == 0 {
-                                return None;
-                            }
-                            let (last_id, last_node) = node_index_by_identity[last_index];
-                            if identity > last_id {
-                                return None;
-                            }
-                            if identity == last_id {
-                                return Some(last_node);
-                            }
-                            if last_index <= 1 {
-                                return None;
-                            }
-                            let first_raw = first_id.get();
-                            let offset = (identity.get() - first_raw) as usize;
-                            if last_id.get() - first_raw == last_index as u64
-                                || (offset < last_index
-                                    && node_index_by_identity[offset].0 == identity)
-                            {
-                                return Some(node_index_by_identity[offset].1);
-                            }
-                            node_index_by_identity[1..last_index]
-                                .binary_search_by_key(&identity, |(node_id, _)| *node_id)
-                                .ok()
-                                .map(|entry_index| node_index_by_identity[entry_index + 1].1)
-                        })();
-                        node_index
+                        node_index_by_identity
+                            .get(identity)
                             .filter(|&node_index| nodes[node_index].shape.is_some())
                             .ok_or_else(|| {
                                 rejection("native scalar schema lost a completed child declaration")
@@ -423,4 +424,27 @@ pub(super) fn fields<'types>(
         scalars: output,
         references,
     })
+}
+
+#[cfg(test)]
+mod identity_node_table_tests {
+    use super::*;
+
+    #[test]
+    fn identity_node_table_rehashes_past_inline_limit() {
+        let mut table = IdentityNodeTable::default();
+        for step in (1u64..=36).rev() {
+            let type_id = StructuralTypeId::new(step).expect("nonzero type id");
+            table.insert(type_id, (step * 5) as usize);
+        }
+        assert!(table.slots.is_some());
+        for step in 1u64..=36 {
+            let type_id = StructuralTypeId::new(step).expect("nonzero type id");
+            assert_eq!(table.get(type_id), Some((step * 5) as usize));
+        }
+        assert_eq!(
+            table.get(StructuralTypeId::new(999).expect("nonzero type id")),
+            None
+        );
+    }
 }

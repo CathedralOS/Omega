@@ -46,13 +46,96 @@ enum SchemaVisit<'declaration> {
     },
 }
 
+const COMPLETED_SHAPE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn completed_shape_hash(semantic: StructuralTypeId, public: u16) -> u64 {
+    let mut value = semantic.get().wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ u64::from(public).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+#[derive(Default)]
+struct CompletedShapeTable {
+    entries: Vec<(StructuralTypeId, u16, usize)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CompletedShapeTable {
+    fn find_entry(&self, semantic: StructuralTypeId, public: u16) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|&(existing_ty, existing_public, _)| {
+                    existing_ty == semantic && existing_public == public
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (existing_ty, existing_public, _) = self.entries[entry_index];
+            if existing_ty == semantic && existing_public == public {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(semantic, public, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get(&self, semantic: StructuralTypeId, public: u16) -> Option<usize> {
+        let entry_index = self.find_entry(semantic, public)?;
+        Some(self.entries[entry_index].2)
+    }
+
+    fn insert(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
+        if let Some(entry_index) = self.find_entry(semantic, public) {
+            self.entries[entry_index].2 = node_index;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((semantic, public, node_index));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position =
+                    (completed_shape_hash(semantic, public) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > COMPLETED_SHAPE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
 struct Schema<'input> {
     signature: &'input BoundarySignatureGeometry,
     nodes: Vec<Node>,
     results: Vec<usize>,
     active_types: Vec<StructuralTypeId>,
     active_shapes: Vec<u16>,
-    completed: Vec<(StructuralTypeId, u16, usize)>,
+    completed: CompletedShapeTable,
 }
 
 impl Schema<'_> {
@@ -84,57 +167,12 @@ impl Schema<'_> {
         Ok(())
     }
 
-    fn find_completed(&self, semantic: StructuralTypeId, public: u16) -> Result<usize, usize> {
-        let target = (semantic, public);
-        let Some(&(first_ty, first_public, _)) = self.completed.first() else {
-            return Err(0);
-        };
-        let first = (first_ty, first_public);
-        if target < first {
-            return Err(0);
-        }
-        if target == first {
-            return Ok(0);
-        }
-        let last_index = self.completed.len() - 1;
-        if last_index == 0 {
-            return Err(1);
-        }
-        let last = (self.completed[last_index].0, self.completed[last_index].1);
-        if target > last {
-            return Err(self.completed.len());
-        }
-        if target == last {
-            return Ok(last_index);
-        }
-        if last_index <= 1 {
-            return Err(1);
-        }
-        match self.completed[1..last_index]
-            .binary_search_by_key(&target, |&(ty, shape_id, _)| (ty, shape_id))
-        {
-            Ok(offset) => Ok(offset + 1),
-            Err(offset) => Err(offset + 1),
-        }
+    fn get_completed(&self, semantic: StructuralTypeId, public: u16) -> Option<usize> {
+        self.completed.get(semantic, public)
     }
 
     fn record_completed(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
-        let target = (semantic, public);
-        match self.completed.last_mut() {
-            None => self.completed.push((semantic, public, node_index)),
-            Some((last_ty, last_public, last_node)) => {
-                match (*last_ty, *last_public).cmp(&target) {
-                    std::cmp::Ordering::Less => self.completed.push((semantic, public, node_index)),
-                    std::cmp::Ordering::Equal => *last_node = node_index,
-                    std::cmp::Ordering::Greater => match self.find_completed(semantic, public) {
-                        Ok(existing) => self.completed[existing].2 = node_index,
-                        Err(insert_index) => self
-                            .completed
-                            .insert(insert_index, (semantic, public, node_index)),
-                    },
-                }
-            }
-        }
+        self.completed.insert(semantic, public, node_index);
     }
 
     fn finish(&mut self, node: Node) {
@@ -613,7 +651,7 @@ pub(super) fn validate<'declaration>(
         results: Vec::new(),
         active_types: Vec::new(),
         active_shapes: Vec::new(),
-        completed: Vec::new(),
+        completed: CompletedShapeTable::default(),
     };
     let mut pending = vec![SchemaVisit::Type(semantic, root)];
     while let Some(visit) = pending.pop() {
@@ -624,8 +662,8 @@ pub(super) fn validate<'declaration>(
                 {
                     return Err(rejection("native value ABI has cyclic aggregate storage"));
                 }
-                if let Ok(completed_index) = schema.find_completed(semantic.id, identity) {
-                    schema.results.push(schema.completed[completed_index].2);
+                if let Some(node_index) = schema.get_completed(semantic.id, identity) {
+                    schema.results.push(node_index);
                     continue;
                 }
                 if semantic.quotient_carrier.is_some()
@@ -959,3 +997,29 @@ fn shape(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod completed_shape_table_tests {
+    use super::*;
+
+    #[test]
+    fn completed_shape_table_rehashes_and_overwrites_cleanly() {
+        let mut table = CompletedShapeTable::default();
+        for step in (1u64..=36).rev() {
+            let type_id = StructuralTypeId::new(step).expect("nonzero type id");
+            let shape_id = (step % 7) as u16;
+            table.insert(type_id, shape_id, (step * 4) as usize);
+            table.insert(type_id, shape_id, (step * 4 + 1) as usize);
+        }
+        assert!(table.slots.is_some());
+        for step in 1u64..=36 {
+            let type_id = StructuralTypeId::new(step).expect("nonzero type id");
+            let shape_id = (step % 7) as u16;
+            assert_eq!(table.get(type_id, shape_id), Some((step * 4 + 1) as usize));
+        }
+        assert_eq!(
+            table.get(StructuralTypeId::new(999).expect("nonzero type id"), 0),
+            None
+        );
+    }
+}

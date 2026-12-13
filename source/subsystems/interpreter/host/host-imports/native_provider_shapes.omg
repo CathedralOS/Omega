@@ -878,3 +878,212 @@ public machine capture_satisfies_reference_dependency(
             }
     }
 }
+
+// Inline-16-to-open-addressed completed shape / identity node table
+// (mirrors `native_provider/record_shape.rs::CompletedShapeTable` and
+// `native_provider/record_fields.rs::IdentityNodeTable`).
+public const COMPLETED_SHAPE_INLINE_LIMIT: u64 = 16u64;
+public const COMPLETED_SHAPE_MAX_ENTRIES: u64 = 64u64;
+public const COMPLETED_SHAPE_SLOT_COUNT: u64 = 128u64;
+
+public data CompletedShapeEntry [copy] {
+    semantic_type_id: u64;
+    public_shape_id: u16;
+    node_index: u64;
+}
+
+public data CompletedShapeTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [CompletedShapeEntry; 64];
+    slots: [u16; 128];
+}
+
+public data CompletedShapeLookup [copy] {
+    found: bool;
+    node_index: u64;
+}
+
+public machine completed_shape_table_empty(
+) -> CompletedShapeTable {
+    zero_value::<CompletedShapeTable>()
+}
+
+machine completed_shape_hash_slot(
+    semantic_type_id: u64,
+    public_shape_id: u16
+) -> u64
+    ensures result < COMPLETED_SHAPE_SLOT_COUNT
+{
+    let low_half: u64 = semantic_type_id & 4294967295u64;
+    let high_half: u64 = (semantic_type_id >> 32u64) & 4294967295u64;
+    let shape_mix: u64 = (public_shape_id as u64) * 3266489917u64;
+    let combined: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64) ^ shape_mix;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (COMPLETED_SHAPE_SLOT_COUNT - 1u64)
+}
+
+machine completed_shape_linear_find(
+    table: @CompletedShapeTable,
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    entry_index: u64
+) -> u64
+    requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
+    ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
+    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
+        false -> COMPLETED_SHAPE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].semantic_type_id == semantic_type_id && table.entries[entry_index].public_shape_id == public_shape_id {
+                true -> entry_index,
+                false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, entry_index + 1u64)
+            }
+    }
+}
+
+machine completed_shape_probe_find(
+    table: @CompletedShapeTable,
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
+    requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
+    ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
+    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step
+{
+    match probe_step < COMPLETED_SHAPE_SLOT_COUNT {
+        false -> COMPLETED_SHAPE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> COMPLETED_SHAPE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < COMPLETED_SHAPE_MAX_ENTRIES && table.entries[entry_index].semantic_type_id == semantic_type_id && table.entries[entry_index].public_shape_id == public_shape_id {
+                        true -> entry_index,
+                        false ->
+                            completed_shape_probe_find(
+                                table,
+                                semantic_type_id,
+                                public_shape_id,
+                                (slot_position + 1u64) & (COMPLETED_SHAPE_SLOT_COUNT - 1u64),
+                                probe_step + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine completed_shape_place_slot(
+    table: @mutable CompletedShapeTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < COMPLETED_SHAPE_MAX_ENTRIES
+    requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
+    requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
+    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step
+{
+    transition probe_step < COMPLETED_SHAPE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> completed_shape_place_slot(table, entry_index, (slot_position + 1u64) & (COMPLETED_SHAPE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine completed_shape_rebuild_slots(
+    table: @mutable CompletedShapeTable,
+    entry_index: u64
+)
+    requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
+    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let row: CompletedShapeEntry = table.entries[entry_index];
+            let slot_position: u64 = completed_shape_hash_slot(row.semantic_type_id, row.public_shape_id);
+            completed_shape_place_slot(table, entry_index, slot_position, 0u64);
+            completed_shape_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine completed_shape_table_get(
+    table: @CompletedShapeTable,
+    semantic_type_id: u64,
+    public_shape_id: u16
+) -> CompletedShapeLookup {
+    let entry_index: u64 = match table.use_slots {
+        false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, 0u64),
+        true -> completed_shape_probe_find(table, semantic_type_id, public_shape_id, completed_shape_hash_slot(semantic_type_id, public_shape_id), 0u64)
+    };
+    match entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
+        false -> CompletedShapeLookup { found: false, node_index: 0u64 },
+        true -> CompletedShapeLookup {
+                found: true,
+                node_index: table.entries[entry_index].node_index
+            }
+    }
+}
+
+public machine completed_shape_table_insert(
+    table: @mutable CompletedShapeTable,
+    semantic_type_id: u64,
+    public_shape_id: u16,
+    node_index: u64
+) -> bool {
+    let existing: u64 = match table.use_slots {
+        false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, 0u64),
+        true -> completed_shape_probe_find(table, semantic_type_id, public_shape_id, completed_shape_hash_slot(semantic_type_id, public_shape_id), 0u64)
+    };
+    match existing < COMPLETED_SHAPE_MAX_ENTRIES {
+        true -> {
+            table.entries[existing].node_index = node_index;
+            true
+        },
+        false ->
+            match table.entry_count < COMPLETED_SHAPE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = CompletedShapeEntry {
+                        semantic_type_id: semantic_type_id,
+                        public_shape_id: public_shape_id,
+                        node_index: node_index
+                    };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            let slot_position: u64 = completed_shape_hash_slot(semantic_type_id, public_shape_id);
+                            completed_shape_place_slot(table, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > COMPLETED_SHAPE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    completed_shape_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}

@@ -1,4 +1,5 @@
 use host_imports_dispatch.omg as hid;
+use native_provider_shapes.omg as nps;
 
 public trait InterpreterHostImportsExtraTests {
     machine run()
@@ -372,4 +373,57 @@ public machine test_builtin_routing_and_priority_dispatch_table()
     probes[26u64] = |hid|::PROBE_NONE;
     require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, false, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED);
     require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED_MAPPED);
+}
+
+machine fill_completed_shapes_loop(
+    table: @mutable |nps|::CompletedShapeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            let shape_id: u16 = (type_id % 7u64) as u16;
+            require_true(|nps|::completed_shape_table_insert(table, type_id, shape_id, type_id * 4u64));
+            require_true(|nps|::completed_shape_table_insert(table, type_id, shape_id, type_id * 4u64 + 1u64));
+            fill_completed_shapes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_completed_shapes_loop(
+    table: @|nps|::CompletedShapeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let type_id: u64 = 48u64 - step;
+            let shape_id: u16 = (type_id % 7u64) as u16;
+            let hit: |nps|::CompletedShapeLookup = |nps|::completed_shape_table_get(table, type_id, shape_id);
+            require_true(hit.found && hit.node_index == type_id * 4u64 + 1u64);
+            verify_completed_shapes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_completed_shape_table_rehash_and_overwrite()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    mutable shapes: |nps|::CompletedShapeTable = |nps|::completed_shape_table_empty();
+    fill_completed_shapes_loop(@mutable shapes, 0u64, 30u64);
+    require_true(shapes.use_slots && shapes.entry_count == 30u64);
+    verify_completed_shapes_loop(@shapes, 0u64, 30u64);
+    require_true(!|nps|::completed_shape_table_get(@shapes, 999u64, 0u16).found);
 }
