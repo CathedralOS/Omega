@@ -1,0 +1,248 @@
+// Byte-sequence predicate evaluation (`ValidUtf8`, `NoNul`, `AsciiOnly`, `NonEmpty`),
+// predicate mask implication, and subslice preservation.
+// Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/predicate.rs`
+// and `byte_predicates.rs`.
+
+public const BYTE_PREDICATE_VALID_UTF8: u8 = 0u8;
+public const BYTE_PREDICATE_NO_NUL: u8 = 1u8;
+public const BYTE_PREDICATE_ASCII_ONLY: u8 = 2u8;
+public const BYTE_PREDICATE_NON_EMPTY: u8 = 3u8;
+
+public const MASK_VALID_UTF8: u8 = 1u8;
+public const MASK_NO_NUL: u8 = 2u8;
+public const MASK_ASCII_ONLY: u8 = 4u8;
+public const MASK_NON_EMPTY: u8 = 8u8;
+
+public const PREDICATE_OK: u8 = 0u8;
+public const PREDICATE_MALFORMED_RESULT: u8 = 1u8;
+public const PREDICATE_UNKNOWN_KIND: u8 = 2u8;
+public const PREDICATE_LENGTH_OUT_OF_RANGE: u8 = 3u8;
+
+public data ByteSequencePredicateOutcome [copy] {
+    status: u8;
+    verdict: bool;
+}
+
+// RFC 3629 strict UTF-8 validation (rejects overlongs, UTF-16 surrogates, > U+10FFFF)
+// using a single-byte-per-step DFA so only `bytes[cursor]` is indexed.
+machine validate_utf8_loop(
+    bytes: @[u8],
+    byte_length: u64,
+    cursor: u64,
+    remaining_continuations: u8,
+    next_min: u8,
+    next_max: u8
+) -> bool
+    requires cursor <= byte_length
+    requires byte_length <= bytes.length
+    terminates by byte_length - cursor
+{
+    match cursor >= byte_length {
+        true -> remaining_continuations == 0u8,
+        false -> {
+            let current_byte: u8 = bytes[cursor];
+            match remaining_continuations > 0u8 {
+                true ->
+                    match current_byte < next_min || current_byte > next_max {
+                        true -> false,
+                        false -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, remaining_continuations - 1u8, 128u8, 191u8)
+                    },
+                false ->
+                    match current_byte < 128u8 {
+                        true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 0u8, 0u8, 0u8),
+                        false ->
+                            match current_byte >= 194u8 && current_byte <= 223u8 {
+                                true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 1u8, 128u8, 191u8),
+                                false ->
+                                    match current_byte == 224u8 {
+                                        true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 2u8, 160u8, 191u8),
+                                        false ->
+                                            match current_byte == 237u8 {
+                                                true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 2u8, 128u8, 159u8),
+                                                false ->
+                                                    match (current_byte >= 225u8 && current_byte <= 236u8) || current_byte == 238u8 || current_byte == 239u8 {
+                                                        true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 2u8, 128u8, 191u8),
+                                                        false ->
+                                                            match current_byte == 240u8 {
+                                                                true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 3u8, 144u8, 191u8),
+                                                                false ->
+                                                                    match current_byte >= 241u8 && current_byte <= 243u8 {
+                                                                        true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 3u8, 128u8, 191u8),
+                                                                        false ->
+                                                                            match current_byte == 244u8 {
+                                                                                true -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 3u8, 128u8, 143u8),
+                                                                                false -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine bytes_are_valid_utf8(
+    bytes: @[u8],
+    byte_length: u64
+) -> bool {
+    match byte_length > bytes.length {
+        true -> false,
+        false -> validate_utf8_loop(bytes, byte_length, 0u64, 0u8, 0u8, 0u8)
+    }
+}
+
+machine bytes_have_no_nul_loop(
+    bytes: @[u8],
+    byte_length: u64,
+    cursor: u64
+) -> bool
+    requires cursor <= byte_length
+    requires byte_length <= bytes.length
+    terminates by byte_length - cursor
+{
+    match cursor >= byte_length {
+        true -> true,
+        false ->
+            match bytes[cursor] == 0u8 {
+                true -> false,
+                false -> bytes_have_no_nul_loop(bytes, byte_length, cursor + 1u64)
+            }
+    }
+}
+
+public machine bytes_have_no_nul(
+    bytes: @[u8],
+    byte_length: u64
+) -> bool {
+    match byte_length > bytes.length {
+        true -> false,
+        false -> bytes_have_no_nul_loop(bytes, byte_length, 0u64)
+    }
+}
+
+machine bytes_are_ascii_only_loop(
+    bytes: @[u8],
+    byte_length: u64,
+    cursor: u64
+) -> bool
+    requires cursor <= byte_length
+    requires byte_length <= bytes.length
+    terminates by byte_length - cursor
+{
+    match cursor >= byte_length {
+        true -> true,
+        false ->
+            match bytes[cursor] >= 128u8 {
+                true -> false,
+                false -> bytes_are_ascii_only_loop(bytes, byte_length, cursor + 1u64)
+            }
+    }
+}
+
+public machine bytes_are_ascii_only(
+    bytes: @[u8],
+    byte_length: u64
+) -> bool {
+    match byte_length > bytes.length {
+        true -> false,
+        false -> bytes_are_ascii_only_loop(bytes, byte_length, 0u64)
+    }
+}
+
+public machine bytes_are_non_empty(
+    byte_length: u64
+) -> bool {
+    byte_length > 0u64
+}
+
+public machine byte_sequence_predicates_holding_mask(
+    bytes: @[u8],
+    byte_length: u64
+) -> u8 {
+    let non_empty_bit: u8 = match bytes_are_non_empty(byte_length) {
+        true -> MASK_NON_EMPTY,
+        false -> 0u8
+    };
+    let encoding_bits: u8 = match bytes_are_ascii_only(bytes, byte_length) {
+        true -> MASK_ASCII_ONLY | MASK_VALID_UTF8,
+        false ->
+            match bytes_are_valid_utf8(bytes, byte_length) {
+                true -> MASK_VALID_UTF8,
+                false -> 0u8
+            }
+    };
+    let no_nul_bit: u8 = match bytes_have_no_nul(bytes, byte_length) {
+        true -> MASK_NO_NUL,
+        false -> 0u8
+    };
+    non_empty_bit | encoding_bits | no_nul_bit
+}
+
+public machine byte_sequence_predicate_implies(
+    assumed_mask: u8,
+    required_mask: u8
+) -> bool {
+    let closed_mask: u8 = match (assumed_mask & MASK_ASCII_ONLY) != 0u8 {
+        true -> assumed_mask | MASK_VALID_UTF8,
+        false -> assumed_mask
+    };
+    (required_mask & (255u8 ^ closed_mask)) == 0u8
+}
+
+public machine byte_sequence_predicate_subslice_mask(
+    mask: u8
+) -> u8 {
+    mask & (MASK_NO_NUL | MASK_ASCII_ONLY)
+}
+
+public machine byte_sequence_predicate_is_concat_preserving(
+    predicate_kind: u8
+) -> bool {
+    predicate_kind == BYTE_PREDICATE_VALID_UTF8 || predicate_kind == BYTE_PREDICATE_NO_NUL || predicate_kind == BYTE_PREDICATE_ASCII_ONLY || predicate_kind == BYTE_PREDICATE_NON_EMPTY
+}
+
+public machine byte_sequence_predicate_is_subslice_preserving(
+    predicate_kind: u8
+) -> bool {
+    predicate_kind == BYTE_PREDICATE_NO_NUL || predicate_kind == BYTE_PREDICATE_ASCII_ONLY
+}
+
+// Mirrors `TerminalExecution::execute_byte_sequence_predicate`.
+public machine execute_byte_sequence_predicate(
+    result_is_boolean: bool,
+    predicate_kind: u8,
+    bytes: @[u8],
+    byte_length: u64
+) -> ByteSequencePredicateOutcome {
+    match !result_is_boolean {
+        true -> ByteSequencePredicateOutcome { status: PREDICATE_MALFORMED_RESULT, verdict: false },
+        false ->
+            match byte_length > bytes.length {
+                true -> ByteSequencePredicateOutcome { status: PREDICATE_LENGTH_OUT_OF_RANGE, verdict: false },
+                false ->
+                    match predicate_kind {
+                        0u8 -> ByteSequencePredicateOutcome {
+                                status: PREDICATE_OK,
+                                verdict: bytes_are_valid_utf8(bytes, byte_length)
+                            },
+                        1u8 -> ByteSequencePredicateOutcome {
+                                status: PREDICATE_OK,
+                                verdict: bytes_have_no_nul(bytes, byte_length)
+                            },
+                        2u8 -> ByteSequencePredicateOutcome {
+                                status: PREDICATE_OK,
+                                verdict: bytes_are_ascii_only(bytes, byte_length)
+                            },
+                        3u8 -> ByteSequencePredicateOutcome {
+                                status: PREDICATE_OK,
+                                verdict: bytes_are_non_empty(byte_length)
+                            },
+                        _ -> ByteSequencePredicateOutcome { status: PREDICATE_UNKNOWN_KIND, verdict: false }
+                    }
+            }
+    }
+}

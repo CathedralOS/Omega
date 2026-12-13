@@ -1,0 +1,320 @@
+// Hosted Terminal runtime request/observation facade, produced-storage trust
+// boundary enforcement, and sliced/streaming execution entrypoints.
+// Mirrors `source-rust/subsystems/interpreter/host/host.rs` and
+// `source-rust/subsystems/interpreter/host/src/runtime_boundary.rs`.
+
+use interpreter.omg as interp;
+
+public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 30000u64;
+public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 600000u64;
+public const MAX_QUANTUM_STEPS: u64 = 18446744073709551615u64;
+
+public const DELEGATION_UNPROVIDED: u8 = 0u8;
+public const DELEGATION_PROVIDED: u8 = 1u8;
+public const DELEGATION_DENIED: u8 = 2u8;
+
+public const RUNTIME_ERR_OK: u8 = 0u8;
+public const RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED: u8 = 1u8;
+public const RUNTIME_ERR_INVALID_PROVISION_COMPANION: u8 = 2u8;
+public const RUNTIME_ERR_REQUIREMENTS: u8 = 3u8;
+public const RUNTIME_ERR_COMPONENT_BINDING: u8 = 4u8;
+public const RUNTIME_ERR_INVALID_QUANTUM: u8 = 5u8;
+public const RUNTIME_ERR_HOST_IMPORT_UNBOUND: u8 = 6u8;
+public const RUNTIME_ERR_CONTAINMENT_VIOLATED: u8 = 7u8;
+
+public data TerminalRuntimeRequest [copy] {
+    has_entry: bool;
+    entry_machine_id: u64;
+    has_native_provider: bool;
+    native_services: u8;
+    filesystem: u8;
+    domain_exit: u8;
+    program_launch: u8;
+    has_x86_flags: bool;
+    has_cpu_features: bool;
+    has_memory_ordering: bool;
+    artifact: |interp|::CanonicalTerminalArtifactView;
+    has_target: bool;
+    target_id: u64;
+    has_provisions: bool;
+    work_budget: u64;
+    has_output_limits: bool;
+    output_limit_bytes: u64;
+    has_standard_input: bool;
+    has_clock: bool;
+    guest_argument_count: u64;
+    has_containment: bool;
+    timeout_ms: u64;
+}
+
+public data HostedTerminalProgram [copy] {
+    error_code: u8;
+    program: |interp|::TerminalProgramHandle;
+    selected_entry_machine: u64;
+    work_budget: u64;
+    effective_timeout_ms: u64;
+    has_containment: bool;
+    native_services: u8;
+    filesystem: u8;
+    domain_exit: u8;
+    program_launch: u8;
+}
+
+public data AdmittedRuntimeSupplies [copy] {
+    error_code: u8;
+    target_context_admitted: bool;
+    host_imports_admitted: bool;
+    containment_enforced: bool;
+    streaming_mode: bool;
+}
+
+public data TerminalRuntimeObservation [copy] {
+    error_code: u8;
+    execution_status: u8;
+    terminal_psi_identity: u64;
+    steps_executed: u64;
+    quantum_slices_run: u64;
+    streamed_output: bool;
+}
+
+// Mirrors `runtime_boundary::bare_request`.
+public machine bare_runtime_request(
+    artifact: |interp|::CanonicalTerminalArtifactView
+) -> TerminalRuntimeRequest {
+    TerminalRuntimeRequest {
+        has_entry: false,
+        entry_machine_id: 0u64,
+        has_native_provider: false,
+        native_services: DELEGATION_UNPROVIDED,
+        filesystem: DELEGATION_UNPROVIDED,
+        domain_exit: DELEGATION_UNPROVIDED,
+        program_launch: DELEGATION_UNPROVIDED,
+        has_x86_flags: false,
+        has_cpu_features: false,
+        has_memory_ordering: false,
+        artifact: artifact,
+        has_target: false,
+        target_id: 0u64,
+        has_provisions: false,
+        work_budget: 0u64,
+        has_output_limits: false,
+        output_limit_bytes: 0u64,
+        has_standard_input: false,
+        has_clock: false,
+        guest_argument_count: 0u64,
+        has_containment: false,
+        timeout_ms: 0u64
+    }
+}
+
+public machine empty_hosted_program(
+    error_code: u8
+) -> HostedTerminalProgram {
+    HostedTerminalProgram {
+        error_code: error_code,
+        program: |interp|::empty_program_handle(|interp|::ARTIFACT_ERR_UNTRUSTED_REOPENED),
+        selected_entry_machine: 0u64,
+        work_budget: 0u64,
+        effective_timeout_ms: 0u64,
+        has_containment: false,
+        native_services: DELEGATION_UNPROVIDED,
+        filesystem: DELEGATION_UNPROVIDED,
+        domain_exit: DELEGATION_UNPROVIDED,
+        program_launch: DELEGATION_UNPROVIDED
+    }
+}
+
+// Mirrors `HostedTerminalProgram::prepare`: borrows produced Terminal storage
+// directly via `terminal_program_borrow_produced` without re-decoding bytes.
+public machine hosted_terminal_program_prepare(
+    request: @TerminalRuntimeRequest
+) -> HostedTerminalProgram {
+    let borrowed: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@request.artifact);
+    match borrowed.status != |interp|::ARTIFACT_ERR_OK {
+        true -> empty_hosted_program(RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED),
+        false ->
+            match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+                true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
+                false -> {
+                    let effective_timeout: u64 = match request.timeout_ms == 0u64 {
+                        true -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
+                        false -> request.timeout_ms
+                    };
+                    let selected_entry: u64 = match request.has_entry {
+                        true -> request.entry_machine_id,
+                        false -> borrowed.entry_machine_id
+                    };
+                    HostedTerminalProgram {
+                        error_code: RUNTIME_ERR_OK,
+                        program: borrowed,
+                        selected_entry_machine: selected_entry,
+                        work_budget: request.work_budget,
+                        effective_timeout_ms: effective_timeout,
+                        has_containment: request.has_containment,
+                        native_services: request.native_services,
+                        filesystem: request.filesystem,
+                        domain_exit: request.domain_exit,
+                        program_launch: request.program_launch
+                    }
+                }
+            }
+    }
+}
+
+public machine hosted_program_admit_runtime_supplies(
+    hosted: @HostedTerminalProgram,
+    streaming_mode: bool
+) -> AdmittedRuntimeSupplies {
+    match hosted.error_code != RUNTIME_ERR_OK {
+        true ->
+            AdmittedRuntimeSupplies {
+                error_code: hosted.error_code,
+                target_context_admitted: false,
+                host_imports_admitted: false,
+                containment_enforced: false,
+                streaming_mode: streaming_mode
+            },
+        false ->
+            AdmittedRuntimeSupplies {
+                error_code: RUNTIME_ERR_OK,
+                target_context_admitted: true,
+                host_imports_admitted: true,
+                containment_enforced: hosted.has_containment,
+                streaming_mode: streaming_mode
+            }
+    }
+}
+
+machine run_sliced_execution_loop(
+    session: @mutable |interp|::TerminalExecutionSession,
+    quantum_steps: u64,
+    remaining_slices: u64,
+    slices_completed: u64
+) -> u64
+    requires remaining_slices <= 64u64
+    requires slices_completed <= 64u64
+    terminates by remaining_slices
+{
+    match remaining_slices == 0u64 || slices_completed >= 64u64 || session.status != |interp|::STATUS_RUNNING {
+        true -> slices_completed,
+        false -> {
+            let step_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(session, quantum_steps);
+            match step_outcome.error_code != |interp|::ARTIFACT_ERR_OK {
+                true -> slices_completed + 1u64,
+                false -> run_sliced_execution_loop(session, quantum_steps, remaining_slices - 1u64, slices_completed + 1u64)
+            }
+        }
+    }
+}
+
+machine execute_installed_core(
+    hosted: @HostedTerminalProgram,
+    supplies: @AdmittedRuntimeSupplies,
+    quantum_steps: u64
+) -> TerminalRuntimeObservation {
+    match quantum_steps == 0u64 {
+        true ->
+            TerminalRuntimeObservation {
+                error_code: RUNTIME_ERR_INVALID_QUANTUM,
+                execution_status: |interp|::STATUS_ABORTED,
+                terminal_psi_identity: hosted.program.terminal_psi_identity,
+                steps_executed: 0u64,
+                quantum_slices_run: 0u64,
+                streamed_output: supplies.streaming_mode
+            },
+        false -> {
+            mutable session: |interp|::TerminalExecutionSession = |interp|::TerminalExecutionSession {
+                status: |interp|::STATUS_RUNNING,
+                artifact_error: |interp|::ARTIFACT_ERR_OK,
+                program: hosted.program,
+                work_budget: hosted.work_budget,
+                steps_executed: 0u64,
+                active_entry_machine: hosted.selected_entry_machine,
+                suspended_effect_count: 0u64
+            };
+            let slices_run: u64 = run_sliced_execution_loop(@mutable session, quantum_steps, 64u64, 0u64);
+            TerminalRuntimeObservation {
+                error_code: RUNTIME_ERR_OK,
+                execution_status: session.status,
+                terminal_psi_identity: hosted.program.terminal_psi_identity,
+                steps_executed: session.steps_executed,
+                quantum_slices_run: slices_run,
+                streamed_output: supplies.streaming_mode
+            }
+        }
+    }
+}
+
+// Mirrors `host::execute_sliced`.
+public machine execute_sliced(
+    request: @TerminalRuntimeRequest,
+    quantum_steps: u64
+) -> TerminalRuntimeObservation {
+    let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
+    match hosted.error_code != RUNTIME_ERR_OK {
+        true ->
+            TerminalRuntimeObservation {
+                error_code: hosted.error_code,
+                execution_status: |interp|::STATUS_ABORTED,
+                terminal_psi_identity: 0u64,
+                steps_executed: 0u64,
+                quantum_slices_run: 0u64,
+                streamed_output: false
+            },
+        false -> {
+            let supplies: AdmittedRuntimeSupplies = hosted_program_admit_runtime_supplies(@hosted, false);
+            match supplies.error_code != RUNTIME_ERR_OK {
+                true ->
+                    TerminalRuntimeObservation {
+                        error_code: supplies.error_code,
+                        execution_status: |interp|::STATUS_ABORTED,
+                        terminal_psi_identity: hosted.program.terminal_psi_identity,
+                        steps_executed: 0u64,
+                        quantum_slices_run: 0u64,
+                        streamed_output: false
+                    },
+                false -> execute_installed_core(@hosted, @supplies, quantum_steps)
+            }
+        }
+    }
+}
+
+// Mirrors `host::execute`.
+public machine execute(
+    request: @TerminalRuntimeRequest
+) -> TerminalRuntimeObservation {
+    execute_sliced(request, MAX_QUANTUM_STEPS)
+}
+
+// Mirrors `host::execute_streaming`.
+public machine execute_streaming(
+    request: @TerminalRuntimeRequest
+) -> TerminalRuntimeObservation {
+    let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
+    match hosted.error_code != RUNTIME_ERR_OK {
+        true ->
+            TerminalRuntimeObservation {
+                error_code: hosted.error_code,
+                execution_status: |interp|::STATUS_ABORTED,
+                terminal_psi_identity: 0u64,
+                steps_executed: 0u64,
+                quantum_slices_run: 0u64,
+                streamed_output: true
+            },
+        false -> {
+            let supplies: AdmittedRuntimeSupplies = hosted_program_admit_runtime_supplies(@hosted, true);
+            match supplies.error_code != RUNTIME_ERR_OK {
+                true ->
+                    TerminalRuntimeObservation {
+                        error_code: supplies.error_code,
+                        execution_status: |interp|::STATUS_ABORTED,
+                        terminal_psi_identity: hosted.program.terminal_psi_identity,
+                        steps_executed: 0u64,
+                        quantum_slices_run: 0u64,
+                        streamed_output: true
+                    },
+                false -> execute_installed_core(@hosted, @supplies, MAX_QUANTUM_STEPS)
+            }
+        }
+    }
+}

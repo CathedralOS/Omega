@@ -1,0 +1,1148 @@
+// Component call argument preparation, structural custody validation, byte-view
+// exclusive-window overlap checks, qualification remapping, and lent input installation.
+// Mirrors `source-rust/subsystems/interpreter/instructions/calls/component_arguments/component_arguments.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const MULTIPLICITY_AFFINE: u8 = 0u8;
+public const MULTIPLICITY_LINEAR: u8 = 1u8;
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_BORROWED_BYTE_VIEW: u8 = 1u8;
+
+public const BYTE_INPUT_SHARED: u8 = 0u8;
+public const BYTE_INPUT_MUTABLE: u8 = 1u8;
+
+public const ARG_KIND_BYTE_VIEW: u8 = 0u8;
+public const ARG_KIND_SCALAR_LENT: u8 = 1u8;
+public const ARG_KIND_SHARED_EMPTY: u8 = 2u8;
+public const ARG_KIND_OWNED_CONTENTS: u8 = 3u8;
+public const ARG_KIND_OPAQUE_LENT: u8 = 4u8;
+public const ARG_KIND_OPAQUE_OWNED: u8 = 5u8;
+
+public const ARG_PREP_OK: u8 = 0u8;
+public const ARG_PREP_MALFORMED: u8 = 1u8;
+public const ARG_PREP_ACCESS_MISMATCH: u8 = 2u8;
+public const ARG_PREP_MULTIPLICITY_MISMATCH: u8 = 3u8;
+public const ARG_PREP_PROJECTED_QUALIFICATIONS: u8 = 4u8;
+public const ARG_PREP_BYTE_LOAN_INCOMPATIBLE: u8 = 5u8;
+public const ARG_PREP_MISSING_NO_CODE_CLEANUP: u8 = 6u8;
+public const ARG_PREP_CLOSED_IDENTITY_MISMATCH: u8 = 7u8;
+public const ARG_PREP_OWNED_LIVE_LOAN: u8 = 8u8;
+public const ARG_PREP_ENTRY_CONTRACT_MISMATCH: u8 = 9u8;
+public const ARG_PREP_LINEAR_CLAIM_INVALID: u8 = 10u8;
+public const ARG_PREP_NONLINEAR_UNEXPECTED_CLAIM: u8 = 11u8;
+public const ARG_PREP_OVERLAPPING_LIVE_CLAIM: u8 = 12u8;
+public const ARG_PREP_BORROWED_MATERIALIZED_CARRIER: u8 = 13u8;
+public const ARG_PREP_UNSUPPORTED_LOAN_CARRIER: u8 = 14u8;
+public const ARG_PREP_REQUIRES_OPAQUE_HOST_STORAGE: u8 = 15u8;
+public const ARG_PREP_UNADMITTED_QUALIFICATION: u8 = 16u8;
+public const ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW: u8 = 17u8;
+public const ARG_PREP_DUPLICATE_BYTE_BINDING: u8 = 18u8;
+public const ARG_PREP_CAPACITY_EXCEEDED: u8 = 19u8;
+
+public const MAX_COMPONENT_ARGUMENTS: u64 = 8u64;
+public const MAX_ENTRY_CLAIMS: u64 = 16u64;
+public const MAX_LIVE_CLAIMS: u64 = 16u64;
+public const MAX_QUALIFICATIONS_PER_ARG: u64 = 4u64;
+public const MAX_MEMBERSHIP_MAPS: u64 = 16u64;
+public const MAX_AFFINE_FRONTIER: u64 = 16u64;
+
+public data ComponentCallScope [copy] {
+    float_evaluation_policy: u8;
+    has_namespace: bool;
+    exposure_namespace: u64;
+    machine_id: u64;
+    block_id: u64;
+    call_depth: u64;
+}
+
+public data ComponentByteRange [copy] {
+    has_range: bool;
+    namespace_id: u64;
+    root_place: u64;
+    start_offset: u64;
+    end_offset: u64;
+    is_mutable: bool;
+}
+
+public data ComponentByteInputRecord [copy] {
+    argument_index: u64;
+    input_kind: u8;
+    has_address: bool;
+    namespace_id: u64;
+    root_place: u64;
+    offset: u64;
+    byte_length: u64;
+}
+
+public data ComponentParameterSpec [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    identity_hash: u64;
+    access: u8;
+    multiplicity: u8;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    projected_qualification_count: u64;
+    shape_kind: u8;
+    byte_view_has_access: bool;
+    byte_view_access: u8;
+}
+
+public data ComponentArgumentInput [copy] {
+    place_id: u64;
+    opaque_identity: u64;
+    access: u8;
+    path_hash: u64;
+    has_live_loan: bool;
+    projected_qualification_count: u64;
+    has_byte_view: bool;
+    byte_view_access: u8;
+    byte_view_has_address: bool;
+    byte_view_namespace: u64;
+    byte_view_root: u64;
+    byte_view_offset: u64;
+    byte_view_length: u64;
+    has_primitive_storage_cells: bool;
+    has_scalar_field_cells: bool;
+    has_zeroed_array_elements: bool;
+    is_empty_record: bool;
+    has_host_atom: bool;
+    has_materialized_carrier: bool;
+    has_unsupported_loan_carrier: bool;
+    qualifications: [u64; 4];
+    qualification_count: u64;
+}
+
+public data EntryClaimRecord [copy] {
+    input_place: u64;
+    path_is_empty: bool;
+    active: bool;
+}
+
+public data CompletionReceiptRecord [copy] {
+    argument_index: u64;
+    claim_id: u64;
+    path_is_empty: bool;
+    active: bool;
+}
+
+public data LiveClaimRecord [copy] {
+    claim_id: u64;
+    place_id: u64;
+    path_hash: u64;
+    multiplicity: u8;
+    active: bool;
+}
+
+public data QualificationMembershipMap [copy] {
+    argument_index: u64;
+    source_domain: u64;
+    destination_domain: u64;
+    active: bool;
+}
+
+public data ComponentPreparationRequest [copy] {
+    receiver_parameters: [ComponentParameterSpec; 8];
+    receiver_parameter_count: u64;
+    supplied_parameters: [ComponentParameterSpec; 8];
+    supplied_parameter_count: u64;
+    entry_parameters: [ComponentParameterSpec; 8];
+    entry_parameter_count: u64;
+    arguments: [ComponentArgumentInput; 8];
+    argument_count: u64;
+    content_entry_claim_count: u64;
+    entry_claims: [EntryClaimRecord; 16];
+    entry_claim_count: u64;
+    completion_receipts: [CompletionReceiptRecord; 16];
+    completion_receipt_count: u64;
+    live_claims: [LiveClaimRecord; 16];
+    live_claim_count: u64;
+    membership_maps: [QualificationMembershipMap; 16];
+    membership_map_count: u64;
+    live_affine_places: [u64; 16];
+    live_affine_count: u64;
+}
+
+public data PreparedComponentArgument [copy] {
+    argument_index: u64;
+    routed_kind: u8;
+    target_structural_type_id: u64;
+    opaque_identity: u64;
+    qualifications: [u64; 4];
+    qualification_count: u64;
+    mutates_borrowed_home: bool;
+    consumed_claim_id: u64;
+    has_consumed_claim: bool;
+}
+
+public data PreparedComponentArguments [copy] {
+    status: u8;
+    failing_argument_index: u64;
+    lending: bool;
+    needs_scalar_scope: bool;
+    prepared_arguments: [PreparedComponentArgument; 8];
+    prepared_count: u64;
+    byte_inputs: [ComponentByteInputRecord; 8];
+    byte_input_count: u64;
+    opaque_argument_indices: [u64; 8];
+    opaque_argument_count: u64;
+    scalar_argument_indices: [u64; 8];
+    scalar_argument_count: u64;
+    empty_argument_indices: [u64; 8];
+    empty_argument_count: u64;
+    content_argument_indices: [u64; 8];
+    content_argument_count: u64;
+    borrowed_mutation_places: [u64; 8];
+    borrowed_mutation_count: u64;
+    remaining_affine_places: [u64; 16];
+    remaining_affine_count: u64;
+    remaining_live_claim_count: u64;
+}
+
+public data ChildComponentBindings [copy] {
+    bound_byte_places: [u64; 8];
+    bound_byte_mutable: [bool; 8];
+    bound_byte_count: u64;
+    lent_host_atom_places: [u64; 8];
+    lent_host_atom_identities: [u64; 8];
+    lent_host_atom_count: u64;
+    established_empty_count: u64;
+    established_scalar_count: u64;
+}
+
+public machine component_preparation_request_new(
+) -> ComponentPreparationRequest {
+    mutable request: ComponentPreparationRequest;
+    request
+}
+
+public machine child_component_bindings_new(
+) -> ChildComponentBindings {
+    mutable bindings: ChildComponentBindings;
+    bindings
+}
+
+public machine access_is_reading_borrow(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `TerminalExecution::component_borrows_scalar_cells`.
+public machine component_borrows_scalar_cells(
+    argument: @ComponentArgumentInput
+) -> bool {
+    argument.has_primitive_storage_cells || argument.has_scalar_field_cells || (argument.has_zeroed_array_elements && !argument.is_empty_record)
+}
+
+// Mirrors `ComponentByteInput::range`.
+public machine component_byte_input_range(
+    input: @ComponentByteInputRecord
+) -> ComponentByteRange {
+    match !input.has_address {
+        true ->
+            ComponentByteRange {
+                has_range: false,
+                namespace_id: 0u64,
+                root_place: 0u64,
+                start_offset: 0u64,
+                end_offset: 0u64,
+                is_mutable: input.input_kind == BYTE_INPUT_MUTABLE
+            },
+        false ->
+            match input.offset > 18446744073709551615u64 - input.byte_length {
+                true ->
+                    ComponentByteRange {
+                        has_range: false,
+                        namespace_id: 0u64,
+                        root_place: 0u64,
+                        start_offset: 0u64,
+                        end_offset: 0u64,
+                        is_mutable: input.input_kind == BYTE_INPUT_MUTABLE
+                    },
+                false ->
+                    ComponentByteRange {
+                        has_range: true,
+                        namespace_id: input.namespace_id,
+                        root_place: input.root_place,
+                        start_offset: input.offset,
+                        end_offset: input.offset + input.byte_length,
+                        is_mutable: input.input_kind == BYTE_INPUT_MUTABLE
+                    }
+            }
+    }
+}
+
+public machine byte_ranges_overlap(
+    left_range: ComponentByteRange,
+    right_range: ComponentByteRange
+) -> bool {
+    left_range.has_range && right_range.has_range && left_range.namespace_id == right_range.namespace_id && left_range.root_place == right_range.root_place
+        && left_range.start_offset < right_range.end_offset && right_range.start_offset < left_range.end_offset
+}
+
+machine count_linear_parameters_loop(
+    parameters: @[ComponentParameterSpec],
+    parameter_count: u64,
+    scan_index: u64,
+    accumulated: u64
+) -> u64
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    requires accumulated <= scan_index
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= parameter_count || scan_index >= parameters.length || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> accumulated,
+        false -> {
+            let next_count: u64 = match parameters[scan_index].multiplicity == MULTIPLICITY_LINEAR {
+                true -> accumulated + 1u64,
+                false -> accumulated
+            };
+            count_linear_parameters_loop(parameters, parameter_count, scan_index + 1u64, next_count)
+        }
+    }
+}
+
+machine any_lending_argument_loop(
+    arguments: @[ComponentArgumentInput],
+    argument_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= argument_count || scan_index >= arguments.length || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> false,
+        false ->
+            match arguments[scan_index].access != ACCESS_OWNED {
+                true -> true,
+                false -> any_lending_argument_loop(arguments, argument_count, scan_index + 1u64)
+            }
+    }
+}
+
+machine parameter_admits_byte_view(
+    parameter: @ComponentParameterSpec,
+    required_access: u8
+) -> bool {
+    parameter.shape_kind == SHAPE_BORROWED_BYTE_VIEW && (!parameter.byte_view_has_access || parameter.byte_view_access == required_access)
+}
+
+data ClaimMatchSummary [copy] {
+    match_count: u64;
+    first_empty_path: bool;
+    first_claim_id: u64;
+}
+
+machine count_entry_claims_for_place_loop(
+    request: @ComponentPreparationRequest,
+    formal_place: u64,
+    scan_index: u64,
+    summary: ClaimMatchSummary
+) -> ClaimMatchSummary
+    requires scan_index <= MAX_ENTRY_CLAIMS
+    requires summary.match_count <= scan_index
+    terminates by MAX_ENTRY_CLAIMS - scan_index
+{
+    match scan_index >= request.entry_claim_count || scan_index >= MAX_ENTRY_CLAIMS {
+        true -> summary,
+        false -> {
+            let record: EntryClaimRecord = request.entry_claims[scan_index];
+            match record.active && record.input_place == formal_place {
+                false -> count_entry_claims_for_place_loop(request, formal_place, scan_index + 1u64, summary),
+                true -> {
+                    let next_summary: ClaimMatchSummary = match summary.match_count == 0u64 {
+                        true -> ClaimMatchSummary {
+                                match_count: 1u64,
+                                first_empty_path: record.path_is_empty,
+                                first_claim_id: 0u64
+                            },
+                        false -> ClaimMatchSummary {
+                                match_count: summary.match_count + 1u64,
+                                first_empty_path: summary.first_empty_path,
+                                first_claim_id: 0u64
+                            }
+                    };
+                    count_entry_claims_for_place_loop(request, formal_place, scan_index + 1u64, next_summary)
+                }
+            }
+        }
+    }
+}
+
+machine count_receipts_for_argument_loop(
+    request: @ComponentPreparationRequest,
+    argument_index: u64,
+    scan_index: u64,
+    summary: ClaimMatchSummary
+) -> ClaimMatchSummary
+    requires scan_index <= MAX_ENTRY_CLAIMS
+    requires summary.match_count <= scan_index
+    terminates by MAX_ENTRY_CLAIMS - scan_index
+{
+    match scan_index >= request.completion_receipt_count || scan_index >= MAX_ENTRY_CLAIMS {
+        true -> summary,
+        false -> {
+            let receipt: CompletionReceiptRecord = request.completion_receipts[scan_index];
+            match receipt.active && receipt.argument_index == argument_index {
+                false -> count_receipts_for_argument_loop(request, argument_index, scan_index + 1u64, summary),
+                true -> {
+                    let next_summary: ClaimMatchSummary = match summary.match_count == 0u64 {
+                        true -> ClaimMatchSummary {
+                                match_count: 1u64,
+                                first_empty_path: receipt.path_is_empty,
+                                first_claim_id: receipt.claim_id
+                            },
+                        false ->
+                            ClaimMatchSummary {
+                                match_count: summary.match_count + 1u64,
+                                first_empty_path: summary.first_empty_path,
+                                first_claim_id: summary.first_claim_id
+                            }
+                    };
+                    count_receipts_for_argument_loop(request, argument_index, scan_index + 1u64, next_summary)
+                }
+            }
+        }
+    }
+}
+
+machine find_live_claim_slot_loop(
+    request: @ComponentPreparationRequest,
+    claim_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_LIVE_CLAIMS
+    terminates by MAX_LIVE_CLAIMS - scan_index
+{
+    match scan_index >= request.live_claim_count || scan_index >= MAX_LIVE_CLAIMS {
+        true -> MAX_LIVE_CLAIMS,
+        false -> {
+            let live: LiveClaimRecord = request.live_claims[scan_index];
+            match live.active && live.claim_id == claim_id {
+                true -> scan_index,
+                false -> find_live_claim_slot_loop(request, claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine has_overlapping_other_live_claim_loop(
+    request: @ComponentPreparationRequest,
+    place_id: u64,
+    path_hash: u64,
+    has_carried_claim: bool,
+    carried_claim_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_LIVE_CLAIMS
+    terminates by MAX_LIVE_CLAIMS - scan_index
+{
+    match scan_index >= request.live_claim_count || scan_index >= MAX_LIVE_CLAIMS {
+        true -> false,
+        false -> {
+            let live: LiveClaimRecord = request.live_claims[scan_index];
+            let is_carried: bool = has_carried_claim && live.claim_id == carried_claim_id;
+            let overlaps: bool = live.active && live.place_id == place_id && (live.path_hash == 0u64 || path_hash == 0u64 || live.path_hash == path_hash)
+                && !is_carried;
+            match overlaps {
+                true -> true,
+                false -> has_overlapping_other_live_claim_loop(request, place_id, path_hash, has_carried_claim, carried_claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_membership_destination_loop(
+    request: @ComponentPreparationRequest,
+    argument_index: u64,
+    source_domain: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_MEMBERSHIP_MAPS
+    terminates by MAX_MEMBERSHIP_MAPS - scan_index
+{
+    match scan_index >= request.membership_map_count || scan_index >= MAX_MEMBERSHIP_MAPS {
+        true -> MAX_MEMBERSHIP_MAPS,
+        false -> {
+            let mapping: QualificationMembershipMap = request.membership_maps[scan_index];
+            match mapping.active && mapping.argument_index == argument_index && mapping.source_domain == source_domain {
+                true -> scan_index,
+                false -> find_membership_destination_loop(request, argument_index, source_domain, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+data QualificationRemapOutcome [copy] {
+    ok: bool;
+    qualifications: [u64; 4];
+    qualification_count: u64;
+}
+
+machine insert_sorted_qualification_loop(
+    target: @mutable QualificationRemapOutcome,
+    domain_value: u64,
+    scan_index: u64
+)
+    requires scan_index <= MAX_QUALIFICATIONS_PER_ARG
+    terminates by MAX_QUALIFICATIONS_PER_ARG - scan_index
+{
+    match scan_index >= target.qualification_count || scan_index >= MAX_QUALIFICATIONS_PER_ARG {
+        true -> {
+            match scan_index < MAX_QUALIFICATIONS_PER_ARG {
+                true -> {
+                    target.qualifications[scan_index] = domain_value;
+                    target.qualification_count = scan_index + 1u64;
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            let existing: u64 = target.qualifications[scan_index];
+            match domain_value < existing {
+                true -> {
+                    target.qualifications[scan_index] = domain_value;
+                    insert_sorted_qualification_loop(target, existing, scan_index + 1u64)
+                },
+                false -> insert_sorted_qualification_loop(target, domain_value, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine remap_qualifications_loop(
+    request: @ComponentPreparationRequest,
+    argument: @ComponentArgumentInput,
+    argument_index: u64,
+    qual_index: u64,
+    output: @mutable QualificationRemapOutcome
+) -> bool
+    requires qual_index <= MAX_QUALIFICATIONS_PER_ARG
+    terminates by MAX_QUALIFICATIONS_PER_ARG - qual_index
+{
+    match qual_index >= argument.qualification_count || qual_index >= MAX_QUALIFICATIONS_PER_ARG {
+        true -> true,
+        false -> {
+            let source_domain: u64 = argument.qualifications[qual_index];
+            let map_slot: u64 = find_membership_destination_loop(request, argument_index, source_domain, 0u64);
+            match map_slot >= MAX_MEMBERSHIP_MAPS {
+                true -> false,
+                false -> {
+                    let destination_domain: u64 = request.membership_maps[map_slot].destination_domain;
+                    insert_sorted_qualification_loop(output, destination_domain, 0u64);
+                    remap_qualifications_loop(request, argument, argument_index, qual_index + 1u64, output)
+                }
+            }
+        }
+    }
+}
+
+machine copy_affine_frontier_loop(
+    request: @ComponentPreparationRequest,
+    result: @mutable PreparedComponentArguments,
+    scan_index: u64
+)
+    requires scan_index <= MAX_AFFINE_FRONTIER
+    terminates by MAX_AFFINE_FRONTIER - scan_index
+{
+    match scan_index >= request.live_affine_count || scan_index >= MAX_AFFINE_FRONTIER {
+        true -> {},
+        false -> {
+            result.remaining_affine_places[scan_index] = request.live_affine_places[scan_index];
+            result.remaining_affine_count = scan_index + 1u64;
+            copy_affine_frontier_loop(request, result, scan_index + 1u64)
+        }
+    }
+}
+
+machine remove_affine_place_loop(
+    result: @mutable PreparedComponentArguments,
+    target_place: u64,
+    scan_index: u64,
+    write_index: u64
+)
+    requires scan_index <= MAX_AFFINE_FRONTIER
+    requires write_index <= scan_index
+    terminates by MAX_AFFINE_FRONTIER - scan_index
+{
+    match scan_index >= result.remaining_affine_count || scan_index >= MAX_AFFINE_FRONTIER {
+        true -> {
+            result.remaining_affine_count = write_index;
+        },
+        false -> {
+            let current_place: u64 = result.remaining_affine_places[scan_index];
+            match current_place == target_place {
+                true -> remove_affine_place_loop(result, target_place, scan_index + 1u64, write_index),
+                false -> {
+                    result.remaining_affine_places[write_index] = current_place;
+                    remove_affine_place_loop(result, target_place, scan_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine count_active_live_claims_loop(
+    request: @ComponentPreparationRequest,
+    scan_index: u64,
+    accumulated: u64
+) -> u64
+    requires scan_index <= MAX_LIVE_CLAIMS
+    requires accumulated <= scan_index
+    terminates by MAX_LIVE_CLAIMS - scan_index
+{
+    match scan_index >= request.live_claim_count || scan_index >= MAX_LIVE_CLAIMS {
+        true -> accumulated,
+        false -> {
+            let next_count: u64 = match request.live_claims[scan_index].active {
+                true -> accumulated + 1u64,
+                false -> accumulated
+            };
+            count_active_live_claims_loop(request, scan_index + 1u64, next_count)
+        }
+    }
+}
+
+machine check_prior_byte_overlap_loop(
+    byte_inputs: @[ComponentByteInputRecord],
+    current_range: ComponentByteRange,
+    prior_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= prior_count || scan_index >= byte_inputs.length || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> false,
+        false -> {
+            let prior_input: ComponentByteInputRecord = byte_inputs[scan_index];
+            let prior_range: ComponentByteRange = component_byte_input_range(@prior_input);
+            let exclusive_conflict: bool = (current_range.is_mutable || prior_range.is_mutable) && byte_ranges_overlap(current_range, prior_range);
+            match exclusive_conflict {
+                true -> true,
+                false -> check_prior_byte_overlap_loop(byte_inputs, current_range, prior_count, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_byte_input_overlaps_loop(
+    result: @PreparedComponentArguments,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= result.byte_input_count || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> true,
+        false -> {
+            let input: ComponentByteInputRecord = result.byte_inputs[scan_index];
+            let current_range: ComponentByteRange = component_byte_input_range(@input);
+            match current_range.has_range && check_prior_byte_overlap_loop(@result.byte_inputs[..], current_range, scan_index, 0u64) {
+                true -> false,
+                false -> validate_byte_input_overlaps_loop(result, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine prepare_component_arguments_loop(
+    request: @ComponentPreparationRequest,
+    result: @mutable PreparedComponentArguments,
+    argument_index: u64
+)
+    requires argument_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - argument_index
+{
+    match result.status != ARG_PREP_OK || argument_index >= request.argument_count || argument_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> {},
+        false -> {
+            let argument: ComponentArgumentInput = request.arguments[argument_index];
+            let required: ComponentParameterSpec = request.receiver_parameters[argument_index];
+            let supplied: ComponentParameterSpec = request.supplied_parameters[argument_index];
+            let formal: ComponentParameterSpec = request.entry_parameters[argument_index];
+            let is_linear: bool = required.multiplicity == MULTIPLICITY_LINEAR;
+            let is_owned: bool = argument.access == ACCESS_OWNED;
+            let is_lent: bool = access_is_reading_borrow(argument.access);
+
+            match argument.access != required.access || required.access != supplied.access || (!is_owned && !is_lent) {
+                true -> {
+                    result.status = ARG_PREP_ACCESS_MISMATCH;
+                    result.failing_argument_index = argument_index;
+                },
+                false ->
+                    match required.multiplicity != supplied.multiplicity || required.owns_linear_claim != is_linear || supplied.owns_linear_claim != is_linear {
+                        true -> {
+                            result.status = ARG_PREP_MULTIPLICITY_MISMATCH;
+                            result.failing_argument_index = argument_index;
+                        },
+                        false ->
+                            match required.projected_qualification_count != 0u64 || supplied.projected_qualification_count != 0u64 || argument.projected_qualification_count != 0u64 {
+                                true -> {
+                                    result.status = ARG_PREP_PROJECTED_QUALIFICATIONS;
+                                    result.failing_argument_index = argument_index;
+                                },
+                                false -> {
+                                    let byte_view_incompatible: bool = argument.has_byte_view && (argument.byte_view_access != required.access
+                                        || !parameter_admits_byte_view(@required, required.access) || !parameter_admits_byte_view(@supplied, required.access));
+                                    match byte_view_incompatible {
+                                        true -> {
+                                            result.status = ARG_PREP_BYTE_LOAN_INCOMPATIBLE;
+                                            result.failing_argument_index = argument_index;
+                                        },
+                                        false ->
+                                            match !is_linear && !argument.has_byte_view && (!required.no_code_affine_cleanup || !supplied.no_code_affine_cleanup) {
+                                                true -> {
+                                                    result.status = ARG_PREP_MISSING_NO_CODE_CLEANUP;
+                                                    result.failing_argument_index = argument_index;
+                                                },
+                                                false ->
+                                                    match !argument.has_byte_view && (required.identity_hash == 0u64 || required.identity_hash != supplied.identity_hash) {
+                                                        true -> {
+                                                            result.status = ARG_PREP_CLOSED_IDENTITY_MISMATCH;
+                                                            result.failing_argument_index = argument_index;
+                                                        },
+                                                        false ->
+                                                            match is_owned && argument.has_live_loan {
+                                                                true -> {
+                                                                    result.status = ARG_PREP_OWNED_LIVE_LOAN;
+                                                                    result.failing_argument_index = argument_index;
+                                                                },
+                                                                false ->
+                                                                    match formal.structural_type_id != supplied.structural_type_id || formal.multiplicity != supplied.multiplicity
+                                                                            || formal.access != supplied.access {
+                                                                        true -> {
+                                                                            result.status = ARG_PREP_ENTRY_CONTRACT_MISMATCH;
+                                                                            result.failing_argument_index = argument_index;
+                                                                        },
+                                                                        false -> {
+                                                                            let empty_summary: ClaimMatchSummary = ClaimMatchSummary {
+                                                                                match_count: 0u64,
+                                                                                first_empty_path: false,
+                                                                                first_claim_id: 0u64
+                                                                            };
+                                                                            let entry_summary: ClaimMatchSummary = count_entry_claims_for_place_loop(
+                                                                                request,
+                                                                                formal.place_id,
+                                                                                0u64,
+                                                                                empty_summary
+                                                                            );
+                                                                            let receipt_summary: ClaimMatchSummary = count_receipts_for_argument_loop(
+                                                                                request,
+                                                                                argument_index,
+                                                                                0u64,
+                                                                                empty_summary
+                                                                            );
+                                                                            let live_slot: u64 = match is_linear && receipt_summary.match_count == 1u64 {
+                                                                                true -> find_live_claim_slot_loop(request, receipt_summary.first_claim_id, 0u64),
+                                                                                false -> MAX_LIVE_CLAIMS
+                                                                            };
+                                                                            let linear_valid: bool = match !is_linear {
+                                                                                true -> true,
+                                                                                false ->
+                                                                                    match live_slot >= MAX_LIVE_CLAIMS {
+                                                                                        true -> false,
+                                                                                        false -> {
+                                                                                            let live_claim: LiveClaimRecord = request.live_claims[live_slot];
+                                                                                            entry_summary.match_count == 1u64 && entry_summary.first_empty_path
+                                                                                                && receipt_summary.match_count == 1u64 && receipt_summary.first_empty_path
+                                                                                                && live_claim.place_id == argument.place_id && live_claim.path_hash == argument.path_hash
+                                                                                                && live_claim.multiplicity == MULTIPLICITY_LINEAR
+                                                                                        }
+                                                                                    }
+                                                                            };
+                                                                            match is_linear && !linear_valid {
+                                                                                true -> {
+                                                                                    result.status = ARG_PREP_LINEAR_CLAIM_INVALID;
+                                                                                    result.failing_argument_index = argument_index;
+                                                                                },
+                                                                                false ->
+                                                                                    match !is_linear && (entry_summary.match_count != 0u64 || receipt_summary.match_count != 0u64) {
+                                                                                        true -> {
+                                                                                            result.status = ARG_PREP_NONLINEAR_UNEXPECTED_CLAIM;
+                                                                                            result.failing_argument_index = argument_index;
+                                                                                        },
+                                                                                        false ->
+                                                                                            match has_overlapping_other_live_claim_loop(
+                                                                                                    request,
+                                                                                                    argument.place_id,
+                                                                                                    argument.path_hash,
+                                                                                                    is_linear,
+                                                                                                    receipt_summary.first_claim_id,
+                                                                                                    0u64
+                                                                                                ) {
+                                                                                                true -> {
+                                                                                                    result.status = ARG_PREP_OVERLAPPING_LIVE_CLAIM;
+                                                                                                    result.failing_argument_index = argument_index;
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match is_lent && argument.has_materialized_carrier {
+                                                                                                        true -> {
+                                                                                                            result.status = ARG_PREP_BORROWED_MATERIALIZED_CARRIER;
+                                                                                                            result.failing_argument_index = argument_index;
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            match argument.has_unsupported_loan_carrier {
+                                                                                                                true -> {
+                                                                                                                    result.status = ARG_PREP_UNSUPPORTED_LOAN_CARRIER;
+                                                                                                                    result.failing_argument_index = argument_index;
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                    let borrows_scalars: bool = is_lent
+                                                                                                                        && component_borrows_scalar_cells(@argument);
+                                                                                                                    let is_shared_empty: bool = !argument.has_byte_view
+                                                                                                                        && !borrows_scalars && !argument.has_host_atom
+                                                                                                                        && required.access == ACCESS_SHARED_BORROW
+                                                                                                                        && argument.is_empty_record;
+                                                                                                                    let needs_opaque_host: bool = !argument.has_byte_view
+                                                                                                                        && !borrows_scalars && !argument.has_host_atom
+                                                                                                                        && !is_shared_empty && !is_owned;
+                                                                                                                    match needs_opaque_host {
+                                                                                                                        true -> {
+                                                                                                                            result.status = ARG_PREP_REQUIRES_OPAQUE_HOST_STORAGE;
+                                                                                                                            result.failing_argument_index = argument_index;
+                                                                                                                        },
+                                                                                                                        false -> {
+                                                                                                                            mutable remapped: QualificationRemapOutcome;
+                                                                                                                            remapped.ok = remap_qualifications_loop(
+                                                                                                                                request,
+                                                                                                                                @argument,
+                                                                                                                                argument_index,
+                                                                                                                                0u64,
+                                                                                                                                @mutable remapped
+                                                                                                                            );
+                                                                                                                            match !remapped.ok {
+                                                                                                                                true -> {
+                                                                                                                                    result.status = ARG_PREP_UNADMITTED_QUALIFICATION;
+                                                                                                                                    result.failing_argument_index = argument_index;
+                                                                                                                                },
+                                                                                                                                false -> {
+                                                                                                                                    let routed_kind: u8 = match argument.has_byte_view {
+                                                                                                                                        true ->
+                                                                                                                                            ARG_KIND_BYTE_VIEW,
+                                                                                                                                        false ->
+                                                                                                                                            match borrows_scalars {
+                                                                                                                                                true ->
+                                                                                                                                                    ARG_KIND_SCALAR_LENT,
+                                                                                                                                                false ->
+                                                                                                                                                    match !argument.has_host_atom {
+                                                                                                                                                        true ->
+                                                                                                                                                            match is_shared_empty {
+                                                                                                                                                                true ->
+                                                                                                                                                                    ARG_KIND_SHARED_EMPTY,
+                                                                                                                                                                false ->
+                                                                                                                                                                    ARG_KIND_OWNED_CONTENTS
+                                                                                                                                                            },
+                                                                                                                                                        false ->
+                                                                                                                                                            match is_lent {
+                                                                                                                                                                true ->
+                                                                                                                                                                    ARG_KIND_OPAQUE_LENT,
+                                                                                                                                                                false ->
+                                                                                                                                                                    ARG_KIND_OPAQUE_OWNED
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    };
+                                                                                                                                    let mutates_home: bool = (routed_kind == ARG_KIND_SCALAR_LENT
+                                                                                                                                        || routed_kind == ARG_KIND_BYTE_VIEW)
+                                                                                                                                        && required.access == ACCESS_MUTABLE_BORROW;
+                                                                                                                                    result.prepared_arguments[argument_index] = PreparedComponentArgument {
+                                                                                                                                        argument_index: argument_index,
+                                                                                                                                        routed_kind: routed_kind,
+                                                                                                                                        target_structural_type_id: supplied.structural_type_id,
+                                                                                                                                        opaque_identity: argument.opaque_identity,
+                                                                                                                                        qualifications: remapped.qualifications,
+                                                                                                                                        qualification_count: remapped.qualification_count,
+                                                                                                                                        mutates_borrowed_home: mutates_home,
+                                                                                                                                        consumed_claim_id: receipt_summary.first_claim_id,
+                                                                                                                                        has_consumed_claim: is_linear
+                                                                                                                                    };
+                                                                                                                                    result.prepared_count = argument_index + 1u64;
+                                                                                                                                    match routed_kind == ARG_KIND_BYTE_VIEW
+                                                                                                                                            && result.byte_input_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let byte_slot: u64 = result.byte_input_count;
+                                                                                                                                            let byte_kind: u8 = match argument.byte_view_access == ACCESS_MUTABLE_BORROW {
+                                                                                                                                                true ->
+                                                                                                                                                    BYTE_INPUT_MUTABLE,
+                                                                                                                                                false ->
+                                                                                                                                                    BYTE_INPUT_SHARED
+                                                                                                                                            };
+                                                                                                                                            result.byte_inputs[byte_slot] = ComponentByteInputRecord {
+                                                                                                                                                argument_index: argument_index,
+                                                                                                                                                input_kind: byte_kind,
+                                                                                                                                                has_address: argument.byte_view_has_address,
+                                                                                                                                                namespace_id: argument.byte_view_namespace,
+                                                                                                                                                root_place: argument.byte_view_root,
+                                                                                                                                                offset: argument.byte_view_offset,
+                                                                                                                                                byte_length: argument.byte_view_length
+                                                                                                                                            };
+                                                                                                                                            result.byte_input_count = byte_slot + 1u64;
+                                                                                                                                            match byte_kind == BYTE_INPUT_MUTABLE {
+                                                                                                                                                true -> {
+                                                                                                                                                    result.needs_scalar_scope = true;
+                                                                                                                                                },
+                                                                                                                                                false -> {}
+                                                                                                                                            };
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match routed_kind == ARG_KIND_SCALAR_LENT
+                                                                                                                                            && result.scalar_argument_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let scalar_slot: u64 = result.scalar_argument_count;
+                                                                                                                                            result.scalar_argument_indices[scalar_slot] = argument_index;
+                                                                                                                                            result.scalar_argument_count = scalar_slot + 1u64;
+                                                                                                                                            result.needs_scalar_scope = true;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match routed_kind == ARG_KIND_SHARED_EMPTY
+                                                                                                                                            && result.empty_argument_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let empty_slot: u64 = result.empty_argument_count;
+                                                                                                                                            result.empty_argument_indices[empty_slot] = argument_index;
+                                                                                                                                            result.empty_argument_count = empty_slot + 1u64;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match routed_kind == ARG_KIND_OWNED_CONTENTS
+                                                                                                                                            && result.content_argument_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let content_slot: u64 = result.content_argument_count;
+                                                                                                                                            result.content_argument_indices[content_slot] = argument_index;
+                                                                                                                                            result.content_argument_count = content_slot + 1u64;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match routed_kind == ARG_KIND_OPAQUE_LENT
+                                                                                                                                            && result.opaque_argument_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let opaque_slot: u64 = result.opaque_argument_count;
+                                                                                                                                            result.opaque_argument_indices[opaque_slot] = argument_index;
+                                                                                                                                            result.opaque_argument_count = opaque_slot + 1u64;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match mutates_home
+                                                                                                                                            && result.borrowed_mutation_count < MAX_COMPONENT_ARGUMENTS {
+                                                                                                                                        true -> {
+                                                                                                                                            let mutation_slot: u64 = result.borrowed_mutation_count;
+                                                                                                                                            result.borrowed_mutation_places[mutation_slot] = argument.place_id;
+                                                                                                                                            result.borrowed_mutation_count = mutation_slot + 1u64;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match is_owned
+                                                                                                                                            && required.multiplicity == MULTIPLICITY_AFFINE {
+                                                                                                                                        true -> {
+                                                                                                                                            remove_affine_place_loop(
+                                                                                                                                                result,
+                                                                                                                                                argument.place_id,
+                                                                                                                                                0u64,
+                                                                                                                                                0u64
+                                                                                                                                            );
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    match is_linear
+                                                                                                                                            && result.remaining_live_claim_count > 0u64 {
+                                                                                                                                        true -> {
+                                                                                                                                            result.remaining_live_claim_count = result.remaining_live_claim_count - 1u64;
+                                                                                                                                        },
+                                                                                                                                        false -> {}
+                                                                                                                                    };
+                                                                                                                                    prepare_component_arguments_loop(
+                                                                                                                                        request,
+                                                                                                                                        result,
+                                                                                                                                        argument_index + 1u64
+                                                                                                                                    )
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalExecution::prepare_component_arguments`.
+public machine prepare_component_arguments(
+    request: @ComponentPreparationRequest
+) -> PreparedComponentArguments {
+    mutable result: PreparedComponentArguments;
+    let linear_count: u64 = count_linear_parameters_loop(@request.supplied_parameters[..], request.supplied_parameter_count, 0u64, 0u64);
+    let arity_invalid: bool = request.receiver_parameter_count != request.supplied_parameter_count || request.argument_count != request.receiver_parameter_count
+        || request.entry_parameter_count != request.argument_count || request.argument_count > MAX_COMPONENT_ARGUMENTS || request.content_entry_claim_count != 0u64
+        || request.entry_claim_count != linear_count;
+    match arity_invalid {
+        true -> {
+            result.status = ARG_PREP_MALFORMED;
+            result
+        },
+        false -> {
+            result.lending = any_lending_argument_loop(@request.arguments[..], request.argument_count, 0u64);
+            result.remaining_live_claim_count = count_active_live_claims_loop(request, 0u64, 0u64);
+            copy_affine_frontier_loop(request, @mutable result, 0u64);
+            prepare_component_arguments_loop(request, @mutable result, 0u64);
+            match result.status != ARG_PREP_OK {
+                true -> result,
+                false ->
+                    match !validate_byte_input_overlaps_loop(@result, 0u64) {
+                        true -> {
+                            result.status = ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW;
+                            result
+                        },
+                        false -> result
+                    }
+            }
+        }
+    }
+}
+
+machine byte_place_already_bound_loop(
+    bindings: @ChildComponentBindings,
+    target_place: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= bindings.bound_byte_count || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> false,
+        false ->
+            match bindings.bound_byte_places[scan_index] == target_place {
+                true -> true,
+                false -> byte_place_already_bound_loop(bindings, target_place, scan_index + 1u64)
+            }
+    }
+}
+
+machine install_byte_inputs_loop(
+    prepared: @PreparedComponentArguments,
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    child: @mutable ChildComponentBindings,
+    scan_index: u64
+) -> u8
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= prepared.byte_input_count || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> ARG_PREP_OK,
+        false -> {
+            let input: ComponentByteInputRecord = prepared.byte_inputs[scan_index];
+            match input.argument_index >= entry_parameter_count || input.argument_index >= entry_parameters.length {
+                true -> ARG_PREP_MALFORMED,
+                false -> {
+                    let param_place: u64 = entry_parameters[input.argument_index].place_id;
+                    match byte_place_already_bound_loop(child, param_place, 0u64) {
+                        true -> ARG_PREP_DUPLICATE_BYTE_BINDING,
+                        false ->
+                            match child.bound_byte_count >= MAX_COMPONENT_ARGUMENTS {
+                                true -> ARG_PREP_CAPACITY_EXCEEDED,
+                                false -> {
+                                    let slot_index: u64 = child.bound_byte_count;
+                                    child.bound_byte_places[slot_index] = param_place;
+                                    child.bound_byte_mutable[slot_index] = input.input_kind == BYTE_INPUT_MUTABLE;
+                                    child.bound_byte_count = slot_index + 1u64;
+                                    install_byte_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, scan_index + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine install_opaque_inputs_loop(
+    prepared: @PreparedComponentArguments,
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    child: @mutable ChildComponentBindings,
+    scan_index: u64
+) -> u8
+    requires scan_index <= MAX_COMPONENT_ARGUMENTS
+    terminates by MAX_COMPONENT_ARGUMENTS - scan_index
+{
+    match scan_index >= prepared.opaque_argument_count || scan_index >= MAX_COMPONENT_ARGUMENTS {
+        true -> ARG_PREP_OK,
+        false -> {
+            let arg_index: u64 = prepared.opaque_argument_indices[scan_index];
+            match arg_index >= entry_parameter_count || arg_index >= entry_parameters.length || arg_index >= prepared.prepared_count || arg_index >= MAX_COMPONENT_ARGUMENTS {
+                true -> ARG_PREP_MALFORMED,
+                false -> {
+                    let parameter: ComponentParameterSpec = entry_parameters[arg_index];
+                    match !access_is_reading_borrow(parameter.access) {
+                        true -> ARG_PREP_MALFORMED,
+                        false ->
+                            match child.lent_host_atom_count >= MAX_COMPONENT_ARGUMENTS {
+                                true -> ARG_PREP_CAPACITY_EXCEEDED,
+                                false -> {
+                                    let slot_index: u64 = child.lent_host_atom_count;
+                                    child.lent_host_atom_places[slot_index] = parameter.place_id;
+                                    child.lent_host_atom_identities[slot_index] = prepared.prepared_arguments[arg_index].opaque_identity;
+                                    child.lent_host_atom_count = slot_index + 1u64;
+                                    install_opaque_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, scan_index + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ComponentInputCustody::establish_lent_inputs`.
+public machine establish_lent_inputs(
+    prepared: @PreparedComponentArguments,
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    child: @mutable ChildComponentBindings
+) -> u8 {
+    match !prepared.lending && prepared.byte_input_count == 0u64 {
+        true -> ARG_PREP_OK,
+        false ->
+            match entry_parameter_count != prepared.prepared_count {
+                true -> ARG_PREP_MALFORMED,
+                false -> {
+                    let byte_status: u8 = install_byte_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
+                    match byte_status != ARG_PREP_OK {
+                        true -> byte_status,
+                        false -> {
+                            let opaque_status: u8 = install_opaque_inputs_loop(prepared, entry_parameters, entry_parameter_count, child, 0u64);
+                            match opaque_status != ARG_PREP_OK {
+                                true -> opaque_status,
+                                false -> {
+                                    child.established_empty_count = prepared.empty_argument_count;
+                                    child.established_scalar_count = prepared.scalar_argument_count;
+                                    ARG_PREP_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

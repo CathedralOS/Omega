@@ -1,0 +1,8 @@
+use interpreter_facade_test.omg as iftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_facade" };
+    _ = builder.tests.group::<|iftest|::InterpreterFacadeTests::run>();
+}
