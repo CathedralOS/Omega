@@ -461,3 +461,240 @@ public machine pop_requested_frame(
         false -> meta
     }
 }
+
+// =========================================================================
+// 1:1 port of `states.rs::PrunedEdgeTable` (inline-16 -> open table)
+// =========================================================================
+
+public const PRUNED_EDGE_INLINE_LIMIT: u64 = 16u64;
+public const PRUNED_EDGE_MAX_ENTRIES: u64 = 64u64;
+public const PRUNED_EDGE_SLOT_COUNT: u64 = 128u64;
+const PRUNED_EDGE_SLOT_MASK: u64 = 127u64;
+
+public data PrunedEdgeKey [copy] {
+    block_id: u64;
+    operation_index: u64;
+    successor_ordinal: u64;
+}
+
+public data PrunedEdgeRow [copy] {
+    key: PrunedEdgeKey;
+    state_tag: u64;
+}
+
+public data PrunedEdgeTable [copy] {
+    entries: [PrunedEdgeRow; 64];
+    entry_count: u64;
+    slots: [u16; 128];
+    promoted: bool;
+}
+
+public machine pruned_edge_table_new(
+) -> PrunedEdgeTable {
+    zero_value::<PrunedEdgeTable>()
+}
+
+machine pruned_edge_key_eq(
+    left: PrunedEdgeKey,
+    right: PrunedEdgeKey
+) -> bool {
+    left.block_id == right.block_id && left.operation_index == right.operation_index && left.successor_ordinal == right.successor_ordinal
+}
+
+machine hash_pruned_edge_key(
+    key: PrunedEdgeKey
+) -> u64 {
+    let b_lo: u64 = key.block_id & 4294967295u64;
+    let op_lo: u64 = key.operation_index & 4294967295u64;
+    let ord_lo: u64 = key.successor_ordinal & 4294967295u64;
+    let combined: u64 = (b_lo * 2654435761u64) ^ (op_lo * 2246822519u64) ^ (ord_lo * 3266489917u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine pruned_edge_find_inline(
+    entries: @[PrunedEdgeRow],
+    entry_count: u64,
+    key: PrunedEdgeKey,
+    position: u64
+) -> u64
+    requires position <= entry_count && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> PRUNED_EDGE_MAX_ENTRIES,
+        false ->
+            match pruned_edge_key_eq(entries[position].key, key) {
+                true -> position,
+                false -> pruned_edge_find_inline(entries, entry_count, key, position + 1u64)
+            }
+    }
+}
+
+machine pruned_edge_probe_slot(
+    entries: @[PrunedEdgeRow],
+    slots: @[u16],
+    key: PrunedEdgeKey,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < PRUNED_EDGE_SLOT_COUNT && slots.length == PRUNED_EDGE_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> PRUNED_EDGE_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entries.length && pruned_edge_key_eq(entries[entry_index].key, key) {
+                        true -> slot_position,
+                        false -> pruned_edge_probe_slot(entries, slots, key, (slot_position + 1u64) & PRUNED_EDGE_SLOT_MASK, remaining_probes - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pruned_edge_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < PRUNED_EDGE_MAX_ENTRIES && slot_position < PRUNED_EDGE_SLOT_COUNT && slots.length == PRUNED_EDGE_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> pruned_edge_place_slot(slots, entry_index, (slot_position + 1u64) & PRUNED_EDGE_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine pruned_edge_promote_loop(
+    table: @mutable PrunedEdgeTable,
+    entry_index: u64
+)
+    requires entry_index <= table.entry_count && table.entry_count <= PRUNED_EDGE_MAX_ENTRIES
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_pruned_edge_key(table.entries[entry_index].key) & PRUNED_EDGE_SLOT_MASK;
+            pruned_edge_place_slot(@mutable table.slots[..], entry_index, start_slot, PRUNED_EDGE_SLOT_COUNT);
+            pruned_edge_promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine pruned_edge_table_get(
+    table: @PrunedEdgeTable,
+    key: PrunedEdgeKey
+) -> LookupResult {
+    match table.entry_count > PRUNED_EDGE_MAX_ENTRIES {
+        true -> LookupResult { found: false, value: 0u64 },
+        false ->
+            match !table.promoted {
+                true -> {
+                    let found_index: u64 = pruned_edge_find_inline(@table.entries[..], table.entry_count, key, 0u64);
+                    match found_index < PRUNED_EDGE_MAX_ENTRIES {
+                        true -> LookupResult { found: true, value: table.entries[found_index].state_tag },
+                        false -> LookupResult { found: false, value: 0u64 }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_pruned_edge_key(key) & PRUNED_EDGE_SLOT_MASK;
+                    let slot: u64 = pruned_edge_probe_slot(@table.entries[..], @table.slots[..], key, start_slot, PRUNED_EDGE_SLOT_COUNT);
+                    match slot < PRUNED_EDGE_SLOT_COUNT {
+                        false -> LookupResult { found: false, value: 0u64 },
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 && encoded - 1u64 < PRUNED_EDGE_MAX_ENTRIES {
+                                true -> LookupResult { found: true, value: table.entries[encoded - 1u64].state_tag },
+                                false -> LookupResult { found: false, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine pruned_edge_table_insert_or_replace(
+    table: @mutable PrunedEdgeTable,
+    key: PrunedEdgeKey,
+    state_tag: u64
+) -> bool {
+    match table.entry_count > PRUNED_EDGE_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match !table.promoted {
+                true -> {
+                    let existing_index: u64 = pruned_edge_find_inline(@table.entries[..], table.entry_count, key, 0u64);
+                    match existing_index < PRUNED_EDGE_MAX_ENTRIES {
+                        true -> {
+                            table.entries[existing_index].state_tag = state_tag;
+                            true
+                        },
+                        false ->
+                            match table.entry_count < PRUNED_EDGE_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = table.entry_count;
+                                    table.entries[entry_index] = PrunedEdgeRow { key: key, state_tag: state_tag };
+                                    table.entry_count = entry_index + 1u64;
+                                    match table.entry_count > PRUNED_EDGE_INLINE_LIMIT {
+                                        true -> {
+                                            table.promoted = true;
+                                            pruned_edge_promote_loop(table, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_pruned_edge_key(key) & PRUNED_EDGE_SLOT_MASK;
+                    let slot: u64 = pruned_edge_probe_slot(@table.entries[..], @table.slots[..], key, start_slot, PRUNED_EDGE_SLOT_COUNT);
+                    match slot < PRUNED_EDGE_SLOT_COUNT {
+                        false -> false,
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < PRUNED_EDGE_MAX_ENTRIES {
+                                        true -> {
+                                            table.entries[encoded - 1u64].state_tag = state_tag;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match table.entry_count < PRUNED_EDGE_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = table.entry_count;
+                                            table.entries[entry_index] = PrunedEdgeRow { key: key, state_tag: state_tag };
+                                            table.entry_count = entry_index + 1u64;
+                                            table.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

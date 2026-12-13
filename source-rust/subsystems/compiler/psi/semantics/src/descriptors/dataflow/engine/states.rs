@@ -452,7 +452,7 @@ impl<'a> DescriptorDataflow<'a> {
         );
         let case_storage = super::super::case_flow::Storage::new(self, machine);
         let mut invocation_states = InvocationStates::new();
-        let mut pruned_edges: Vec<((DescriptorPosition, usize), State)> = Vec::new();
+        let mut pruned_edges = PrunedEdgeTable::default();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
         let ranks = RankTable::from_order(machine.flow.as_slice(), &order)?;
@@ -771,11 +771,7 @@ impl<'a> DescriptorDataflow<'a> {
                     )?
                 {
                     if self.call_inputs.is_none() {
-                        let edge_key = (position, ordinal);
-                        match pruned_edges.binary_search_by_key(&edge_key, |&(key, _)| key) {
-                            Ok(index) => pruned_edges[index].1 = selected,
-                            Err(index) => pruned_edges.insert(index, (edge_key, selected)),
-                        }
+                        pruned_edges.insert_or_replace((position, ordinal), selected);
                     }
                     continue;
                 }
@@ -892,7 +888,7 @@ impl<'a> DescriptorDataflow<'a> {
         ranks: &RankTable<'_>,
         pending: &mut PendingRanks<'_>,
         reachable: &States,
-        pruned_edges: Vec<((DescriptorPosition, usize), State)>,
+        pruned_edges: PrunedEdgeTable,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
         arrivals_by_rank: &mut [Option<State>],
@@ -910,7 +906,7 @@ impl<'a> DescriptorDataflow<'a> {
         let has_case_successors = !machine.case_successors.is_empty();
         let mut pruned = States::new();
         debug_assert_eq!(pending.active_words, 0);
-        for ((position, ordinal), mut selected) in pruned_edges {
+        for ((position, ordinal), mut selected) in pruned_edges.into_entries() {
             let Some(rank) = ranks.get(&position) else {
                 continue;
             };
@@ -1500,5 +1496,115 @@ mod rank_tests {
         assert!(RankTable::from_order(&rows, &[last, first, last]).is_none());
         assert!(RankTable::from_order(&rows, &[last, first]).is_none());
         assert!(RankTable::from_order(&[], &[]).is_some());
+    }
+
+    #[test]
+    fn pruned_edge_table_promotes_past_inline_threshold_and_replaces_in_place() {
+        let mut table = PrunedEdgeTable::default();
+        assert!(table.is_empty());
+        for step in 1..=36u32 {
+            let key = (
+                (BlockId::new(u64::from(step)).unwrap(), step),
+                step as usize % 3,
+            );
+            let initial = State {
+                contents_invalidated: false,
+                ..State::default()
+            };
+            table.insert_or_replace(key, initial);
+        }
+        assert!(table.slots.is_some());
+        let target_key = ((BlockId::new(5).unwrap(), 5), 2usize);
+        table.insert_or_replace(
+            target_key,
+            State {
+                contents_invalidated: true,
+                ..State::default()
+            },
+        );
+        let entries = table.into_entries();
+        assert_eq!(entries.len(), 36);
+        let replaced = entries
+            .iter()
+            .find(|&&(key, _)| key == target_key)
+            .expect("replaced entry present");
+        assert!(replaced.1.contents_invalidated);
+    }
+}
+
+const PRUNED_EDGE_INLINE_LIMIT: usize = 16;
+
+fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(key)
+}
+
+#[derive(Default)]
+struct PrunedEdgeTable {
+    entries: Vec<((DescriptorPosition, usize), State)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl PrunedEdgeTable {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn into_entries(self) -> Vec<((DescriptorPosition, usize), State)> {
+        self.entries
+    }
+
+    fn insert_or_replace(&mut self, key: (DescriptorPosition, usize), state: State) {
+        if self.slots.is_none() {
+            if let Some((_, existing)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_key, _)| *entry_key == key)
+            {
+                *existing = state;
+                return;
+            }
+            self.entries.push((key, state));
+            if self.entries.len() > PRUNED_EDGE_INLINE_LIMIT {
+                self.rebuild_slots((PRUNED_EDGE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_pruned_edge_key(key) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == key => {
+                    self.entries[entry_index].1 = state;
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, state));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_pruned_edge_key(entry_key) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
 }

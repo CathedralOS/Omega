@@ -14,6 +14,95 @@ pub(crate) struct RestoredMutableArgument {
     pub(crate) projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
 }
 
+const CALL_RESTORATION_INLINE_LIMIT: usize = 16;
+
+fn hash_descriptor_position(position: DescriptorPosition) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(position)
+}
+
+#[derive(Default)]
+pub(crate) struct CallRestorationTable {
+    entries: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CallRestorationTable {
+    fn get(&self, position: DescriptorPosition) -> Option<&[RestoredMutableArgument]> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_position, _)| *entry_position == position)
+                .map(|(_, rows)| rows.as_slice());
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_descriptor_position(position) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_position, rows) = &self.entries[entry_index];
+            if *entry_position == position {
+                return Some(rows.as_slice());
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn record(&mut self, position: DescriptorPosition, rows: Vec<RestoredMutableArgument>) {
+        if self.slots.is_none() {
+            if let Some((_, existing)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_position, _)| *entry_position == position)
+            {
+                existing.extend(rows);
+                return;
+            }
+            self.entries.push((position, rows));
+            if self.entries.len() > CALL_RESTORATION_INLINE_LIMIT {
+                self.rebuild_slots((CALL_RESTORATION_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_descriptor_position(position) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == position => {
+                    self.entries[entry_index].1.extend(rows);
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((position, rows));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_position, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_descriptor_position(entry_position) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 /// Scalar-only observations share one set of unexposed inputs. An ordinary
 /// call can also preserve a selected case whose tag the caller never exposes.
 #[derive(Default)]
@@ -30,8 +119,8 @@ pub struct PrivateStorage {
     /// `BorrowMutabilityUpgrade` and `RawMemoryWrite`. Defaults to `false`
     /// (fail-closed) when no contract ceiling was computed.
     pub(crate) no_native_write_reach: bool,
-    /// Sorted by position: mutable arguments whose contracts restore after each call.
-    pub(crate) call_restorations: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>,
+    /// Mutable arguments whose contracts restore after each call.
+    pub(crate) call_restorations: CallRestorationTable,
 }
 
 impl PrivateStorage {
@@ -39,10 +128,7 @@ impl PrivateStorage {
         &self,
         position: DescriptorPosition,
     ) -> Option<&[RestoredMutableArgument]> {
-        self.call_restorations
-            .binary_search_by_key(&position, |(key, _)| *key)
-            .ok()
-            .map(|idx| self.call_restorations[idx].1.as_slice())
+        self.call_restorations.get(position)
     }
 
     pub(crate) fn record_call_restorations(
@@ -50,23 +136,7 @@ impl PrivateStorage {
         position: DescriptorPosition,
         rows: Vec<RestoredMutableArgument>,
     ) {
-        if let Some((last_position, last_rows)) = self.call_restorations.last_mut() {
-            if *last_position == position {
-                last_rows.extend(rows);
-                return;
-            }
-            if *last_position < position {
-                self.call_restorations.push((position, rows));
-                return;
-            }
-        }
-        match self
-            .call_restorations
-            .binary_search_by_key(&position, |(key, _)| *key)
-        {
-            Ok(idx) => self.call_restorations[idx].1.extend(rows),
-            Err(idx) => self.call_restorations.insert(idx, (position, rows)),
-        }
+        self.call_restorations.record(position, rows);
     }
 }
 
@@ -362,5 +432,37 @@ mod tests {
         let mut raw_address = PrivateLocations::new(vec![tag.clone()]);
         raw_address.observe(payload.root, None);
         assert!(raw_address.finish().is_empty());
+    }
+
+    #[test]
+    fn call_restoration_table_promotes_past_inline_threshold_and_merges_rows() {
+        use semantic_vocabulary::BlockId;
+
+        let mut storage = PrivateStorage::default();
+        let make_arg = |root_id: u64| RestoredMutableArgument {
+            root: PlaceId::new(root_id).unwrap(),
+            exact_path: None,
+            fixed_array_prefix: None,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+        for step in (1..=36u32).rev() {
+            let position = (BlockId::new(u64::from(step)).unwrap(), step * 2);
+            storage.record_call_restorations(position, vec![make_arg(u64::from(step))]);
+        }
+        assert!(storage.call_restorations.slots.is_some());
+        let repeat_position = (BlockId::new(7).unwrap(), 14);
+        storage.record_call_restorations(repeat_position, vec![make_arg(700)]);
+        let merged = storage
+            .call_restorations_at(repeat_position)
+            .expect("merged position present");
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].root, PlaceId::new(7).unwrap());
+        assert_eq!(merged[1].root, PlaceId::new(700).unwrap());
+        assert!(
+            storage
+                .call_restorations_at((BlockId::new(999).unwrap(), 0))
+                .is_none()
+        );
     }
 }
