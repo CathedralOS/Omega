@@ -1,0 +1,1425 @@
+// Unit tests for `access_and_calling_catalog.omg`, covering all eight wire
+// sections following `root_service_reach` in `module_wire.rs` (lines 200-207)
+// both individually and sequentially via `decode_access_and_calling_catalogs`.
+
+use access_and_calling_catalog.omg as catalog;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/places.omg;
+
+public trait AccessAndCallingCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+machine read_byte_checked(
+    buffer: @[u8],
+    byte_offset: u64
+) -> u8
+    crashes? Trap
+{
+    transition byte_offset < buffer.length {
+        true -> buffer[byte_offset],
+        false -> out_of_bounds()
+    }
+
+    machine out_of_bounds(
+    ) -> u8
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine write_byte_checked(
+    buffer: @mutable [u8],
+    byte_offset: u64,
+    value: u8
+)
+    crashes? Trap
+{
+    match byte_offset < buffer.length {
+        true -> {
+            buffer[byte_offset] = value;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Writes a minimal valid `ValidatedPlacement` with zero layout entries,
+// zero field access entries, and zero reach services.
+machine write_empty_placement(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u64(writer, buffer, 1001u64));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_u64(writer, buffer, 8u64));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+}
+
+// Writes a single minimal valid `BoundaryMachine` row with the given ID.
+machine write_minimal_boundary_machine_row(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    boundary_id: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, boundary_id));
+    require_ok(|wire|::write_bool(writer, buffer, false)); // declaration: None
+    require_ok(|wire|::write_bool(writer, buffer, false)); // numeric_intrinsic: None
+    require_ok(|wire|::write_u32(writer, buffer, 10u32)); // identity
+    require_ok(|wire|::write_u32(writer, buffer, 11u32)); // owner
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BOUNDARY_ROLE_CALLABLE));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BOUNDARY_REQUIREMENT_MACHINE));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN));
+    require_ok(|wire|::write_bool(writer, buffer, true)); // unconditional_termination
+    require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64)); // attachment: None
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // parameter_order
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // scalar_parameters
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // crash_routes
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // structural_parameters
+    require_ok(|wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_UNIT)); // result: Unit
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // result_reference_regions
+    require_ok(|wire|::write_bool(writer, buffer, false)); // result_lifetimes: None
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // requires
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // normal_qualifications
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // membership_requires
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // membership_ensures
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // scalar_domain_requirements
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // scalar_requires
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // scalar_ensures
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // reference_outputs
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // program_local_root_introductions
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // content_guarantees
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // fixed_service_reach
+    require_ok(|wire|::write_bool(writer, buffer, false)); // service_reach_is_installation_bound
+    require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64)); // owning_service: None
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // published_service_ceiling
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // published_synchronous_entries
+}
+
+// Writes one valid `AccessViewInput` row.
+machine write_sample_access_view_input(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_id: u64,
+    position: u32
+)
+    requires position < 4294967295u32
+    crashes? Trap
+{
+    let commitment: [u8; 32] = "1234567890abcdef1234567890abcdef";
+    let record: |tags|::AccessViewInputRecord = |tags|::AccessViewInputRecord {
+        machine_id: machine_id,
+        position: position,
+        runtime_position: position + 1u32,
+        carrier_identity: 3u32,
+        source_machine_identity: 4u32,
+        source_state_identity: 5u32,
+        source_parameter_identity: 6u32,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        binding_is_const: true,
+        binding_is_mutable: false,
+        view_identity: 7u32,
+        policy_identity: 8u32,
+        policy_plan_machine_identity: 9u32,
+        schema_identity: 10u32,
+        placement_report_fingerprint: 777u64,
+        placement_commitment: commitment
+    };
+    require_ok(|tags|::encode_access_view_input(writer, buffer, @record));
+}
+
+// Writes one minimal valid `ReborrowRestoredCallUse` row with empty paths/cohort.
+machine write_minimal_reborrow_row(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_id: u64,
+    operation_id: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, machine_id));
+    require_ok(|wire|::write_id(writer, buffer, operation_id));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::RESTORATION_EXCLUSIVE_REACTIVATION));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 1u64));
+    require_ok(|wire|::write_id(writer, buffer, 33u64));
+    require_ok(|wire|::write_u32(writer, buffer, 4u32));
+    require_ok(|wire|::write_u32(writer, buffer, 5u32));
+    require_ok(|wire|::write_u32(writer, buffer, 6u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(writer, buffer, 7u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 3u64));
+    require_ok(|wire|::write_u32(writer, buffer, 8u32));
+    require_ok(|wire|::write_u32(writer, buffer, 9u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(writer, buffer, 10u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+    require_ok(|wire|::write_u8(writer, buffer, |tags|::ACCESS_MUTABLE_BORROW));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 4u64));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 5u64));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(writer, buffer, 6u64));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32));
+}
+
+// ---------------------------------------------------------------------------
+// Test 1: Empty lists and full sequential 8-section decode + rollback
+// ---------------------------------------------------------------------------
+
+public machine test_empty_and_combined_sequential_catalogs()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable view_plans: [|catalog|::AccessViewPlanRow; 2];
+    mutable lifecycles: [|catalog|::AccessLifecyclePlanRow; 2];
+    mutable view_inputs: [|catalog|::AccessViewInputRow; 2];
+    mutable reborrows: [|catalog|::ReborrowRestoredCallUseRow; 2];
+    mutable boundaries: [|catalog|::BoundaryMachineRow; 2];
+    mutable calling_sigs: [|catalog|::CallingSignatureRow; 2];
+    mutable calling_abis: [|catalog|::CallingAbiSignatureRow; 2];
+    mutable policy_reqs: [|catalog|::CallingPolicyRequestRow; 2];
+
+    // 8 consecutive empty lists prefixed by a 1-byte guard and followed by 0xaa.
+    mutable empty_bytes: [u8; 34];
+    empty_bytes[0] = 255u8;
+    empty_bytes[33] = 170u8;
+    let empty_combined: |catalog|::AccessAndCallingCatalogsResult = |catalog|::decode_access_and_calling_catalogs(
+        @empty_bytes[..],
+        1u64,
+        @mutable view_plans[0..0],
+        @mutable lifecycles[0..0],
+        @mutable view_inputs[0..0],
+        @mutable reborrows[0..0],
+        @mutable boundaries[0..0],
+        @mutable calling_sigs[0..0],
+        @mutable calling_abis[0..0],
+        @mutable policy_reqs[0..0]
+    );
+    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 33u64);
+    require_true(empty_combined.access_view_plan_count == 0u64 && empty_combined.access_lifecycle_plan_count == 0u64);
+    require_true(empty_combined.access_view_input_count == 0u64 && empty_combined.reborrow_restored_call_use_count == 0u64);
+    require_true(empty_combined.boundary_machine_count == 0u64 && empty_combined.calling_signature_count == 0u64);
+    require_true(empty_combined.calling_abi_signature_count == 0u64 && empty_combined.calling_policy_request_count == 0u64);
+
+    // Individual empty-list checks at offset 1.
+    let empty_view_plan: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_plans_catalog(@empty_bytes[..], 1u64, @mutable view_plans[0..0]);
+    require_true(empty_view_plan.status == |codec|::CODEC_OK && empty_view_plan.row_count == 0u64 && empty_view_plan.next == 5u64);
+    let empty_lifecycle: |catalog|::SectionCatalogResult = |catalog|::decode_access_lifecycle_plans_catalog(@empty_bytes[..], 1u64, @mutable lifecycles[0..0]);
+    require_true(empty_lifecycle.status == |codec|::CODEC_OK && empty_lifecycle.row_count == 0u64 && empty_lifecycle.next == 5u64);
+    let empty_input: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_inputs_catalog(@empty_bytes[..], 1u64, @mutable view_inputs[0..0]);
+    require_true(empty_input.status == |codec|::CODEC_OK && empty_input.row_count == 0u64 && empty_input.next == 5u64);
+    let empty_reborrow: |catalog|::SectionCatalogResult = |catalog|::decode_reborrow_restored_call_uses_catalog(
+        @empty_bytes[..],
+        1u64,
+        @mutable reborrows[0..0]
+    );
+    require_true(empty_reborrow.status == |codec|::CODEC_OK && empty_reborrow.row_count == 0u64 && empty_reborrow.next == 5u64);
+    let empty_boundary: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@empty_bytes[..], 1u64, @mutable boundaries[0..0]);
+    require_true(empty_boundary.status == |codec|::CODEC_OK && empty_boundary.row_count == 0u64 && empty_boundary.next == 5u64);
+    let empty_sig: |catalog|::SectionCatalogResult = |catalog|::decode_calling_signatures_catalog(@empty_bytes[..], 1u64, @mutable calling_sigs[0..0]);
+    require_true(empty_sig.status == |codec|::CODEC_OK && empty_sig.row_count == 0u64 && empty_sig.next == 5u64);
+    let empty_abi: |catalog|::SectionCatalogResult = |catalog|::decode_calling_abi_signatures_catalog(@empty_bytes[..], 1u64, @mutable calling_abis[0..0]);
+    require_true(empty_abi.status == |codec|::CODEC_OK && empty_abi.row_count == 0u64 && empty_abi.next == 5u64);
+    let empty_policy: |catalog|::SectionCatalogResult = |catalog|::decode_calling_policy_requests_catalog(@empty_bytes[..], 1u64, @mutable policy_reqs[0..0]);
+    require_true(empty_policy.status == |codec|::CODEC_OK && empty_policy.row_count == 0u64 && empty_policy.next == 5u64);
+
+    // Non-empty sequential stream across all 8 sections starting at offset 2.
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 204u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 221u8));
+    let stream_start: u64 = writer.offset;
+
+    // 1. access_view_plans (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 102u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    write_empty_placement(@mutable writer, @mutable buffer[..]);
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+
+    // 2. access_lifecycle_plans (1 View row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 201u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OP_VIEW));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_EXEC_SELECTED_PROVIDER));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 202u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 203u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OWNER_EXTENT));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 204u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 205u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 206u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 13u32));
+    write_empty_placement(@mutable writer, @mutable buffer[..]);
+
+    // 3. access_view_inputs (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_sample_access_view_input(@mutable writer, @mutable buffer[..], 301u64, 0u32);
+
+    // 4. reborrow_restored_call_uses (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_minimal_reborrow_row(@mutable writer, @mutable buffer[..], 401u64, 402u64);
+
+    // 5. boundary_machines (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_minimal_boundary_machine_row(@mutable writer, @mutable buffer[..], 501u64);
+
+    // 6. calling_signatures (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 501u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 601u64));
+
+    // 7. calling_abi_signatures (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 601u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 21u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 22u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::CALLING_OWNER_BOUNDARY_TRAIT));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "deferred"));
+
+    // 8. calling_policy_requests (1 row)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 31u32));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "policy_one"));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "reason"));
+    let stream_end: u64 = writer.offset;
+    require_true(stream_end >= 1u64 && stream_end <= 1024u64);
+
+    let combined: |catalog|::AccessAndCallingCatalogsResult = |catalog|::decode_access_and_calling_catalogs(
+        @buffer[0..stream_end],
+        stream_start,
+        @mutable view_plans[..],
+        @mutable lifecycles[..],
+        @mutable view_inputs[..],
+        @mutable reborrows[..],
+        @mutable boundaries[..],
+        @mutable calling_sigs[..],
+        @mutable calling_abis[..],
+        @mutable policy_reqs[..]
+    );
+    require_true(combined.status == |codec|::CODEC_OK && combined.next == stream_end);
+    require_true(combined.access_view_plan_count == 1u64 && view_plans[0].carrier == 101u64);
+    require_true(combined.access_lifecycle_plan_count == 1u64 && lifecycles[0].boundary == 201u64 && !lifecycles[0].has_owned_content);
+    require_true(combined.access_view_input_count == 1u64 && view_inputs[0].machine_id == 301u64);
+    require_true(combined.reborrow_restored_call_use_count == 1u64 && reborrows[0].machine_id == 401u64);
+    require_true(combined.boundary_machine_count == 1u64 && boundaries[0].boundary_id == 501u64);
+    require_true(combined.calling_signature_count == 1u64 && calling_sigs[0].application_id == 601u64);
+    require_true(combined.calling_abi_signature_count == 1u64 && calling_abis[0].signature_id == 601u64);
+    require_true(combined.calling_policy_request_count == 1u64 && policy_reqs[0].declaration_identity == 31u32);
+
+    // Truncating the final byte fails and zeroes all 8 counts and resets next.
+    let truncated: |catalog|::AccessAndCallingCatalogsResult = |catalog|::decode_access_and_calling_catalogs(
+        @buffer[0..stream_end - 1u64],
+        stream_start,
+        @mutable view_plans[..],
+        @mutable lifecycles[..],
+        @mutable view_inputs[..],
+        @mutable reborrows[..],
+        @mutable boundaries[..],
+        @mutable calling_sigs[..],
+        @mutable calling_abis[..],
+        @mutable policy_reqs[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next == stream_start);
+    require_true(truncated.access_view_plan_count == 0u64 && truncated.boundary_machine_count == 0u64 && truncated.calling_policy_request_count == 0u64);
+
+    // Undersized output buffer on section 8 fails cleanly and resets all counts.
+    let small_tail: |catalog|::AccessAndCallingCatalogsResult = |catalog|::decode_access_and_calling_catalogs(
+        @buffer[0..stream_end],
+        stream_start,
+        @mutable view_plans[..],
+        @mutable lifecycles[..],
+        @mutable view_inputs[..],
+        @mutable reborrows[..],
+        @mutable boundaries[..],
+        @mutable calling_sigs[..],
+        @mutable calling_abis[..],
+        @mutable policy_reqs[0..0]
+    );
+    require_true(small_tail.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_tail.next == stream_start);
+    require_true(small_tail.access_view_plan_count == 0u64 && small_tail.calling_abi_signature_count == 0u64);
+}
+
+// ---------------------------------------------------------------------------
+// Test 2: Section 1 (`access_view_plans`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_access_view_plans_catalog_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    let carrier_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+
+    // ValidatedLayout: layout report
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 9001u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 16u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    // 2 layout entries: At(0) and Bits(...)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "first"));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 42u64));
+    let slot_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LAYOUT_SLOT_AT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "bits"));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LAYOUT_SLOT_BITS));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 3u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+
+    // 5 field access entries covering all 5 valid tags: 0, 1, 2, 3, 5
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    let field_access_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_INACCESSIBLE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_STABLE));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 32u16));
+    let stable_reads_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXPOSURE_EXPORTED));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_EXTERNAL));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 16u16));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXTERNAL_READ_TAKE));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXPOSURE_BINDING_PRIVATE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_ATOMIC));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    let atomic_flag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXPOSURE_EXPORTED));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::FIELD_ACCESS_REGION));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 16u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    let region_obs_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::REGION_OBSERVATION_STABLE));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let region_writes_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::EXPOSURE_EXPORTED));
+
+    // 2 reach services
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let service_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 70u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 80u64));
+
+    // 1 field plan with 2 accessors
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 90u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 91u64));
+    let accessor_kind_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::ACCESSOR_KIND_READ));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 92u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::ACCESSOR_KIND_SWAP));
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes >= 1u64 && total_bytes <= 512u64);
+
+    mutable rows: [|catalog|::AccessViewPlanRow; 1];
+    let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 1u64 && ok_result.next == total_bytes);
+    require_true(rows[0].carrier == 11u64 && rows[0].schema == 22u64 && rows[0].layout_entry_count == 2u64);
+    require_true(rows[0].field_access_count == 5u64 && rows[0].reach_service_count == 2u64 && rows[0].field_plan_count == 1u64);
+
+    // Small output buffer and truncation
+    let small: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..0]);
+    require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.row_count == 0u64 && small.next == 0u64);
+    let truncated: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]);
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.row_count == 0u64 && truncated.next == 0u64);
+
+    // Mutate individual fields and verify exact error codes
+    let saved_accessor: u8 = read_byte_checked(@buffer[..], accessor_kind_offset);
+    write_byte_checked(@mutable buffer[..], accessor_kind_offset, 4u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], accessor_kind_offset, saved_accessor);
+
+    let saved_service: u8 = read_byte_checked(@buffer[..], service_id_offset);
+    write_byte_checked(@mutable buffer[..], service_id_offset, 0u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable buffer[..], service_id_offset, saved_service);
+
+    let saved_region_writes: u8 = read_byte_checked(@buffer[..], region_writes_offset);
+    write_byte_checked(@mutable buffer[..], region_writes_offset, 4u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING);
+    write_byte_checked(@mutable buffer[..], region_writes_offset, saved_region_writes);
+
+    let saved_region_obs: u8 = read_byte_checked(@buffer[..], region_obs_offset);
+    write_byte_checked(@mutable buffer[..], region_obs_offset, 2u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], region_obs_offset, saved_region_obs);
+
+    let saved_atomic_flag: u8 = read_byte_checked(@buffer[..], atomic_flag_offset);
+    write_byte_checked(@mutable buffer[..], atomic_flag_offset, 2u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], atomic_flag_offset, saved_atomic_flag);
+
+    let saved_stable_reads: u8 = read_byte_checked(@buffer[..], stable_reads_offset);
+    write_byte_checked(@mutable buffer[..], stable_reads_offset, 4u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING);
+    write_byte_checked(@mutable buffer[..], stable_reads_offset, saved_stable_reads);
+
+    let saved_access_tag: u8 = read_byte_checked(@buffer[..], field_access_tag_offset);
+    write_byte_checked(@mutable buffer[..], field_access_tag_offset, 4u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], field_access_tag_offset, saved_access_tag);
+
+    let saved_slot_tag: u8 = read_byte_checked(@buffer[..], slot_tag_offset);
+    write_byte_checked(@mutable buffer[..], slot_tag_offset, 1u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], slot_tag_offset, saved_slot_tag);
+
+    let saved_carrier: u8 = read_byte_checked(@buffer[..], carrier_offset);
+    write_byte_checked(@mutable buffer[..], carrier_offset, 0u8);
+    require_true(|catalog|::decode_access_view_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable buffer[..], carrier_offset, saved_carrier);
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: Section 2 (`access_lifecycle_plans`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_access_lifecycle_plans_catalog_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+
+    // Row 0: Initialize + target + CompilerPrimitive + Run owner + vacant/resident
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "linux_x86_64"));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 8u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    let endian_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    let operation_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OP_INITIALIZE));
+    let execution_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_EXEC_COMPILER_PRIMITIVE));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 77u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 78u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 20u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
+    let owner_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OWNER_RUN));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 23u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 24u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 25u64));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 26u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 27u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 28u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 29u64));
+    let vacant_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 31u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32));
+    write_empty_placement(@mutable writer, @mutable buffer[..]);
+
+    // Row 1: View + no target + SelectedProvider + Extent + no vacant/resident
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 40u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OP_VIEW));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_EXEC_SELECTED_PROVIDER));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 41u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::LIFECYCLE_OWNER_EXTENT));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 43u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 44u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 45u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 10u32));
+    write_empty_placement(@mutable writer, @mutable buffer[..]);
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes >= 1u64 && total_bytes <= 512u64);
+
+    mutable rows: [|catalog|::AccessLifecyclePlanRow; 2];
+    let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
+    require_true(rows[0].boundary == 10u64 && rows[0].has_target && rows[0].has_owned_content && rows[0].vacant == 30u64 && rows[0].resident == 31u64);
+    require_true(rows[1].boundary == 40u64 && !rows[1].has_target && !rows[1].has_owned_content && rows[1].vacant == 0u64 && rows[1].resident == 0u64);
+
+    // Small buffer and truncation
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Negative field mutations
+    let saved_vacant: u8 = read_byte_checked(@buffer[..], vacant_offset);
+    write_byte_checked(@mutable buffer[..], vacant_offset, 0u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable buffer[..], vacant_offset, saved_vacant);
+
+    let saved_owner: u8 = read_byte_checked(@buffer[..], owner_offset);
+    write_byte_checked(@mutable buffer[..], owner_offset, 2u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], owner_offset, saved_owner);
+
+    let saved_exec: u8 = read_byte_checked(@buffer[..], execution_offset);
+    write_byte_checked(@mutable buffer[..], execution_offset, 2u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], execution_offset, saved_exec);
+
+    let saved_op: u8 = read_byte_checked(@buffer[..], operation_offset);
+    write_byte_checked(@mutable buffer[..], operation_offset, 4u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], operation_offset, saved_op);
+
+    let saved_endian: u8 = read_byte_checked(@buffer[..], endian_offset);
+    write_byte_checked(@mutable buffer[..], endian_offset, 2u8);
+    require_true(|catalog|::decode_access_lifecycle_plans_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], endian_offset, saved_endian);
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: Section 3 (`access_view_inputs`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_access_view_inputs_catalog_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_sample_access_view_input(@mutable writer, @mutable buffer[..], 50u64, 0u32);
+    write_sample_access_view_input(@mutable writer, @mutable buffer[..], 60u64, 1u32);
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes == 186u64);
+    require_true(total_bytes >= 1u64 && total_bytes <= 256u64);
+
+    mutable rows: [|catalog|::AccessViewInputRow; 2];
+    let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
+    require_true(rows[0].start == 4u64 && rows[0].end == 95u64 && rows[0].machine_id == 50u64 && rows[0].position == 0u32);
+    require_true(rows[1].start == 95u64 && rows[1].end == 186u64 && rows[1].machine_id == 60u64 && rows[1].position == 1u32);
+
+    // Small buffer & truncation
+    require_true(|catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Zero machine ID at offset 4
+    let saved_machine: u8 = buffer[4];
+    buffer[4] = 0u8;
+    require_true(|catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffer[4] = saved_machine;
+
+    // Invalid access tag at offset 4 + 32 = 36
+    let saved_access: u8 = buffer[36];
+    buffer[36] = 5u8;
+    require_true(|catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffer[36] = saved_access;
+
+    // Invalid binding_is_const boolean at offset 37
+    let saved_const: u8 = buffer[37];
+    buffer[37] = 2u8;
+    require_true(|catalog|::decode_access_view_inputs_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffer[37] = saved_const;
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: Section 4 (`reborrow_restored_call_uses`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 70u64));
+    let operation_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 71u64));
+    let class_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::RESTORATION_SHARED_FREEZE));
+    let boundary_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_CALL));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 72u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    // direct_root_owner_path: all 4 OwnerSegment tags
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    let owner_seg_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_OWNER_FIELD));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_OWNER_CASE));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_OWNER_FIXED_INDEX));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 3u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_OWNER_DYNAMIC_INDEX));
+    // direct_root_place: all 5 PlaceSegment tags
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    let place_seg_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_PLACE_FIELD));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 21u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_PLACE_CASE));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 22u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_PLACE_FIXED_INDEX));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_PLACE_FIXED_RANGE));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 4u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_PLACE_CAPTURED_SELECTOR));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 23u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    let access_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 3u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 4u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 5u64));
+    // shared_cohort: 1 member
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 6u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BORROW_BOUNDARY_STATEMENT));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 7u64));
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes >= 1u64 && total_bytes <= 512u64);
+
+    mutable rows: [|catalog|::ReborrowRestoredCallUseRow; 1];
+    let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 1u64 && ok_result.next == total_bytes);
+    require_true(rows[0].machine_id == 70u64 && rows[0].operation_id == 71u64 && rows[0].restoration_class == |catalog|::RESTORATION_SHARED_FREEZE);
+    require_true(rows[0].call_target_machine == 72u64 && rows[0].child_access == |tags|::ACCESS_SHARED_BORROW && rows[0].shared_cohort_count == 1u64);
+
+    // Small buffer & truncation
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..0]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Negative mutations
+    let saved_access: u8 = read_byte_checked(@buffer[..], access_offset);
+    write_byte_checked(@mutable buffer[..], access_offset, 0u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], access_offset, saved_access);
+
+    let saved_place_seg: u8 = read_byte_checked(@buffer[..], place_seg_offset);
+    write_byte_checked(@mutable buffer[..], place_seg_offset, 6u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], place_seg_offset, saved_place_seg);
+
+    let saved_owner_seg: u8 = read_byte_checked(@buffer[..], owner_seg_offset);
+    write_byte_checked(@mutable buffer[..], owner_seg_offset, 5u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], owner_seg_offset, saved_owner_seg);
+
+    let saved_boundary: u8 = read_byte_checked(@buffer[..], boundary_offset);
+    write_byte_checked(@mutable buffer[..], boundary_offset, 3u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], boundary_offset, saved_boundary);
+
+    let saved_class: u8 = read_byte_checked(@buffer[..], class_offset);
+    write_byte_checked(@mutable buffer[..], class_offset, 3u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], class_offset, saved_class);
+
+    let saved_operation: u8 = read_byte_checked(@buffer[..], operation_offset);
+    write_byte_checked(@mutable buffer[..], operation_offset, 0u8);
+    require_true(|catalog|::decode_reborrow_restored_call_uses_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable buffer[..], operation_offset, saved_operation);
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: Section 5 (`boundary_machines`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_boundary_machines_catalog_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 1536];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let nonzero_digest: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+
+    // Row 0: Rich boundary machine (id 10)
+    let first_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    // declaration: Some(Callable)
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    // CheckedMachineDeclaration with specialization + capture + crypto_round
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    let contract_digest_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 10u32));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
+    // method_arguments: 2 ReachArguments (Type, Conformance)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 13u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 14u32));
+    // execution: HostedPrimitive(ProcessExit=0, req=99)
+    let execution_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 10u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 99u64));
+
+    // numeric_intrinsic: Some(Negation(F64)) -> [3, 1, 0, 0, 0*20]
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    let intrinsic_reserved_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 15u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 16u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_ROLE_CALLABLE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_REQUIREMENT_TRAIT));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN));
+    let termination_flag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 17u64));
+    // parameter_order: [Scalar, Structural]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::PARAMETER_KIND_SCALAR));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::PARAMETER_KIND_STRUCTURAL));
+    // scalar_parameters: [Boolean]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SCALAR_BOOLEAN));
+    // crash_routes: [Trap => [Truth], Abort => [Predicate(Truth)]]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CRASH_CAUSE_TRAP));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CRASH_GUARD_TRUTH));
+    let second_cause_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CRASH_CAUSE_ABORT));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CRASH_GUARD_PREDICATE));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    // structural_parameters: 1 parameter at dense position 0
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 41u64));
+    let param_position_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::MULTIPLICITY_AFFINE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_MUTABLE_BORROW));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // result: Structural with strictly increasing qualifications [2, 9]
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CALL_RESULT_STRUCTURAL));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 50u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::MULTIPLICITY_UNRESTRICTED));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 9u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // result_reference_regions: 1 region
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::REF_ORIGIN_PARAMETER));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
+    // result_lifetimes: Some([1])
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SEG_REFERENT));
+    // requires, normal_qualifications
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // membership_requires: 1 Scalar(Boolean true), membership_ensures: 0
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 61u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // scalar_domain_requirements: [(0, 4), (0, 8)]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 4u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    let second_scalar_domain_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 8u64));
+    // scalar_requires: [Truth], scalar_ensures: [CpuSupports(x86_64=0, Avx2=8)]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 30u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 8u8));
+    // reference_outputs: 1 ReferenceOutput
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_MUTABLE_BORROW));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
+    // program_local_root_introductions: 1 RootIntroduction with CountedQuantity("1")
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 71u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 72u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 73u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1234u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "byte"));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "1"));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 5678u64));
+    // content_guarantees: 1 Conservation(Separate of 2 projections)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 999u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 81u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::PLACE_RESULT));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "byte"));
+    // left: Projection(82, 1, Entry, 81, [Field("len")])
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 82u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 81u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "len"));
+    // right: Separate([Projection, Projection])
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 82u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 81u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 82u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 3u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 81u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // fixed_service_reach: [1, 5]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    let second_reach_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], true, 5u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+
+    // Row 1: Minimal boundary machine (id 20)
+    let second_id_offset: u64 = writer.offset;
+    write_minimal_boundary_machine_row(@mutable writer, @mutable buffer[..], 20u64);
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes >= 1u64 && total_bytes <= 1536u64);
+
+    mutable rows: [|catalog|::BoundaryMachineRow; 2];
+    let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
+    require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration && rows[0].has_numeric_intrinsic);
+    require_true(rows[0].parameter_count == 2u64 && rows[0].scalar_parameter_count == 1u64 && rows[0].structural_parameter_count == 1u64);
+    require_true(rows[0].result_tag == |tags|::CALL_RESULT_STRUCTURAL && rows[0].has_result_lifetimes && rows[0].owning_service == 5u64);
+    require_true(rows[1].boundary_id == 20u64 && !rows[1].has_declaration && rows[1].result_tag == |tags|::CALL_RESULT_UNIT);
+
+    // Small buffer & truncation
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes - 1u64], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Non-canonical boundary ID order (10 then 10)
+    let saved_second_id: u8 = read_byte_checked(@buffer[..], second_id_offset);
+    write_byte_checked(@mutable buffer[..], second_id_offset, 10u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable buffer[..], second_id_offset, saved_second_id);
+
+    // Non-canonical fixed_service_reach order ([1, 1])
+    let saved_second_reach: u8 = read_byte_checked(@buffer[..], second_reach_offset);
+    write_byte_checked(@mutable buffer[..], second_reach_offset, 1u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable buffer[..], second_reach_offset, saved_second_reach);
+
+    // Non-canonical scalar_domain_requirements order ((0, 4) then (0, 4))
+    let saved_second_domain: u8 = read_byte_checked(@buffer[..], second_scalar_domain_offset);
+    write_byte_checked(@mutable buffer[..], second_scalar_domain_offset, 4u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable buffer[..], second_scalar_domain_offset, saved_second_domain);
+
+    // Non-dense structural_parameters position
+    let saved_position: u8 = read_byte_checked(@buffer[..], param_position_offset);
+    write_byte_checked(@mutable buffer[..], param_position_offset, 1u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable buffer[..], param_position_offset, saved_position);
+
+    // Non-canonical crash route cause order (Trap then Trap)
+    let saved_cause: u8 = read_byte_checked(@buffer[..], second_cause_offset);
+    write_byte_checked(@mutable buffer[..], second_cause_offset, |tags|::CRASH_CAUSE_TRAP);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable buffer[..], second_cause_offset, saved_cause);
+
+    // Invalid boolean on unconditional_termination
+    let saved_term: u8 = read_byte_checked(@buffer[..], termination_flag_offset);
+    write_byte_checked(@mutable buffer[..], termination_flag_offset, 2u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], termination_flag_offset, saved_term);
+
+    // Invalid numeric intrinsic (reserved byte non-zero)
+    let saved_reserved: u8 = read_byte_checked(@buffer[..], intrinsic_reserved_offset);
+    write_byte_checked(@mutable buffer[..], intrinsic_reserved_offset, 1u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    write_byte_checked(@mutable buffer[..], intrinsic_reserved_offset, saved_reserved);
+
+    // Invalid execution tag 19
+    let saved_exec: u8 = read_byte_checked(@buffer[..], execution_tag_offset);
+    write_byte_checked(@mutable buffer[..], execution_tag_offset, 19u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable buffer[..], execution_tag_offset, saved_exec);
+
+    // Zero boundary ID
+    let saved_first_id: u8 = read_byte_checked(@buffer[..], first_id_offset);
+    write_byte_checked(@mutable buffer[..], first_id_offset, 0u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable buffer[..], first_id_offset, saved_first_id);
+
+    // All-zero contract commitment in CheckedMachineDeclaration
+    require_true(contract_digest_offset <= 1536u64 && 32u64 <= 1536u64 - contract_digest_offset);
+    zero_range(@mutable buffer[..], contract_digest_offset, 32u64, 0u64);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+machine zero_range(
+    buffer: @mutable [u8],
+    start: u64,
+    byte_count: u64,
+    byte_index: u64
+)
+    requires start <= buffer.length && byte_count <= buffer.length - start && byte_index <= byte_count
+    terminates by byte_count - byte_index
+{
+    match byte_index == byte_count {
+        true -> {},
+        false -> {
+            buffer[start + byte_index] = 0u8;
+            zero_range(buffer, start, byte_count, byte_index + 1u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 7: Sections 6, 7, 8 (`calling_signatures`, `calling_abi_signatures`,
+//         `calling_policy_requests`) positive & negative checks
+// ---------------------------------------------------------------------------
+
+public machine test_calling_signatures_and_abi_and_policy_catalogs()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    // --- Section 6: calling_signatures ---
+    mutable sig_buffer: [u8; 128];
+    mutable sig_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable sig_writer, @mutable sig_buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable sig_writer, @mutable sig_buffer[..], 10u64));
+    let sig_ok_flag_offset: u64 = sig_writer.offset;
+    require_ok(|wire|::write_bool(@mutable sig_writer, @mutable sig_buffer[..], true));
+    let sig_app_id_offset: u64 = sig_writer.offset;
+    require_ok(|wire|::write_id(@mutable sig_writer, @mutable sig_buffer[..], 101u64));
+    let sig_second_boundary_offset: u64 = sig_writer.offset;
+    require_ok(|wire|::write_id(@mutable sig_writer, @mutable sig_buffer[..], 20u64));
+    require_ok(|wire|::write_bool(@mutable sig_writer, @mutable sig_buffer[..], false));
+    require_ok(|wire|::write_string(@mutable sig_writer, @mutable sig_buffer[..], "deferred"));
+    let sig_end: u64 = sig_writer.offset;
+    require_true(sig_end >= 1u64 && sig_end <= 128u64);
+
+    mutable sig_rows: [|catalog|::CallingSignatureRow; 2];
+    let sig_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]);
+    require_true(sig_res.status == |codec|::CODEC_OK && sig_res.row_count == 2u64 && sig_res.next == sig_end);
+    require_true(sig_rows[0].boundary_id == 10u64 && sig_rows[0].application_ok && sig_rows[0].application_id == 101u64);
+    require_true(sig_rows[1].boundary_id == 20u64 && !sig_rows[1].application_ok && sig_rows[1].refusal_len == 8u64);
+
+    require_true(|catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end - 1u64], 0u64, @mutable sig_rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    let saved_second_boundary: u8 = read_byte_checked(@sig_buffer[..], sig_second_boundary_offset);
+    write_byte_checked(@mutable sig_buffer[..], sig_second_boundary_offset, 10u8);
+    require_true(|catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable sig_buffer[..], sig_second_boundary_offset, saved_second_boundary);
+
+    let saved_app_id: u8 = read_byte_checked(@sig_buffer[..], sig_app_id_offset);
+    write_byte_checked(@mutable sig_buffer[..], sig_app_id_offset, 0u8);
+    require_true(|catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable sig_buffer[..], sig_app_id_offset, saved_app_id);
+
+    let saved_ok_flag: u8 = read_byte_checked(@sig_buffer[..], sig_ok_flag_offset);
+    write_byte_checked(@mutable sig_buffer[..], sig_ok_flag_offset, 2u8);
+    require_true(|catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable sig_buffer[..], sig_ok_flag_offset, saved_ok_flag);
+
+    // --- Section 7: calling_abi_signatures ---
+    mutable abi_buffer: [u8; 512];
+    mutable abi_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    // Row 0 (id 100): full storage + operands + formals + telescope
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 100u64));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    // 2 static operands: ordinals 0, 1
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    let operand_kind_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_TYPE));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 3u32));
+    let second_operand_ord_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_CONST));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 4u32));
+    // 3 generic formals: ordinals 0, 1, 2 (machine callback binder 501)
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_TYPE));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_CONST));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
+    let third_formal_ord_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_MACHINE));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    let binder_id_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 501u64));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    // physical_owner: Ok(TopLevelRequirement=1)
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    let physical_owner_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT));
+    // storage: Ok(...)
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 301u64));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 301u64));
+    require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |tags|::ACCESS_OWNED));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 302u64));
+    // telescope: 2 formals (ordinals 0, 1), 1 binder, 1 direct callback
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 401u64));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 402u64));
+    let second_telescope_ord_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 501u64));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 601u64));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 5u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 403u64));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 501u64));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 601u64));
+
+    // Row 1 (id 200): Err owner + Err storage
+    let second_abi_id_offset: u64 = abi_writer.offset;
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 200u64));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 6u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 7u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
+    require_ok(|wire|::write_string(@mutable abi_writer, @mutable abi_buffer[..], "no_owner"));
+    require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
+    require_ok(|wire|::write_string(@mutable abi_writer, @mutable abi_buffer[..], "no_storage"));
+    let abi_end: u64 = abi_writer.offset;
+    require_true(abi_end >= 1u64 && abi_end <= 512u64);
+
+    mutable abi_rows: [|catalog|::CallingAbiSignatureRow; 2];
+    let abi_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]);
+    require_true(abi_res.status == |codec|::CODEC_OK && abi_res.row_count == 2u64 && abi_res.next == abi_end);
+    require_true(abi_rows[0].signature_id == 100u64 && abi_rows[0].operand_count == 2u64 && abi_rows[0].formal_count == 3u64);
+    require_true(abi_rows[0].physical_owner_ok && abi_rows[0].physical_owner_tag == |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT);
+    require_true(abi_rows[0].storage_ok && abi_rows[0].storage_parameter_count == 1u64 && abi_rows[0].storage_has_result && abi_rows[0].storage_result_id == 302u64);
+    require_true(abi_rows[1].signature_id == 200u64 && !abi_rows[1].physical_owner_ok && !abi_rows[1].storage_ok);
+
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end - 1u64], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Negative mutations on Section 7
+    let saved_second_abi_id: u8 = read_byte_checked(@abi_buffer[..], second_abi_id_offset);
+    write_byte_checked(@mutable abi_buffer[..], second_abi_id_offset, 100u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable abi_buffer[..], second_abi_id_offset, saved_second_abi_id);
+
+    let saved_tele_ord: u8 = read_byte_checked(@abi_buffer[..], second_telescope_ord_offset);
+    write_byte_checked(@mutable abi_buffer[..], second_telescope_ord_offset, 0u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable abi_buffer[..], second_telescope_ord_offset, saved_tele_ord);
+
+    let saved_owner_tag: u8 = read_byte_checked(@abi_buffer[..], physical_owner_offset);
+    write_byte_checked(@mutable abi_buffer[..], physical_owner_offset, 2u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable abi_buffer[..], physical_owner_offset, saved_owner_tag);
+
+    match binder_id_offset <= 510u64 {
+        true -> {
+            let binder_id_high_offset: u64 = binder_id_offset + 1u64;
+            let saved_binder_low: u8 = read_byte_checked(@abi_buffer[..], binder_id_offset);
+            let saved_binder_high: u8 = read_byte_checked(@abi_buffer[..], binder_id_high_offset);
+            write_byte_checked(@mutable abi_buffer[..], binder_id_offset, 0u8);
+            write_byte_checked(@mutable abi_buffer[..], binder_id_high_offset, 0u8);
+            require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            write_byte_checked(@mutable abi_buffer[..], binder_id_offset, saved_binder_low);
+            write_byte_checked(@mutable abi_buffer[..], binder_id_high_offset, saved_binder_high);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let saved_formal_ord: u8 = read_byte_checked(@abi_buffer[..], third_formal_ord_offset);
+    write_byte_checked(@mutable abi_buffer[..], third_formal_ord_offset, 3u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable abi_buffer[..], third_formal_ord_offset, saved_formal_ord);
+
+    let saved_operand_ord: u8 = read_byte_checked(@abi_buffer[..], second_operand_ord_offset);
+    write_byte_checked(@mutable abi_buffer[..], second_operand_ord_offset, 0u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    write_byte_checked(@mutable abi_buffer[..], second_operand_ord_offset, saved_operand_ord);
+
+    let saved_operand_kind: u8 = read_byte_checked(@abi_buffer[..], operand_kind_offset);
+    write_byte_checked(@mutable abi_buffer[..], operand_kind_offset, 7u8);
+    require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable abi_buffer[..], operand_kind_offset, saved_operand_kind);
+
+    // --- Section 8: calling_policy_requests ---
+    mutable policy_buffer: [u8; 256];
+    mutable policy_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 2u32));
+    // Row 0: Ok declaration + Ok instances (1 instance with Ok decl, Ok Machine callable, Ok [55, 66])
+    let policy_decl_flag_offset: u64 = policy_writer.offset;
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 7u32));
+    require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "alpha"));
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 9u32));
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
+    let callable_tag_offset: u64 = policy_writer.offset;
+    require_ok(|wire|::write_u8(@mutable policy_writer, @mutable policy_buffer[..], |catalog|::CALLABLE_TARGET_MACHINE));
+    let callable_id_offset: u64 = policy_writer.offset;
+    require_ok(|wire|::write_id(@mutable policy_writer, @mutable policy_buffer[..], 44u64));
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 2u32));
+    let signature_item_offset: u64 = policy_writer.offset;
+    require_ok(|wire|::write_id(@mutable policy_writer, @mutable policy_buffer[..], 55u64));
+    require_ok(|wire|::write_id(@mutable policy_writer, @mutable policy_buffer[..], 66u64));
+    // Row 1: Err declaration + Err refusals list
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], false));
+    require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "missing"));
+    require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "beta"));
+    require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 2u32));
+    require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "reason_one"));
+    require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "reason_two"));
+    let policy_end: u64 = policy_writer.offset;
+    require_true(policy_end >= 1u64 && policy_end <= 256u64);
+
+    mutable policy_rows: [|catalog|::CallingPolicyRequestRow; 2];
+    let policy_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_policy_requests_catalog(
+        @policy_buffer[0..policy_end],
+        0u64,
+        @mutable policy_rows[..]
+    );
+    require_true(policy_res.status == |codec|::CODEC_OK && policy_res.row_count == 2u64 && policy_res.next == policy_end);
+    require_true(policy_rows[0].declaration_ok && policy_rows[0].declaration_identity == 7u32 && policy_rows[0].display_name_len == 5u64);
+    require_true(policy_rows[0].instances_ok && policy_rows[0].instance_or_refusal_count == 1u64);
+    require_true(!policy_rows[1].declaration_ok && policy_rows[1].display_name_len == 4u64 && !policy_rows[1].instances_ok && policy_rows[1].instance_or_refusal_count == 2u64);
+
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end - 1u64], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Negative mutations on Section 8
+    let saved_sig_item: u8 = read_byte_checked(@policy_buffer[..], signature_item_offset);
+    write_byte_checked(@mutable policy_buffer[..], signature_item_offset, 0u8);
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable policy_buffer[..], signature_item_offset, saved_sig_item);
+
+    let saved_callable_id: u8 = read_byte_checked(@policy_buffer[..], callable_id_offset);
+    write_byte_checked(@mutable policy_buffer[..], callable_id_offset, 0u8);
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    write_byte_checked(@mutable policy_buffer[..], callable_id_offset, saved_callable_id);
+
+    let saved_callable_tag: u8 = read_byte_checked(@policy_buffer[..], callable_tag_offset);
+    write_byte_checked(@mutable policy_buffer[..], callable_tag_offset, 3u8);
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    write_byte_checked(@mutable policy_buffer[..], callable_tag_offset, saved_callable_tag);
+
+    let saved_policy_flag: u8 = read_byte_checked(@policy_buffer[..], policy_decl_flag_offset);
+    write_byte_checked(@mutable policy_buffer[..], policy_decl_flag_offset, 2u8);
+    require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable policy_buffer[..], policy_decl_flag_offset, saved_policy_flag);
+}

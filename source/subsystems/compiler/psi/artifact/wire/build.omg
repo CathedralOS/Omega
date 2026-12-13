@@ -14,6 +14,7 @@ use structural_stores_test.omg as store_tests;
 use provider_and_schema_catalog_test.omg as provider_schema_tests;
 use tail_application_catalog_test.omg as tail_catalog_tests;
 use proof_and_crash_catalog_test.omg as proof_crash_tests;
+use access_and_calling_catalog_test.omg as access_calling_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -38,4 +39,5 @@ machine build(
     _ = builder.tests.group::<|provider_schema_tests|::ProviderAndSchemaCatalogTests::run, |provider_schema_tests|::with_provider_and_schema_catalog_bufs>();
     _ = builder.tests.group::<|tail_catalog_tests|::TailApplicationCatalogTests::run>();
     _ = builder.tests.group::<|proof_crash_tests|::ProofAndCrashCatalogTests::run>();
+    _ = builder.tests.group::<|access_calling_tests|::AccessAndCallingCatalogTests::run>();
 }
