@@ -1,5 +1,6 @@
 use cost_model.omg as cm;
 use dp_extract.omg as dp;
+use bounded.omg as bd;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -9,6 +10,7 @@ public data TestBufs {
     emitted: [bool; 8];
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
+    bounded_ws: |bd|::BoundedWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -33,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -555,4 +556,172 @@ public machine test_three_roots_share_a_single_product(
     );
     require_true(rejoins && proposal[6u64].best_node == 6u32 && proposal[7u64].best_node == 8u32);
     bufs.topo[0u64] = 0u32;
+}
+
+public machine test_bounded_budget_and_shared_literal_extraction(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Exact Budget accounting mirroring `bounded.rs::tests::charges_whole_tables_and_incoming_lookups_across_attempts`.
+    mutable budget: |bd|::BoundedBudget = |bd|::BoundedBudget { rows: 11u64, work: 56u64 };
+    require_true(|bd|::budget_table(@mutable budget, 9u64, 2u64, 2u64) == |bd|::BOUNDED_OK);
+    require_true(|bd|::budget_table(@mutable budget, 3u64, 1u64, 0u64) == |bd|::BOUNDED_ERR_ROW_LIMIT);
+    require_true(|bd|::budget_table(@mutable budget, 1u64, 2u64, 0u64) == |bd|::BOUNDED_OK);
+    require_true(|bd|::budget_table(@mutable budget, 1u64, 1u64, 0u64) == |bd|::BOUNDED_ERR_WORK_LIMIT);
+
+    // 2. Classic Koes & Goldstein Figure 3 shared-literal DAG:
+    //    c0: [Const(5 bytes)] (node 0)
+    //    c1: [Add(c0) 1 byte (node 1), AddImm 5 bytes (node 2)]
+    //    c2: [Add(c0) 1 byte (node 3), AddImm 5 bytes (node 4)]
+    //    c3 (root): [Add(c1, c2) 1 byte (node 5)]
+    //    Tree DP prefers AddImm (5 bytes) locally over 5+1=6, yielding 5+5+1=11 bytes;
+    //    bounded exact extraction shares c0 once, yielding 5+1+1+1 = 8 bytes!
+    let classes: [|dp|::EClassSpan; 4] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 }
+    ];
+    let nodes: [|dp|::ENodeRecord; 6] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_CONST,
+            const_val: 7u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_IMM,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_IMM,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 1u32,
+            c1: 2u32,
+            c2: 0u32
+        }
+    ];
+    let order: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let roots: [u32; 1] = [3u32];
+    let ready_cost: |dp|::ClassCost = |dp|::ClassCost {
+        cycle_cost: 1u32,
+        throughput_q4: 1u32,
+        total_cost: 1u32,
+        best_node: 0u32,
+        regs_needed: 1u16,
+        gpr_regs_needed: 1u16,
+        vec_regs_needed: 0u16,
+        ready: true,
+        tie_rank: 0u8
+    };
+    let tree_costs: [|dp|::ClassCost; 4] = [
+        ready_cost,
+        |dp|::ClassCost {
+            cycle_cost: 1u32,
+            throughput_q4: 1u32,
+            total_cost: 1u32,
+            best_node: 2u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 1u16,
+            vec_regs_needed: 0u16,
+            ready: true,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            cycle_cost: 1u32,
+            throughput_q4: 1u32,
+            total_cost: 1u32,
+            best_node: 4u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 1u16,
+            vec_regs_needed: 0u16,
+            ready: true,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            cycle_cost: 1u32,
+            throughput_q4: 1u32,
+            total_cost: 1u32,
+            best_node: 5u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 1u16,
+            vec_regs_needed: 0u16,
+            ready: true,
+            tie_rank: 0u8
+        }
+    ];
+    let reachable: [bool; 4] = [true, true, true, true];
+    let can_emit: [bool; 6] = [true, true, true, true, true, true];
+    let prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
+
+    let out: |bd|::BoundedOutcome = |bd|::bounded_extract(
+        4u64,
+        @roots[..],
+        @order[..],
+        @classes[..],
+        @nodes[..],
+        @tree_costs[..],
+        @reachable[..],
+        @can_emit[..],
+        @prices[..],
+        @mutable bufs.bounded_ws
+    );
+    require_true(out.status == |bd|::BOUNDED_OK && out.bytes == 8u64 && out.width <= 1u8);
+    require_true(bufs.bounded_ws.selected_has[0u64] && bufs.bounded_ws.selected_node[0u64] == 0u32);
+    require_true(bufs.bounded_ws.selected_has[1u64] && bufs.bounded_ws.selected_node[1u64] == 1u32);
+    require_true(bufs.bounded_ws.selected_has[2u64] && bufs.bounded_ws.selected_node[2u64] == 3u32);
+    require_true(bufs.bounded_ws.selected_has[3u64] && bufs.bounded_ws.selected_node[3u64] == 5u32);
+
+    // 3. When materializing c0 costs 10 bytes (> 2 * 4 byte savings), bounded_extract
+    //    leaves c0 absent and picks the two folded AddImm tiles (5 + 5 + 1 = 11 bytes).
+    let expensive_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
+    let out_folded: |bd|::BoundedOutcome = |bd|::bounded_extract(
+        4u64,
+        @roots[..],
+        @order[..],
+        @classes[..],
+        @nodes[..],
+        @tree_costs[..],
+        @reachable[..],
+        @can_emit[..],
+        @expensive_prices[..],
+        @mutable bufs.bounded_ws
+    );
+    require_true(out_folded.status == |bd|::BOUNDED_OK && out_folded.bytes == 11u64);
+    require_true(!bufs.bounded_ws.selected_has[0u64]);
+    require_true(bufs.bounded_ws.selected_has[1u64] && bufs.bounded_ws.selected_node[1u64] == 2u32);
+    require_true(bufs.bounded_ws.selected_has[2u64] && bufs.bounded_ws.selected_node[2u64] == 4u32);
 }
