@@ -1,4 +1,4 @@
-use super::denotation::FlatIndexMap;
+use super::denotation::{FlatIndexMap, flat_index_hash};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,11 +51,13 @@ impl LogicalTable {
     }
 
     fn intern_atom(&mut self, proposition: &Proposition) -> SyntaxKey {
-        if let Some(&syntax_key) = self.atoms.get(proposition) {
+        let hash = flat_index_hash(proposition);
+        if let Some(&syntax_key) = self.atoms.get_with_hash(hash, proposition) {
             return syntax_key;
         }
         let syntax_key = self.alloc();
-        self.atoms.insert(proposition.clone(), syntax_key);
+        self.atoms
+            .insert_with_hash(hash, proposition.clone(), syntax_key);
         syntax_key
     }
 

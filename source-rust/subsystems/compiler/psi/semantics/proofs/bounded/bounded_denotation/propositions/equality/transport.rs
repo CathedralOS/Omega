@@ -119,10 +119,23 @@ impl DenseIndexSet {
     }
 }
 
-#[derive(Default)]
 pub(super) struct ReplacementTable {
+    inline: [((u32, u32), (TermHandle, TermHandle)); 8],
+    inline_len: usize,
     entries: Vec<((u32, u32), (TermHandle, TermHandle))>,
     buckets: Vec<u32>,
+}
+
+impl Default for ReplacementTable {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            inline: [((0, 0), (TermHandle::invalid(), TermHandle::invalid())); 8],
+            inline_len: 0,
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
 }
 
 impl ReplacementTable {
@@ -136,7 +149,7 @@ impl ReplacementTable {
     #[inline]
     fn get(&self, key: (u32, u32)) -> Option<(TermHandle, TermHandle)> {
         if self.buckets.is_empty() {
-            for &(k, v) in &self.entries {
+            for &(k, v) in &self.inline[..self.inline_len] {
                 if k == key {
                     return Some(v);
                 }
@@ -161,16 +174,20 @@ impl ReplacementTable {
     #[inline]
     fn insert(&mut self, key: (u32, u32), value: (TermHandle, TermHandle)) {
         if self.buckets.is_empty() {
-            for (k, v) in &mut self.entries {
+            for (k, v) in &mut self.inline[..self.inline_len] {
                 if *k == key {
                     *v = value;
                     return;
                 }
             }
-            if self.entries.len() < 8 {
-                self.entries.push((key, value));
+            if self.inline_len < self.inline.len() {
+                self.inline[self.inline_len] = (key, value);
+                self.inline_len += 1;
                 return;
             }
+            self.entries
+                .extend_from_slice(&self.inline[..self.inline_len]);
+            self.inline_len = 0;
             self.grow_buckets(32);
         }
         if (self.entries.len() + 1) * 2 > self.buckets.len() {
@@ -196,6 +213,8 @@ impl ReplacementTable {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow_buckets(&mut self, new_len: usize) {
         self.buckets.clear();
         self.buckets.resize(new_len, 0);
@@ -211,6 +230,7 @@ impl ReplacementTable {
 
     #[inline]
     pub(super) fn clear(&mut self) {
+        self.inline_len = 0;
         if !self.buckets.is_empty() {
             self.buckets.fill(0);
         }
@@ -1212,16 +1232,50 @@ impl Denotation {
         if self.arena.structurally_equal(pt, gt) {
             return Ok(Some(ev));
         }
-        let mut eqs = Vec::new();
+        let mut eqs = Vec::with_capacity(eq_nodes.len());
         for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
             let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
-            let from = match &node.conclusion {
-                Proposition::Equal(left, _) => {
-                    let refl = self.denote(&Proposition::Equal(left.clone(), left.clone()))?;
-                    let Some((_, from, _)) = self.identity_parts(refl) else {
+            let (c, from, to, proof) = match &node.conclusion {
+                Proposition::Equal(left, right) => {
+                    if left == right {
+                        continue;
+                    }
+                    let id = self.denote(&node.conclusion)?;
+                    let Some((c, a, b)) = self.identity_parts(id) else {
                         return Ok(None);
                     };
-                    from
+                    let swapped = if left
+                        .scalar_type()
+                        .as_integer()
+                        .is_none_or(|ty| !ty.is_computational())
+                    {
+                        Some(false)
+                    } else if let (Some(ml), Some(mr)) = (
+                        super::super::denotation::carriers::lift_simple_computational_scalar(left),
+                        super::super::denotation::carriers::lift_simple_computational_scalar(right),
+                    ) {
+                        Some(ml > mr)
+                    } else {
+                        None
+                    };
+                    match swapped {
+                        Some(false) => (c, a, b, proof),
+                        Some(true) => (c, b, a, self.symmetry(c, a, b, proof)),
+                        None => {
+                            let refl =
+                                self.denote(&Proposition::Equal(left.clone(), left.clone()))?;
+                            let Some((_, from, _)) = self.identity_parts(refl) else {
+                                return Ok(None);
+                            };
+                            if self.arena.structurally_equal(a, from) {
+                                (c, from, b, proof)
+                            } else if self.arena.structurally_equal(b, from) {
+                                (c, from, a, self.symmetry(c, a, b, proof))
+                            } else {
+                                return Ok(None);
+                            }
+                        }
+                    }
                 }
                 Proposition::DeclarationIdentity(clause)
                     if let Some((left, right)) = clause.float_projection_pair() =>
@@ -1231,20 +1285,20 @@ impl Denotation {
                     } else {
                         left
                     };
-                    self.projected_float(subject)?
+                    let from = self.projected_float(subject)?;
+                    let id = self.denote(&node.conclusion)?;
+                    let Some((c, a, b)) = self.identity_parts(id) else {
+                        return Ok(None);
+                    };
+                    if self.arena.structurally_equal(a, from) {
+                        (c, from, b, proof)
+                    } else if self.arena.structurally_equal(b, from) {
+                        (c, from, a, self.symmetry(c, a, b, proof))
+                    } else {
+                        return Ok(None);
+                    }
                 }
                 _ => return Ok(None),
-            };
-            let id = self.denote(&node.conclusion)?;
-            let Some((c, a, b)) = self.identity_parts(id) else {
-                return Ok(None);
-            };
-            let (to, proof) = if self.arena.structurally_equal(a, from) {
-                (b, proof)
-            } else if self.arena.structurally_equal(b, from) {
-                (a, self.symmetry(c, a, b, proof))
-            } else {
-                return Ok(None);
             };
             if self.arena.structurally_equal(from, to)
                 || eqs.iter().any(|p: &Equation| p.from == from)
@@ -1268,18 +1322,53 @@ impl Denotation {
         }
         let mut rem = MAX_ELABORATION_NODES;
         self.simplify_closed_equations(&mut eqs, &mut rem)?;
-        let Some((mut np, mut fwd)) = self.expand_equations(pt, &eqs, &mut rem)? else {
+        let mut scratch_seen = DenseIndexSet::for_arena(&self.arena);
+        let mut scratch_replacements = ReplacementTable::default();
+        let (mut np, mut fwd) = if truth_prem {
+            (pt, Vec::new())
+        } else {
+            let Some((expanded, reps)) = self.expand_equations_with_scratch(
+                pt,
+                &eqs,
+                &mut rem,
+                &mut scratch_seen,
+                &mut scratch_replacements,
+            )?
+            else {
+                return Ok(None);
+            };
+            (expanded, reps)
+        };
+        let Some((mut ng, mut bwd)) = self.expand_equations_with_scratch(
+            gt,
+            &eqs,
+            &mut rem,
+            &mut scratch_seen,
+            &mut scratch_replacements,
+        )?
+        else {
             return Ok(None);
         };
-        let Some((mut ng, mut bwd)) = self.expand_equations(gt, &eqs, &mut rem)? else {
-            return Ok(None);
-        };
-        let Some((norm_p, norm_fwd)) = self.normalize_transport_term(np, &mut rem)? else {
-            return Ok(None);
-        };
-        np = norm_p;
-        fwd.extend(norm_fwd);
-        let Some((norm_g, norm_bwd)) = self.normalize_transport_term(ng, &mut rem)? else {
+        if !truth_prem {
+            let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
+                np,
+                &mut rem,
+                &mut scratch_seen,
+                &mut scratch_replacements,
+            )?
+            else {
+                return Ok(None);
+            };
+            np = norm_p;
+            fwd.extend(norm_fwd);
+        }
+        let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
+            ng,
+            &mut rem,
+            &mut scratch_seen,
+            &mut scratch_replacements,
+        )?
+        else {
             return Ok(None);
         };
         ng = norm_g;
@@ -1511,14 +1600,29 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn expand_equations(
         &mut self,
-        mut stmt: TermHandle,
+        stmt: TermHandle,
         eqs: &[Equation],
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
-        let mut reps = Vec::new();
         let mut reachable = DenseIndexSet::for_arena(&self.arena);
         let mut memo = ReplacementTable::default();
-        self.collect_reachable_handles(stmt, &mut reachable);
+        self.expand_equations_with_scratch(stmt, eqs, rem, &mut reachable, &mut memo)
+    }
+
+    pub(super) fn expand_equations_with_scratch(
+        &mut self,
+        mut stmt: TermHandle,
+        eqs: &[Equation],
+        rem: &mut u64,
+        reachable: &mut DenseIndexSet,
+        memo: &mut ReplacementTable,
+    ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
+        if eqs.is_empty() {
+            return Ok(Some((stmt, Vec::new())));
+        }
+        let mut reps = Vec::new();
+        reachable.clear();
+        self.collect_reachable_handles(stmt, reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
             for &eq in eqs.iter().rev() {
@@ -1526,8 +1630,7 @@ impl Denotation {
                     continue;
                 }
                 memo.clear();
-                let Some((next, ctx)) =
-                    self.replacement_context_memo(stmt, eq, 0, rem, &mut memo)?
+                let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)?
                 else {
                     return Ok(None);
                 };
@@ -1537,7 +1640,7 @@ impl Denotation {
                         context: ctx,
                     });
                     stmt = next;
-                    self.collect_reachable_handles(eq.to, &mut reachable);
+                    self.collect_reachable_handles(eq.to, reachable);
                     changed = true;
                 }
             }
