@@ -2699,6 +2699,7 @@ public data TerminalMachine {
     contract_group_count: u8;
     contract_conjuncts: [ContractConjunct; 128];
     contract_conjunct_count: u16;
+    sequential_contract: bool; // Temporary emission scope for a group that cannot be reordered.
     blocks: [Block; 512]; // :IrSentinelZero — live entries 1..=block_count.
     block_flags: [u8; 512]; // Parallel BLK_* flags (BLK_ASM_CYCLE_HEADER = 1).
     block_count: u64; // Always <= 511.
@@ -2976,6 +2977,7 @@ public machine reset_terminal_machine(
     body.crossing_count = 0;
     body.contract_group_count = 0;
     body.contract_conjunct_count = 0;
+    body.sequential_contract = false;
     body.block_count = 0;
     body.cur_blk = 0;
     body.cur_blk_start = 0;
@@ -3063,13 +3065,47 @@ public machine fail_machine_kind(
     false
 }
 
+public machine first_open_conjunct(
+    body: @TerminalMachine
+) -> u64 {
+    let groups: u64 = body.contract_group_count as u64;
+    match groups > 0 && groups <= 32 {
+        true -> (body.contract_groups[groups - 1].first_conj as u64) + (body.contract_groups[groups - 1].conj_count as u64),
+        _ -> 0
+    }
+}
+
+// Group replay skips the entire range. Never skip an unrecorded assertion,
+// including when the last span overflowed the shared conjunct table.
+machine covers_contract_range(
+    body: @TerminalMachine,
+    index: u64,
+    remaining: u64,
+    start: u64,
+    end: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> (start == end),
+        index < 128 && (body.contract_conjuncts[index].start_inst as u64) == start -> {
+            let next: u64 = body.contract_conjuncts[index].end_inst as u64;
+            transition start < next && next <= end {
+                true -> covers_contract_range(body, index + 1, remaining - 1, next, end),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine push_contract_conjunct(
     body: @mutable TerminalMachine,
     start_inst: u64,
     end_inst: u64
 ) -> bool {
     let conjunct_index: u64 = body.contract_conjunct_count as u64;
-    transition conjunct_index < 128 && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS {
+    transition !body.sequential_contract && conjunct_index < 128 && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS {
         true -> {
             body.contract_conjuncts[conjunct_index] = ContractConjunct { start_inst: start_inst as u16, end_inst: end_inst as u16 };
             body.contract_conjunct_count = (conjunct_index + 1) as u16;
@@ -3098,7 +3134,7 @@ public machine finalize_contract_group(
     };
     let fits_tables: bool = conjunct_count >= 2 && conjunct_count <= 32 && group_index < 32 && first_conjunct < 128 && total_conjuncts <= 128
         && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS;
-    match fits_tables {
+    match fits_tables && !body.sequential_contract && covers_contract_range(body, first_conjunct, conjunct_count, start_inst, end_inst) {
         true -> {
             body.contract_groups[group_index] = ContractGroup {
                 start_inst: start_inst as u16,

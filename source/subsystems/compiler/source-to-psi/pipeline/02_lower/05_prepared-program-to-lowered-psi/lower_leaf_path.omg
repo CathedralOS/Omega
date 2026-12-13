@@ -1789,13 +1789,9 @@ machine available_to_clause(
     definition: u64
 ) -> bool {
     let count: u64 = ir.contract_conjunct_count as u64;
-    let groups: u64 = ir.contract_group_count as u64;
-    let first: u64 = match groups > 0 && groups <= 32 {
-        true -> (ir.contract_groups[groups - 1].first_conj as u64) + (ir.contract_groups[groups - 1].conj_count as u64),
-        _ -> 0
-    };
+    let first: u64 = |psi|::first_open_conjunct(ir);
     match {
-        count == first -> true,
+        ir.sequential_contract || count == first -> true,
         first < count && first < 128 && count > 0 && count <= 128 ->
             definition < (ir.contract_conjuncts[first].start_inst as u64) || definition >= (ir.contract_conjuncts[count - 1].end_inst as u64),
         _ -> false

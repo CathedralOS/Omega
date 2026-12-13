@@ -1,0 +1,50 @@
+data Grid [copy]
+    requires self.board[0] >= 0
+        && self.board[0] <= 1, self.board[1] >= 0
+        && self.board[1] <= 1, self.board[2] >= 0
+        && self.board[2] <= 1, self.board[3] >= 0
+        && self.board[3] <= 1, self.board[4] >= 0
+        && self.board[4] <= 1, self.board[5] >= 0
+        && self.board[5] <= 1, self.board[6] >= 0
+        && self.board[6] <= 1, self.board[7] >= 0
+        && self.board[7] <= 1, self.board[8] >= 0
+        && self.board[8] <= 1, self.board[9] >= 0
+        && self.board[9] <= 1, self.board[10] >= 0
+        && self.board[10] <= 1, self.board[11] >= 0
+        && self.board[11] <= 1, self.board[12] >= 0
+        && self.board[12] <= 1, self.board[13] >= 0
+        && self.board[13] <= 1, self.board[14] >= 0
+        && self.board[14] <= 1, self.board[15] >= 0
+        && self.board[15] <= 1, self.next[0] >= 0
+        && self.next[0] <= 1, self.next[1] >= 0
+        && self.next[1] <= 1, self.next[2] >= 0
+        && self.next[2] <= 1, self.next[3] >= 0
+        && self.next[3] <= 1, self.next[4] >= 0
+        && self.next[4] <= 1, self.next[5] >= 0
+        && self.next[5] <= 1, self.next[6] >= 0
+        && self.next[6] <= 1, self.next[7] >= 0
+        && self.next[7] <= 1, self.next[8] >= 0
+        && self.next[8] <= 1, self.next[9] >= 0
+        && self.next[9] <= 1, self.next[10] >= 0
+        && self.next[10] <= 1, self.next[11] >= 0
+        && self.next[11] <= 1, self.next[12] >= 0
+        && self.next[12] <= 1, self.next[13] >= 0
+        && self.next[13] <= 1, self.next[14] >= 0
+        && self.next[14] <= 1, self.next[15] >= 0
+        && self.next[15] <= 1
+{
+    board: [i32; 16];
+    next: [i32; 16];
+}
+data Main {
+    g: Grid;
+}
+machine fill(
+    context: @mutable Main
+) {
+    context.g.board[5] = 1;
+    context.g.board[6] = 1;
+    context.g.board[9] = 1;
+    context.g.board[10] = 1;
+    context.g.next[15] = 2;
+}
