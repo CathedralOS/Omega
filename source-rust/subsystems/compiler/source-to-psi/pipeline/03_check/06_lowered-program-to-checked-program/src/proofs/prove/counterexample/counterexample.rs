@@ -1,6 +1,7 @@
 //! A concrete counterexample can stop an unsuccessful proof search. It
 //! supplies no evidence for a contract or for an unreachable-arm warning.
 
+mod guided;
 mod known_bits;
 mod ranges;
 
@@ -88,7 +89,7 @@ struct DirectedEquationRule {
 /// `determined` Horn propagation and concrete value evaluation visit only
 /// equations watching a newly-resolved value instead of rescanning every
 /// equation on every fixpoint round.
-struct EquationRuleGraph {
+pub(super) struct EquationRuleGraph {
     slot_of: ValueRows<usize>,
     slot_count: usize,
     rules: Vec<DirectedEquationRule>,
@@ -286,7 +287,7 @@ impl EquationRuleGraph {
         }
     }
 
-    fn propagate_values(
+    pub(super) fn propagate_values(
         &self,
         prover: &Prover<'_>,
         values: &mut ValueRows<Option<ScalarTerm>>,
@@ -335,10 +336,10 @@ impl EquationRuleGraph {
     }
 }
 
-struct AssignmentPrep {
-    is_defined: ValueRows<bool>,
-    base_values: ValueRows<Option<ScalarTerm>>,
-    equation_graph: EquationRuleGraph,
+pub(super) struct AssignmentPrep {
+    pub(super) is_defined: ValueRows<bool>,
+    pub(super) base_values: ValueRows<Option<ScalarTerm>>,
+    pub(super) equation_graph: EquationRuleGraph,
 }
 
 impl Prover<'_> {
@@ -516,7 +517,7 @@ impl Prover<'_> {
         {
             return true;
         }
-        false
+        self.find_guided_scalar_counterexample(&prep, &seeds, goal)
     }
 
     pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
