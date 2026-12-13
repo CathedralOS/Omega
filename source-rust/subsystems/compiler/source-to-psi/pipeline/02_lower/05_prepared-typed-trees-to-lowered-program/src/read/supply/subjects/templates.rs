@@ -1006,9 +1006,7 @@ impl Program<'_> {
                 // Qualified fields over rigid binders belong to the generic
                 // check form rather than the closed product module.
                 if !self.is_generic_check_form() && !self.reading_schema {
-                    if !self.generic_templates.contains(&declaration) {
-                        self.generic_templates.push(declaration);
-                    }
+                    self.record_generic_template(declaration);
                     return Ok(());
                 }
                 self.value_type(entry, reference).map(|_| ())

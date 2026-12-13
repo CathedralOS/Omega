@@ -240,7 +240,7 @@ impl<'t> Program<'t> {
                 self.read_machine(self.next_identity()?, symbol, Reading::Closed)?
             }
         };
-        self.requirements.push(id);
+        self.record_requirement_machine(id);
         Ok(id)
     }
 
@@ -648,7 +648,7 @@ impl<'t> Program<'t> {
             row.context.signature_lifetimes = Some(declared.symbol);
             Ok(row)
         })?;
-        self.requirements.push(id);
+        self.record_requirement_machine(id);
         self.requirement_headers.push((origin, id));
         Ok(id)
     }

@@ -519,7 +519,7 @@ impl<'t> Program<'t> {
                 },
             })
         })?;
-        self.requirements.push(id);
+        self.record_requirement_machine(id);
         self.requirement_headers.push((origin, id));
         Ok(id)
     }

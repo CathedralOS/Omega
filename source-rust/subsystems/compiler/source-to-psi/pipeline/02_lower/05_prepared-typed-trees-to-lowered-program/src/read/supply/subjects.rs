@@ -262,9 +262,7 @@ impl Program<'_> {
                     }
                     // Avoid duplicate conformance checks when multiple supplies
                     // reference the same requirement.
-                    if !self.conformance_witnesses.contains(&witness) {
-                        self.conformance_witnesses.push(witness);
-                    }
+                    self.record_conformance_witness(witness);
                 }
             }
         }
@@ -627,7 +625,7 @@ impl Program<'_> {
                 } else {
                     // The template's own check form records admission after
                     // reading its signature and body.
-                    self.generic_templates.push(machine.symbol);
+                    self.record_generic_template(machine.symbol);
                 }
                 Ok(())
             })();
@@ -654,13 +652,13 @@ impl Program<'_> {
                     self.subject_data_template(entry, data).map_err(|refusal| {
                         self.read_failure_at(refusal, data.symbol, "the generic data declaration")
                     })?;
-                    if !self.generic_templates.contains(&data.symbol) {
+                    if !self.contains_generic_template(data.symbol) {
                         self.admitted_declarations.include(data.symbol);
                     }
                 } else {
                     // Data predicates must be checked with rigid binders in
                     // their own generic check form.
-                    self.generic_templates.push(data.symbol);
+                    self.record_generic_template(data.symbol);
                 }
                 Ok(())
             })();
@@ -818,7 +816,7 @@ impl Program<'_> {
                 self.served(entry, alias.symbol)?;
                 self.alias_expansion(entry, alias)?;
             } else {
-                self.generic_templates.push(alias.symbol);
+                self.record_generic_template(alias.symbol);
             }
         }
         for measure in typed.measures() {

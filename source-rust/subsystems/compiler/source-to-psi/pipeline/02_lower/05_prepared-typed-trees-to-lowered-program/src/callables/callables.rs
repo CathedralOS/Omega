@@ -24,6 +24,8 @@ use crate::Signature;
 pub(crate) struct CallableNamespace {
     pub contracts: IdTable<CallableContractId, CallableContract>,
     pub descriptors: IdTable<MachineDescriptorId, MachineSelection>,
+    descriptor_slots: Vec<Option<MachineDescriptorId>>,
+    descriptor_machines: arena::IdSet<MachineId>,
     pub envelopes: IdTable<MachineId, Option<crate::publication::reach::SourceEnvelope>>,
     sources: Vec<Option<(RuntimeCallableContractHandle, CallableContractId)>>,
     contract_sources: Vec<Option<RuntimeCallableContractHandle>>,
@@ -48,7 +50,102 @@ pub(crate) struct MachineSelection {
     pub requirement: Option<String>,
 }
 
+const DESCRIPTOR_INLINE_THRESHOLD: usize = 16;
+
+fn selection_hash(selection: &MachineSelection) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one((
+        selection.contract,
+        selection.machine,
+        selection.application.as_str(),
+        selection.conformance.as_deref(),
+        selection.requirement.as_deref(),
+    )) as usize
+}
+
+fn selection_matches(left: &MachineSelection, right: &MachineSelection) -> bool {
+    left.contract == right.contract
+        && left.machine == right.machine
+        && left.application == right.application
+        && left.conformance == right.conformance
+        && left.requirement == right.requirement
+}
+
 impl CallableNamespace {
+    fn place_descriptor_slot(
+        slots: &mut [Option<MachineDescriptorId>],
+        key_hash: usize,
+        descriptor: MachineDescriptorId,
+    ) {
+        let mask = slots.len() - 1;
+        let mut slot_position = key_hash & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(descriptor);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_descriptor_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (descriptor, row) in self.descriptors.iter() {
+            Self::place_descriptor_slot(&mut slots, selection_hash(row), descriptor);
+        }
+        self.descriptor_slots = slots;
+    }
+
+    pub fn has_descriptor_for_machine(&self, machine: MachineId) -> bool {
+        self.descriptor_machines.contains(machine)
+    }
+
+    pub fn record_selection(&mut self, selection: MachineSelection) -> MachineDescriptorId {
+        if self.descriptor_slots.is_empty() {
+            if let Some((descriptor, _)) = self
+                .descriptors
+                .iter()
+                .find(|(_, row)| selection_matches(row, &selection))
+            {
+                return descriptor;
+            }
+        } else {
+            let mask = self.descriptor_slots.len() - 1;
+            let mut slot_position = selection_hash(&selection) & mask;
+            while let Some(descriptor) = self.descriptor_slots[slot_position] {
+                if let Some(row) = self.descriptors.get(descriptor)
+                    && selection_matches(row, &selection)
+                {
+                    return descriptor;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        }
+        let target_machine = selection.machine;
+        let target_hash = selection_hash(&selection);
+        let descriptor = self.descriptors.push(selection);
+        self.descriptor_machines.insert(target_machine);
+        let descriptor_count = self.descriptors.len();
+        if descriptor_count <= DESCRIPTOR_INLINE_THRESHOLD {
+            return descriptor;
+        }
+        if self.descriptor_slots.is_empty() {
+            let capacity = descriptor_count
+                .saturating_mul(2)
+                .max(DESCRIPTOR_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_descriptor_slots(capacity);
+        } else if descriptor_count.saturating_mul(4)
+            >= self.descriptor_slots.len().saturating_mul(3)
+        {
+            let capacity = self.descriptor_slots.len().saturating_mul(2);
+            self.rebuild_descriptor_slots(capacity);
+        } else {
+            Self::place_descriptor_slot(&mut self.descriptor_slots, target_hash, descriptor);
+        }
+        descriptor
+    }
+
     pub fn bind_machine_envelope(
         &mut self,
         machine: MachineId,
@@ -452,5 +549,39 @@ mod tests {
                 .source_contract(RuntimeCallableContractHandle::from_parts(2, 4))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn record_selection_deduplicates_across_inline_to_open_addressed_promotion() {
+        let mut namespace = CallableNamespace::default();
+        let contract = CallableContractId::new(1).expect("1 is nonzero");
+        let mut assigned = Vec::new();
+        for ordinal in 1..=40u64 {
+            let machine = MachineId::new(ordinal).expect("nonzero machine id");
+            let descriptor = namespace.record_selection(MachineSelection {
+                contract,
+                machine,
+                application: format!("app_{ordinal}"),
+                conformance: ordinal.is_multiple_of(2).then(|| format!("conf_{ordinal}")),
+                requirement: ordinal.is_multiple_of(3).then(|| format!("req_{ordinal}")),
+            });
+            assigned.push(descriptor);
+            assert!(namespace.has_descriptor_for_machine(machine));
+        }
+        assert!(!namespace.descriptor_slots.is_empty());
+        assert!(!namespace.has_descriptor_for_machine(MachineId::new(99).expect("nonzero")));
+        for (index, &expected) in assigned.iter().enumerate() {
+            let ordinal = (index + 1) as u64;
+            let machine = MachineId::new(ordinal).expect("nonzero machine id");
+            let repeated = namespace.record_selection(MachineSelection {
+                contract,
+                machine,
+                application: format!("app_{ordinal}"),
+                conformance: ordinal.is_multiple_of(2).then(|| format!("conf_{ordinal}")),
+                requirement: ordinal.is_multiple_of(3).then(|| format!("req_{ordinal}")),
+            });
+            assert_eq!(repeated, expected);
+        }
+        assert_eq!(namespace.descriptors.len(), 40);
     }
 }

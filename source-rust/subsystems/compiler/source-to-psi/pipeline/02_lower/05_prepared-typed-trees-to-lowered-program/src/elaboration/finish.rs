@@ -143,7 +143,7 @@ pub(super) fn finish_reading_into<'source>(
                     });
                     true
                 } else {
-                    let body = if program.prepared_activation_bodies.contains(&next) {
+                    let body = if program.prepared_activation_bodies.contains(next) {
                         program.reading_prepared_activation_body = true;
                         let result = program.body(next);
                         program.reading_prepared_activation_body = false;

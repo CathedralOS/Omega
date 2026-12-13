@@ -665,9 +665,7 @@ impl Program<'_> {
                     lexical_owner,
                     requirement_target: None,
                 };
-                if !self.callback_witnesses.contains(&witness) {
-                    self.callback_witnesses.push(witness);
-                }
+                self.record_callback_witness(witness);
                 continue;
             }
             let signature = self.callback_requirement_signature(caller, contract.required)?;
@@ -985,9 +983,7 @@ impl Program<'_> {
                     lexical_owner,
                     requirement_target: Some(target),
                 };
-                if !self.callback_witnesses.contains(&witness) {
-                    self.callback_witnesses.push(witness);
-                }
+                self.record_callback_witness(witness);
                 continue;
             }
             let signature = self.callback_requirement_signature(caller, required)?;
@@ -1083,9 +1079,7 @@ impl Program<'_> {
                     implementation,
                     value_arguments: Vec::new(),
                 };
-                if !self.conformance_witnesses.contains(&witness) {
-                    self.conformance_witnesses.push(witness);
-                }
+                self.record_conformance_witness(witness);
             }
             (
                 crate::callables::static_contracts::SourceImplementation::Machine(

@@ -455,9 +455,7 @@ impl<'t> Program<'t> {
                 implementation: owner,
                 value_arguments: Vec::new(),
             };
-            if !self.conformance_witnesses.contains(&witness) {
-                self.conformance_witnesses.push(witness);
-            }
+            self.record_conformance_witness(witness);
         }
         let descriptor = self.selection(contract, target, application, conformance, requirement);
         Ok(Expression {
@@ -479,16 +477,7 @@ impl<'t> Program<'t> {
         conformance: Option<String>,
         requirement: Option<String>,
     ) -> MachineDescriptorId {
-        if let Some((descriptor, _)) = self.callables.descriptors.iter().find(|(_, row)| {
-            row.contract == contract
-                && row.machine == machine
-                && row.application == application
-                && row.conformance == conformance
-                && row.requirement == requirement
-        }) {
-            return descriptor;
-        }
-        self.callables.descriptors.push(MachineSelection {
+        self.callables.record_selection(MachineSelection {
             contract,
             machine,
             application,

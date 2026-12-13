@@ -31,9 +31,7 @@ impl<'program> Program<'program> {
                 })?;
             return Ok(vec![(header, supplied)]);
         }
-        if !self.generic_templates.contains(&supplied.symbol) {
-            self.generic_templates.push(supplied.symbol);
-        }
+        self.record_generic_template(supplied.symbol);
         let defect = |reason| foreign(context, reason);
         let mut members = Vec::new();
         for receipt in typed

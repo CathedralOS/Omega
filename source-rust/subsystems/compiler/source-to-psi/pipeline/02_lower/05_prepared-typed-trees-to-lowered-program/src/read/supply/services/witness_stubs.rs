@@ -18,19 +18,15 @@ impl Program<'_> {
     /// provider selection and a selected calling policy, whose plan it
     /// evaluates as the boundary's ABI promise.
     pub(crate) fn keeps_witness_body(&self, id: MachineId) -> bool {
-        self.requirements.contains(&id)
+        self.is_requirement_machine(id)
             || !self.row_is_read(id)
             || self
                 .selections
                 .iter()
                 .any(|selected| selected.implementation == id)
-            || self
-                .callables
-                .descriptors
-                .iter()
-                .any(|(_, selection)| selection.machine == id)
-            || self.calling_policy_bodies.contains(&id)
-            || self.prepared_activation_bodies.contains(&id)
+            || self.callables.has_descriptor_for_machine(id)
+            || self.calling_policy_bodies.contains(id)
+            || self.prepared_activation_bodies.contains(id)
             || self.static_contracts.conformances.iter().any(|question| {
                 matches!(question.implementation, SourceImplementation::Machine(body) if body == id)
             })
@@ -291,9 +287,7 @@ impl Program<'_> {
         if !summary.completes_normally && !self.non_returning_requirements.contains(&id) {
             self.non_returning_requirements.push(id);
         }
-        if !self.requirements.contains(&id) {
-            self.requirements.push(id);
-        }
+        self.record_requirement_machine(id);
         Ok(true)
     }
 

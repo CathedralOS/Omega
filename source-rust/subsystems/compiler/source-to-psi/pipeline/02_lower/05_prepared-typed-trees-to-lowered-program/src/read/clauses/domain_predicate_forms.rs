@@ -120,13 +120,13 @@ impl Program<'_> {
         id: MachineId,
         domain: &DomainDefinition,
     ) -> bool {
-        if self.generic_templates.contains(&domain.symbol) {
+        if self.contains_generic_template(domain.symbol) {
             return true;
         }
         if self.has_bound_scalar_predicate(id, domain)
             || self.admitted_domain_carrier_families(domain).is_some()
         {
-            self.generic_templates.push(domain.symbol);
+            self.record_generic_template(domain.symbol);
             return true;
         }
         false

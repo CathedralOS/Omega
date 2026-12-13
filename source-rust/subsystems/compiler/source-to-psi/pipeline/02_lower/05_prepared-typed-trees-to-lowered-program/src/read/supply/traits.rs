@@ -633,9 +633,7 @@ impl<'program> Program<'program> {
                 None
             };
             if let Some(template) = template {
-                if !self.generic_templates.contains(&template) {
-                    self.generic_templates.push(template);
-                }
+                self.record_generic_template(template);
                 requirements.push(SourceSchemaRequirement {
                     instance: None,
                     declaration: signature.symbol,
@@ -719,9 +717,11 @@ impl<'program> Program<'program> {
     ) -> Checked<()> {
         if Self::check_boundary_parents(self.typed, context, scope)? {
             let environment = scope.environment();
-            if !self.boundary_parent_contracts.contains(&environment) {
-                self.boundary_parent_contracts.push(environment);
-            }
+            self.record_boundary_parent_contract(
+                scope.declaration.symbol,
+                scope.argument_owner,
+                environment,
+            );
         }
         Ok(())
     }
@@ -1067,12 +1067,12 @@ impl<'program> Program<'program> {
                     ));
                 }
             }
-            if !self.generic_templates.contains(&row.realization_machine)
+            if !self.contains_generic_template(row.realization_machine)
                 && typed
                     .machine_by_symbol(row.realization_machine)
                     .is_some_and(|machine| self.is_generic_template(machine))
             {
-                self.generic_templates.push(row.realization_machine);
+                self.record_generic_template(row.realization_machine);
             }
             let witness = crate::ConformanceWitness {
                 declaring_trait: row.declaring_trait,
@@ -1080,9 +1080,7 @@ impl<'program> Program<'program> {
                 implementation: row.realization_machine,
                 value_arguments: Vec::new(),
             };
-            if !self.conformance_witnesses.contains(&witness) {
-                self.conformance_witnesses.push(witness);
-            }
+            self.record_conformance_witness(witness);
         }
         Ok(())
     }
@@ -1297,9 +1295,7 @@ impl<'program> Program<'program> {
                         implementation: row.realization_machine,
                         value_arguments: Vec::new(),
                     };
-                    if !self.conformance_witnesses.contains(&witness) {
-                        self.conformance_witnesses.push(witness);
-                    }
+                    self.record_conformance_witness(witness);
                 }
                 Ok(())
             })

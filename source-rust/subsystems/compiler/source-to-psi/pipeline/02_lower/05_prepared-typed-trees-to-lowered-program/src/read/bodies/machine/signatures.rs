@@ -576,9 +576,7 @@ impl<'t> Program<'t> {
                 implementation: machine.symbol,
                 value_arguments: arguments,
             };
-            if !self.conformance_witnesses.contains(&witness) {
-                self.conformance_witnesses.push(witness);
-            }
+            self.record_conformance_witness(witness);
         } else if matches!(reading, Reading::GenericEntry)
             && let Some((owner, requirement)) = self.conformer_requirement(id, machine)?
         {
@@ -588,9 +586,7 @@ impl<'t> Program<'t> {
                 implementation: machine.symbol,
                 value_arguments: Vec::new(),
             };
-            if !self.conformance_witnesses.contains(&witness) {
-                self.conformance_witnesses.push(witness);
-            }
+            self.record_conformance_witness(witness);
         }
         Ok((
             signature,

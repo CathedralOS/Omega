@@ -863,7 +863,7 @@ impl Program<'_> {
                     .any(|row| row.owner == id)
         };
         let private = self.symbols.map(|id, symbol| {
-            !self.requirements.contains(&id)
+            !self.is_requirement_machine(id)
                 && !has_own_callback_binder(id, *symbol)
                 && self
                     .typed
@@ -883,7 +883,7 @@ impl Program<'_> {
             self.static_reach_parameters
                 .iter()
                 .any(|row| row.owner == caller && row.requirement == *callee)
-                || (self.requirements.contains(callee)
+                || (self.requirement_ids.contains(*callee)
                     && self
                         .static_reach_parameters
                         .iter()
