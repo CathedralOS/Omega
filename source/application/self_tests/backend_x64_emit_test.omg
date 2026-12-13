@@ -14,6 +14,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/arm64_test_fixture.omg as arm64_fixture;
 use app_test_fixtures.omg as fix;
 
 machine lower_plain(
@@ -544,7 +545,7 @@ machine test_emit_u32x4_simd_packed(
         && has_x64_seq4(out, 102, 15, 109, 193); // 66 0F 6D C1 = punpckhqdq xmm0, xmm1
 
     // AArch64 NEON exact 32-bit instruction word assertions for all 11 sub-ops (60..=70):
-    let ok_a64: bool = ok_x64 && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0 && has_a64_masked(
+    let ok_a64: bool = ok_x64 && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0 && has_a64_masked(
         out,
         4294966272u32,
         1327977472u32
@@ -571,10 +572,10 @@ machine test_emit_u32x4_simd_packed(
         114,
         208,
         0
-    ) && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && has_a64_mov_v16b(out);
+    ) && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && has_a64_mov_v16b(out);
 
     let ok_oob_chk: bool = remap_u32x4_pks(ir, 32, true);
-    let neg_oob: bool = ok_oob_chk && !|x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && !|a64|::emit_arm64(
+    let neg_oob: bool = ok_oob_chk && !|x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && !|arm64_fixture|::single(
         prog,
         ir,
         cs,

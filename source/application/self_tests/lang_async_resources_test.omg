@@ -35,6 +35,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/arm64_test_fixture.omg as arm64_fixture;
 use app_test_fixtures.omg as fix;
 
 // --- Compact byte-pattern helpers for native barrier/claim verification ---
@@ -573,7 +574,7 @@ machine g4_activation_claims(
     ir.ok = true;
     let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_act_claim == 1 && |chk|::check_machine(prog, ir, cs) && cs.aux.act_claim_wcsu == 192;
     let x64_ok: bool = pos_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len >= 4;
-    let a64_ok: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len >= 16;
+    let a64_ok: bool = pos_ok && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len >= 16;
 
     // Negative 1: out-of-order release (c1 before c2) -> CHK_ACT_CLAIM_ORDER
     |psi|::reset_terminal_machine(ir);
@@ -827,7 +828,7 @@ machine g6_device_access(
         174,
         240
     ) && has_x64_seq3(out, 15, 174, 232);
-    let a64_bar: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, 3573758655u32) && has_a64_word(
+    let a64_bar: bool = pos_ok && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, 3573758655u32) && has_a64_word(
         out,
         3573759935u32
     ) && has_a64_word(out, 3573758399u32);
@@ -1570,7 +1571,7 @@ machine g11_cas_prior_and_task_plan_diag(
     };
     let psi_prior_ok: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
     let x64_ok: bool = chk_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
-    let a64_ok: bool = chk_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
+    let a64_ok: bool = chk_ok && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
 
     transition {
         !neg_plan -> 111,
@@ -1645,7 +1646,7 @@ machine g12_m4_r2_activation_ops_diag(
     ir.ok = true;
     let pos_ok: bool = b0 > 0 && c0 > 0 && |psi|::close_block(ir, i_r0, 0) && |chk|::check_machine(prog, ir, cs);
     let pos_x64: bool = pos_ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out);
-    let pos_a64: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+    let pos_a64: bool = pos_ok && |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     // 2. Negative OP_ACT_OP: ACT_OP_STEP_FIXED on a worker with ACT_PLAN_SPLIT must reject CHK_TASK_PLAN_MISMATCH.
     |arena|::reset_program(prog);
@@ -1726,7 +1727,7 @@ machine g12_m4_r2_activation_ops_diag(
         cs,
         |emit|::ABI_WIN64,
         out
-    ) && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+    ) && !|arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     transition {
         !pos_ok -> 121,

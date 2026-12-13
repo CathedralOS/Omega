@@ -19,6 +19,8 @@ use driver/x64_test_fixture.omg as x64_fixture;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use driver/arm64_test_fixture.omg as arm64_fixture;
+use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as debug;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64ops;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
@@ -228,7 +230,14 @@ machine g2_layout_storage_x64_and_arm64_emit(
 
     let ok_win: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0;
     let ok_sysv: bool = |x64_fixture|::single(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
-    let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.ok && out.len > 0;
+    let ok_a64: bool = |arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.ok && out.len > 0;
+
+    // Force both forms of SUB SP in the same checked aggregate body.
+    let place_bytes: u64 = ir.frame_bytes;
+    check_arm64_unwind(prog, ir, cs, out, false);
+    ir.frame_bytes = 4096;
+    check_arm64_unwind(prog, ir, cs, out, true);
+    ir.frame_bytes = place_bytes;
 
     // Exercise the hosted driver with the same aggregate return on all six targets.
     mutable plan: |ra|::RegAllocPlan;
@@ -298,15 +307,49 @@ machine g2_layout_storage_x64_and_arm64_emit(
     require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
     require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
     require_true(!|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.len == 0);
-    require_true(!|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len == 0);
+    require_true(!|arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len == 0);
     cs.open_sync_inst = 0;
 
     // Negative twin: unchecked CheckState must refuse emission on both x64 and ARM64.
     cs.ok = false;
     let neg_x64: bool = !|x64_fixture|::single(prog, ir, cs, |obuf|::ABI_WIN64, out);
-    let neg_a64: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+    let neg_a64: bool = !|arm64_fixture|::single(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     require_true(p_in == 1 && p_loc == 2 && i1 == 1 && i2 == 2 && i3 == 3 && i4 == 4 && bid == 1 && ok_win && ok_sysv && ok_a64 && neg_x64 && neg_a64);
+}
+
+machine check_arm64_unwind(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    split: bool
+)
+    crashes? Trap
+{
+    mutable unwind: |debug|::UnwindTable;
+    mutable lines: |debug|::LineMapTable;
+    let src: [u8; 1] = "x";
+    |debug|::reset_unwind_table(@mutable unwind);
+    |debug|::reset_line_map(@mutable lines);
+    |obuf|::reset_output(out);
+    // A prefix distinguishes body-relative sizes from absolute offsets.
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0) && out.len == 4);
+    require_true(|arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable unwind, @mutable lines));
+    require_true(unwind.count == 1 && unwind.code_start[0] == 4 && (unwind.code_len[0] as u64) + 4 == out.len && lines.count == 1);
+    let bytes: u32 = unwind.stack_alloc_bytes[0];
+    let first: u32 = |lp|::read_u32_le(@out.bytes[..], 12);
+    transition split {
+        true -> {
+            require_true(unwind.prologue_size[0] == 16 && bytes > 4096 && bytes < 8192);
+            require_true(first == |a64words|::enc_sub_imm_lsl12(31, 31, 1));
+            require_true(|lp|::read_u32_le(@out.bytes[..], 16) == |a64words|::enc_sub_imm(31, 31, bytes & 4095));
+        },
+        _ -> {
+            require_true(unwind.prologue_size[0] == 12 && bytes >= 64 && bytes <= 4095);
+            require_true(first == |a64words|::enc_sub_imm(31, 31, bytes));
+        }
+    }
 }
 
 machine check_hosted_targets(
@@ -330,8 +373,7 @@ machine check_hosted_targets(
                 _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1566,8 +1608,7 @@ machine save_code(
             b[i] = a[i];
             save_code(a, b, size, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1630,8 +1671,7 @@ machine check_slice_carrier(
             require_true(out.len != size || !same_code(@expected[..], @out.bytes[..], size, 0));
             check_slice_carrier(prog, ir, cs, out, wrapped, target + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

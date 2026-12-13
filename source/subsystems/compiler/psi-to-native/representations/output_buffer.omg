@@ -70,6 +70,10 @@ public data OutputBuffer {
     len: u64; // Bounded by OUT_BUF_CAP unless the PE linker requests a second code window.
     extended_pe: bool;
     fixed_pe_io: bool;
+    // Same lifetime as block_offsets. Captured before parameter moves for
+    // the most recently emitted ARM64 body, including a zero-size leaf.
+    arm64_prologue_end: u64;
+    arm64_stack_bytes: u64;
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
     decl_code_lengths: [u32; 4096]; // Instruction bytes emitted by each body, excluding the metadata pool.
@@ -120,6 +124,8 @@ public machine reset_output(
 ) {
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
+    out.arm64_prologue_end = 0;
+    out.arm64_stack_bytes = 0;
     out.extended_pe = false;
     out.fixed_pe_io = false;
     out.tracked_code_end = 0;
