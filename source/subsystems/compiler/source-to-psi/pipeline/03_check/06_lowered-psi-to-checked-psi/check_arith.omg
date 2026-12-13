@@ -3240,7 +3240,7 @@ machine equal_integer_expression(
         true -> {
             let operation: |psi|::Inst = ir.insts[definition];
             transition operation.imm == |psi|::ARITH_EXACT && (operation.op == |psi|::OP_SUB_TRAP || operation.op == |psi|::OP_ADD_TRAP || operation.op == |psi|::OP_MUL_TRAP)
-                    && has_int_carrier(operation.type_id) {
+                    && |crel|::has_int_carrier(operation.type_id) {
                 true -> scan(ir, cs, field, operation, before, 0),
                 _ -> false
             }
@@ -3263,7 +3263,7 @@ machine equal_integer_expression(
                 let left: u64 = cs.rel_le_lhs[index];
                 let right: u64 = cs.rel_le_rhs[index];
                 let definition: u64 = |psi|::defining_inst(ir, right, before);
-                let proved: bool = match definition > 0 && definition < |psi|::MAX_INSTS && same_integer_value(ir, cs, field, left) && scan_integer_order(
+                let proved: bool = match definition > 0 && definition < |psi|::MAX_INSTS && |crel|::same_integer_value(ir, cs, field, left) && scan_integer_order(
                         ir,
                         cs,
                         right,
