@@ -192,6 +192,8 @@ data OmegaDataLayoutStatus {
     case Visiting;
     case Known;
     case Unbound;
+    // Field offsets for an existing linear referent. Never a by-value size.
+    case BorrowOnly;
 }
 
 data OmegaResultFieldBound {
@@ -8114,6 +8116,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine status_check() {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::Known -> return 1
+            OmegaDataLayoutStatus::BorrowOnly -> return 1
             OmegaDataLayoutStatus::Unbound -> return 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
             _ -> shape()
@@ -8132,11 +8135,17 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         return 1;
     }
     machine authored(row: OmegaDataSyntax) {
-        // The scalar ownership checker cannot yet discharge an exactly-once
-        // obligation on every exit of an authored record or sum.
         transition row.multiplicity {
-            OmegaDataMultiplicity::Linear -> unsupported()
+            OmegaDataMultiplicity::Linear -> linear_record(row)
             _ -> owned_shape(row)
+        }
+    }
+    // A live input loan already has an owner. Check the fields without
+    // making the record available for construction, copying or storage.
+    machine linear_record(row: OmegaDataSyntax) {
+        transition (row.case_count == 0) && (row.field_count > 0) {
+            true -> record_depth()
+            _ -> unsupported()
         }
     }
     machine owned_shape(row: OmegaDataSyntax) {
@@ -8313,7 +8322,14 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine multiplicity(offset: i32, size: i32, slot: i32, extent: i32) {
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Unrestricted -> copy_field(offset, size, slot, extent)
+            OmegaDataMultiplicity::Linear -> linear_field(offset, size, slot, extent)
             _ -> advance_field(offset, size, extent)
+        }
+    }
+    machine linear_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition (extent > 0) && (omega_plain_zero_scalar(self.field_types[slot]) == 1) {
+            true -> advance_field(offset, size, extent)
+            _ -> unsupported()
         }
     }
     machine advance_field(offset: i32, size: i32, extent: i32) {
@@ -8437,14 +8453,19 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine sized(size: i32) {
         self.data_sizes[index] = size;
-        self.data_layouts[index] = OmegaDataLayoutStatus::Known;
         self.layout_depth = self.layout_depth - 1;
         transition self.parser.data_items[index].multiplicity {
-            OmegaDataMultiplicity::Unrestricted -> copy()
-            _ -> return 1
+            OmegaDataMultiplicity::Linear -> borrow_only()
+            OmegaDataMultiplicity::Unrestricted -> known(1)
+            _ -> known(0)
         }
     }
-    machine copy() { self.data_copy[index] = 1; return 1; }
+    machine borrow_only() { self.data_layouts[index] = OmegaDataLayoutStatus::BorrowOnly; return 1; }
+    machine known(copyable: i32) {
+        self.data_copy[index] = copyable;
+        self.data_layouts[index] = OmegaDataLayoutStatus::Known;
+        return 1;
+    }
     machine unsupported() { self.record_incomplete(4, self.parser.data_items[index].start); return 0; }
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
 }
@@ -8674,8 +8695,15 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine placement(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
-        transition self.has_known_layout(declaration) {
-            1 -> project(row, offset, field)
+        transition self.data_layouts[declaration] {
+            OmegaDataLayoutStatus::Known -> project(row, offset, field)
+            OmegaDataLayoutStatus::BorrowOnly -> borrowed_field(row, offset, field)
+            _ -> unsupported()
+        }
+    }
+    machine borrowed_field(row: OmegaExpressionSyntax, offset: i32, field: i32) {
+        transition self.place_indirect[expression] == 1 {
+            true -> project(row, offset, field)
             _ -> unsupported()
         }
     }

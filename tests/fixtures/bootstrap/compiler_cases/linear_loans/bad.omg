@@ -1,0 +1,2 @@
+data Test [linear] { item: Missing; }
+machine main() -> u8 { 42 }

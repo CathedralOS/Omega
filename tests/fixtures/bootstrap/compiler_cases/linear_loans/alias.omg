@@ -1,0 +1,4 @@
+data Receipt [linear] { base: address; length: u64; }
+data Slot = Receipt;
+machine read(x: @Slot) -> u64 { x.length }
+machine main() -> u8 { 42 }

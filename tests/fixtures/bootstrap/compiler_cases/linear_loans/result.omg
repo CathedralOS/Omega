@@ -1,0 +1,3 @@
+data Receipt [linear] { base: address; length: u64; }
+machine read(x: u64) -> Receipt { Receipt { base: 0, length: 42 } }
+machine main() -> u8 { 42 }

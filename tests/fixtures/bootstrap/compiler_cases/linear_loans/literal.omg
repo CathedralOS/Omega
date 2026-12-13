@@ -1,0 +1,2 @@
+data Receipt [linear] { base: address; length: u64; }
+machine main() -> u8 { let x: Receipt = Receipt { base: 0, length: 42 }; 42 }

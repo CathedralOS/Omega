@@ -1,0 +1,2 @@
+data Nil [linear] { }
+machine main() -> u8 { 42 }

@@ -1115,7 +1115,7 @@ occupies 128 KiB and the construction application's byte array occupies 8 MiB
 inside its `ConstructionInput` record. Layout recursion is bounded
 at 64 steps. Compound extents and the complete private storage arena are
 bounded by the 1 GiB backing window described above. By-value cycles,
-linear/opaque/authority-bearing types, stored references, selected cleanup and
+owned linear values, opaque or authority-bearing types, stored references, selected cleanup and
 unsupported domains decline before allocation. An intact affine local with no
 contained cleanup may leave scope; it is never implicitly copied.
 
@@ -1497,8 +1497,14 @@ Machine, state and trait signatures retain `suspends` and `suspends?` as
 distinct clauses. Scalar construction reports incomplete at an unsupported
 suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
 ordered lifetime, type and const parameter list before its multiplicity.
-Records and sums retain `[linear]` on the declaration. The scalar constructor
-reports incomplete when a layout would require exactly-once ownership checks.
+Records and sums retain `[linear]` on the declaration. For a nonempty linear
+record with plain scalar fields, the checker computes offsets for an existing
+`@` or `@mutable` parameter. It checks field names, access and declared bounds
+as for ordinary records. The layout supplies no by-value size, so constructing,
+storing or transferring the record still requires exactly-once custody support.
+Linear sums and unsupported fields remain incomplete.
+The [loan controls](../../../tests/fixtures/bootstrap/compiler_cases/linear_loans)
+check machine bodies without manufacturing a linear value at the entry.
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 

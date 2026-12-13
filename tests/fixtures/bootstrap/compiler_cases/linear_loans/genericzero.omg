@@ -1,0 +1,3 @@
+data Receipt<T> [linear] { tag: u8; }
+data Byte = Receipt<u8>;
+machine main() -> u8 { mutable y: Byte; 42 }

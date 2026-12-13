@@ -1,0 +1,5 @@
+data Receipt [linear] { base: address; length: u64; }
+machine read(x: @Receipt) -> u64 { x.length }
+data Other [linear] { base: address; length: u64; }
+machine bad(x: @Other) -> u64 { read(x) }
+machine main() -> u8 { 42 }

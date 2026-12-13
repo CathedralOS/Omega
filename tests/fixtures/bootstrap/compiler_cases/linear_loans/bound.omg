@@ -1,0 +1,3 @@
+data Receipt [linear] requires length <= 42 { base: address; length: u64; }
+machine read(x: @mutable Receipt) -> u64 { x.length = 42; x.length }
+machine main() -> u8 { 42 }
