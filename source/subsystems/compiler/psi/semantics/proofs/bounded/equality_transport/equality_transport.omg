@@ -554,8 +554,7 @@ machine record_rw_memo(
             };
             memo_len[0u64] = n + 1u32;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1079,12 +1078,10 @@ machine unpack_hyps_loop(
                                                     let simp: u32 = mk_id_two(a, sl, sr);
                                                     _ = push_ctx_if_new(ctx, ctx_len, derived, simp, entry.ev);
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     unpack_hyps_loop(a, queue, top, ctx, ctx_len, derived, unpacked, rem_unpacked)
                                 }
@@ -1110,8 +1107,7 @@ machine unwrap_not_pass(
     terminates by limit - idx
 {
     match idx >= limit || (idx as u64) >= ctx.length {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let entry: CtxEntry = ctx[idx as u64];
             match entry.ty < a.term_count && entry.ty < 128u32 {
@@ -1141,20 +1137,16 @@ machine unwrap_not_pass(
                                             let target: u32 = mk_id_two(a, inner, flipped);
                                             _ = push_ctx_if_new(ctx, ctx_len, derived, target, entry.ev +% 100u32);
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             unwrap_not_pass(a, ctx, ctx_len, derived, limit, idx + 1u32)
         }
@@ -1174,8 +1166,7 @@ machine promote_cmp_pass(
     terminates by limit - idx
 {
     match idx >= limit || (idx as u64) >= ctx.length {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let entry: CtxEntry = ctx[idx as u64];
             match entry.ty < a.term_count && entry.ty < 128u32 {
@@ -1221,16 +1212,13 @@ machine promote_cmp_pass(
                                     };
                                     _ = push_ctx_if_new(ctx, ctx_len, derived, promoted, entry.ev +% 200u32);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             promote_cmp_pass(a, ctx, ctx_len, derived, limit, idx + 1u32)
         }
@@ -1434,6 +1422,223 @@ public machine saturate_ctx(
                             _ -> 0u32
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `transport.rs` incremental new-pair start index for Boolean equality
+// transitivity closure: skips old-old pairs `(first < prev_count, second < prev_count)`.
+public machine transitivity_second_start(
+    first_equality_index: u64,
+    prev_bool_eq_count: u64
+) -> u64
+    requires first_equality_index < 18446744073709551615u64
+{
+    let next_index: u64 = first_equality_index + 1u64;
+    match next_index >= prev_bool_eq_count {
+        true -> next_index,
+        false -> prev_bool_eq_count
+    }
+}
+
+// Mirrors `transport.rs::simplify_closed_equations` CSR handle-to-waiting-equation
+// Kahn/FIFO closure: each equation `i` starts with `remaining_deps[i]` unresolved
+// `from`-handle dependencies (`0` for initially closed equations), and closing
+// equation `eq` wakes only its CSR dependents in `waiting_offsets`/`waiting_equations`.
+public machine propagate_closed_equations_csr(
+    equation_count: u64,
+    waiting_offsets: @[u64],
+    waiting_equations: @[u64],
+    remaining_deps: @mutable [u64],
+    is_closed: @mutable [bool],
+    queue_out: @mutable [u64]
+) -> u64
+    requires equation_count < waiting_offsets.length
+    requires equation_count <= remaining_deps.length
+    requires equation_count <= is_closed.length
+    requires equation_count <= queue_out.length
+    ensures result <= equation_count
+{
+    let initial_len: u64 = seed_closed_equations(equation_count, 0u64, remaining_deps, is_closed, queue_out, 0u64);
+    drain_closed_queue(equation_count, waiting_offsets, waiting_equations, remaining_deps, is_closed, queue_out, 0u64, initial_len, equation_count)
+
+    machine seed_closed_equations(
+        equation_count: u64,
+        eq_index: u64,
+        remaining_deps: @[u64],
+        is_closed: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_len: u64
+    ) -> u64
+        requires equation_count <= remaining_deps.length
+        requires equation_count <= is_closed.length
+        requires equation_count <= queue_out.length
+        requires eq_index <= equation_count
+        requires queue_len <= equation_count
+        ensures result <= equation_count
+        terminates by equation_count - eq_index
+    {
+        match eq_index < equation_count {
+            false -> queue_len,
+            true ->
+                match remaining_deps[eq_index] == 0u64 && queue_len < equation_count {
+                    true -> {
+                        is_closed[eq_index] = true;
+                        queue_out[queue_len] = eq_index;
+                        seed_closed_equations(equation_count, eq_index + 1u64, remaining_deps, is_closed, queue_out, queue_len + 1u64)
+                    },
+                    false -> {
+                        is_closed[eq_index] = false;
+                        seed_closed_equations(equation_count, eq_index + 1u64, remaining_deps, is_closed, queue_out, queue_len)
+                    }
+                }
+        }
+    }
+
+    machine wake_waiting_equations(
+        equation_count: u64,
+        waiting_equations: @[u64],
+        end_pos: u64,
+        cursor: u64,
+        remaining_deps: @mutable [u64],
+        is_closed: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_len: u64
+    ) -> u64
+        requires equation_count <= remaining_deps.length
+        requires equation_count <= is_closed.length
+        requires equation_count <= queue_out.length
+        requires end_pos <= waiting_equations.length
+        requires cursor <= end_pos
+        requires queue_len <= equation_count
+        ensures result <= equation_count
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
+            false -> queue_len,
+            true -> {
+                let waiting_index: u64 = waiting_equations[cursor];
+                match waiting_index < equation_count && waiting_index < remaining_deps.length && waiting_index < is_closed.length {
+                    false -> wake_waiting_equations(equation_count, waiting_equations, end_pos, cursor + 1u64, remaining_deps, is_closed, queue_out, queue_len),
+                    true ->
+                        match is_closed[waiting_index] {
+                            true ->
+                                wake_waiting_equations(
+                                    equation_count,
+                                    waiting_equations,
+                                    end_pos,
+                                    cursor + 1u64,
+                                    remaining_deps,
+                                    is_closed,
+                                    queue_out,
+                                    queue_len
+                                ),
+                            false -> {
+                                let rem: u64 = remaining_deps[waiting_index];
+                                match rem > 0u64 {
+                                    false ->
+                                        wake_waiting_equations(
+                                            equation_count,
+                                            waiting_equations,
+                                            end_pos,
+                                            cursor + 1u64,
+                                            remaining_deps,
+                                            is_closed,
+                                            queue_out,
+                                            queue_len
+                                        ),
+                                    true -> {
+                                        let next_rem: u64 = rem - 1u64;
+                                        remaining_deps[waiting_index] = next_rem;
+                                        match next_rem == 0u64 && queue_len < equation_count && queue_len < queue_out.length {
+                                            true -> {
+                                                is_closed[waiting_index] = true;
+                                                queue_out[queue_len] = waiting_index;
+                                                wake_waiting_equations(
+                                                    equation_count,
+                                                    waiting_equations,
+                                                    end_pos,
+                                                    cursor + 1u64,
+                                                    remaining_deps,
+                                                    is_closed,
+                                                    queue_out,
+                                                    queue_len + 1u64
+                                                )
+                                            },
+                                            false ->
+                                                wake_waiting_equations(
+                                                    equation_count,
+                                                    waiting_equations,
+                                                    end_pos,
+                                                    cursor + 1u64,
+                                                    remaining_deps,
+                                                    is_closed,
+                                                    queue_out,
+                                                    queue_len
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine drain_closed_queue(
+        equation_count: u64,
+        waiting_offsets: @[u64],
+        waiting_equations: @[u64],
+        remaining_deps: @mutable [u64],
+        is_closed: @mutable [bool],
+        queue_out: @mutable [u64],
+        queue_head: u64,
+        queue_len: u64,
+        remaining_pops: u64
+    ) -> u64
+        requires equation_count < waiting_offsets.length
+        requires equation_count <= remaining_deps.length
+        requires equation_count <= is_closed.length
+        requires equation_count <= queue_out.length
+        requires queue_head <= queue_len
+        requires queue_len <= equation_count
+        ensures result <= equation_count
+        terminates by remaining_pops
+    {
+        match remaining_pops == 0u64 || queue_head >= queue_len {
+            true -> queue_len,
+            false -> {
+                let closed_eq: u64 = queue_out[queue_head];
+                let next_len: u64 = match closed_eq < equation_count {
+                    false -> queue_len,
+                    true -> {
+                        let start_pos: u64 = waiting_offsets[closed_eq];
+                        let end_pos: u64 = waiting_offsets[closed_eq + 1u64];
+                        match start_pos <= end_pos && end_pos <= waiting_equations.length {
+                            false -> queue_len,
+                            true ->
+                                wake_waiting_equations(equation_count, waiting_equations, end_pos, start_pos, remaining_deps, is_closed, queue_out, queue_len)
+                        }
+                    }
+                };
+                let next_head: u64 = queue_head + 1u64;
+                match next_head <= next_len {
+                    true ->
+                        drain_closed_queue(
+                            equation_count,
+                            waiting_offsets,
+                            waiting_equations,
+                            remaining_deps,
+                            is_closed,
+                            queue_out,
+                            next_head,
+                            next_len,
+                            remaining_pops - 1u64
+                        ),
+                    false -> next_len
                 }
             }
         }
