@@ -5,6 +5,7 @@ mod application;
 mod darwin_exit;
 mod file_outputs;
 mod foreign_fixture;
+mod hosted;
 mod rejection;
 pub(crate) mod summary;
 mod wasm;
@@ -966,6 +967,7 @@ fn with_source_inputs<'command>(
 
 #[derive(Clone, Copy)]
 struct SampleCompiler<'a> {
+    peer: Option<&'a Path>,
     fixture: Option<&'a foreign_fixture::Fixture>,
     path: &'a Path,
     library: &'a Path,
@@ -1411,6 +1413,7 @@ pub fn verify_sample(
     };
     verify_sample_in_mode(
         SampleCompiler {
+            peer: None,
             fixture: fixtures.get(&project.host_fixtures),
             path: cli,
             library,
@@ -1430,6 +1433,27 @@ fn verify_sample_in_mode(
     evidence: &Path,
     mode: GateMode,
 ) -> Result<String, String> {
+    let Some(peer) = cli.peer else {
+        return verify_one(cli, project, target, evidence, mode).map(|v| v.status);
+    };
+    let other = SampleCompiler {
+        path: peer,
+        peer: Some(cli.path),
+        ..cli
+    };
+    hosted::compare(
+        verify_one(cli, project, target, &evidence.join("rust"), mode),
+        verify_one(other, project, target, &evidence.join("hosted"), mode),
+    )
+}
+
+fn verify_one(
+    cli: SampleCompiler<'_>,
+    project: &SampleProject,
+    target: &str,
+    evidence: &Path,
+    mode: GateMode,
+) -> Result<hosted::Verdict, String> {
     let Some(entry) = &project.entry else {
         return Err("missing unambiguous entry".to_owned());
     };
@@ -1451,18 +1475,18 @@ fn verify_sample_in_mode(
         let diagnostics = String::from_utf8_lossy(&out.stderr);
         if let Some(expected) = &project.incomplete {
             expected.judge(out.status.code(), &diagnostics)?;
-            return Ok("incomplete".to_owned());
+            return Ok(hosted::Verdict::status("incomplete"));
         }
         judge_rejection(project, out.status.code(), &diagnostics)?;
-        return Ok("rejected".to_owned());
+        return Ok(hosted::Verdict::status("rejected"));
     }
 
     if project.rel_path.starts_with("samples/programs/uefi/") {
-        return Ok("not-host-runnable".to_owned());
+        return Ok(hosted::Verdict::status("not-host-runnable"));
     }
     let targets = bound_targets(&project.directory)?;
     if !targets.is_empty() && !targets.contains(target) {
-        return Ok("not-host-runnable".to_owned());
+        return Ok(hosted::Verdict::status("not-host-runnable"));
     }
 
     if mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked {
@@ -1477,7 +1501,7 @@ fn verify_sample_in_mode(
         // Review already checked the candidate for the requested target. A separate
         // whole-Product check may require policies for every target in the Build.
         if mode == GateMode::CheckOnly && !has_check_only_arg(&project.cli_args) {
-            return Ok("reviewed".to_owned());
+            return Ok(hosted::Verdict::status("reviewed"));
         }
     }
 
@@ -1499,7 +1523,8 @@ fn verify_sample_in_mode(
             &project.source_inputs,
             &project.cli_args,
             mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked,
-        );
+        )
+        .map(hosted::Verdict::status);
     }
 
     let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
@@ -1522,7 +1547,7 @@ fn verify_sample_in_mode(
         if !out.status.success() {
             return Err(format!("check-fail: {}", captured_text(&out)));
         }
-        return Ok("checked".to_owned());
+        return Ok(hosted::Verdict::status("checked"));
     }
 
     if mode.executes() && is_wasm_target(target) {
@@ -1536,7 +1561,7 @@ fn verify_sample_in_mode(
     let oracle = application::Oracle::load(project, entry, target, evidence)?;
     if !has_input && oracle.is_empty() {
         if project.rel_path.split('/').any(|p| p == "probes") {
-            return Ok("no-oracle".to_owned());
+            return Ok(hosted::Verdict::status("no-oracle"));
         }
         let mut cmd = cli.command();
         cmd.args(["--target", target]);
@@ -1547,7 +1572,7 @@ fn verify_sample_in_mode(
         if !out.status.success() {
             return Err(format!("no-native-build: {}", captured_text(&out)));
         }
-        return Ok("no-oracle".to_owned());
+        return Ok(hosted::Verdict::status("no-oracle"));
     }
 
     application::compare(
@@ -1599,15 +1624,18 @@ fn write_results(
             })
         })
         .collect();
-    let text = serde_json::to_string(&serde_json::json!({
+    let mut report = serde_json::json!({
         "commit": commit,
         "dirty_inputs_sha256": source["dirty_inputs_sha256"],
         "target": target,
         "samples": rows,
         "filtered": filtered,
         "mode": mode.name(),
-    }))
-    .map_err(|error| error.to_string())?;
+    });
+    if let Some(digest) = source.get("hosted_sha256") {
+        report["hosted_sha256"] = digest.clone();
+    }
+    let text = serde_json::to_string(&report).map_err(|error| error.to_string())?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }
@@ -1651,6 +1679,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(available, |limit| available.min(limit.get()));
     let mut jobs = available;
+    let mut compare_hosted = false;
     let mut mode = GateMode::Full;
     let mut use_cache = true;
     let mut out: Option<PathBuf> = None;
@@ -1662,11 +1691,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[argument_index].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only | --saved-psi] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--compare-hosted] [--check-only | --source-only | --saved-psi] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
             "--no-cache" => use_cache = false,
+            "--compare-hosted" => compare_hosted = true,
             "--check-only" | "--source-only" | "--saved-psi" => {
                 let selected = match args[argument_index].as_str() {
                     "--check-only" => GateMode::CheckOnly,
@@ -1776,7 +1806,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
-    let producer = producer::prepare(&repo, &evidence.join("producer")).map_err(|e| {
+    let mut producer = producer::prepare(&repo, &evidence.join("producer")).map_err(|e| {
         eprintln!("sample-gate: {e}");
         4u8
     })?;
@@ -1795,7 +1825,15 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 eprintln!("sample-gate: {e}");
                 4u8
             })?;
+    let peer = compare_hosted
+        .then(|| hosted::build(&mut producer, &repo, &evidence, workers))
+        .transpose()
+        .map_err(|e| {
+            eprintln!("sample-gate: {e}");
+            4u8
+        })?;
     let cli = SampleCompiler {
+        peer: peer.as_deref(),
         fixture: None,
         path: &producer.cli,
         library: &library,
@@ -1803,7 +1841,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     };
     println!("sample-gate: {jobs} concurrent sample(s), {workers} compiler worker(s) per sample");
 
-    let cache = if use_cache {
+    let cache = if use_cache && !compare_hosted {
         SampleGateCache::prepare(&repo, &producer.cli, &library, &target, mode).ok()
     } else {
         None
@@ -1884,16 +1922,16 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         })?;
     if let Some(out) = &out {
         let filtered = !filters.is_empty() || facts_only || facts_core_only || programs_only;
-        write_results(
-            out,
-            &producer.source,
-            &target,
-            &projects,
-            &results,
-            mode,
-            filtered,
-        )
-        .map_err(|e| {
+        let mut source = producer.source.clone();
+        if let Some(path) = &peer {
+            source["hosted_sha256"] = execution::digest(path)
+                .map_err(|e| {
+                    eprintln!("sample-gate: {e}");
+                    4u8
+                })?
+                .into();
+        }
+        write_results(out, &source, &target, &projects, &results, mode, filtered).map_err(|e| {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
@@ -2261,6 +2299,7 @@ mod tests {
             let evidence = directory.join(format!("{name}-evidence"));
             let reason = settle_review(
                 SampleCompiler {
+                    peer: None,
                     fixture: None,
                     path: &cli,
                     library: &directory,
@@ -3655,6 +3694,7 @@ esac
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
 
         let compiler = SampleCompiler {
+            peer: None,
             fixture: None,
             path: &cli,
             library: &library,
