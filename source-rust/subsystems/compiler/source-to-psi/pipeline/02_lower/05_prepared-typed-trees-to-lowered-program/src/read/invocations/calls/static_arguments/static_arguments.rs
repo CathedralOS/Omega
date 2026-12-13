@@ -1579,21 +1579,23 @@ impl<'t> Program<'t> {
                         ),
                     )
             });
-        if !is_atomic_fence
-            && !self
+        // A specialized bodyless call is checked against its template by
+        // the generic call path. Only original declarations have primitive
+        // schemas. Share this classification across all three readers.
+        let operation = if is_atomic_fence
+            || self
                 .typed
                 .sealed_callable(packed_target)
                 .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
-            && let Some((
-                language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
-                _,
-            )) = self
-                .typed
-                .compiler_primitive_schema(packed_target)
-                .map_err(|_| {
-                    identity(id, "packed operation has no complete authenticated schema")
-                })?
         {
+            None
+        } else {
+            self.typed
+                .compiler_primitive_schema(packed_target)
+                .map_err(|_| identity(id, "operation has no complete authenticated schema"))?
+                .map(|(operation, _)| operation)
+        };
+        if let Some(CompilerPrimitive::PackedInteger(primitive)) = operation {
             if matches!(call, StaticArgumentCall::Statement(_))
                 || invocation.unsupported
                 || invocation.runtime_receiver
@@ -1668,20 +1670,7 @@ impl<'t> Program<'t> {
             )?;
             return Ok(CallBinding::Generic(expr));
         }
-        if !is_atomic_fence
-            && let Some((
-                language_core::sealed_intrinsics::CompilerPrimitive::ScalarBit(primitive),
-                _,
-            )) = self
-                .typed
-                .compiler_primitive_schema(packed_target)
-                .map_err(|_| {
-                    identity(
-                        id,
-                        "scalar bit operation has no complete authenticated schema",
-                    )
-                })?
-        {
+        if let Some(CompilerPrimitive::ScalarBit(primitive)) = operation {
             use language_core::sealed_intrinsics::ScalarBitPrimitive;
             use semantic_vocabulary::ScalarBitOperation;
             if matches!(call, StaticArgumentCall::Statement(_))
@@ -1752,17 +1741,7 @@ impl<'t> Program<'t> {
             };
             return Ok(CallBinding::Generic(expr));
         }
-        if !is_atomic_fence
-            && let Some((
-                language_core::sealed_intrinsics::CompilerPrimitive::ByteWordAccess(primitive),
-                _,
-            )) = self
-                .typed
-                .compiler_primitive_schema(packed_target)
-                .map_err(|_| {
-                    identity(id, "byte word access has no complete authenticated schema")
-                })?
-        {
+        if let Some(CompilerPrimitive::ByteWordAccess(primitive)) = operation {
             use language_core::sealed_intrinsics::ByteWordAccessPrimitive;
             let (is_store, bits) = match primitive {
                 ByteWordAccessPrimitive::LoadU32Le => (false, 32u16),
