@@ -176,11 +176,14 @@ impl FloatLiteral {
 
     pub fn parse(source: &str) -> Option<Self> {
         let (body, landing) = strip_float_literal_suffix(source);
+        if !body.is_ascii() {
+            return None;
+        }
         let body = if body.as_bytes().contains(&b'_') {
             let mut stripped = String::with_capacity(body.len());
-            for ch in body.chars() {
-                if ch != '_' {
-                    stripped.push(ch);
+            for byte in body.bytes() {
+                if byte != b'_' {
+                    stripped.push(char::from(byte));
                 }
             }
             Cow::Owned(stripped)
@@ -479,12 +482,21 @@ impl IntegerLiteral {
         let base = u64::from(radix.base());
         let mut magnitude = Some(0u64);
         let mut saw_digit = false;
-        for &byte in digits.as_bytes() {
+        let mut first_nonzero_offset: Option<usize> = None;
+        let mut canonical_digits = 0usize;
+        let digit_bytes = digits.as_bytes();
+        for (byte_index, &byte) in digit_bytes.iter().enumerate() {
             if byte == b'_' {
                 continue;
             }
             let digit = ascii_radix_digit(byte, radix.base()).ok_or("invalid integer literal")?;
             saw_digit = true;
+            if first_nonzero_offset.is_none() && byte != b'0' {
+                first_nonzero_offset = Some(byte_index);
+            }
+            if first_nonzero_offset.is_some() {
+                canonical_digits += 1;
+            }
             magnitude = magnitude.and_then(|value| value.checked_mul(base)?.checked_add(digit));
         }
         if !saw_digit {
@@ -500,21 +512,15 @@ impl IntegerLiteral {
                 },
             });
         }
-        let canonical_digits = digits
-            .bytes()
-            .filter(|byte| *byte != b'_')
-            .skip_while(|byte| *byte == b'0')
-            .count();
+        let start_offset = first_nonzero_offset.unwrap_or(digit_bytes.len());
         let mut text =
             String::with_capacity(canonical_digits + radix.prefix().len() + usize::from(negative));
         if negative {
             text.push('-');
         }
         text.push_str(radix.prefix());
-        let mut significant = false;
-        for byte in digits.bytes().filter(|byte| *byte != b'_') {
-            significant |= byte != b'0';
-            if significant {
+        for &byte in &digit_bytes[start_offset..] {
+            if byte != b'_' {
                 text.push(char::from(byte.to_ascii_lowercase()));
             }
         }
@@ -741,14 +747,39 @@ impl IntegerLiteral {
                 let mut bytes = [0; 67];
                 let mut start = bytes.len();
                 let mut remaining = *magnitude;
-                let base = u64::from(radix.base());
-                loop {
-                    start -= 1;
-                    bytes[start] = b"0123456789abcdef"[(remaining % base) as usize];
-                    remaining /= base;
-                    if remaining == 0 {
-                        break;
-                    }
+                match radix {
+                    IntegerRadix::Decimal => loop {
+                        start -= 1;
+                        bytes[start] = b'0' + (remaining % 10) as u8;
+                        remaining /= 10;
+                        if remaining == 0 {
+                            break;
+                        }
+                    },
+                    IntegerRadix::Hexadecimal => loop {
+                        start -= 1;
+                        bytes[start] = b"0123456789abcdef"[(remaining & 0xf) as usize];
+                        remaining >>= 4;
+                        if remaining == 0 {
+                            break;
+                        }
+                    },
+                    IntegerRadix::Binary => loop {
+                        start -= 1;
+                        bytes[start] = b'0' + (remaining & 1) as u8;
+                        remaining >>= 1;
+                        if remaining == 0 {
+                            break;
+                        }
+                    },
+                    IntegerRadix::Octal => loop {
+                        start -= 1;
+                        bytes[start] = b'0' + (remaining & 7) as u8;
+                        remaining >>= 3;
+                        if remaining == 0 {
+                            break;
+                        }
+                    },
                 }
                 let prefix = radix.prefix().as_bytes();
                 start -= prefix.len();
