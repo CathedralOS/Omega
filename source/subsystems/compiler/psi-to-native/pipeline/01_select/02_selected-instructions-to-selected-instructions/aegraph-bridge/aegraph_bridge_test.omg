@@ -8,12 +8,14 @@ use placement.omg as pl;
 use flow_dominance.omg as fd;
 use shift_catalog_and_call_literal.omg as sc;
 use replay_audit.omg as ra;
+use shared_literal_group.omg as slg;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
     flow_ws: |fd|::FlowWorkspace;
     shift_ws: |sc|::ShiftWorkspace;
     replay_ws: |ra|::ReplayAuditWorkspace;
+    group_ws: |slg|::GroupWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -2018,4 +2020,188 @@ public machine test_replay_outputs_and_origins_audit(
         @mutable bufs.replay_ws
     );
     require_true(o_payload.status == |ra|::AUDIT_STATUS_PAYLOAD_MISMATCH);
+}
+
+machine mk_group_inst(
+    inst_kind: u8,
+    read_count: u8,
+    read0: u32,
+    read1: u32,
+    destination: u32,
+    uses: u32,
+    imm_value: u64,
+    op_param: u8,
+    encoded_bytes: u32,
+    clobbers_flags: bool
+) -> |slg|::GroupInstRow {
+    |slg|::GroupInstRow {
+        inst_kind: inst_kind,
+        read_count: read_count,
+        read0: read0,
+        read1: read1,
+        destination: destination,
+        uses: uses,
+        imm_value: imm_value,
+        op_param: op_param,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: clobbers_flags
+    }
+}
+
+public machine test_shared_literal_group_witness_and_placement(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `groups/tests.rs::tied_extension_source_has_one_permitted_realization` (ARM64):
+    //    orig: r4 = SelectEq(r1, r2); r5 = ZeroExtendU8(r3); r6 = Copy(r5); r7 = Copy(r4)
+    //    premises: r1=1, r2=0, r3=1 (direct).
+    //    retained: r7 = SelectEq(r3, r2); r6 = MaterializeI64(1).
+    let sel_orig: [|slg|::GroupInstRow; 4] = [
+        mk_group_inst(|slg|::GINST_SELECT_I64, 2u8, 1u32, 2u32, 4u32, 1u32, 0u64, |slg|::COND_EQUAL, 4u32, false),
+        mk_group_inst(|slg|::GINST_ZERO_EXTEND_U8, 1u8, 3u32, 0u32, 5u32, 1u32, 0u64, 0u8, 4u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 5u32, 0u32, 6u32, 1u32, 0u64, 0u8, 4u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 4u32, 0u32, 7u32, 1u32, 0u64, 0u8, 4u32, false)
+    ];
+    let sel_prems: [|slg|::GroupPremiseLiteral; 3] = [
+        |slg|::GroupPremiseLiteral { register_id: 1u32, bits: 1u64, is_direct_constant: true },
+        |slg|::GroupPremiseLiteral { register_id: 2u32, bits: 0u64, is_direct_constant: true },
+        |slg|::GroupPremiseLiteral { register_id: 3u32, bits: 1u64, is_direct_constant: true }
+    ];
+    let sel_ret: [|slg|::GroupInstRow; 2] = [
+        mk_group_inst(|slg|::GINST_SELECT_I64, 2u8, 3u32, 2u32, 7u32, 0u32, 0u64, |slg|::COND_EQUAL, 4u32, false),
+        mk_group_inst(|slg|::GINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 6u32, 0u32, 1u64, 0u8, 4u32, false)
+    ];
+    let r_sel: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+        false,
+        @sel_orig[..],
+        @sel_prems[..],
+        true,
+        16u32,
+        8u32,
+        @sel_ret[..],
+        @mutable bufs.group_ws
+    );
+    require_true(r_sel.status == |slg|::GROUP_STATUS_OK && r_sel.shared_bits == 1u64 && r_sel.member_count == 2u64 && r_sel.demand_count == 2u64);
+
+    // Substituting r1 instead of ZeroExtendU8 source r3 must be rejected (`UNJUSTIFIED_SUBSTITUTION`).
+    mutable sel_bad_arm: [|slg|::GroupInstRow; 2] = sel_ret;
+    sel_bad_arm[0u64].read0 = 1u32;
+    let r_bad_arm: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+        false,
+        @sel_orig[..],
+        @sel_prems[..],
+        true,
+        16u32,
+        8u32,
+        @sel_bad_arm[..],
+        @mutable bufs.group_ws
+    );
+    require_true(r_bad_arm.status == |slg|::GROUP_STATUS_UNJUSTIFIED_SUBSTITUTION);
+
+    // Changing Select condition Equal -> NotEqual changes output term (`CHANGED_OUTPUT`).
+    mutable sel_bad_cond: [|slg|::GroupInstRow; 2] = sel_ret;
+    sel_bad_cond[0u64].op_param = |slg|::COND_NOT_EQUAL;
+    let r_bad_cond: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+        false,
+        @sel_orig[..],
+        @sel_prems[..],
+        true,
+        16u32,
+        8u32,
+        @sel_bad_cond[..],
+        @mutable bufs.group_ws
+    );
+    require_true(r_bad_cond.status == |slg|::GROUP_STATUS_CHANGED_OUTPUT);
+
+    // 2. `groups/tests.rs::copy_roots_require_the_last_live_input_and_first_output` (x86_64):
+    //    orig: r3 = Materialize(1) (5B); r4 = Copy(r1) (3B); r5 = Copy(r2) (3B)
+    //    retained: r3 = Copy(r2); r4 = Copy(r3); r5 = Copy(r3) (9B < 11B).
+    let copy_orig: [|slg|::GroupInstRow; 3] = [
+        mk_group_inst(|slg|::GINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 3u32, 2u32, 1u64, 0u8, 5u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 1u32, 0u32, 4u32, 1u32, 0u64, 0u8, 3u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, 5u32, 1u32, 0u64, 0u8, 3u32, false)
+    ];
+    let copy_prems: [|slg|::GroupPremiseLiteral; 2] = [
+        |slg|::GroupPremiseLiteral { register_id: 1u32, bits: 1u64, is_direct_constant: false },
+        |slg|::GroupPremiseLiteral { register_id: 2u32, bits: 1u64, is_direct_constant: false }
+    ];
+    let copy_ret: [|slg|::GroupInstRow; 3] = [
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, 3u32, 0u32, 0u64, 0u8, 3u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 3u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 5u32, 0u32, 0u64, 0u8, 3u32, false)
+    ];
+    let r_copy: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+        true,
+        @copy_orig[..],
+        @copy_prems[..],
+        true,
+        11u32,
+        9u32,
+        @copy_ret[..],
+        @mutable bufs.group_ws
+    );
+    require_true(r_copy.status == |slg|::GROUP_STATUS_OK && r_copy.demand_count == 3u64);
+
+    // Wrong primary winner (r1 instead of last-live r2) rejects (`WRONG_PRIMARY_REALIZATION`).
+    mutable copy_bad_win: [|slg|::GroupInstRow; 3] = copy_ret;
+    copy_bad_win[0u64].read0 = 1u32;
+    require_true(|slg|::prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_win[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_PRIMARY_REALIZATION);
+
+    // Secondary copy reading r4 instead of primary r3 rejects (`WRONG_SHARED_OUTPUT_COPY`).
+    mutable copy_bad_sec: [|slg|::GroupInstRow; 3] = copy_ret;
+    copy_bad_sec[2u64].read0 = 4u32;
+    require_true(|slg|::prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_sec[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_SHARED_OUTPUT_COPY);
+
+    // 3. `groups/tests.rs::masked_select_checks_every_zero_leaf_and_output` (ARM64):
+    //    Two derived zeros (r1, r2) and one directly-known zero (r3): members sort to [1, 3, 2]!
+    let mask_orig: [|slg|::GroupInstRow; 4] = [
+        mk_group_inst(|slg|::GINST_SELECT_I64, 2u8, 1u32, 2u32, 4u32, 1u32, 0u64, |slg|::COND_NOT_EQUAL, 4u32, false),
+        mk_group_inst(|slg|::GINST_BITWISE_AND_MASK, 1u8, 3u32, 0u32, 5u32, 1u32, 0u64, 52u8, 4u32, false),
+        mk_group_inst(|slg|::GINST_BITWISE_AND_MASK, 1u8, 3u32, 0u32, 6u32, 1u32, 0u64, 23u8, 4u32, false),
+        mk_group_inst(|slg|::GINST_SELECT_I64, 2u8, 5u32, 6u32, 7u32, 1u32, 0u64, |slg|::COND_NOT_EQUAL, 4u32, false)
+    ];
+    let mask_prems: [|slg|::GroupPremiseLiteral; 3] = [
+        |slg|::GroupPremiseLiteral { register_id: 1u32, bits: 0u64, is_direct_constant: false },
+        |slg|::GroupPremiseLiteral { register_id: 2u32, bits: 0u64, is_direct_constant: false },
+        |slg|::GroupPremiseLiteral { register_id: 3u32, bits: 0u64, is_direct_constant: true }
+    ];
+    let mask_ret: [|slg|::GroupInstRow; 2] = [
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 4u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 4u32, 0u32, 7u32, 0u32, 0u64, 0u8, 4u32, false)
+    ];
+    let r_mask: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+        false,
+        @mask_orig[..],
+        @mask_prems[..],
+        true,
+        16u32,
+        8u32,
+        @mask_ret[..],
+        @mutable bufs.group_ws
+    );
+    require_true(r_mask.status == |slg|::GROUP_STATUS_OK && r_mask.shared_bits == 0u64 && r_mask.member_count == 3u64);
+    require_true(bufs.group_ws.members[0u64] == 1u32 && bufs.group_ws.members[1u64] == 3u32 && bufs.group_ws.members[2u64] == 2u32);
+
+    // 4. `groups/tests.rs::sign_extended_literal_requires_seven_bytes_in_both_prices` & x86 flags clobber check.
+    require_true(|slg|::target_literal_price(true, 18446744073709551615u64) == 7u32);
+    require_true(|slg|::target_literal_price(true, 4294967295u64) == 5u32);
+    require_true(|slg|::target_literal_price(true, 4294967296u64) == 0u32);
+    require_true(|slg|::target_literal_price(false, 65535u64) == 4u32);
+    require_true(|slg|::target_literal_price(false, 65536u64) == 0u32);
+
+    // Forged flag-neutral x86 ExactSubtractI64 (`clobbers_flags == false`) rejects (`BAD_COST_EFFECT_OR_DEF`).
+    let sub_forged: [|slg|::GroupInstRow; 3] = [
+        mk_group_inst(|slg|::GINST_EXACT_SUB_REG, 2u8, 1u32, 2u32, 4u32, 1u32, 0u64, 0u8, 6u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 1u32, 0u32, 5u32, 1u32, 0u64, 0u8, 3u32, false),
+        mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, 6u32, 1u32, 0u64, 0u8, 3u32, false)
+    ];
+    let empty_ret: [|slg|::GroupInstRow; 0] = [];
+    require_true(|slg|::prove_shared_literal_group(true, @sub_forged[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_BAD_COST_EFFECT_OR_DEF);
+    // With genuine x86 flags clobber (`clobbers_flags == true`), keep mode succeeds!
+    mutable sub_valid: [|slg|::GroupInstRow; 3] = sub_forged;
+    sub_valid[0u64].clobbers_flags = true;
+    require_true(|slg|::prove_shared_literal_group(true, @sub_valid[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_OK);
 }
