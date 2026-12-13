@@ -373,6 +373,33 @@ pub(crate) struct CompiledProgram {
     borrowed_unit_callable_flags: Vec<bool>,
 }
 
+// Fast calls and edges only copy the descriptor. Primitive borrows need
+// the loan that selects the caller's cell, even with an empty argument path.
+fn can_copy_borrowed_parameter(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+) -> bool {
+    matches!(
+        parameter.access,
+        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+    ) && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+        && parameter.qualifications.is_empty()
+        && parameter.projected_qualifications.is_empty()
+        && types
+            .get(&parameter.structural_type)
+            .is_some_and(|declaration| {
+                !matches!(
+                    declaration.shape,
+                    StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                )
+            })
+}
+
 impl CompiledProgram {
     pub(crate) fn compile(program: &AdmittedTerminalProgram<'_>) -> Self {
         let module = &*program.catalogs;
@@ -431,21 +458,10 @@ impl CompiledProgram {
                         .parameters
                         .iter()
                         .all(|param| ScalarSlots::dense_index(param.id).is_some())
-                    && machine.structural_parameters.iter().all(|param| {
-                        matches!(
-                            param.access,
-                            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                        ) && param.multiplicity == StructuralMultiplicity::Unrestricted
-                            && param.qualifications.is_empty()
-                            && param.projected_qualifications.is_empty()
-                            && types.get(&param.structural_type).is_some_and(|decl| {
-                                !matches!(
-                                    decl.shape,
-                                    StructuralTypeShape::ByteSequence(_)
-                                        | StructuralTypeShape::ElementView { .. }
-                                )
-                            })
-                    })
+                    && machine
+                        .structural_parameters
+                        .iter()
+                        .all(|parameter| can_copy_borrowed_parameter(parameter, &types))
             })
             .collect();
 
@@ -533,21 +549,10 @@ impl CompiledProgram {
                 .iter()
                 .any(|op| op.result.structural().is_some());
             let pure_borrowed = !has_structural_ops
-                && block.structural_parameters.iter().all(|param| {
-                    matches!(
-                        param.access,
-                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                    ) && param.multiplicity == StructuralMultiplicity::Unrestricted
-                        && param.qualifications.is_empty()
-                        && param.projected_qualifications.is_empty()
-                        && types.get(&param.structural_type).is_some_and(|decl| {
-                            !matches!(
-                                decl.shape,
-                                StructuralTypeShape::ByteSequence(_)
-                                    | StructuralTypeShape::ElementView { .. }
-                            )
-                        })
-                });
+                && block
+                    .structural_parameters
+                    .iter()
+                    .all(|parameter| can_copy_borrowed_parameter(parameter, &types));
             if has_structural_ops || !block.structural_parameters.is_empty() {
                 structural_blocks.push((block_idx, block.id));
             }
@@ -1357,25 +1362,10 @@ fn compile_fast_edge(
         .iter()
         .zip(&target_decl.structural_parameters)
     {
-        // Allow rebinding any unrestricted borrowed structural parameter with
-        // an empty path and no qualifications/view descriptors.
         if !arg.path.is_empty()
             || arg.access != param.access
-            || !matches!(
-                param.access,
-                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-            )
-            || param.multiplicity != StructuralMultiplicity::Unrestricted
-            || !param.qualifications.is_empty()
-            || !param.projected_qualifications.is_empty()
+            || !can_copy_borrowed_parameter(param, types)
         {
-            return None;
-        }
-        let decl = types.get(&param.structural_type)?;
-        if matches!(
-            decl.shape,
-            StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::ElementView { .. }
-        ) {
             return None;
         }
         rebind_places.push((arg.place, param.place, param.structural_type));
