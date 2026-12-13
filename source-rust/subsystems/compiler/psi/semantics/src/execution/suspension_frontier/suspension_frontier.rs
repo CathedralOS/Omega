@@ -34,7 +34,7 @@ mod loans;
 
 use crate::descriptors::row_source::DescriptorRowSource;
 use semantic_vocabulary::{
-    BlockId, OperationId, PlaceId, ScalarType, StructuralTypeId, SuspensionCrossingId,
+    OperationId, PlaceId, ScalarType, StructuralTypeId, SuspensionCrossingId,
     TargetMachineCallable, ValueId,
 };
 use terminal_psi::{
@@ -234,17 +234,6 @@ fn entry_definitions(block: &Block) -> impl Iterator<Item = Name> + '_ {
         )
 }
 
-fn block_slot(machine: &TerminalMachine, id: BlockId) -> Option<usize> {
-    if let Some(slot) = usize::try_from(id.get())
-        .ok()
-        .and_then(|value| value.checked_sub(1))
-        && machine.blocks.get(slot).is_some_and(|block| block.id == id)
-    {
-        return Some(slot);
-    }
-    machine.blocks.iter().position(|block| block.id == id)
-}
-
 fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
         return;
@@ -373,7 +362,7 @@ impl BlockLiveness {
         for block in &machine.blocks {
             succ_offsets.push(succ_targets.len());
             for successor in block.terminator.successor_target_iter() {
-                if let Some(slot) = block_slot(machine, successor) {
+                if let Some(slot) = machine.block_slot(successor) {
                     succ_targets.push(slot);
                 }
             }
@@ -412,7 +401,8 @@ impl BlockLiveness {
     ) -> Result<Vec<Name>, &'static str> {
         let mut live_out_bits = vec![0u64; self.words];
         for successor in block.terminator.successor_target_iter() {
-            let slot = block_slot(machine, successor)
+            let slot = machine
+                .block_slot(successor)
                 .ok_or("a suspension crossing's block leaves for an absent block")?;
             let base = slot * self.words;
             for w in 0..self.words {

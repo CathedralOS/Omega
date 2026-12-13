@@ -94,27 +94,21 @@ pub fn disposed_reference_on_return(
                 .is_none_or(FlatIdSet::is_empty)
     };
     let Some(flow) = flow else { return false };
-    let mut pending = vec![formed_in];
-    let mut visited = arena::IdSet::<BlockId>::new();
+    if formed_in == at.0 {
+        return ended(at);
+    }
+    let Some(start) = machine.block_slot(formed_in) else {
+        return false;
+    };
+    let mut pending = crate::slot_worklist::SlotWorklist::default();
+    pending.enqueue_slot(start);
     let mut found_end = false;
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        if id == at.0 {
-            if ended(at) {
-                found_end = true;
-                continue;
-            }
-            return false;
-        }
-        let Some(block) = machine.block(&id) else {
-            return false;
-        };
+    while let Some(slot) = pending.pop() {
+        let block = &machine.blocks[slot];
         let Ok(end) = u32::try_from(block.operations.len()) else {
             return false;
         };
-        let before = (id, end);
+        let before = (block.id, end);
         if ended(before) {
             found_end = true;
             continue;
@@ -138,14 +132,126 @@ pub fn disposed_reference_on_return(
                     .surviving
                     .get(&before)
                     .is_some_and(|names| edge.transport_locations(names, false, true).is_empty());
+            // Every edge needs its own flow and cleanup evidence. Only the
+            // remaining walk from an open target can be shared.
             if closed {
                 found_end = true;
+            } else if target == at.0 {
+                if !ended(at) {
+                    return false;
+                }
+                found_end = true;
+            } else if let Some(slot) = machine.block_slot(target) {
+                pending.enqueue_slot(slot);
             } else {
-                pending.push(target);
+                return false;
             }
         }
     }
     found_end
+}
+
+#[cfg(test)]
+#[test]
+fn reference_disposal_checks_both_edges_to_a_sparse_block() {
+    use crate::descriptor_lifetimes::DescriptorFlowEdge;
+    use semantic_vocabulary::{ContractId, EdgeId, MachineId, ScalarType, ValueId};
+    use terminal_psi::{
+        Block, MachineContract, SuccessorEdge, TerminalMachine, Terminator, ValueDeclaration,
+    };
+
+    let entry = BlockId::new(1).unwrap();
+    let join = BlockId::new((1u64 << 48) + 1).unwrap();
+    let exit = BlockId::new(3).unwrap();
+    let condition = ValueDeclaration {
+        id: ValueId::new(1).unwrap(),
+        scalar_type: ScalarType::Boolean,
+        qualifications: Default::default(),
+    };
+    let successor = |edge, target| SuccessorEdge {
+        edge: EdgeId::new(edge).unwrap(),
+        target,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let branch = |when_true, when_false| Terminator::Conditional {
+        condition: condition.id,
+        when_true,
+        when_false,
+    };
+    let machine = TerminalMachine {
+        id: MachineId::new(1).unwrap(),
+        contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        attachment: None,
+        ranked_scc: None,
+        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        call_formations: vec![],
+        structural_places: vec![],
+        block_entry_claims: vec![],
+        loan_completions: vec![],
+        content_identity_reshuffles: vec![],
+        content_partition_compositions: vec![],
+        entry,
+        blocks: vec![
+            Block::plain(
+                entry,
+                vec![condition],
+                branch(successor(1, join), successor(2, join)),
+            ),
+            Block::plain(
+                join,
+                vec![],
+                branch(successor(3, entry), successor(4, exit)),
+            ),
+            Block::plain(
+                exit,
+                vec![],
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(5).unwrap(),
+                    cleanup_actions: vec![],
+                },
+            ),
+        ],
+    };
+    let edge = |id, target| DescriptorFlowEdge {
+        edge: Some(EdgeId::new(id).unwrap()),
+        target: (target, 0),
+        borrowed_header_ends: Box::new([]),
+        definitions: vec![],
+        effects: vec![],
+        parameters: vec![],
+        bindings: vec![],
+    };
+    let mut flow = FlatIdMap::new();
+    flow.insert(
+        (entry, 0),
+        DescriptorFlowStep {
+            successors: vec![edge(1, join), edge(2, join)],
+            ..DescriptorFlowStep::default()
+        },
+    );
+    flow.insert(
+        (join, 0),
+        DescriptorFlowStep {
+            successors: vec![edge(3, entry), edge(4, exit)],
+            ..DescriptorFlowStep::default()
+        },
+    );
+    let mut lifetime =
+        DescriptorLifetime::retained_live_only([(entry, 0), (join, 0)].into_iter().collect());
+    let disposed = |lifetime: &DescriptorLifetime, flow: &FlatIdMap<_, _>| {
+        disposed_reference_on_return(&machine, &[], lifetime, entry, (exit, 0), &[], Some(flow))
+    };
+    assert!(disposed(&lifetime, &flow));
+    lifetime.live.insert((exit, 0));
+    assert!(!disposed(&lifetime, &flow));
+    lifetime.live.remove(&(exit, 0));
+    // The target is already pending but the second edge still needs its own evidence.
+    flow.get_mut(&(entry, 0)).unwrap().successors.pop();
+    assert!(!disposed(&lifetime, &flow));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

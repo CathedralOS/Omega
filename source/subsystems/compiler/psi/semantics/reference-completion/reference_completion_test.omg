@@ -172,6 +172,43 @@ public machine test_completion_graph_and_cleanup_disposal()
     require_true(!|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 1u64, 0u64, 3u64));
 }
 
+public machine test_return_disposal_reuses_scratch_across_parallel_edges()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    // Both branches reach the join. Its backedge and the parallel branch
+    // must leave room for the return even with one pending slot.
+    mutable blocks: [|rc|::BlockDisposalRow; 3];
+    blocks[0].edge_len = 2;
+    blocks[1].edge_start = 2;
+    blocks[1].edge_len = 2;
+    let to_join: |rc|::EdgeDisposalRow = |rc|::EdgeDisposalRow {
+        target_block: 1,
+        has_flow_edge: true,
+        closes_all_and_clears_transport: false
+    };
+    mutable edges: [|rc|::EdgeDisposalRow; 4] = [to_join, to_join, to_join, to_join];
+    edges[2].target_block = 0;
+    edges[3].target_block = 2;
+    mutable visited: [bool; 3];
+    mutable pending: [u64; 1];
+    require_true(|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+    require_true(|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+    require_true(!|rc|::disposed_reference_on_return(false, false, true, 0, 2, false, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+
+    // An already scheduled target cannot supply another edge's missing flow.
+    edges[1].has_flow_edge = false;
+    require_true(!|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+    edges[1].has_flow_edge = true;
+    require_true(!|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..3], @mutable visited[..], @mutable pending[..], 0));
+
+    // The cycle alone supplies no evidence of an end. Closing one edge does.
+    blocks[1].edge_len = 1;
+    require_true(!|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+    edges[1].closes_all_and_clears_transport = true;
+    require_true(|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
+}
+
 public machine test_return_disposal_and_call_lifetime_helpers()
     satisfies ReferenceCompletionTests::run
     crashes? Trap

@@ -171,15 +171,13 @@ machine push_parents_loop(
                                         true -> {
                                             closing[parent_pos] = marks_closing;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match marks_closing && any_closing.length > 0u64 {
                                         true -> {
                                             any_closing[0u64] = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match sp < stack.length {
                                         false -> PushParentsResult { status: ERR_CAPACITY, sp: sp },
@@ -540,180 +538,130 @@ public machine cleanup_disposes_reference(
 // 1:1 port of `disposed_reference_on_return` CFG worklist reachability
 // =========================================================================
 
-data ProcessEdgesResult [copy] {
-    ok: bool;
-    sp: u64;
+data DisposalProgress [copy] {
+    valid: bool;
+    pending_count: u64;
+    found_end: bool;
 }
 
-machine process_block_edges_loop(
-    edges: @[EdgeDisposalRow],
-    start: u64,
-    len: u64,
-    off: u64,
-    pending: @mutable [u64],
-    sp: u64,
-    found_end: @mutable [bool]
-) -> ProcessEdgesResult
-    requires off <= len && sp <= pending.length
-    ensures result.sp <= pending.length
-    terminates by len - off
+machine clear_disposal_marks(
+    visited: @mutable [bool],
+    index: u64
+)
+    requires index <= visited.length
+    terminates by visited.length - index
 {
-    match off < len {
-        false -> ProcessEdgesResult { ok: true, sp: sp },
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < edges.length {
-                false -> ProcessEdgesResult { ok: false, sp: sp },
-                true -> {
-                    let e: EdgeDisposalRow = edges[idx];
-                    match e.has_flow_edge {
-                        false -> ProcessEdgesResult { ok: false, sp: sp },
-                        true ->
-                            match e.closes_all_and_clears_transport {
-                                true -> {
-                                    match found_end.length > 0u64 {
-                                        true -> {
-                                            found_end[0u64] = true;
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    process_block_edges_loop(edges, start, len, off + 1u64, pending, sp, found_end)
-                                },
-                                false ->
-                                    match sp < pending.length {
-                                        false -> ProcessEdgesResult { ok: false, sp: sp },
-                                        true -> {
-                                            pending[sp] = e.target_block;
-                                            process_block_edges_loop(edges, start, len, off + 1u64, pending, sp + 1u64, found_end)
-                                        }
-                                    }
-                            }
-                    }
+    match index == visited.length {
+        true -> {},
+        false -> {
+            visited[index] = false;
+            clear_disposal_marks(visited, index + 1u64)
+        }
+    }
+}
+
+// Two edges to the same target can carry different cleanup evidence.
+// Check each edge before sharing the walk from its open target.
+machine schedule_open_edges(
+    edges: @[EdgeDisposalRow],
+    index: u64,
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    pending_count: u64,
+    found_end: bool
+) -> DisposalProgress
+    requires index <= edges.length && pending_count <= pending.length
+    ensures result.pending_count <= pending.length
+    terminates by edges.length - index
+{
+    match index == edges.length {
+        true -> DisposalProgress {
+                valid: true,
+                pending_count: pending_count,
+                found_end: found_end
+            },
+        false -> {
+            let edge: EdgeDisposalRow = edges[index];
+            let target: u64 = edge.target_block;
+            let failed: DisposalProgress = DisposalProgress { valid: false, pending_count: 0, found_end: false };
+            match {
+                !edge.has_flow_edge -> failed,
+                edge.closes_all_and_clears_transport -> schedule_open_edges(edges, index + 1u64, visited, pending, pending_count, true),
+                target >= visited.length -> failed,
+                visited[target] -> schedule_open_edges(edges, index + 1u64, visited, pending, pending_count, found_end),
+                pending_count == pending.length -> failed,
+                _ -> {
+                    visited[target] = true;
+                    pending[pending_count] = target;
+                    schedule_open_edges(edges, index + 1u64, visited, pending, pending_count + 1u64, found_end)
                 }
             }
         }
     }
 }
 
-machine disposed_cfg_dfs_loop(
+machine schedule_block_edges(
+    block: BlockDisposalRow,
+    edges: @[EdgeDisposalRow],
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    count: u64,
+    found_end: bool
+) -> DisposalProgress
+    requires count <= pending.length
+    ensures result.pending_count <= pending.length
+{
+    let start: u64 = block.edge_start;
+    match {
+        start > edges.length || block.edge_len > edges.length - start -> DisposalProgress { valid: false, pending_count: 0, found_end: false },
+        _ -> schedule_open_edges(@edges[start..start + block.edge_len], 0u64, visited, pending, count, found_end)
+    }
+}
+
+// Each block is marked when scheduled, so each pop consumes a distinct block.
+machine walk_disposal_blocks(
     blocks: @[BlockDisposalRow],
     edges: @[EdgeDisposalRow],
     at_block: u64,
     ended_at_return: bool,
     visited: @mutable [bool],
     pending: @mutable [u64],
-    sp: u64,
-    found_end: @mutable [bool],
-    rem_unvisited: u64
+    pending_count: u64,
+    found_end: bool,
+    remaining: u64
 ) -> bool
-    requires sp <= pending.length && pending.length <= 1000000u64 && rem_unvisited <= 1000000u64
-    terminates by 1000001u64 * rem_unvisited + sp
+    requires pending_count <= pending.length
+    terminates by remaining
 {
-    match sp == 0u64 {
-        true ->
-            match found_end.length > 0u64 {
-                true -> found_end[0u64],
-                false -> false
-            },
-        false -> {
-            let top_idx: u64 = sp - 1u64;
-            let id: u64 = pending[top_idx];
-            match id < visited.length && id < blocks.length {
-                false -> false,
-                true ->
-                    match visited[id] {
-                        true -> disposed_cfg_dfs_loop(blocks, edges, at_block, ended_at_return, visited, pending, top_idx, found_end, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> false,
-                                false -> {
-                                    let next_rem: u64 = rem_unvisited - 1u64;
-                                    visited[id] = true;
-                                    match id == at_block {
-                                        true ->
-                                            match ended_at_return {
-                                                false -> false,
-                                                true -> {
-                                                    match found_end.length > 0u64 {
-                                                        true -> {
-                                                            found_end[0u64] = true;
-                                                        },
-                                                        false -> {
-                                                        }
-                                                    };
-                                                    disposed_cfg_dfs_loop(
-                                                        blocks,
-                                                        edges,
-                                                        at_block,
-                                                        ended_at_return,
-                                                        visited,
-                                                        pending,
-                                                        top_idx,
-                                                        found_end,
-                                                        next_rem
-                                                    )
-                                                }
-                                            },
-                                        false -> {
-                                            let blk: BlockDisposalRow = blocks[id];
-                                            match blk.ended_at_terminator {
-                                                true -> {
-                                                    match found_end.length > 0u64 {
-                                                        true -> {
-                                                            found_end[0u64] = true;
-                                                        },
-                                                        false -> {
-                                                        }
-                                                    };
-                                                    disposed_cfg_dfs_loop(
-                                                        blocks,
-                                                        edges,
-                                                        at_block,
-                                                        ended_at_return,
-                                                        visited,
-                                                        pending,
-                                                        top_idx,
-                                                        found_end,
-                                                        next_rem
-                                                    )
-                                                },
-                                                false -> {
-                                                    let pushed: ProcessEdgesResult = process_block_edges_loop(
-                                                        edges,
-                                                        blk.edge_start,
-                                                        blk.edge_len,
-                                                        0u64,
-                                                        pending,
-                                                        top_idx,
-                                                        found_end
-                                                    );
-                                                    match pushed.ok {
-                                                        false -> false,
-                                                        true ->
-                                                            match 1000001u64 * next_rem + pushed.sp < 1000001u64 * rem_unvisited + sp {
-                                                                true ->
-                                                                    disposed_cfg_dfs_loop(
-                                                                        blocks,
-                                                                        edges,
-                                                                        at_block,
-                                                                        ended_at_return,
-                                                                        visited,
-                                                                        pending,
-                                                                        pushed.sp,
-                                                                        found_end,
-                                                                        next_rem
-                                                                    ),
-                                                                false -> false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+    match {
+        pending_count == 0u64 -> found_end,
+        remaining == 0u64 -> false,
+        _ -> {
+            let count: u64 = pending_count - 1u64;
+            let slot: u64 = pending[count];
+            match {
+                slot >= blocks.length -> false,
+                slot == at_block && !ended_at_return -> false,
+                slot == at_block || blocks[slot].ended_at_terminator ->
+                    walk_disposal_blocks(blocks, edges, at_block, ended_at_return, visited, pending, count, true, remaining - 1u64),
+                _ -> {
+                    let next: DisposalProgress = schedule_block_edges(blocks[slot], edges, visited, pending, count, found_end);
+                    match next.valid {
+                        false -> false,
+                        true ->
+                            walk_disposal_blocks(
+                                blocks,
+                                edges,
+                                at_block,
+                                ended_at_return,
+                                visited,
+                                pending,
+                                next.pending_count,
+                                next.found_end,
+                                remaining - 1u64
+                            )
                     }
+                }
             }
         }
     }
@@ -733,17 +681,20 @@ public machine disposed_reference_on_return(
     fuel: u64
 ) -> bool {
     let _ignored_fuel: u64 = fuel;
-    match surviving_at_return {
-        true -> closes_names_at_return,
-        false ->
-            match has_flow && pending.length > 0u64 && pending.length <= 1000000u64 && blocks.length <= 1000000u64 {
-                false -> false,
-                true -> {
-                    pending[0u64] = formed_in;
-                    mutable found_end: [bool; 1] = [false];
-                    disposed_cfg_dfs_loop(blocks, edges, at_block, ended_at_return, visited, pending, 1u64, @mutable found_end[..], blocks.length)
-                }
-            }
+    match {
+        surviving_at_return -> closes_names_at_return,
+        !has_flow || pending.length == 0u64 -> false,
+        formed_in >= blocks.length || formed_in >= visited.length -> false,
+        _ -> {
+            let limit: u64 = match blocks.length < visited.length {
+                true -> blocks.length,
+                false -> visited.length
+            };
+            clear_disposal_marks(@mutable visited[..limit], 0u64);
+            visited[formed_in] = true;
+            pending[0] = formed_in;
+            walk_disposal_blocks(blocks, edges, at_block, ended_at_return, @mutable visited[..limit], pending, 1u64, false, limit)
+        }
     }
 }
 
