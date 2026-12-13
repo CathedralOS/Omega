@@ -1,4 +1,4 @@
-//! Independent packed-zero results beside scalar arithmetic. The two
+//! Independent packed results beside scalar arithmetic. The two
 //! banks must have disjoint producers and users. No scalar operation
 //! is allowed to consume the vector term, even as an unused alternative.
 mod prices;
@@ -6,21 +6,21 @@ use super::super::{Check, Graph, Invalid, Row, Unsupported, rows};
 
 pub(in super::super) fn applies(text: &str) -> bool {
     let mut arithmetic = false;
-    let mut zero = false;
+    let mut packed = false;
     for record in text.split_terminator(';') {
         let Some(kind) = record.split('~').nth(1) else {
             return false;
         };
         if kind.starts_with("Packed") {
-            if kind != "PackedMaterializeZero" {
+            if !matches!(kind, "PackedMaterializeZero" | "PackedCopy128Reg") {
                 return false;
             }
-            zero = true;
+            packed = true;
         } else if kind != "CopyI64" && !kind.starts_with("MaterializeI64{") {
             arithmetic = true;
         }
     }
-    zero && arithmetic
+    packed && arithmetic
 }
 
 pub(in super::super) fn read<'row>(
@@ -42,7 +42,7 @@ pub(in super::super) fn read<'row>(
             return Err(Invalid("bad mixed instruction"));
         }
         let kind = fields[1];
-        let packed = kind == "PackedMaterializeZero";
+        let packed = matches!(kind, "PackedMaterializeZero" | "PackedCopy128Reg");
         if !packed && kind.starts_with("Packed") {
             return Err(Unsupported);
         }
@@ -57,6 +57,8 @@ pub(in super::super) fn read<'row>(
             && !matches!(kind, "CopyI64" | "ZeroExtendU32" | "MultiplyAddI64")
             && !kind.starts_with("MaterializeI64{")
             && !kind.starts_with("ExactAddI64Immediate{")
+            && !kind.starts_with("ExactSubtractI64Immediate{")
+            && !kind.starts_with("ExactAddI64{")
             && !kind.starts_with("AddShiftedLeftI64{")
         {
             return Err(Unsupported);
@@ -71,7 +73,9 @@ pub(in super::super) fn read<'row>(
         }
         let mut parsed = rows(record, if packed { vector } else { scalar }, live, flags)?;
         let row = parsed.pop().ok_or(Invalid("missing mixed instruction"))?;
-        if packed && (!row.reads.is_empty() || row.bytes != Some(4)) {
+        if packed
+            && (row.reads.len() != usize::from(kind == "PackedCopy128Reg") || row.bytes != Some(4))
+        {
             return Err(Invalid("packed zero operation"));
         }
         prices::instruction(kind, row.bytes, vector == "2")?;
@@ -80,14 +84,118 @@ pub(in super::super) fn read<'row>(
     Ok(instructions)
 }
 
+// The inventory binds each original destination to an instruction ID.
+// Require the same ordered triples in the emitted code independently
+// of any value simplification performed on the scalar expressions.
+pub(in super::super) fn copy_ids(incoming: &str, emitted: &str) -> Check<()> {
+    fn copies(text: &str) -> Vec<(&str, &str)> {
+        text.split_terminator(';')
+            .filter_map(|record| {
+                let mut fields = record.split('~');
+                let identity = fields.next()?;
+                if fields.next()? != "PackedCopy128Reg" {
+                    return None;
+                }
+                Some((identity, fields.next()?))
+            })
+            .collect()
+    }
+    if emitted != "=" && copies(incoming) != copies(emitted) {
+        return Err(Invalid("changed packed copy identity"));
+    }
+    Ok(())
+}
+
+fn verify_copies(
+    original: &[Row<'_>],
+    retained: &[Row<'_>],
+    demands: &[(u32, usize)],
+    graph: &Graph,
+    proposal: &str,
+) -> Check<()> {
+    let picks = proposal
+        .split_once('/')
+        .ok_or(Invalid("missing picks"))?
+        .0
+        .split(',')
+        .collect::<Vec<_>>();
+    let mut sources = Vec::new();
+    let mut destinations = Vec::new();
+    let mut classes = Vec::new();
+    for row in original.iter().filter(|row| row.kind == "PackedCopy128Reg") {
+        let [source] = row.reads.as_slice() else {
+            return Err(Invalid("packed copy arity"));
+        };
+        if sources.contains(source) || row.uses == 0 {
+            return Err(Unsupported);
+        }
+        sources.push(*source);
+        destinations.push(row.destination);
+    }
+    for row in original.iter().chain(retained) {
+        if row.kind == "PackedMaterializeZero" {
+            return Err(Unsupported);
+        }
+        if sources.contains(&row.destination)
+            || row.reads.iter().any(|input| destinations.contains(input))
+            || row.kind != "PackedCopy128Reg"
+                && (destinations.contains(&row.destination)
+                    || row.reads.iter().any(|input| sources.contains(input)))
+        {
+            return Err(Invalid("packed and scalar operands overlap"));
+        }
+    }
+    for (index, choices) in graph.classes.iter().enumerate() {
+        if choices
+            .iter()
+            .any(|choice| choice.name.starts_with("Vec") || choice.name.starts_with("vector"))
+        {
+            let [leaf] = choices.as_slice() else {
+                return Err(Invalid("extra packed form"));
+            };
+            if leaf.name != "vector~0"
+                || !leaf.children.is_empty()
+                || picks.get(index) != Some(&"0")
+            {
+                return Err(Invalid("packed input action"));
+            }
+            classes.push(index);
+        }
+    }
+    if classes.len() != destinations.len()
+        || graph
+            .classes
+            .iter()
+            .flatten()
+            .any(|form| form.children.iter().any(|child| classes.contains(child)))
+    {
+        return Err(Invalid("packed inputs must be independent"));
+    }
+    // Each root is bound by evaluate to the actual register at its
+    // serialized leaf and cutoff. An extra or repeated root is invalid.
+    for (&root, &(output, _)) in graph.roots.iter().zip(demands) {
+        if destinations.contains(&output) != classes.contains(&root)
+            || classes.contains(&root)
+                && graph.roots.iter().filter(|&&other| other == root).count() != 1
+        {
+            return Err(Invalid("packed root mismatch"));
+        }
+    }
+    Ok(())
+}
+
 pub(in super::super) fn verify(
     original: &[Row<'_>],
     retained: &[Row<'_>],
     demands: &[(u32, usize)],
     graph: &Graph,
     class: u16,
+    proposal: &str,
 ) -> Check<()> {
     prices::alternatives(graph, class == 2)?;
+    if original.iter().any(|row| row.kind == "PackedCopy128Reg") {
+        return verify_copies(original, retained, demands, graph, proposal);
+    }
     let vector_outputs = |sequence: &[Row<'_>]| {
         let mut outputs = sequence
             .iter()
@@ -217,4 +325,47 @@ fn scalar_flags_cannot_change_a_neighboring_zero_or_its_class() {
             assert!(check(&changed, graph).is_err());
         }
     }
+}
+#[test]
+fn direct_vector_copies_keep_distinct_leaves_beside_arithmetic() {
+    use super::super::{Premises, verify};
+    let premises = Premises {
+        vector_class: Some(2),
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let witness = "0![RegisterUnitId(100)]!!73~ExactAddI64Immediate{immediate:Unsigned(1),obligation:ObligationId(2),accepted_fact:AcceptedObligationFactIdentity([181,126,184,242,59,140,63,47,152,49,18,158,10,83,20,160,48,178,145,239,77,47,179,161,81,9,133,138,90,12,98,102])}~12.0.Use,34.0.Def,~1~4~[]~[]~[]~16,17,v2,v15,v16,o2,;74~PackedCopy128Reg~92.2.Use,35.2.Def,~1~4~[]~[]~[]~18,;75~PackedCopy128Reg~93.2.Use,36.2.Def,~1~4~[]~[]~[]~18,;76~PackedCopy128Reg~94.2.Use,37.2.Def,~1~4~[]~[]~[]~18,;77~PackedCopy128Reg~95.2.Use,38.2.Def,~1~4~[]~[]~[]~18,;!92,93,94,95,12,!73~ExactAddI64Immediate{immediate:Unsigned(1),obligation:ObligationId(2),accepted_fact:AcceptedObligationFactIdentity([181,126,184,242,59,140,63,47,152,49,18,158,10,83,20,160,48,178,145,239,77,47,179,161,81,9,133,138,90,12,98,102])}~12.0.Use,34.0.Def,~0~4~[]~[]~[]~16,17,18,v2,v15,v16,o2,;74~PackedCopy128Reg~92.2.Use,35.2.Def,~0~4~[]~[]~[]~18,;75~PackedCopy128Reg~93.2.Use,36.2.Def,~0~4~[]~[]~[]~18,;76~PackedCopy128Reg~94.2.Use,37.2.Def,~0~4~[]~[]~[]~18,;77~PackedCopy128Reg~95.2.Use,38.2.Def,~0~4~[]~[]~[]~18,;";
+    let graph = "rewrite 20 20 1,0,0,0,0,0,-/,1,2,3,4,0 0,1,2,3,4 Add(_,_)~1@4,5,6;AddImm(_,1)~1@4,5|vector~0@0|vector~0@0|vector~0@0|vector~0@0|input~0@0|Const(1)~1@4";
+    let check = |text: &str, plan: &str| verify(text, 5, plan, &premises, false);
+    assert_eq!(check(witness, graph).unwrap(), [1, 1, 0]);
+    for wrong in [
+        graph.replace("1,2,3,4,0 ", "0,2,3,4,0 "),
+        graph.replace(" 0,1,2,3,4 ", " 0,2,1,3,4 "),
+        graph.replacen("vector~0@0", "input~0@0", 1),
+        graph.replacen("vector~0@0", "vector~1@0", 1),
+        graph.replace("Add(_,_)~1@4,5,6", "Add(_,_)~1@4,1,6"),
+        graph.replace("1,0,0,0,0,0,-/", "1,-,0,0,0,0,-/"),
+    ] {
+        assert_ne!(graph, wrong);
+        assert!(check(witness, &wrong).is_err());
+    }
+    let illegal_child = graph.replacen("vector~0@0", "vector~0@0,5", 1);
+    assert!(std::panic::catch_unwind(|| check(witness, &illegal_child)).is_err());
+    let priced_input = graph.replacen("vector~0@0", "vector~0@4", 1);
+    assert!(std::panic::catch_unwind(|| check(witness, &priced_input)).is_err());
+    let (before, after) = witness.rsplit_once('!').unwrap();
+    for wrong in [
+        after.replace("74~Packed", "84~Packed"),
+        after.replace("92.2.Use", "93.2.Use"),
+        after.replace("36.2.Def", "35.2.Def"),
+        after.replace("92.2.Use", "12.2.Use"),
+        after.replace("92.2.Use", "92.0.Use"),
+        after
+            .replace("92.2.Use", "93.2.Use")
+            .replace("93.2.Use,36", "92.2.Use,36"),
+    ] {
+        assert_ne!(after, wrong);
+        assert!(check(&format!("{before}!{wrong}"), graph).is_err());
+    }
+    assert!(check(&witness.replace("!92,93,", "!93,92,"), graph).is_err());
 }
