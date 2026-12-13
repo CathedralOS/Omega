@@ -394,6 +394,22 @@ data CollectSwitchesResult [copy] {
     exec_align: u64;
 }
 
+machine zero_seen_callee_masks(
+    seen_callees_by_caller: @mutable [u64; 64],
+    caller_index: u64
+)
+    requires caller_index <= 64u64
+    terminates by 64u64 - caller_index
+{
+    match caller_index < 64u64 {
+        false -> {},
+        true -> {
+            seen_callees_by_caller[caller_index] = 0u64;
+            zero_seen_callee_masks(seen_callees_by_caller, caller_index + 1u64)
+        }
+    }
+}
+
 machine site_already_recorded_step(
     sites: @[SplitSwitchSiteRow],
     cursor: u64,
@@ -427,6 +443,7 @@ machine collect_split_switches_step(
     max_exec: u64,
     exec_align: u64,
     written: u64,
+    seen_callees_by_caller: @mutable [u64; 64],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> CollectSwitchesResult
     requires end <= demands.length
@@ -446,9 +463,26 @@ machine collect_split_switches_step(
             let caller_suspends: bool = (may_suspend_mask & machine_bit(row.caller)) != 0u64;
             let callee_suspends: bool = (may_suspend_mask & machine_bit(row.callee)) != 0u64;
             match !caller_suspends || callee_suspends {
-                true -> collect_split_switches_step(arch, shadow_bytes, may_suspend_mask, demands, cursor + 1u64, end, max_exec, exec_align, written, out_sites),
+                true ->
+                    collect_split_switches_step(
+                        arch,
+                        shadow_bytes,
+                        may_suspend_mask,
+                        demands,
+                        cursor + 1u64,
+                        end,
+                        max_exec,
+                        exec_align,
+                        written,
+                        seen_callees_by_caller,
+                        out_sites
+                    ),
                 false -> {
-                    match site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee) {
+                    let already_seen: bool = match row.caller < 64u64 && row.callee < 64u64 {
+                        true -> (seen_callees_by_caller[row.caller] & machine_bit(row.callee)) != 0u64,
+                        false -> site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee)
+                    };
+                    match already_seen {
                         true ->
                             collect_split_switches_step(
                                 arch,
@@ -460,6 +494,7 @@ machine collect_split_switches_step(
                                 max_exec,
                                 exec_align,
                                 written,
+                                seen_callees_by_caller,
                                 out_sites
                             ),
                         false -> {
@@ -501,6 +536,12 @@ machine collect_split_switches_step(
                                                                 exec_align: exec_align
                                                             },
                                                         true -> {
+                                                            match row.caller < 64u64 && row.callee < 64u64 {
+                                                                true -> {
+                                                                    seen_callees_by_caller[row.caller] = seen_callees_by_caller[row.caller] | machine_bit(row.callee);
+                                                                },
+                                                                false -> {}
+                                                            };
                                                             out_sites[written] = SplitSwitchSiteRow {
                                                                 caller: row.caller,
                                                                 callee: row.callee,
@@ -516,6 +557,7 @@ machine collect_split_switches_step(
                                                                 max_u64(max_exec, callee_total.value),
                                                                 max_u64(exec_align, row.callee_stack_alignment),
                                                                 written + 1u64,
+                                                                seen_callees_by_caller,
                                                                 out_sites
                                                             )
                                                         }
@@ -647,6 +689,8 @@ public machine measure_activation_storage(
                                                 false -> fail_split_plan(FIX_STATUS_OVERFLOW),
                                                 true -> {
                                                     let ret_align: u64 = max_u64(retained_body_alignment, call_stack_alignment);
+                                                    mutable seen_callees_by_caller: [u64; 64];
+                                                    zero_seen_callee_masks(@mutable seen_callees_by_caller, 0u64);
                                                     let collected: CollectSwitchesResult = collect_split_switches_step(
                                                         arch,
                                                         shadow_bytes,
@@ -657,6 +701,7 @@ public machine measure_activation_storage(
                                                         0u64,
                                                         call_stack_alignment,
                                                         0u64,
+                                                        @mutable seen_callees_by_caller,
                                                         out_sites
                                                     );
                                                     match collected.status == FIX_STATUS_OK {

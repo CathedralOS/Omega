@@ -263,7 +263,7 @@ impl FixedActivationLayout {
                     if !program_functions_by_machine.is_sorted_by_key(|&(machine, _)| machine) {
                         program_functions_by_machine.sort_unstable_by_key(|&(machine, _)| machine);
                     }
-                    let mut seen_callees = Vec::<semantic_vocabulary::MachineId>::new();
+                    let mut seen_callees = SeenCalleeSet::default();
                     let mut callee_program: Option<
                         machine_code::physical_stack::PhysicalStackProgram,
                     > = None;
@@ -316,13 +316,8 @@ impl FixedActivationLayout {
                             if may_suspend.contains(callee) {
                                 continue;
                             }
-                            if seen_callees.last().is_none_or(|&last| last < callee) {
-                                seen_callees.push(callee);
-                            } else {
-                                match seen_callees.binary_search(&callee) {
-                                    Ok(_) => continue,
-                                    Err(insert_index) => seen_callees.insert(insert_index, callee),
-                                }
+                            if !seen_callees.insert(callee) {
+                                continue;
                             }
                             let callee_prog = callee_program.get_or_insert_with(|| program.clone());
                             callee_prog.entry = callee;
@@ -542,5 +537,115 @@ pub fn plan_transfer_for_storage(
     Ok((layout, plan))
 }
 
+#[derive(Default)]
+struct SeenCalleeSet {
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+}
+
+impl SeenCalleeSet {
+    #[inline]
+    fn clear(&mut self) {
+        self.inline_words = [0; 4];
+        if self.overflow_count > 0 {
+            if let Some(slots) = &mut self.overflow_slots {
+                slots.fill(None);
+            }
+            self.overflow_count = 0;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, callee: semantic_vocabulary::MachineId) -> bool {
+        let callee_raw = callee.get();
+        if callee_raw < 256 {
+            let word_index = (callee_raw >> 6) as usize;
+            let bit_mask = 1u64 << (callee_raw & 63);
+            let word = &mut self.inline_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        self.insert_overflow(callee_raw)
+    }
+
+    fn insert_overflow(&mut self, callee_raw: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow callee table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_callee_raw(callee_raw) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(callee_raw);
+                    self.overflow_count += 1;
+                    return true;
+                }
+                Some(existing) if existing == callee_raw => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_callee_raw(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_callee_raw(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod seen_callee_set_tests {
+    use super::SeenCalleeSet;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn seen_callee_set_clears_and_deduplicates_inline_and_overflow() {
+        let mut seen = SeenCalleeSet::default();
+        for raw in [255u64, 5, 64, 128, 1] {
+            assert!(seen.insert(MachineId::new(raw).unwrap()));
+        }
+        assert!(seen.overflow_slots.is_none());
+        assert!(!seen.insert(MachineId::new(64).unwrap()));
+        for step in (0..40u64).rev() {
+            assert!(seen.insert(MachineId::new(4_000 + step * 3).unwrap()));
+        }
+        assert!(!seen.insert(MachineId::new(4_000 + 21 * 3).unwrap()));
+        seen.clear();
+        assert_eq!(seen.overflow_count, 0);
+        assert!(seen.insert(MachineId::new(64).unwrap()));
+        assert!(seen.insert(MachineId::new(4_000 + 21 * 3).unwrap()));
+    }
+}
