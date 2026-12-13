@@ -137,6 +137,17 @@ fn retained_records() -> &'static Mutex<RetainedEntries<Arc<BundledStoreRecord>>
     RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(RetainedEntries::new()))
 }
 
+/// Release process-local retained bundled Build/Product records once project
+/// opening has completed so their memory is reclaimed before Stage 06 checking.
+pub fn clear_in_process_bundled_records() {
+    if let Some(table) = RETAINED_BUNDLED_RECORDS.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        guard.entries.clear();
+        guard.entries.shrink_to_fit();
+    }
+}
+
 pub(super) fn backing_is_empty(
     backing: &project_build::build_execution::DependencyBacking,
 ) -> bool {

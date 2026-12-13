@@ -674,6 +674,7 @@ fn execute_targets(
         });
         vec![(root, Some(products))]
     };
+    package_manager::project::clear_in_process_bundled_records();
 
     let targets_view = CompilationTargets {
         profiles: &profiles,

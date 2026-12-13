@@ -8,7 +8,8 @@ use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
-    judge_publication_with_retry_info, with_slow_check_timings,
+    judge_publication_check_only, judge_publication_with_retry_info_eager_advisories,
+    with_slow_check_timings,
 };
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 use lowered_source_publication::{
@@ -368,22 +369,6 @@ pub(super) fn judge_terminal_source_with_timings(
     )
 }
 
-/// Minimal `CompilationForPublication` wrapper for check-only compilations that
-/// already extracted declaration usage and selection admission before Stage 06,
-/// allowing `PreparedTypedTrees` (`FrozenTypedTrees`) to be dropped before Stage 06
-/// allocates its checking structures.
-struct CheckOnlyLowering {
-    program: terminal_check_tables::TerminalCompilation,
-}
-
-impl terminal_check_tables::compilation::CompilationForPublication for CheckOnlyLowering {
-    type Source = ();
-
-    fn into_program_and_source(self) -> (terminal_check_tables::TerminalCompilation, Self::Source) {
-        (self.program, ())
-    }
-}
-
 /// Source preparation may judge a new roster before the fixed product is published.
 #[derive(Debug)]
 pub struct SourcePublication {
@@ -557,27 +542,23 @@ impl SourcePublication {
             .is_enabled()
             .then(|| program.lowered_instruction_count());
         let slow_check = timings.is_enabled();
-        let (judgment, advisories) = timings
+        let (_, advisories) = timings
             .record_result_counted(
                 stages::CHECK,
                 || {
                     #[cfg(feature = "publication-profile")]
                     let _window = super::profile::start(slow_check, "check_only");
                     with_slow_check_timings(slow_check, || {
-                        judge_publication(
-                            CheckOnlyLowering { program },
-                            PsiOptimizationSelections::default(),
-                            policy,
-                        )
+                        judge_publication_check_only(program, policy)
                     })
                 },
                 |result| {
                     let input = lowered_instructions.unwrap_or(0);
                     match result {
-                        Ok((judgment, _)) => BoundaryCounts::new(
+                        Ok((checked_instructions, _)) => BoundaryCounts::new(
                             input,
                             "lowered_instructions",
-                            judgment.checked_instruction_count(),
+                            *checked_instructions,
                             "checked_instructions",
                         ),
                         Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
@@ -585,7 +566,6 @@ impl SourcePublication {
                 },
             )
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
-        drop(judgment);
         Ok(advisories)
     }
 
@@ -611,7 +591,11 @@ impl SourcePublication {
                 #[cfg(feature = "publication-profile")]
                 let _window = super::profile::start(slow_check, "check");
                 with_slow_check_timings(slow_check, || {
-                    judge_publication_with_retry_info(lowered, optimizations, policy)
+                    judge_publication_with_retry_info_eager_advisories(
+                        lowered,
+                        optimizations,
+                        policy,
+                    )
                 })
             },
             |result| {

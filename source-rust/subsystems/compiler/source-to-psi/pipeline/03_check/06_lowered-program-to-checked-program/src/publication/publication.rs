@@ -8,8 +8,8 @@ pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
 
 use super::verdict::{
-    CompilationJudgment, CompilationRefusal, PassOneReuse, RouteVerdict,
-    judge_compilation_judgment_with_policy_and_reuse, rejudge_optimized_closure,
+    CompilationJudgment, CompilationJudgmentOptions, CompilationRefusal, PassOneReuse,
+    RouteVerdict, judge_compilation_judgment_with_options_and_reuse, rejudge_optimized_closure,
 };
 use checked_program::CheckedProgram;
 use checked_program::issuer::CHECKER;
@@ -60,6 +60,63 @@ pub fn judge_publication<Input: CompilationForPublication>(
         .map_err(|rejection| rejection.diagnostics)
 }
 
+/// Judge a lowered compilation in check-only mode: skips operation seal
+/// synthesis, materializes branch warnings inline per machine so checking
+/// tables release immediately, and returns `(checked_instruction_count, advisories)`.
+pub fn judge_publication_check_only(
+    program: terminal_check_tables::TerminalCompilation,
+    policy: crate::ProofWorkPolicy,
+) -> Result<(u64, AcceptedAdvisories), Vec<Diagnostic>> {
+    let (judgment, _) = judge_compilation_judgment_with_options_and_reuse(
+        program,
+        policy,
+        CompilationJudgmentOptions::CHECK_ONLY,
+        false,
+    );
+    let accepted =
+        accept_compilation_judgment(judgment, None).map_err(|rejection| rejection.diagnostics)?;
+    let AcceptedCompilation {
+        closure,
+        additional,
+    } = accepted;
+    let AcceptedClosure {
+        elaboration,
+        mut discharge,
+        seals,
+        optimization: executed,
+    } = *closure;
+    let checked_instructions = elaboration
+        .module
+        .machines
+        .iter()
+        .map(|machine| {
+            machine
+                .blocks
+                .iter()
+                .map(|block| block.operations.len() as u64)
+                .sum::<u64>()
+        })
+        .sum::<u64>();
+    discharge.release_accepted_proofs();
+    let program = Arc::new(CheckedProgram::from_judgment(
+        CHECKER,
+        elaboration,
+        seals,
+        executed,
+    ));
+    let additional: Vec<_> = additional
+        .into_iter()
+        .map(|mut part| {
+            part.discharge.release_accepted_proofs();
+            (Arc::new(part.elaboration), part.discharge)
+        })
+        .collect();
+    Ok((
+        checked_instructions,
+        AcceptedAdvisories::new(program, discharge, None, additional),
+    ))
+}
+
 /// Judge the whole lowered compilation under `policy` and report whether a
 /// rejection was confined strictly to conformance witnesses (so the driver may
 /// retry only those witnesses with concrete mutable callees).
@@ -67,6 +124,37 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
     input: Input,
     selections: ::optimization::PsiOptimizationSelections,
     policy: crate::ProofWorkPolicy,
+) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
+    judge_publication_inner(
+        input,
+        selections,
+        policy,
+        CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
+    )
+}
+
+/// Same as [`judge_publication_with_retry_info`], but materializes branch
+/// warnings inline per machine during discharge so per-machine checking tables
+/// and branch-warning inputs are released immediately instead of staying live
+/// across all machines until `AcceptedAdvisories::get`.
+pub fn judge_publication_with_retry_info_eager_advisories<Input: CompilationForPublication>(
+    input: Input,
+    selections: ::optimization::PsiOptimizationSelections,
+    policy: crate::ProofWorkPolicy,
+) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
+    judge_publication_inner(
+        input,
+        selections,
+        policy,
+        CompilationJudgmentOptions::PRODUCTION_EAGER_ADVISORIES,
+    )
+}
+
+fn judge_publication_inner<Input: CompilationForPublication>(
+    input: Input,
+    selections: ::optimization::PsiOptimizationSelections,
+    policy: crate::ProofWorkPolicy,
+    options: CompilationJudgmentOptions,
 ) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
     let (program, source) = input.into_program_and_source();
     // Preserve only the unsealed root closure when there is a transformation to run.
@@ -82,9 +170,10 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
     } else {
         None
     };
-    let (judgment, mut reuse) = judge_compilation_judgment_with_policy_and_reuse(
+    let (judgment, mut reuse) = judge_compilation_judgment_with_options_and_reuse(
         program,
         policy,
+        options,
         candidate_closure.is_some(),
     );
     let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
