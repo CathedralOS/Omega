@@ -249,7 +249,7 @@ pub(super) fn apply_callee_summary(
     if callee.enables_interrupts {
         *enables_interrupts = true;
         for (resource, _) in held.iter() {
-            insert_unmasked(all_unmasked, resource.clone(), caller_machine, call_op);
+            all_unmasked.push((resource.clone(), caller_machine, call_op));
         }
     }
 
@@ -257,7 +257,7 @@ pub(super) fn apply_callee_summary(
     for (subject, m, o) in &callee.held_while_unmasked {
         let target = resolve(subject).ok_or(unresolved)?;
         for lock in target.resources() {
-            insert_unmasked(all_unmasked, lock.clone(), *m, *o);
+            all_unmasked.push((lock.clone(), *m, *o));
         }
     }
 
@@ -269,24 +269,22 @@ pub(super) fn apply_callee_summary(
                 all_acquires.push(after.clone());
             }
             if *mask != MaskState::Masked {
-                insert_unmasked(all_unmasked, after.clone(), caller_machine, call_op);
+                all_unmasked.push((after.clone(), caller_machine, call_op));
             }
             for (before, _) in held.iter() {
-                insert_edge(
-                    all_constraints,
-                    LockOrderEdge {
-                        before: before.clone(),
-                        after: after.clone(),
-                        machine: caller_machine,
-                        operation: call_op,
-                    },
-                );
+                all_constraints.push(LockOrderEdge {
+                    before: before.clone(),
+                    after: after.clone(),
+                    machine: caller_machine,
+                    operation: call_op,
+                });
             }
         }
     }
 
     // Substitute callee's internal strict ordering constraints into the caller's coordinates.
-    bind_constraints(all_constraints, &callee.constraints, resolve).map_err(|_| unresolved)?;
+    push_bound_constraints(all_constraints, &callee.constraints, resolve)
+        .map_err(|_| unresolved)?;
 
     // A possible write invalidates the caller's earlier value on that target.
     // The callee's definite return stores below can establish a new value.
@@ -324,7 +322,7 @@ pub(super) fn apply_callee_summary(
         let targets = resolve(subject).ok_or(unresolved)?;
         for target in targets.resources() {
             if *mask != MaskState::Masked {
-                insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
+                all_unmasked.push((target.clone(), caller_machine, call_op));
             }
             insert_held(held, target.clone(), *condition);
             def_stores.retain(|(resource, _)| !resource.conflicts_with(target));

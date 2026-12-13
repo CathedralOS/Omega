@@ -467,8 +467,9 @@ pub(super) fn substitute_resource(
     base.extended(&subject.path)
 }
 
-/// An ordering obligation survives composition only when both locks have known identities.
-pub(super) fn bind_constraints(
+/// Append resolved ordering obligations without per-call sorting/deduplication.
+/// Batch callers finalize with [`dedup_edges`] once all constraints are gathered.
+pub(super) fn push_bound_constraints(
     combined: &mut Vec<LockOrderEdge<LockResource>>,
     constraints: &[LockOrderEdge],
     resolve: impl Fn(&LockSubject) -> Option<LockTargets>,
@@ -495,6 +496,16 @@ pub(super) fn bind_constraints(
             }
         }
     }
+    Ok(())
+}
+
+/// An ordering obligation survives composition only when both locks have known identities.
+pub(super) fn bind_constraints(
+    combined: &mut Vec<LockOrderEdge<LockResource>>,
+    constraints: &[LockOrderEdge],
+    resolve: impl Fn(&LockSubject) -> Option<LockTargets>,
+) -> Result<(), PrivateWaitFailure> {
+    push_bound_constraints(combined, constraints, resolve)?;
     dedup_edges(combined);
     Ok(())
 }
@@ -505,48 +516,6 @@ pub fn find_cycle<R: Ord + ConflictCheck>(
     edges: &[LockOrderEdge<R>],
 ) -> Option<PrivateWaitFailure> {
     crate::storage::synchronization::sync_model::check_lock_order_acyclic(edges)
-}
-
-fn find_sorted_edge_slot<R: Ord>(
-    edges: &[LockOrderEdge<R>],
-    before: &R,
-    after: &R,
-) -> Result<usize, usize> {
-    let Some(last) = edges.last() else {
-        return Err(0);
-    };
-    let last_index = edges.len() - 1;
-    match (&last.before, &last.after).cmp(&(before, after)) {
-        std::cmp::Ordering::Less => return Err(edges.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    let first = &edges[0];
-    match (before, after).cmp(&(&first.before, &first.after)) {
-        std::cmp::Ordering::Less => return Err(0),
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match edges[1..last_index].binary_search_by(|existing| {
-        existing
-            .before
-            .cmp(before)
-            .then_with(|| existing.after.cmp(after))
-    }) {
-        Ok(pos) => Ok(1 + pos),
-        Err(pos) => Err(1 + pos),
-    }
-}
-
-pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockOrderEdge<R>) {
-    match find_sorted_edge_slot(edges, &edge.before, &edge.after) {
-        Ok(_) => {}
-        Err(pos) if pos == edges.len() => edges.push(edge),
-        Err(pos) => edges.insert(pos, edge),
-    }
 }
 
 pub(super) fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
@@ -568,44 +537,6 @@ pub(super) fn dedup_unmasked<R: Ord>(entries: &mut Vec<(R, MachineId, OperationI
             entries.sort_by(|a, b| a.0.cmp(&b.0));
         }
         entries.dedup_by(|a, b| a.0 == b.0);
-    }
-}
-
-pub(super) fn insert_unmasked<R: Ord>(
-    entries: &mut Vec<(R, MachineId, OperationId)>,
-    resource: R,
-    machine: MachineId,
-    operation: OperationId,
-) {
-    let Some((last, _, _)) = entries.last() else {
-        entries.push((resource, machine, operation));
-        return;
-    };
-    match last.cmp(&resource) {
-        std::cmp::Ordering::Less => {
-            entries.push((resource, machine, operation));
-            return;
-        }
-        std::cmp::Ordering::Equal => return,
-        std::cmp::Ordering::Greater => {}
-    }
-    match resource.cmp(&entries[0].0) {
-        std::cmp::Ordering::Less => {
-            entries.insert(0, (resource, machine, operation));
-            return;
-        }
-        std::cmp::Ordering::Equal => return,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = entries.len() - 1;
-    if last_index <= 1 {
-        entries.insert(1, (resource, machine, operation));
-        return;
-    }
-    if let Err(pos) =
-        entries[1..last_index].binary_search_by(|(existing, _, _)| existing.cmp(&resource))
-    {
-        entries.insert(1 + pos, (resource, machine, operation));
     }
 }
 

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -384,4 +383,53 @@ public machine test_interrupt_preemption_and_concurrent_lock_order()
     };
     let cyc_fail: |loo|::Failure = |loo|::find_order_cycle(@combined_buf[..], b2_len, @mutable reached_buf[..]);
     assert_true(cyc_fail.kind == |loo|::FAILURE_LOCK_ORDER_CYCLE);
+
+    // 5. Batch append + `dedup_order_edges` (mirrors Rust `checks.rs::dedup_edges`).
+    let lock_c: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 3u64 };
+    mutable batch_edges: [|loo|::OrderEdge; 6] = [
+        |loo|::OrderEdge {
+            before: lock_b,
+            after: lock_c,
+            machine_id: 1u64,
+            operation_id: 1u64
+        },
+        |loo|::OrderEdge {
+            before: lock_a,
+            after: lock_b,
+            machine_id: 1u64,
+            operation_id: 2u64
+        },
+        |loo|::OrderEdge {
+            before: lock_b,
+            after: lock_c,
+            machine_id: 2u64,
+            operation_id: 3u64
+        },
+        |loo|::OrderEdge {
+            before: lock_a,
+            after: lock_c,
+            machine_id: 1u64,
+            operation_id: 4u64
+        },
+        |loo|::OrderEdge {
+            before: lock_a,
+            after: lock_b,
+            machine_id: 3u64,
+            operation_id: 5u64
+        },
+        |loo|::OrderEdge {
+            before: lock_c,
+            after: lock_a,
+            machine_id: 4u64,
+            operation_id: 6u64
+        }
+    ];
+    let dedup_len: u64 = |loo|::dedup_order_edges(@mutable batch_edges[..], 6u64);
+    assert_true(dedup_len == 4u64);
+    assert_true(|loo|::lock_key_conflicts(batch_edges[0u64].before, lock_a) && |loo|::lock_key_conflicts(batch_edges[0u64].after, lock_b));
+    assert_true(|loo|::lock_key_conflicts(batch_edges[1u64].before, lock_a) && |loo|::lock_key_conflicts(batch_edges[1u64].after, lock_c));
+    assert_true(|loo|::lock_key_conflicts(batch_edges[2u64].before, lock_b) && |loo|::lock_key_conflicts(batch_edges[2u64].after, lock_c));
+    assert_true(|loo|::lock_key_conflicts(batch_edges[3u64].before, lock_c) && |loo|::lock_key_conflicts(batch_edges[3u64].after, lock_a));
+    let batch_cyc: |loo|::Failure = |loo|::find_order_cycle(@batch_edges[..], dedup_len, @mutable reached_buf[..]);
+    assert_true(batch_cyc.kind == |loo|::FAILURE_LOCK_ORDER_CYCLE);
 }

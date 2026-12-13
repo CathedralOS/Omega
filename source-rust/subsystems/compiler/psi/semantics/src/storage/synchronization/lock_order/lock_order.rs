@@ -20,7 +20,7 @@ pub use types::{ConflictCheck, LockOrderEdge, LockOrderSummary, LockResource, Lo
 use analyzer::{Analyzer, GuardBinding, LockBinding, MaskState};
 use checks::{
     bind_constraints, check_worker_protocols, dedup_edges, dedup_unmasked, exclusive_acquisition,
-    find_cycle, find_machine_by_callable, find_machine_by_reach_arg, insert_edge, insert_unmasked,
+    find_cycle, find_machine_by_callable, find_machine_by_reach_arg, push_bound_constraints,
     signal_wait, substitute_resource,
 };
 use transfer::{
@@ -354,7 +354,7 @@ fn check_concurrent_workers_with_analyzer<
             total_enqueued += 1;
         }
         if let Err(failure) =
-            bind_constraints(&mut combined, &worker.summary.constraints, |subject| {
+            push_bound_constraints(&mut combined, &worker.summary.constraints, |subject| {
                 substitute_in_bindings(subject, &prepared.arguments)
             })
         {
@@ -409,9 +409,8 @@ fn check_concurrent_workers_with_analyzer<
         });
     }
     // Include root's own constraints and protocol events while workers exist.
-    for edge in &body.all_constraints {
-        insert_edge(&mut combined, edge.clone());
-    }
+    combined.extend(body.all_constraints.iter().cloned());
+    dedup_edges(&mut combined);
     if !body.all_protocol_events.is_empty() {
         worker_protocols.push(body.all_protocol_events.clone());
     }
@@ -656,7 +655,7 @@ fn check_installed_interrupts_with_analyzer<
         for handler in &handler_summaries {
             for edge in &handler.constraints {
                 if edge.before.parameter == 0 && edge.after.parameter == 0 {
-                    insert_edge(&mut combined_interrupt_edges, edge.clone());
+                    combined_interrupt_edges.push(edge.clone());
                 }
             }
         }
@@ -1324,6 +1323,7 @@ fn check_installed_interrupts_with_analyzer<
                 return Some(failure);
             }
         }
+        dedup_edges(&mut combined_interrupt_edges);
         if let Some(failure) = find_cycle(&combined_interrupt_edges) {
             return Some(failure);
         }
@@ -1385,13 +1385,9 @@ fn collect_interrupt_preemption_edges(
         return Some(failure);
     }
     let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::with_capacity(work.constraints.len());
-    for edge in &work.constraints {
-        insert_edge(&mut combined, edge.clone());
-    }
+    combined.extend(work.constraints.iter().cloned());
     for handler in handlers {
-        for edge in &handler.constraints {
-            insert_edge(&mut combined, edge.clone());
-        }
+        combined.extend(handler.constraints.iter().cloned());
         for (held_lock, machine, operation) in &work.held_while_unmasked {
             for handler_lock in &handler.acquires {
                 if handler_lock.conflicts_with(held_lock) {
@@ -1401,15 +1397,12 @@ fn collect_interrupt_preemption_edges(
                         cause: ProgressFailure::Deadlock,
                     });
                 }
-                insert_edge(
-                    &mut combined,
-                    LockOrderEdge {
-                        before: held_lock.clone(),
-                        after: handler_lock.clone(),
-                        machine: *machine,
-                        operation: *operation,
-                    },
-                );
+                combined.push(LockOrderEdge {
+                    before: held_lock.clone(),
+                    after: handler_lock.clone(),
+                    machine: *machine,
+                    operation: *operation,
+                });
             }
         }
         // A raw blocking store (e.g. `ctx.L.store(1)`) or non-spin atomic RMW
@@ -1486,6 +1479,7 @@ fn collect_interrupt_preemption_edges(
             cause: ProgressFailure::Unproved,
         });
     }
+    dedup_edges(&mut combined);
     if let Some(failure) = find_cycle(&combined) {
         return Some(failure);
     }
@@ -1494,7 +1488,7 @@ fn collect_interrupt_preemption_edges(
     // are caught without colliding unrelated non-zero parameters across machines.
     for edge in combined {
         if edge.before.parameter == 0 && edge.after.parameter == 0 {
-            insert_edge(shared_context_edges, edge);
+            shared_context_edges.push(edge);
         }
     }
     None
@@ -1510,11 +1504,14 @@ pub fn check_concurrent_lock_order(
         if let Some(failure) = summary.unresolved_binding {
             return Some(failure);
         }
-        if let Err(failure) = bind_constraints(&mut combined, &summary.constraints, |subject| {
-            substitute_resource(subject, actuals).map(LockTargets::One)
-        }) {
+        if let Err(failure) =
+            push_bound_constraints(&mut combined, &summary.constraints, |subject| {
+                substitute_resource(subject, actuals).map(LockTargets::One)
+            })
+        {
             return Some(failure);
         }
     }
+    dedup_edges(&mut combined);
     find_cycle(&combined)
 }

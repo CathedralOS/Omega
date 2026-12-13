@@ -892,12 +892,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 if !held.is_empty() {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                     for (held_lock, _) in &held {
-                                        insert_unmasked(
-                                            &mut all_unmasked,
-                                            held_lock.clone(),
-                                            machine.id,
-                                            op.id,
-                                        );
+                                        all_unmasked.push((held_lock.clone(), machine.id, op.id));
                                     }
                                 }
                                 intersect_stores(&mut merged_stores, &[]);
@@ -917,12 +912,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
                             for (held_lock, _) in &held {
-                                insert_unmasked(
-                                    &mut all_unmasked,
-                                    held_lock.clone(),
-                                    machine.id,
-                                    op.id,
-                                );
+                                all_unmasked.push((held_lock.clone(), machine.id, op.id));
                             }
                         }
                         def_stores.clear();
@@ -948,12 +938,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             saw_must_unmasked = true;
                             saw_must_unmasked_path = true;
                             for (resource, _) in &held {
-                                insert_unmasked(
-                                    &mut all_unmasked,
-                                    resource.clone(),
-                                    machine.id,
-                                    op.id,
-                                );
+                                all_unmasked.push((resource.clone(), machine.id, op.id));
                             }
                         }
                     },
@@ -970,7 +955,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         mask = MaskState::MayUnmasked;
                         enables_interrupts = true;
                         for (resource, _) in &held {
-                            insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
+                            all_unmasked.push((resource.clone(), machine.id, op.id));
                         }
                     }
                     OperationKind::EstablishZeroedStructural {}
@@ -1989,12 +1974,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                             for (held_lock, _) in &held {
-                                insert_unmasked(
-                                    &mut all_unmasked,
-                                    held_lock.clone(),
-                                    machine.id,
-                                    cleanup_op,
-                                );
+                                all_unmasked.push((held_lock.clone(), machine.id, cleanup_op));
                             }
                         }
                         def_stores.clear();
@@ -2062,6 +2042,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 _ => None,
             })
             .collect();
+
+        dedup_edges(&mut all_constraints);
 
         let mut formal_constraints: Vec<LockOrderEdge<LockSubject>> = all_constraints
             .iter()
