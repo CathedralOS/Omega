@@ -265,19 +265,17 @@ machine validate_establishment_keys_loop(
     establishments: @[AccessViewEstablishmentRow],
     establishment_count: u64,
     establishment_index: u64,
-    seen_flags: @mutable [bool],
-    seen_count: u64
+    handles: @mutable [u64]
 ) -> u8
     requires expected_count <= sorted_expected_keys.length
-    requires expected_count <= seen_flags.length
+    requires expected_count <= handles.length
     requires establishment_count <= establishments.length
     requires establishment_index <= establishment_count
-    requires seen_count <= expected_count
     terminates by establishment_count - establishment_index
 {
     match establishment_index < establishment_count {
         false ->
-            match seen_count == expected_count {
+            match establishment_index == expected_count {
                 true -> ACCESS_VIEW_STATUS_OK,
                 false -> ACCESS_VIEW_STATUS_MISSING_CUSTODY
             },
@@ -287,23 +285,18 @@ machine validate_establishment_keys_loop(
             match matched_index < expected_count {
                 false -> ACCESS_VIEW_STATUS_UNEXPECTED,
                 true ->
-                    match seen_flags[matched_index] {
+                    match handles[matched_index] != 0u64 {
                         true -> ACCESS_VIEW_STATUS_DUPLICATE,
                         false -> {
-                            seen_flags[matched_index] = true;
-                            match seen_count < expected_count {
-                                true ->
-                                    validate_establishment_keys_loop(
-                                        sorted_expected_keys,
-                                        expected_count,
-                                        establishments,
-                                        establishment_count,
-                                        establishment_index + 1u64,
-                                        seen_flags,
-                                        seen_count + 1u64
-                                    ),
-                                false -> ACCESS_VIEW_STATUS_DUPLICATE
-                            }
+                            handles[matched_index] = establishment_index + 1u64;
+                            validate_establishment_keys_loop(
+                                sorted_expected_keys,
+                                expected_count,
+                                establishments,
+                                establishment_count,
+                                establishment_index + 1u64,
+                                handles
+                            )
                         }
                     }
             }
@@ -366,19 +359,21 @@ machine check_establishment_aliasing_outer_loop(
     }
 }
 
+// Supply zeroed slots in expected key order. Each match records the
+// one-based index of its establishment, leaving missing inputs at zero.
 public machine validate_access_view_establishments(
     segments: @[u32],
     sorted_expected_keys: @[u64],
     expected_count: u64,
     establishments: @[AccessViewEstablishmentRow],
     establishment_count: u64,
-    seen_flags: @mutable [bool]
+    handles: @mutable [u64]
 ) -> u8
     requires expected_count <= sorted_expected_keys.length
-    requires expected_count <= seen_flags.length
+    requires expected_count <= handles.length
     requires establishment_count <= establishments.length
 {
-    let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, seen_flags, 0u64);
+    let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, handles);
     match key_status == ACCESS_VIEW_STATUS_OK {
         false -> key_status,
         true -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, 0u64)
