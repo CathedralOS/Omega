@@ -307,8 +307,14 @@ each observation using its own operand inventory.
 
 An argument with a known literal at the visit requires the same
 64-bit word at output. Follow at most 64 uniquely defined integer
-registers in the call's block through earlier CopyI64 instructions
-to a materialization. Count changed source IDs, transport registers and scratch registers
+registers through CopyI64 to a materialization. The immediate argument
+writer must precede the call in its block. For each older writer in a
+different block, require a body instruction. In the flow2 graph, the
+immediate use must be reachable from entry and become unreachable
+when the writer block is removed. Include edge definitions in the
+uniqueness check. Among matched words, report chains crossing blocks
+at the visit and chains first crossing at output separately.
+Count changed source IDs, transport registers and scratch registers
 separately and fail the final identity check even if their words match.
 This comparison alone cannot establish the identity of equal-valued
 operands, a proof transfer or the sign of an immediate spelling.

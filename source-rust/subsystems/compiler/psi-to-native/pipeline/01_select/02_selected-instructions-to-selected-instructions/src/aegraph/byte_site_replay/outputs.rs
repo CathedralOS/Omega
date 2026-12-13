@@ -32,14 +32,19 @@ struct Observation {
 struct Value {
     origin: ScalarOrigin,
     literal: Option<u64>,
+    crossed: bool,
 }
 
 fn values(input: &Input, scalars: &[ScalarInput]) -> Vec<Value> {
     scalars
         .iter()
-        .map(|scalar| Value {
-            origin: scalar.origin,
-            literal: input.call_literal(scalar),
+        .map(|scalar| {
+            let literal = input.call_literal(scalar);
+            Value {
+                origin: scalar.origin,
+                literal: literal.map(|(word, _)| word),
+                crossed: literal.is_some_and(|(_, crossed)| crossed),
+            }
         })
         .collect()
 }
@@ -197,9 +202,11 @@ impl Audit {
         }
         assert!(outputs.is_empty(), "extra final observations");
         eprintln!(
-            "DAG final operands functions={functions} scalar_registers={} literal_pairs={} missing_literals={} changed_origins={} different_ids={} transports={} scratch={} changed_equal_literals={} changed_unresolved={}",
+            "DAG final operands functions={functions} scalar_registers={} literal_pairs={} crossing_at_visit={} local_to_crossing={} missing_literals={} changed_origins={} different_ids={} transports={} scratch={} changed_equal_literals={} changed_unresolved={}",
             totals.checked,
             totals.literals,
+            totals.crossing_at_visit,
+            totals.local_to_crossing,
             totals.missing,
             totals.changed,
             totals.changed - totals.transports - totals.scratch,
@@ -221,6 +228,8 @@ impl Audit {
 struct Totals {
     checked: usize,
     literals: usize,
+    crossing_at_visit: usize,
+    local_to_crossing: usize,
     missing: usize,
     changed: usize,
     transports: usize,
@@ -242,6 +251,8 @@ impl Totals {
             };
             assert_eq!(before, after, "changed final scalar constant");
             self.literals += 1;
+            self.crossing_at_visit += usize::from(original.crossed);
+            self.local_to_crossing += usize::from(!original.crossed && retained.crossed);
             self.shared += usize::from(changed);
         }
     }
@@ -293,6 +304,7 @@ mod tests {
             audit.visits[0].values.push(Value {
                 origin: ScalarOrigin::Matching,
                 literal: Some(3),
+                crossed: false,
             });
             audit.outputs.push(Observation {
                 serial: 2,
@@ -301,6 +313,7 @@ mod tests {
                 values: vec![Value {
                     origin,
                     literal: word,
+                    crossed: false,
                 }],
             });
             audit.finish(&plans)
@@ -381,6 +394,7 @@ mod tests {
             audit.visits[0].values.push(Value {
                 origin: ScalarOrigin::Matching,
                 literal: Some(3),
+                crossed: false,
             });
             audit.start(2, 7, "i19.6,i21.6,t22,", &plans);
             audit.record(&format!("DAGFINAL1 2 7 0~0~u64~{}~None~None~;!MaterializeI64{{value:Unsigned({word})}}~~0,~v1,;CallUnit{{target:{target}}}~0,~~v1,;~~~;!",origin.replace(' ',"")), &plans);
