@@ -1892,6 +1892,11 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
             for &a in arguments {
                 visit(a);
             }
+            if let AbstractOperation::CallStructural { callee, .. } = op
+                && let Some(selector) = callee.selector()
+            {
+                visit(selector);
+            }
         }
         AbstractOperation::Jump { bindings, .. } => {
             for b in bindings {
@@ -1970,6 +1975,45 @@ fn substitute_op(
         }
         AbstractOperation::FloatResultPolicy { policy, .. } => {
             policy.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
+        }
+        AbstractOperation::Call { arguments, .. } => {
+            for argument in arguments {
+                sub_val(argument, val_map);
+            }
+        }
+        AbstractOperation::CallStructural {
+            arguments,
+            structural_arguments,
+            ..
+        }
+        | AbstractOperation::BoundaryCall {
+            arguments,
+            structural_arguments,
+            ..
+        }
+        | AbstractOperation::InvokeNoNormal {
+            arguments,
+            structural_arguments,
+            ..
+        }
+        | AbstractOperation::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            ..
+        } => {
+            for argument in arguments {
+                sub_val(argument, val_map);
+            }
+            for argument in structural_arguments {
+                sub_arg(argument, place_map);
+            }
+            if let AbstractOperation::CallStructural {
+                callee: AbstractCallTarget::Callable { callee, .. },
+                ..
+            } = op
+            {
+                sub_val(callee, val_map);
+            }
         }
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. } => {
@@ -4044,6 +4088,73 @@ mod tests {
                 "{argument:?}"
             );
         }
+    }
+
+    #[test]
+    fn exit_call_keeps_argument_order_and_remaps_each_use_of_the_final_counter() {
+        let mut function = build_two_loop_function(false, false, false, false);
+        let producer = function.block(blk(2)).unwrap().parameters[0].value;
+        let consumer = function.block(blk(5)).unwrap().parameters[0].value;
+        function.blocks[6].operations.insert(
+            0,
+            AbstractOperation::Call {
+                psi_operation: op_id(99),
+                suspension_crossing: None,
+                result: val(99),
+                scalar_type: u64_ty(),
+                callee: MachineId::new(2).unwrap(),
+                arguments: vec![consumer, val(1), consumer],
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        assert_eq!(fuse_adjacent_counted_loops(&mut function), 1);
+        let AbstractOperation::Call { arguments, .. } =
+            &function.block(blk(7)).unwrap().operations[0]
+        else {
+            panic!("expected exit call")
+        };
+        assert_eq!(arguments, &[producer, val(1), producer]);
+    }
+
+    #[test]
+    fn exit_indirect_call_remaps_selector_arguments_and_indexed_place() {
+        let mut argument = whole_arg(place(3));
+        argument.path.push(StructuralPathSegment::RuntimeIndex {
+            index: val(4),
+            obligation: obl(1),
+        });
+        let mut call = AbstractOperation::CallStructural {
+            psi_operation: op_id(99),
+            suspension_crossing: None,
+            callee: AbstractCallTarget::Callable {
+                callee: val(1),
+                contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            },
+            opening: None,
+            arguments: vec![val(2), val(4)],
+            structural_arguments: vec![argument],
+            claim_transfers: Vec::new(),
+            result: AbstractStructuralCallResult::Unit,
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        };
+        let values = [(val(1), val(5)), (val(4), val(6))].into_iter().collect();
+        let places = [(
+            place(3),
+            PlaceTarget {
+                place: place(7),
+                param_decl: None,
+            },
+        )]
+        .into_iter()
+        .collect();
+        assert!(substitute_op(&mut call, &values, &places));
+        let mut inputs = Vec::new();
+        visit_used_scalar_values(&call, |value| inputs.push(value));
+        assert_eq!(inputs, [val(6), val(2), val(6), val(5)]);
+        assert_eq!(call.invocation_arguments()[0].place, place(7));
+        assert_eq!(call.runtime_indices(), [(val(6), obl(1))]);
     }
 
     #[test]
