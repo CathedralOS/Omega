@@ -1,0 +1,11 @@
+data Token<T> [copy] { first: u8; second: u8; }
+data A = Token<u8>;
+data B = Token<u8>;
+machine read() -> u8 {
+    let B { second as bit, first as _ } = A { first: 16, second: 2 };
+    bit
+}
+machine main() -> u8 {
+    let A { second as high, first as low } = B { first: 1, second: 40 };
+    high | low | read()
+}

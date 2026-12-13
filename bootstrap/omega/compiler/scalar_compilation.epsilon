@@ -212,9 +212,19 @@ data OmegaAliasResolution {
     case Visiting(previous: i32, qualification: i32);
 }
 
+// One identity per distinct closed selection. Fields and layout still
+// belong to the declaring record, whose binders cannot occur in a field.
+data OmegaRecordApplication {
+    declaration: i32;
+    first: i32;
+    second: i32;
+}
+
 data OmegaScalarCompiler {
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
+    application_count: i32;
+    record_applications: [OmegaRecordApplication; 4096];
     // Both access modes share the same table of borrowed scalar types.
     // Only families used behind references need an addressable slot.
     family_reference_count: i32;
@@ -5065,6 +5075,7 @@ machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8],
 
 machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.aliases_ready = 0;
+    self.application_count = 0;
     self.family_reference_count = 0;
     self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
@@ -5288,7 +5299,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine reset_data(index: i32) {
-        transition index < self.parser.data_count {
+        transition index < self.parser.data_count + self.application_count {
             true -> clear_data(index)
             _ -> data_names(0)
         }
@@ -5340,6 +5351,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
+        transition row.static_parameter_count > 0 {
+            true -> template(index, row)
+            _ -> field_scope(index, row)
+        }
+    }
+    machine template(index: i32, row: OmegaDataSyntax) {
+        transition self.fixed_record_template(source, row) {
+            1 -> check_scoped_demanded_data(index + 1)
+            _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine field_scope(index: i32, row: OmegaDataSyntax) {
         transition (self.parser.first_scoped_data_type >= row.start) &&
             (self.parser.first_scoped_data_type < row.end) {
             true -> incomplete(4, self.parser.first_scoped_data_type)
@@ -5347,7 +5370,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine scoped_demanded_counts(index: i32, row: OmegaDataSyntax) {
-        transition (row.static_parameter_count > 0) || (row.lifetime_count > 0) {
+        transition row.lifetime_count > 0 {
             true -> incomplete(4, row.start)
             _ -> check_scoped_demanded_data(index + 1)
         }
@@ -5359,7 +5382,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
-        transition self.resolve_data(source, name.start, name.end) == index {
+        transition self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == index {
             true -> data_namespace(index, name)
             _ -> reject(10, 4, name.start)
         }
@@ -5387,7 +5410,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition true { true -> data_names(index + 1) }
     }
     machine layouts(index: i32) {
-        transition index < self.parser.data_count {
+        transition index < self.parser.data_count + self.application_count {
             true -> layout_demanded(index)
             _ -> reset_machine_layouts(0)
         }
@@ -7202,9 +7225,24 @@ machine OmegaScalarCompiler::resolve_data(
     @mutable self, source: @[u8], start: i32, end: i32
 ) -> i32 {
     let nominal: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data);
-    transition (nominal == -1) && (self.aliases_ready == 1) {
-        true -> alias(self.named_alias_carrier(source, start, end))
-        _ -> return nominal
+    transition (nominal >= 0) && (self.aliases_ready == 1) {
+        true -> concrete(nominal)
+        _ -> selected(nominal)
+    }
+    machine concrete(index: i32) {
+        // A lifetime-bearing declaration must remain visible for arity
+        // checking. Its storage always stops at the scoped data check.
+        transition (self.parser.data_items[index].static_parameter_count == 0) ||
+            (self.parser.data_items[index].lifetime_count > 0) {
+            true -> return index
+            _ -> return -1
+        }
+    }
+    machine selected(index: i32) {
+        transition (index == -1) && (self.aliases_ready == 1) {
+            true -> alias(self.named_alias_carrier(source, start, end))
+            _ -> return index
+        }
     }
     machine alias(carrier: i32) {
         transition carrier >= 100000 { true -> return carrier - 100000 _ -> return -1 }
@@ -7637,7 +7675,7 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
         }
     }
     machine inspect(element: i32, depth: i32) {
-        transition (element >= 100000) && (element - 100000 < self.parser.data_count) {
+        transition (element >= 100000) && (element - 100000 < self.parser.data_count + self.application_count) {
             true -> form(element - 100000, depth, self.layout_depth)
             _ -> array(self.fixed_array_row(element), depth)
         }
@@ -7723,7 +7761,7 @@ machine omega_array_storage_size(count: i32, stride: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::record_layout_size(@mutable self, index: i32, unknown_size: i32) -> i32 {
-    transition (index < self.parser.data_count) && (self.has_known_layout(index) == 1) {
+    transition (index < self.parser.data_count + self.application_count) && (self.has_known_layout(index) == 1) {
         true -> return self.data_sizes[index]
         _ -> return unknown_size
     }
@@ -7739,7 +7777,7 @@ machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 
 // Only completed layout evidence identifies an uninhabited type. The name
 // (including the spelling Never) and an unresolved or failed layout cannot.
 machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
+    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
         true -> record(kind - 100000)
         _ -> return 0
     }
@@ -8009,9 +8047,27 @@ machine OmegaScalarCompiler::payload_free_sum(@mutable self, index: i32) -> i32 
 // authority before any storage is allocated or emitted. Each admitted default
 // predicate is also proved for zero, so zero storage establishes these values.
 machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i32) -> i32 {
-    transition self.demand.types[index] {
-        1 -> status_check()
-        _ -> unsupported()
+    transition index < self.parser.data_count {
+        true -> declaration()
+        _ -> application(self.record_applications[index].declaration)
+    }
+    machine application(owner: i32) {
+        transition self.layout_data(source, owner) {
+            1 -> share(owner)
+            _ -> return 0
+        }
+    }
+    machine share(owner: i32) {
+        self.data_layouts[index] = self.data_layouts[owner];
+        self.data_sizes[index] = self.data_sizes[owner];
+        self.data_copy[index] = self.data_copy[owner];
+        return 1;
+    }
+    machine declaration() {
+        transition self.demand.types[index] {
+            1 -> status_check()
+            _ -> unsupported()
+        }
     }
     machine status_check() {
         transition self.data_layouts[index] {
@@ -8193,7 +8249,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine unbound_field(offset: i32, slot: i32, kind: i32) {
-        transition (kind >= 100000) && (kind - 100000 < self.parser.data_count) {
+        transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
             true -> field_layout(offset, slot, self.data_layouts[kind - 100000])
             _ -> unsupported()
         }
@@ -8788,7 +8844,7 @@ machine OmegaScalarCompiler::record_path_unconstrained(
         }
     }
     machine step(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
-        transition (declaration < self.parser.data_count) &&
+        transition (declaration < self.parser.data_count + self.application_count) &&
             (self.parser.data_items[declaration].requirement_count == 0) {
             true -> next(row, offset, declaration)
             _ -> return 0

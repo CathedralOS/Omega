@@ -493,8 +493,20 @@ identity. Cycles and public signatures that expose private names reject.
 The file directory retains a qualified named carrier until the signature
 or field checker resolves the complete type. Indexed domains such as
 `Run::Live<P, T>` still stop there without granting any access.
-Applied targets, stored lifetimes and explicit multiplicity assertions still
-require additional checking.
+Closed aliases can select a record with one or two unconstrained type
+parameters and named fields independent of those parameters. For example,
+two aliases of `Token<u8>` share one type. An alias of `Token<u32>` has a
+different type even if both records store only a byte. Arguments can name a
+scalar or a non-generic record with an optional predicate-free marker family.
+Each application uses one of the 4,096 record slots. Its key includes the
+record declaration and each argument's carrier and family in order. Only
+the declaring record supplies field offsets, size and copy permission.
+Use the closed alias in signatures and literals. Direct applications in
+signatures, dependent fields, linear custody, stored lifetimes and explicit
+multiplicity assertions still require additional checking.
+[Closed applications](../../../tests/fixtures/bootstrap/compiler_cases/applied_aliases/cases.tsv)
+· [Transparent aliases](../../../wiki/spec/language/generics.md#transparent-type-aliases)
+
 [Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)
 · [Qualified aliases](../../../tests/fixtures/bootstrap/compiler_cases/qualified_aliases/cases.tsv)
 

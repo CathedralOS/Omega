@@ -1,0 +1,8 @@
+domain<T> T::Page;
+data Item [copy] { value: u8; }
+data Token<P, T> [copy] { count: u8; }
+data A = Token<Item in Page, Item>;
+domain<T> T::Block;
+data B = Token<Item in Block, Item>;
+machine read(x: A) -> u8 { x.count }
+machine main() -> u8 { read(B { count: 42 }) }

@@ -1,0 +1,7 @@
+data Wrap [copy] { token: Tag; }
+data Tag = Token<u8>;
+data Token<T> [copy] { value: u8; }
+machine main() -> u8 {
+    let x: Wrap = Wrap { token: Tag { value: 42 } };
+    x.token.value
+}

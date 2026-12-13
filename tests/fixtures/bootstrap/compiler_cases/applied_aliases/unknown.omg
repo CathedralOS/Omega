@@ -1,0 +1,3 @@
+data Token<T> [copy] { value: u8; }
+data Tag = Token<Missing>;
+machine main() -> u8 { 42 }
