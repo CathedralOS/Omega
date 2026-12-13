@@ -1708,14 +1708,16 @@ data OmegaParser {
     transition_statements: [OmegaTransitionStatementSyntax; 16384];
     transition_pattern_fields: [OmegaTransitionPatternFieldSyntax; 16384];
     static_machine_arguments: [OmegaStaticMachineArgumentSyntax; 16384];
-    expressions: [OmegaExpressionSyntax; 16384];
+    // A retained Product file can use the upper half. Pooled syntax,
+    // streaming items and Build evaluation keep their original budgets.
+    body_row_limit: i32;
+    expressions: [OmegaExpressionSyntax; 32768];
     match_arms: [OmegaValueMatchArm; 16384];
     match_arm_count: i32;
     binary_expressions: [OmegaBinaryExpressionSyntax; 16384];
     unary_expressions: [OmegaUnaryExpressionSyntax; 16384];
     indexed_expressions: [OmegaIndexedExpressionSyntax; 16384];
-    // Every range row owns one expression row, so Expressions dominates this
-    // equal-sized arena.
+    // Per-kind tables have independent ceilings.
     range_expressions: [OmegaRangeExpressionSyntax; 16384];
     call_arguments: [i32; 16384];
     struct_literals: [OmegaStructLiteralSyntax; 16384];

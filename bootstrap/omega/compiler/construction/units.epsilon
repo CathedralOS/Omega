@@ -245,7 +245,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
             _ -> return
         }
     }
-    // A single unit that exceeds the 16,384-slot arena still parses with
+    // A single unit that exceeds the per-file arena still parses with
     // per-item streaming resets so real syntax/lexical diagnostics surface
     // instead of a false pooled table ceiling.
     machine stream_large_unit(unit: i32) {
@@ -1143,6 +1143,7 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
 // file. Keep the syntax and diagnostics together when publishing it back.
 machine OmegaScalarCompiler::parse_construction_suffix(@mutable self, source: @[u8], unit: i32, start: i32) {
     let parser: OmegaParser = self.parser;
+    parser.body_row_limit = 32768;
     parser.append_unit(source[0..parser.sources.units[unit].end], start);
     self.parser = parser;
 }
