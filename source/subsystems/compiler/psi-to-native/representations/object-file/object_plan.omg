@@ -238,8 +238,7 @@ machine sort_digests(
 ) {
     match buf.length > 1u64 {
         true -> outer(buf, 1u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine outer(
@@ -252,11 +251,15 @@ machine sort_digests(
         transition i < buf.length {
             true -> {
                 let key: [u8; 32] = buf[i];
-                shift(buf, key, i);
+                match i > 0u64 && digest32_cmp(@buf[i - 1u64], @key) > 0i8 {
+                    true -> {
+                        shift(buf, key, i);
+                    },
+                    _ -> {}
+                };
                 outer(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -355,27 +358,38 @@ machine u64_slices_eq(
     }
 }
 
-machine copy_u64s_is_sorted(
+machine u64s_is_sorted(
+    src: @[u64],
+    item_index: u64
+) -> bool
+    requires item_index <= src.length
+    terminates by src.length - item_index
+{
+    transition src.length > 1u64 && item_index < src.length - 1u64 {
+        true ->
+            match src[item_index] <= src[item_index + 1u64] {
+                true -> u64s_is_sorted(src, item_index + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine copy_u64s(
     dst: @mutable [u64],
     src: @[u64],
-    i: u64,
-    sorted: bool
-) -> bool
+    item_index: u64
+)
     requires src.length <= dst.length
-    requires i <= src.length
-    terminates by src.length - i
+    requires item_index <= src.length
+    terminates by src.length - item_index
 {
-    transition i < src.length {
+    transition item_index < src.length {
         true -> {
-            let v: u64 = src[i];
-            dst[i] = v;
-            let next_sorted: bool = match sorted && i > 0u64 {
-                true -> src[i - 1u64] <= v,
-                _ -> sorted
-            };
-            copy_u64s_is_sorted(dst, src, i + 1u64, next_sorted)
+            dst[item_index] = src[item_index];
+            copy_u64s(dst, src, item_index + 1u64)
         },
-        _ -> sorted
+        _ -> {}
     }
 }
 
@@ -384,8 +398,7 @@ machine sort_u64s(
 ) {
     match buf.length > 1u64 {
         true -> outer(buf, 1u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine outer(
@@ -398,11 +411,15 @@ machine sort_u64s(
         transition i < buf.length {
             true -> {
                 let key: u64 = buf[i];
-                shift(buf, key, i);
+                match i > 0u64 && buf[i - 1u64] > key {
+                    true -> {
+                        shift(buf, key, i);
+                    },
+                    _ -> {}
+                };
                 outer(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -469,15 +486,13 @@ public machine check_bindings(
                                         true -> {
                                             sort_digests(@mutable scratch_enc[0u64..n_imp]);
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     match !sym_sorted {
                                         true -> {
                                             sort_digests(@mutable scratch_sym[0u64..n_imp]);
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     match digests_equal_and_strictly_increasing(@scratch_enc[0u64..n_imp], @scratch_sym[0u64..n_imp]) {
                                         true -> BINDINGS_OK,
@@ -506,13 +521,13 @@ public machine check_bindings(
                 match u64_slices_eq(function_ref_hashes, expected_private_refs) {
                     true -> BINDINGS_OK,
                     _ ->
-                        match n_ref <= scratch_refs.length {
-                            false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
-                            true -> {
-                                let already_sorted: bool = copy_u64s_is_sorted(@mutable scratch_refs[0u64..n_ref], function_ref_hashes, 0u64, true);
-                                match already_sorted {
-                                    true -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
-                                    _ -> {
+                        match u64s_is_sorted(function_ref_hashes, 0u64) {
+                            true -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
+                            _ ->
+                                match n_ref <= scratch_refs.length {
+                                    false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
+                                    true -> {
+                                        copy_u64s(@mutable scratch_refs[0u64..n_ref], function_ref_hashes, 0u64);
                                         sort_u64s(@mutable scratch_refs[0u64..n_ref]);
                                         match u64_slices_eq(@scratch_refs[0u64..n_ref], expected_private_refs) {
                                             true -> BINDINGS_OK,
@@ -520,7 +535,6 @@ public machine check_bindings(
                                         }
                                     }
                                 }
-                            }
                         }
                 }
         }
