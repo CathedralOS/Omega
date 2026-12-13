@@ -162,8 +162,7 @@ machine copy_u64_loop(
     terminates by src.length - idx
 {
     match idx < src.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_u64_loop(src, dst, idx + 1u64)
@@ -171,49 +170,97 @@ machine copy_u64_loop(
     }
 }
 
-machine insert_u64_loop(
-    arr: @mutable [u64],
-    val: u64,
-    pos: u64
+machine sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= values.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = arr[pos - 1u64];
-            match val < prev {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_u64_loop(arr, val, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = val;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u64(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_loop(
-    arr: @mutable [u64],
-    len: u64,
-    idx: u64
+machine build_u64_heap(
+    values: @mutable [u64],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires value_count <= values.length
+    requires remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: u64 = arr[idx];
-            insert_u64_loop(arr, cur, idx);
-            sort_u64_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, root_index, value_count, 64u64);
+            build_u64_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u64_heap(
+    values: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, 0u64, last_index, 64u64);
+            drain_u64_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(values, value_count / 2u64, value_count);
+            drain_u64_heap(values, value_count)
         }
     }
 }
@@ -253,7 +300,7 @@ public machine normalize_retirements(
             match identities.length <= 1u64 || is_strictly_ascending_u64_loop(identities, 0u64) {
                 true -> RetirementsOutcome { error: REFL_OK, count: identities.length },
                 false -> {
-                    sort_u64_loop(out, identities.length, 0u64);
+                    sort_u64_heapsort(out, identities.length);
                     match has_dup_sorted_u64_loop(@out[..], identities.length, 0u64) {
                         true -> RetirementsOutcome { error: REFL_ERR_REPEATED_RETIRED, count: 0u64 },
                         false -> RetirementsOutcome { error: REFL_OK, count: identities.length }
@@ -314,49 +361,104 @@ machine scan_numbering_loop(
     }
 }
 
-machine insert_member_loop(
+machine reflected_member_lt(
+    left_member: ReflectedMember,
+    right_member: ReflectedMember
+) -> bool {
+    left_member.identity < right_member.identity || (left_member.identity == right_member.identity && left_member.declaration_position < right_member.declaration_position)
+}
+
+machine sift_down_members_by_identity(
     members: @mutable [ReflectedMember],
-    m: ReflectedMember,
-    pos: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < members.length
-    terminates by pos
+    requires heap_count <= members.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            members[0u64] = m;
-        },
-        false -> {
-            let prev: ReflectedMember = members[pos - 1u64];
-            match m.identity < prev.identity {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < members.length {
+                false -> {},
                 true -> {
-                    members[pos] = prev;
-                    insert_member_loop(members, m, pos - 1u64)
-                },
-                false -> {
-                    members[pos] = m;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < members.length {
+                        true ->
+                            match reflected_member_lt(members[left_child], members[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match reflected_member_lt(members[root_index], members[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: ReflectedMember = members[root_index];
+                            members[root_index] = members[best_child];
+                            members[best_child] = saved_root;
+                            sift_down_members_by_identity(members, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_members_by_identity_loop(
+machine build_members_by_identity_heap(
     members: @mutable [ReflectedMember],
-    len: u64,
-    idx: u64
+    remaining_roots: u64,
+    member_count: u64
 )
-    requires len <= members.length
-    requires idx <= len
-    terminates by len - idx
+    requires member_count <= members.length
+    requires remaining_roots <= member_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: ReflectedMember = members[idx];
-            insert_member_loop(members, cur, idx);
-            sort_members_by_identity_loop(members, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_members_by_identity(members, root_index, member_count, 64u64);
+            build_members_by_identity_heap(members, root_index, member_count)
+        }
+    }
+}
+
+machine drain_members_by_identity_heap(
+    members: @mutable [ReflectedMember],
+    heap_count: u64
+)
+    requires heap_count <= members.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_member: ReflectedMember = members[0u64];
+            members[0u64] = members[last_index];
+            members[last_index] = top_member;
+            sift_down_members_by_identity(members, 0u64, last_index, 64u64);
+            drain_members_by_identity_heap(members, last_index)
+        }
+    }
+}
+
+machine sort_members_by_identity_heapsort(
+    members: @mutable [ReflectedMember],
+    member_count: u64
+)
+    requires member_count <= members.length
+{
+    match member_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_members_by_identity_heap(members, member_count / 2u64, member_count);
+            drain_members_by_identity_heap(members, member_count)
         }
     }
 }
@@ -427,10 +529,9 @@ public machine canonical_order_members(
                 false -> {
                     match !scan.already_sorted {
                         true -> {
-                            sort_members_by_identity_loop(members, len, 0u64);
+                            sort_members_by_identity_heapsort(members, len);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match len <= 4096u64 && retired_len <= 4096u64 {
                         false -> REFL_ERR_CAPACITY,
