@@ -280,8 +280,11 @@ python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/i
 ```
 
 The observer keeps every original package, dependency edge and Build file. Its
-nine Product files supply the entry, fixture namespace and service declarations
-used by the requesting Builds. It executes the root's preparing stage through
+13 Product files supply the entry, fixture namespace, services, native
+provider and POSIX loader declarations used by the requesting Builds.
+The loader lives under `source/library/system/` but has its own package
+root. Each scoped file must match its Product owner, path and bytes in the
+ordinary plan. The observer executes the root's preparing stage through
 the ordinary constructor sequence and runs the original successor and the
 ordinary package Build bodies. For each issuing package the comparison matches
 its reached path or bundled-source registration to the supplier's captured root
@@ -302,6 +305,43 @@ reports matched byte for byte (SHA-256
 `dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
 The system package's platform provider installation and the final Product declaration join remain
 separate checks.
+
+To compile the same observer before an Omega binary exists, prepare its
+Epsilon source and support bytes from the verified replay. Use the
+[constructor publication steps](#publish-a-constructor-for-the-selected-hosted-product)
+with `observer.epsilon` as the source and the prepared directory for
+`whole_request.py --frame-result`. Run the compiled observer against the
+same replay from the same checkout.
+
+```sh
+python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/prepared" --prepare
+# Compile "$work/prepared/observer.epsilon" through Epsilon, Delta and Gamma.
+python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/issued-native" \
+  --constructor "$observer" --seconds 900
+cmp "$work/prepared/observer.epsilon" "$work/issued-native/observer.epsilon"
+cmp "$work/prepared/scoped.bin" "$work/issued-native/scoped.bin"
+```
+
+The compiled route requires a refusal on a truncated deployment before
+checking the complete observation against the ordinary plan. Keep the
+compiler inputs and intermediate outputs to establish the executable's origin.
+
+The observer asks the Epsilon compiler for the [boundary service parents](../../../wiki/spec/build/calling_plans.md)
+of each checked declaration. For example, the loader's `ForeignCodeExecution`
+also contributes `Unsafe`. The report retains the two source coordinates
+and counts each distinct declaration once per dependency. The comparison
+checks the service count on each edge, exact core identities and deferred
+operand paths. It records the planner's package-owned identities separately.
+
+On macOS ARM64 the compiled Epsilon observer at `b89a9058f60` ran twice on
+the `cffe9d4be687` deployment. The 259,355-byte scoped packet retained all
+35 packages and 36 Build files. The 33 ordinary Builds ran 256 statements
+and issued 115 test-group requests. The comparison matched all 72 Product
+edges, the root's 18 group requests and ten optimization choices. The 17
+authored service references contributed 18 entries with the inherited parent.
+Both observations contained the same 5,889 bytes (SHA-256
+`8ba316a5158cd4b4131ca0b569984b22506106b133d426bb23b65563e909141b`).
+The observer stops before full Product admission and platform execution.
 
 The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,

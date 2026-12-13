@@ -71,6 +71,12 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         self.compiler.build.first_test_formation = -1;
         self.compiler.build.calls_active[first] = 0;
         self.compiler.reset_build_optimizations();
+        transition self.compiler.check_service_declarations(source) {
+            1 -> run(first)
+            _ -> self.console.exit_process(18)
+        }
+    }
+    machine run(first: i32) {
         transition self.compiler.run_build_body(source, row.supplier, first, 1) { 1 -> publish(first) _ -> self.console.exit_process(15) }
     }
     machine publish(first: i32) {
@@ -114,9 +120,13 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
     machine service(index: i32, first: i32, count: i32) {
         transition self.compiler.build.services[first] {
             GroundServiceReference::Unexecuted -> self.console.exit_process(17)
-            GroundServiceReference::Checked{coordinate} -> service_location(index, first, count, 0, coordinate, 0)
+            GroundServiceReference::Checked{coordinate} -> checked_service(index, first, count, coordinate)
             GroundServiceReference::Deferred{formation} -> deferred(index, first, count, self.compiler.dependency_reach.formations[formation].site)
         }
+    }
+    machine checked_service(index: i32, first: i32, count: i32, coordinate: i32) {
+        self.observe_checked_service(coordinate);
+        transition true { true -> services(index, first + 1, count - 1) }
     }
     machine deferred(index: i32, first: i32, count: i32, site: OmegaRelativeSpan) {
         transition true { true -> service_location(index, first, count, 1, site.start, site.end) }
@@ -126,4 +136,47 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         transition true { true -> services(index, first + 1, count - 1) }
     }
     machine finish() { self.compiler.parser.sources.unit_count = self.compiler.parser.sources.unit_count - 1; }
+}
+
+// The ordinary handoff reports the closure of each checked service. Keep
+// the authored declaration first, followed by each distinct ancestor from
+// the compiler's reach graph. Zero terminates the list since a trait name
+// always follows its declaration keywords.
+machine Main::observe_checked_service(@mutable self, coordinate: i32) {
+    transition true { true -> find(0) }
+    machine find(index: i32) {
+        transition index < self.compiler.parser.boundary_trait_count {
+            true -> candidate(index)
+            _ -> self.console.exit_process(19)
+        }
+    }
+    machine candidate(index: i32) {
+        transition self.compiler.parser.boundary_traits[index].name.start == coordinate {
+            true -> begin(index)
+            _ -> find(index + 1)
+        }
+    }
+    machine begin(child: i32) {
+        self.observe_word(0);
+        self.observe_word(coordinate);
+        self.compiler.service_parents.begin_queries(self.compiler.parser.boundary_trait_count);
+        transition true { true -> ancestor(child, 0) }
+    }
+    machine ancestor(child: i32, index: i32) {
+        transition index < self.compiler.parser.boundary_trait_count {
+            true -> query(child, index)
+            _ -> self.observe_word(0)
+        }
+    }
+    machine query(child: i32, index: i32) {
+        self.compiler.service_parents.select_ancestor(index);
+        transition (child != index) && (self.compiler.service_parents.contributes(child) == 1) {
+            true -> publish(child, index)
+            _ -> ancestor(child, index + 1)
+        }
+    }
+    machine publish(child: i32, index: i32) {
+        self.observe_word(self.compiler.parser.boundary_traits[index].name.start);
+        transition true { true -> ancestor(child, index + 1) }
+    }
 }

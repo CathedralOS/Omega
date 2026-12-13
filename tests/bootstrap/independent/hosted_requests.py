@@ -8,7 +8,7 @@ import struct
 
 import construct
 from hosted_build_stage import span
-from process_domain import ROOT, embedding, epsilon_request, execute, pack
+from process_domain import ROOT, add_invocation_budget, embedding, epsilon_request, execute, pack
 from replay_hosted_build import check_deployment
 
 # The selected stage uses these declaration bodies to resolve its entry and
@@ -16,12 +16,16 @@ from replay_hosted_build import check_deployment
 SCOPE = {
     'source/application/main.omg',
     'source/application/app_test_fixtures.omg',
+    'source/application/cli/live_native_provider.omg',
     'source/library/core/authority/filesystem_authority.omg',
     'source/library/core/authority/process_authority.omg',
     'source/library/core/concurrency/wait_wake.omg',
+    'source/library/core/memory/unsafe.omg',
     'source/library/core/process/process_exit.omg',
     'source/library/core/types/never.omg',
     'source/library/system/time_host.omg',
+    'source/library/system/targets/linux_x86_64/posix_loader/native_frame.omg',
+    'source/library/system/targets/linux_x86_64/posix_loader/posix_loader.omg',
     'source/library/system/virtual_memory.omg',
 }
 
@@ -44,7 +48,7 @@ def project(replay):
     arena = source_arena(packet)
     plan_rows = [tuple(line.split('\t')) for line in plan.decode().splitlines()]
     check_deployment(plan_rows, packet, manifest)
-    planned = {(row[1], row[-1]) for row in plan_rows if row[0] == 'source'}
+    planned = {(row[1], row[2], row[-1]) for row in plan_rows if row[0] == 'source' and row[3] == 'Product'}
     packages = manifest['packages']
     units, paths, source_files = [], [], []
     for unit in manifest['units']:
@@ -52,8 +56,12 @@ def project(replay):
         if path not in SCOPE:
             continue
         body = span(arena, unit['start'], unit['end'])
-        logical = path.replace('source/library/', 'installed/', 1)
-        if (logical, construct.digest(body)) not in planned:
+        # A path dependency can live inside system's tree and still have
+        # its own source root. Only core and system use installed paths.
+        package = packages[owner]
+        logical = path.replace('source/library/', 'installed/', 1) if package['role'] else path
+        requester = '-' if package['role'] == 1 else package['name']
+        if (logical, requester, construct.digest(body)) not in planned:
             raise ValueError(f'the ordinary planner did not select {path} with the captured bytes')
         units.append((owner, body))
         paths.append(str(Path(path).relative_to(packages[owner]['root'])))
@@ -133,10 +141,20 @@ def check(observation, projected, packages, builds, ordinary_groups, edges, sour
             observed_edges.append((owner, supplier, packages[supplier]['name']))
             services = []
             for _ in range(next(words)):
-                kind, start_site, end_site = next(words), next(words), next(words)
-                if kind == 0 and end_site == 0:
-                    services.append(service_declaration(arena, start_site, sources))
-                elif kind == 1 and start <= start_site < end_site <= start + len(body):
+                kind, start_site = next(words), next(words)
+                if kind == 0:
+                    service = service_declaration(arena, start_site, sources)
+                    parents = []
+                    while parent := next(words):
+                        declaration = service_declaration(arena, parent, sources)
+                        if parent == start_site or declaration in parents:
+                            raise ValueError(f'repeated service ancestor in {filename}')
+                        parents.append(declaration)
+                    services.append(dict(service, parents=parents))
+                elif kind == 1:
+                    end_site = next(words)
+                    if not start <= start_site < end_site <= start + len(body):
+                        raise ValueError(f'deferred service escaped Build source {filename}')
                     services.append(dict(deferred=span(arena, start_site, end_site).decode(),
                                          source=filename, byte=start_site - start))
                 else:
@@ -177,11 +195,23 @@ def compare_reach(replay, result, expected_digest):
             key = (record['package'], supplier, supplier)
             declared = registration['services']
             normal = identities.get(key, [])
-            if key not in edge_rows or key in matched or len(declared) != len(normal):
+            # A checked parent can be reached through several children on
+            # one edge. The planner records each declaration only once.
+            checked = {(item['source'], item['byte']): item['name']
+                       for child in declared if 'deferred' not in child
+                       for item in [child, *child['parents']]}
+            paths = sorted(item['deferred'] for item in declared if 'deferred' in item)
+            if key not in edge_rows or key in matched or len(checked) + len(paths) != len(normal):
                 raise ValueError(f'issued service count or requester differs: {key}')
             matched.add(key)
-            if sorted(item['deferred'] for item in declared if 'deferred' in item) != sorted(deferred.get(key, [])):
+            if paths != sorted(deferred.get(key, [])):
                 raise ValueError(f'issued deferred Product service paths differ: {key}')
+            for (source, _), name in checked.items():
+                if source.startswith('source/library/core/'):
+                    identity = (rf'trait-application(declaration(nominal\(toolchain-owner\,path\({name}\)\)),'
+                                'arguments(),lifetimes())')
+                    if identity not in normal:
+                        raise ValueError(f'issued core service identity differs: {key} {name}')
             registration['ordinary_service_identities'] = normal
             registration['ordinary_deferred_service_paths'] = deferred.get(key, [])
     if matched != edge_rows or (identities.keys() | deferred.keys()) - matched:
@@ -192,13 +222,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('replay', type=Path, help='complete replay_hosted_build.py --test-group-requests --dependency-reach output')
     parser.add_argument('output', type=Path)
-    parser.add_argument('--evaluator', type=Path, required=True)
+    route = parser.add_mutually_exclusive_group(required=True)
+    route.add_argument('--evaluator', type=Path)
+    route.add_argument('--prepare', action='store_true', help='prepare the scoped Epsilon source for compilation')
+    route.add_argument('--constructor', type=Path, help='native executable built from the prepared observer.epsilon')
+    add_invocation_budget(parser)
     args = parser.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True)
     report, projected, roots, packages, builds, groups, edges, sources = project(args.replay)
     (work / 'scoped.bin').write_bytes(projected)
-    evaluator = pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
     compiler = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
     driver = embedding(compiler, projected, roots)
     hook = b'1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))'
@@ -207,18 +240,29 @@ def main():
     driver = driver.replace(hook, b'1 -> return self.observe_hosted_builds(source, prepared, row)')
     driver += (ROOT / 'tests/bootstrap/independent/hosted_build_stage.epsilon').read_bytes()
     driver += Path(__file__).with_suffix('.epsilon').read_bytes()
-    frame = epsilon_request(evaluator, driver, projected)
-    code, observation = execute(args.evaluator.resolve(), frame)
+    (work / 'observer.epsilon').write_bytes(driver)
+    if args.prepare:
+        pack('bootstrap/delta/compiler/support/support.gamma.sources', work / 'support.bin')
+        return
+    runner = (args.evaluator or args.constructor).resolve()
+    frame = projected
+    if args.evaluator:
+        evaluator = pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
+        frame = epsilon_request(evaluator, driver, projected)
+    elif execute(runner, projected[:-1], args.seconds) != (0, struct.pack('<BI', 0, 3)):
+        raise ValueError('compiled observer did not refuse a truncated deployment')
+    code, observation = execute(runner, frame, args.seconds)
     (work / 'observation.bin').write_bytes(observation)
     if code:
-        raise ValueError(f'seed-derived evaluator exited {code}')
+        raise ValueError(f'Build observer exited {code}')
     results = check(observation, projected, packages, builds, groups, edges, sources, report['optimization_mask'])
     compare_reach(args.replay, results, report['dependency_reach_sha256'])
     output = dict(revision=report['revision'], complete_deployment=report['packet_sha256'],
                   scoped_deployment=construct.digest(projected), request=construct.digest(frame),
-                  evaluator=construct.digest(args.evaluator.read_bytes()), observation=construct.digest(observation),
+                  observer_source=construct.digest(driver), observation=construct.digest(observation),
                   ordinary_graph=report['plan_sha256'], ordinary_groups=report['test_group_requests_sha256'],
                   ordinary_reach=report['dependency_reach_sha256'], packages=list(results.values()))
+    output['evaluator' if args.evaluator else 'constructor'] = construct.digest(runner.read_bytes())
     (work / 'result.json').write_text(json.dumps(output, indent=2) + '\n')
     print(f'{len(results)} authored Builds, {len(edges)} matched dependency registrations, {len(groups)} root test groups')
 
