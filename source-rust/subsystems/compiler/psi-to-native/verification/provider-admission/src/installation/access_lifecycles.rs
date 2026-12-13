@@ -20,7 +20,7 @@ use crate::{
 use diagnostics::Diagnostic;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
-use semantic_vocabulary::{InvocationSite, MachineId, OperationId, StructuralTypeId};
+use semantic_vocabulary::{InvocationSite, MachineId, OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::{
     CheckedBoundaryExecution, OperationKind, StructuralAccess, StructuralArgument,
     StructuralFieldDeclaration, StructuralTypeShape, TerminalAccessLifecycleExecution,
@@ -604,19 +604,24 @@ fn require_image_contract(
     {
         return Err("native lifecycle image field is absent");
     }
-    require_runtime_value(module, plan.schema, &mut Vec::new(), &mut Vec::new())
+    require_runtime_value(
+        module,
+        plan.schema,
+        &mut Vec::new(),
+        &mut arena::IdSet::new(),
+    )
 }
 
 fn require_runtime_value(
     module: &TerminalModule,
     root: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
-    verified_types: &mut Vec<StructuralTypeId>,
+    verified_types: &mut arena::IdSet<StructuralTypeId>,
 ) -> Result<(), &'static str> {
     if active.contains(&root) {
         return Err("native lifecycle value has cyclic inline storage");
     }
-    if verified_types.binary_search(&root).is_ok() {
+    if verified_types.contains(root) {
         return Ok(());
     }
     active.push(root);
@@ -645,9 +650,7 @@ fn require_runtime_value(
         _ => {}
     }
     active.pop();
-    if let Err(insert_index) = verified_types.binary_search(&root) {
-        verified_types.insert(insert_index, root);
-    }
+    verified_types.insert(root);
     Ok(())
 }
 
@@ -655,7 +658,7 @@ fn require_fields(
     module: &TerminalModule,
     fields: &[StructuralFieldDeclaration],
     active: &mut Vec<StructuralTypeId>,
-    verified_types: &mut Vec<StructuralTypeId>,
+    verified_types: &mut arena::IdSet<StructuralTypeId>,
 ) -> Result<(), &'static str> {
     for field in fields {
         if field.relevance.is_erased() {
@@ -835,7 +838,7 @@ fn resolve_unchanged_consumed_storage(
     supplied: &DescriptorPayloadTarget,
 ) -> Result<(DescriptorPayloadTarget, DescriptorPosition), &'static str> {
     let caller = machine.id;
-    let mut visited = Vec::new();
+    let mut visited: arena::IdSet<PlaceId> = arena::IdSet::new();
     let mut current_position = position;
     loop {
         let consumed = argument_storage(
@@ -859,16 +862,8 @@ fn resolve_unchanged_consumed_storage(
         if location.root != current_backing.place {
             return Ok((consumed, current_position));
         }
-        if visited
-            .last()
-            .is_none_or(|&last| last < current_backing.place)
-        {
-            visited.push(current_backing.place);
-        } else {
-            match visited.binary_search(&current_backing.place) {
-                Ok(_) => return Ok((consumed, current_position)),
-                Err(pos) => visited.insert(pos, current_backing.place),
-            }
+        if !visited.insert(current_backing.place) {
+            return Ok((consumed, current_position));
         }
         let mut producers = graph_machine
             .payload_producers
@@ -923,7 +918,7 @@ fn resolve_unchanged_profile_producer(
     mut current_query: descriptor_results::DescriptorContentsQuery,
 ) -> Result<descriptor_results::ProducedPayloadVersion, &'static str> {
     let caller = machine.id;
-    let mut visited = Vec::new();
+    let mut visited: arena::IdSet<PlaceId> = arena::IdSet::new();
     let mut current_position = position;
     loop {
         match descriptor_results::unchanged_payload_producer(
@@ -952,13 +947,8 @@ fn resolve_unchanged_profile_producer(
                 if !location.path.is_empty() {
                     return Err(error);
                 }
-                if visited.last().is_none_or(|&last| last < location.root) {
-                    visited.push(location.root);
-                } else {
-                    match visited.binary_search(&location.root) {
-                        Ok(_) => return Err(error),
-                        Err(pos) => visited.insert(pos, location.root),
-                    }
+                if !visited.insert(location.root) {
+                    return Err(error);
                 }
                 let mut producers = graph_machine
                     .payload_producers
