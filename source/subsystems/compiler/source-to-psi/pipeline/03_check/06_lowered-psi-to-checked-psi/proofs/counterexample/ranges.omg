@@ -1177,3 +1177,574 @@ public machine relax_var_orders_csr_worklist(
         false -> {}
     };
 }
+
+public data DirectedEquationRule [copy] {
+    subject_slot: u64;
+    input_start: u64;
+    input_end: u64;
+}
+
+// 1:1 port of `counterexample.rs::EquationRuleGraph::propagate_determined`:
+// builds a value-to-rule watcher CSR from directed equation rules and runs a
+// Kahn worklist so alias/definition chains resolve in O(|rules| + |inputs|).
+public machine propagate_determined_equations_kahn(
+    value_count: u64,
+    rules: @[DirectedEquationRule],
+    rule_inputs: @[u64],
+    unreached: @[bool],
+    has_override: bool,
+    override_slot: u64,
+    determined: @mutable [bool],
+    watcher_offsets: @mutable [u64],
+    watcher_rules: @mutable [u64],
+    remaining_inputs: @mutable [u64],
+    queue: @mutable [u64],
+    queued: @mutable [bool]
+) -> u64
+    requires value_count <= 256u64
+    requires unreached.length >= value_count
+    requires determined.length >= value_count
+    requires watcher_offsets.length >= value_count + 1u64
+    requires watcher_rules.length >= rule_inputs.length
+    requires remaining_inputs.length >= rules.length
+    requires queue.length >= value_count
+    requires queued.length >= value_count
+    ensures result <= value_count
+{
+    zero_u64_slice(watcher_offsets, value_count + 1u64, 0u64);
+    zero_bool_slice(queued, value_count, 0u64);
+    count_rule_watchers(value_count, rules, rule_inputs, watcher_offsets, 0u64);
+    prefix_sum_offsets(watcher_offsets, value_count, 0u64, 0u64);
+    fill_watcher_csr(value_count, rules, rule_inputs, watcher_offsets, watcher_rules, 0u64);
+    restore_offsets(watcher_offsets, value_count);
+    let initial_tail: u64 = seed_ready_rules(
+        value_count,
+        rules,
+        rule_inputs,
+        unreached,
+        has_override,
+        override_slot,
+        determined,
+        remaining_inputs,
+        queue,
+        queued,
+        0u64,
+        0u64
+    );
+    drain_equation_queue(
+        value_count,
+        rules,
+        unreached,
+        has_override,
+        override_slot,
+        determined,
+        watcher_offsets,
+        watcher_rules,
+        remaining_inputs,
+        queue,
+        queued,
+        0u64,
+        initial_tail,
+        value_count + 1u64
+    );
+    count_determined_values(value_count, determined, 0u64, 0u64)
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine count_single_rule_inputs(
+        v_count: u64,
+        inputs: @[u64],
+        pos: u64,
+        end_pos: u64,
+        offsets: @mutable [u64]
+    )
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+        requires end_pos <= inputs.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> {},
+            true -> {
+                let input_slot: u64 = inputs[pos];
+                match input_slot < v_count && input_slot + 1u64 < offsets.length {
+                    true -> {
+                        let count_slot: u64 = input_slot + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_single_rule_inputs(v_count, inputs, pos + 1u64, end_pos, offsets)
+            }
+        }
+    }
+
+    machine count_rule_watchers(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        inputs: @[u64],
+        offsets: @mutable [u64],
+        rule_index: u64
+    )
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && rule_index <= eq_rules.length
+        terminates by eq_rules.length - rule_index
+    {
+        transition rule_index < eq_rules.length {
+            false -> {},
+            true -> {
+                let rule: DirectedEquationRule = eq_rules[rule_index];
+                match rule.input_start <= rule.input_end && rule.input_end <= inputs.length {
+                    true -> count_single_rule_inputs(v_count, inputs, rule.input_start, rule.input_end, offsets),
+                    false -> {}
+                };
+                count_rule_watchers(v_count, eq_rules, inputs, offsets, rule_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        v_count: u64,
+        slot_index: u64,
+        running_sum: u64
+    )
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && slot_index <= v_count
+        terminates by v_count - slot_index
+    {
+        transition slot_index < v_count {
+            false -> {
+                offsets[v_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[slot_index + 1u64];
+                offsets[slot_index] = running_sum;
+                prefix_sum_offsets(offsets, v_count, slot_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_single_rule_inputs(
+        v_count: u64,
+        rule_index: u64,
+        inputs: @[u64],
+        pos: u64,
+        end_pos: u64,
+        cursors: @mutable [u64],
+        watch_list: @mutable [u64]
+    )
+        requires v_count <= 256u64 && cursors.length >= v_count + 1u64
+        requires end_pos <= inputs.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> {},
+            true -> {
+                let input_slot: u64 = inputs[pos];
+                match input_slot < v_count && input_slot < cursors.length {
+                    true -> {
+                        let write_pos: u64 = cursors[input_slot];
+                        match write_pos < watch_list.length {
+                            true -> {
+                                watch_list[write_pos] = rule_index;
+                                cursors[input_slot] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_single_rule_inputs(v_count, rule_index, inputs, pos + 1u64, end_pos, cursors, watch_list)
+            }
+        }
+    }
+
+    machine fill_watcher_csr(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        inputs: @[u64],
+        cursors: @mutable [u64],
+        watch_list: @mutable [u64],
+        rule_index: u64
+    )
+        requires v_count <= 256u64 && cursors.length >= v_count + 1u64 && rule_index <= eq_rules.length
+        terminates by eq_rules.length - rule_index
+    {
+        transition rule_index < eq_rules.length {
+            false -> {},
+            true -> {
+                let rule: DirectedEquationRule = eq_rules[rule_index];
+                match rule.input_start <= rule.input_end && rule.input_end <= inputs.length {
+                    true -> fill_single_rule_inputs(v_count, rule_index, inputs, rule.input_start, rule.input_end, cursors, watch_list),
+                    false -> {}
+                };
+                fill_watcher_csr(v_count, eq_rules, inputs, cursors, watch_list, rule_index + 1u64)
+            }
+        }
+    }
+
+    machine restore_offsets(
+        offsets: @mutable [u64],
+        v_count: u64
+    )
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+    {
+        shift_back(offsets, v_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_slot_allowed(
+        slot: u64,
+        v_count: u64,
+        unreached_flags: @[bool],
+        has_ovr: bool,
+        ovr_slot: u64
+    ) -> bool
+        requires v_count <= unreached_flags.length
+    {
+        slot < v_count && ((has_ovr && slot == ovr_slot) || !unreached_flags[slot])
+    }
+
+    machine count_missing_inputs(
+        v_count: u64,
+        inputs: @[u64],
+        pos: u64,
+        end_pos: u64,
+        unreached_flags: @[bool],
+        has_ovr: bool,
+        ovr_slot: u64,
+        det_flags: @[bool],
+        missing_acc: u64
+    ) -> u64
+        requires v_count <= unreached_flags.length && v_count <= det_flags.length
+        requires end_pos <= inputs.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> missing_acc,
+            true -> {
+                let input_slot: u64 = inputs[pos];
+                let ready: bool = input_slot < v_count && input_slot < det_flags.length && is_slot_allowed(
+                    input_slot,
+                    v_count,
+                    unreached_flags,
+                    has_ovr,
+                    ovr_slot
+                ) && det_flags[input_slot];
+                let next_missing: u64 = match ready {
+                    true -> missing_acc,
+                    false -> missing_acc +% 1u64
+                };
+                count_missing_inputs(v_count, inputs, pos + 1u64, end_pos, unreached_flags, has_ovr, ovr_slot, det_flags, next_missing)
+            }
+        }
+    }
+
+    machine seed_ready_rules(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        inputs: @[u64],
+        unreached_flags: @[bool],
+        has_ovr: bool,
+        ovr_slot: u64,
+        det_flags: @mutable [bool],
+        rem_inputs: @mutable [u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        rule_index: u64,
+        tail: u64
+    ) -> u64
+        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
+        requires rule_index <= eq_rules.length && tail <= wl.length
+        ensures result <= wl.length
+        terminates by eq_rules.length - rule_index
+    {
+        transition rule_index < eq_rules.length {
+            false -> tail,
+            true -> {
+                let rule: DirectedEquationRule = eq_rules[rule_index];
+                let subj: u64 = rule.subject_slot;
+                let can_fire: bool = subj < v_count && subj < det_flags.length && is_slot_allowed(subj, v_count, unreached_flags, has_ovr, ovr_slot)
+                    && !det_flags[subj] && rule.input_start <= rule.input_end && rule.input_end <= inputs.length;
+                let next_tail: u64 = match can_fire {
+                    false -> {
+                        rem_inputs[rule_index] = 18446744073709551615u64;
+                        tail
+                    },
+                    true -> {
+                        let missing: u64 = count_missing_inputs(
+                            v_count,
+                            inputs,
+                            rule.input_start,
+                            rule.input_end,
+                            unreached_flags,
+                            has_ovr,
+                            ovr_slot,
+                            det_flags,
+                            0u64
+                        );
+                        rem_inputs[rule_index] = missing;
+                        match missing == 0u64 && subj < in_wl.length {
+                            true -> {
+                                det_flags[subj] = true;
+                                match !in_wl[subj] && tail < wl.length {
+                                    true -> {
+                                        in_wl[subj] = true;
+                                        wl[tail] = subj;
+                                        tail + 1u64
+                                    },
+                                    false -> tail
+                                }
+                            },
+                            false -> tail
+                        }
+                    }
+                };
+                seed_ready_rules(v_count, eq_rules, inputs, unreached_flags, has_ovr, ovr_slot, det_flags, rem_inputs, wl, in_wl, rule_index + 1u64, next_tail)
+            }
+        }
+    }
+
+    machine relax_watched_rules(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        unreached_flags: @[bool],
+        has_ovr: bool,
+        ovr_slot: u64,
+        det_flags: @mutable [bool],
+        watch_list: @[u64],
+        pos: u64,
+        end_pos: u64,
+        rem_inputs: @mutable [u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        tail: u64
+    ) -> u64
+        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
+        requires end_pos <= watch_list.length && pos <= end_pos && tail <= wl.length
+        ensures result <= wl.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> tail,
+            true -> {
+                let rule_index: u64 = watch_list[pos];
+                let next_tail: u64 = match rule_index < eq_rules.length && rule_index < rem_inputs.length {
+                    false -> tail,
+                    true -> {
+                        let rem: u64 = rem_inputs[rule_index];
+                        match rem == 0u64 || rem == 18446744073709551615u64 {
+                            true -> tail,
+                            false -> {
+                                let next_rem: u64 = rem - 1u64;
+                                rem_inputs[rule_index] = next_rem;
+                                match next_rem == 0u64 {
+                                    false -> tail,
+                                    true -> {
+                                        let subj: u64 = eq_rules[rule_index].subject_slot;
+                                        match subj < v_count && subj < det_flags.length && subj < in_wl.length && is_slot_allowed(
+                                                subj,
+                                                v_count,
+                                                unreached_flags,
+                                                has_ovr,
+                                                ovr_slot
+                                            ) && !det_flags[subj] {
+                                            true -> {
+                                                det_flags[subj] = true;
+                                                match !in_wl[subj] && tail < wl.length {
+                                                    true -> {
+                                                        in_wl[subj] = true;
+                                                        wl[tail] = subj;
+                                                        tail + 1u64
+                                                    },
+                                                    false -> tail
+                                                }
+                                            },
+                                            false -> tail
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                relax_watched_rules(
+                    v_count,
+                    eq_rules,
+                    unreached_flags,
+                    has_ovr,
+                    ovr_slot,
+                    det_flags,
+                    watch_list,
+                    pos + 1u64,
+                    end_pos,
+                    rem_inputs,
+                    wl,
+                    in_wl,
+                    next_tail
+                )
+            }
+        }
+    }
+
+    machine drain_equation_queue(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        unreached_flags: @[bool],
+        has_ovr: bool,
+        ovr_slot: u64,
+        det_flags: @mutable [bool],
+        offsets: @[u64],
+        watch_list: @[u64],
+        rem_inputs: @mutable [u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        head: u64,
+        tail: u64,
+        budget: u64
+    )
+        requires v_count <= 256u64 && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires offsets.length >= v_count + 1u64 && rem_inputs.length >= eq_rules.length
+        requires wl.length >= v_count && in_wl.length >= v_count
+        requires head <= tail && tail <= wl.length
+        terminates by budget
+    {
+        transition head >= tail || budget == 0u64 {
+            true -> {},
+            false -> {
+                let input_slot: u64 = wl[head];
+                match input_slot < v_count {
+                    false ->
+                        drain_equation_queue(
+                            v_count,
+                            eq_rules,
+                            unreached_flags,
+                            has_ovr,
+                            ovr_slot,
+                            det_flags,
+                            offsets,
+                            watch_list,
+                            rem_inputs,
+                            wl,
+                            in_wl,
+                            head + 1u64,
+                            tail,
+                            budget - 1u64
+                        ),
+                    true -> {
+                        let w_start: u64 = offsets[input_slot];
+                        let w_end: u64 = offsets[input_slot + 1u64];
+                        let next_tail: u64 = match w_start <= w_end && w_end <= watch_list.length {
+                            true ->
+                                relax_watched_rules(
+                                    v_count,
+                                    eq_rules,
+                                    unreached_flags,
+                                    has_ovr,
+                                    ovr_slot,
+                                    det_flags,
+                                    watch_list,
+                                    w_start,
+                                    w_end,
+                                    rem_inputs,
+                                    wl,
+                                    in_wl,
+                                    tail
+                                ),
+                            false -> tail
+                        };
+                        match head + 1u64 <= next_tail && next_tail <= wl.length {
+                            true ->
+                                drain_equation_queue(
+                                    v_count,
+                                    eq_rules,
+                                    unreached_flags,
+                                    has_ovr,
+                                    ovr_slot,
+                                    det_flags,
+                                    offsets,
+                                    watch_list,
+                                    rem_inputs,
+                                    wl,
+                                    in_wl,
+                                    head + 1u64,
+                                    next_tail,
+                                    budget - 1u64
+                                ),
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_determined_values(
+        v_count: u64,
+        det_flags: @[bool],
+        slot_index: u64,
+        acc: u64
+    ) -> u64
+        requires v_count <= det_flags.length && slot_index <= v_count && acc <= slot_index
+        ensures result <= v_count
+        terminates by v_count - slot_index
+    {
+        transition slot_index < v_count {
+            false -> acc,
+            true ->
+                match det_flags[slot_index] {
+                    true -> count_determined_values(v_count, det_flags, slot_index + 1u64, acc + 1u64),
+                    false -> count_determined_values(v_count, det_flags, slot_index + 1u64, acc)
+                }
+        }
+    }
+}

@@ -721,3 +721,64 @@ public machine test_known_bits_watch_csr_worklist()
         @mutable cq[..]
     ));
 }
+
+public machine test_counterexample_equation_kahn_csr_propagation()
+    satisfies CounterexampleTests::run
+    crashes? Trap
+{
+    // Reverse-ordered directed equation rules over 7 values (0, 1 are scalar inputs):
+    //   rule 0: v4 <- {v3, v2}
+    //   rule 1: v3 <- {v2, v1}
+    //   rule 2: v2 <- {v0, v1}
+    //   rule 3: v6 <- {v5, v0}  (v5 is unreached unless overridden by a call witness)
+    let rules: [|rg|::DirectedEquationRule; 4] = [
+        |rg|::DirectedEquationRule { subject_slot: 4u64, input_start: 0u64, input_end: 2u64 },
+        |rg|::DirectedEquationRule { subject_slot: 3u64, input_start: 2u64, input_end: 4u64 },
+        |rg|::DirectedEquationRule { subject_slot: 2u64, input_start: 4u64, input_end: 6u64 },
+        |rg|::DirectedEquationRule { subject_slot: 6u64, input_start: 6u64, input_end: 8u64 }
+    ];
+    let rule_inputs: [u64; 8] = [3u64, 2u64, 2u64, 1u64, 0u64, 1u64, 5u64, 0u64];
+    let unreached: [bool; 7] = [false, false, false, false, false, true, false];
+
+    mutable determined: [bool; 7] = [true, true, false, false, false, false, false];
+    mutable watcher_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable watcher_rules: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable remaining_inputs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable queue: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable queued: [bool; 7] = [false, false, false, false, false, false, false];
+
+    // Without call-witness override: v0..v4 determined (5 values); v5, v6 remain false.
+    let count_plain: u64 = |rg|::propagate_determined_equations_kahn(
+        7u64,
+        @rules[..],
+        @rule_inputs[..],
+        @unreached[..],
+        false,
+        0u64,
+        @mutable determined[..],
+        @mutable watcher_offsets[..],
+        @mutable watcher_rules[..],
+        @mutable remaining_inputs[..],
+        @mutable queue[..],
+        @mutable queued[..]
+    );
+    expect(count_plain == 5u64 && determined[2u64] && determined[3u64] && determined[4u64] && !determined[5u64] && !determined[6u64]);
+
+    // With call-witness override pinning v5 as determined: all 7 values resolve!
+    mutable determined_call: [bool; 7] = [true, true, false, false, false, true, false];
+    let count_call: u64 = |rg|::propagate_determined_equations_kahn(
+        7u64,
+        @rules[..],
+        @rule_inputs[..],
+        @unreached[..],
+        true,
+        5u64,
+        @mutable determined_call[..],
+        @mutable watcher_offsets[..],
+        @mutable watcher_rules[..],
+        @mutable remaining_inputs[..],
+        @mutable queue[..],
+        @mutable queued[..]
+    );
+    expect(count_call == 7u64 && determined_call[6u64]);
+}
