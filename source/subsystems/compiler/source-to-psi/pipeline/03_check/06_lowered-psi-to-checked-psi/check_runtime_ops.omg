@@ -785,8 +785,15 @@ machine preserves_argument_tags(
                 },
                 |psi|::OP_DEREF_FIELD_WRITE -> (instruction.imm & 4294967295u64) > 0,
                 |psi|::OP_STORE -> instruction.dst > 0 && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL,
-                |psi|::OP_NOP | |psi|::OP_RETURN | |psi|::OP_BRANCH | |psi|::OP_JUMP | |psi|::OP_GET_TAG | |psi|::OP_CASE_PAYLOAD | |psi|::OP_EMBED | |psi|::OP_MATH_BINOP | |psi|::OP_SELECT ->
-                    true,
+                |psi|::OP_NOP -> true,
+                |psi|::OP_RETURN -> true,
+                |psi|::OP_BRANCH -> true,
+                |psi|::OP_JUMP -> true,
+                |psi|::OP_GET_TAG -> true,
+                |psi|::OP_CASE_PAYLOAD -> true,
+                |psi|::OP_EMBED -> true,
+                |psi|::OP_MATH_BINOP -> true,
+                |psi|::OP_SELECT -> true,
                 _ -> |psi|::observed_place_unchanged(body, index, index + 1)
             };
             transition safe {
