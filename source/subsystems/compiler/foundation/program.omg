@@ -1828,12 +1828,13 @@ public machine restore_stream_parameters(
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
+                    elem_type: parameter.elem_type,
                     type_id: parameter.type_id,
                     lifetime_id: 0,
                     name_start: parameter.name_start as u64,
                     name_len: parameter.name_len as u64,
-                    type_start: parameter.type_start as u64,
-                    type_len: parameter.type_len as u64
+                    type_start: 0,
+                    type_len: 0
                 };
                 program.param_flags[first] = parameter.flags;
                 copy_parameters(program, declarations, start + 1, first + 1, remaining - 1)
@@ -1878,14 +1879,6 @@ public machine restore_stream_contracts(
             _ -> false
         }
     }
-}
-
-// Only these signatures have their source spans retained across file windows.
-// A nested trait operation may contribute scalar IDs without owning a span.
-public machine retains_signature(
-    d: |ptab|::Decl
-) -> bool {
-    d.parent_decl == 0 && (d.kind == |ptab|::DECL_MACHINE || d.kind == |ptab|::DECL_MATH_DEF)
 }
 
 public machine stream_decl_record_batch(
@@ -2694,7 +2687,7 @@ public machine stream_decl_record_batch(
                 _ -> 0
             };
             let recorded_parameters: u16 = match to.is_boundary != 0 && sd.param_count > 0 {
-                true -> record_mach_params(src, prog, sd, sidx),
+                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, false),
                 _ -> 0
             };
             let b_r_data_h: u64 = match to.is_boundary != 0 && sd.ret_type_len > 0 {
@@ -2791,12 +2784,11 @@ public machine stream_decl_record_batch(
     machine record_mach_params(
         src: @[u8],
         program: @|pops|::ProgramArena,
-        d: |ptab|::Decl,
-        declarations: @mutable |pops|::StreamDeclIndex
+        first: u64,
+        count: u64,
+        declarations: @mutable |pops|::StreamDeclIndex,
+        keep_names: bool
     ) -> u16 {
-        let first: u64 = d.first_param;
-        let count: u64 = d.param_count;
-        let retained: bool = retains_signature(d);
         let start: u64 = declarations.param_ty_count;
         transition first > 0 && first < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && program.param_count < |ptab|::MAX_PARAMS && first + count <= program.param_count + 1
                 && start <= |ptab|::MAX_STREAM_PARAMS && start + count <= |ptab|::MAX_STREAM_PARAMS && copy_parameters(
@@ -2806,8 +2798,7 @@ public machine stream_decl_record_batch(
                 declarations,
                 start,
                 count,
-                retained,
-                retained && d.contract_count > 0
+                keep_names
             ) {
             true -> {
                 declarations.param_ty_count = start + count;
@@ -2825,7 +2816,6 @@ public machine stream_decl_record_batch(
             declarations: @mutable |pops|::StreamDeclIndex,
             start: u64,
             remaining: u64,
-            retained: bool,
             keep_names: bool
         ) -> bool
             terminates by remaining
@@ -2834,9 +2824,9 @@ public machine stream_decl_record_batch(
                 remaining == 0 -> true,
                 remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                     let parameter: |ptab|::Param = program.params[first];
-                    let scalar: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
-                        true -> parameter.type_id,
-                        _ -> |ptab|::resolve_stream_scalar_ty(src, parameter.type_start, parameter.type_len)
+                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL {
+                        true -> |ptab|::StreamType { type_id: parameter.type_id, elem_type: parameter.elem_type },
+                        _ -> |ptab|::resolve_stream_type(src, parameter.type_start, parameter.type_len)
                     };
                     let name_start: u64 = match keep_names {
                         true -> parameter.name_start,
@@ -2846,29 +2836,19 @@ public machine stream_decl_record_batch(
                         true -> parameter.name_len,
                         _ -> 0
                     };
-                    let type_start: u64 = match retained {
-                        true -> parameter.type_start,
-                        _ -> 0
-                    };
-                    let type_len: u64 = match retained {
-                        true -> parameter.type_len,
-                        _ -> 0
-                    };
-                    transition name_start <= 4294967295 && name_len <= 4294967295 && type_start <= 4294967295 && type_len <= 4294967295 && type_start <= src.length
-                            && type_len <= src.length - type_start {
+                    transition name_start <= 4294967295 && name_len <= 4294967295 {
                         true -> {
                             declarations.parameters[start] = |ptab|::StreamParameter {
-                                type_id: match scalar == 0 && parameter.type_len > 0 {
-                                    true -> 100,
-                                    _ -> scalar
+                                elem_type: shape.elem_type,
+                                type_id: match shape.type_id == 0 && parameter.type_len > 0 {
+                                    true -> |ptab|::STREAM_NOMINAL,
+                                    _ -> shape.type_id
                                 },
                                 name_start: name_start as u32,
                                 name_len: name_len as u32,
-                                type_start: type_start as u32,
-                                type_len: type_len as u32,
                                 flags: program.param_flags[first]
                             };
-                            copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, retained, keep_names)
+                            copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, keep_names)
                         },
                         _ -> false
                     }
@@ -3152,7 +3132,15 @@ public machine stream_decl_record_batch(
                             true -> record_trait_ops(src, prog, d.first_member, d.member_count, pkg_id, fhash, @t_gps, t_gcnt, is_gen_trait, sidx, 0, 0),
                             _ ->
                                 match is_mach {
-                                    true -> record_mach_params(src, prog, d, sidx),
+                                    true ->
+                                        record_mach_params(
+                                            src,
+                                            prog,
+                                            d.first_param,
+                                            d.param_count,
+                                            sidx,
+                                            d.kind == |ptab|::DECL_MACHINE && d.contract_count > 0
+                                        ),
                                     _ -> 0
                                 }
                         }

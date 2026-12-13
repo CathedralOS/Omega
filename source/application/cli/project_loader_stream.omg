@@ -159,7 +159,7 @@ public machine retain_stream_declarations(
         let literal_length: u64 = entry.alias_type_len;
         let destination: u64 = pool.retained_end;
         transition {
-            |arena|::retains_signature(entry) -> {
+            entry.kind == |arena|::DECL_MACHINE && entry.parent_decl == 0 && entry.contract_count > 0 -> {
                 transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count) {
                     true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
@@ -208,16 +208,11 @@ public machine retain_stream_declarations(
     {
         transition {
             params > 0 && param > 0 && param <= prog.param_count && param < |arena|::MAX_PARAMS -> {
-                let formal: |ptab|::Param = prog.params[param];
-                let name: u64 = match clauses > 0 {
-                    true -> retain_span(pool, window_end, formal.name_start, formal.name_len),
-                    _ -> formal.name_start
-                };
-                let ty: u64 = retain_span(pool, window_end, formal.type_start, formal.type_len);
-                transition (clauses == 0 || name > 0) && (formal.type_len == 0 || ty > 0) {
+                let name: |ptab|::Param = prog.params[param];
+                let start: u64 = retain_span(pool, window_end, name.name_start, name.name_len);
+                transition start > 0 {
                     true -> {
-                        prog.params[param].name_start = name;
-                        prog.params[param].type_start = ty;
+                        prog.params[param].name_start = start;
                         retain_signature(pool, prog, window_end, param + 1, params - 1, clause, clauses)
                     },
                     _ -> false
