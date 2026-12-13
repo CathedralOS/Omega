@@ -211,3 +211,87 @@ public machine validate_resident_reference_plan(
             }
     }
 }
+
+// 1:1 mirror of `storage/plain_affine/regions/resident.rs::Contents::check_claims`:
+// O(1) dense multi-word `IdSet<ClaimId>` duplicate-resident and local-conflict validation.
+public const RESIDENT_CLAIMS_OK: u8 = 0u8;
+public const RESIDENT_CLAIMS_DUPLICATE: u8 = 1u8;
+public const RESIDENT_CLAIMS_LOCAL_CONFLICT: u8 = 2u8;
+const RESIDENT_CLAIM_WORDS: u64 = 4u64;
+
+machine insert_resident_claims_step(
+    resident_claims: @[u64],
+    item_index: u64,
+    installed_words: @mutable [u64; 4]
+) -> bool
+    requires item_index <= resident_claims.length
+    reaches none
+    terminates by resident_claims.length - item_index
+{
+    transition item_index == resident_claims.length {
+        true -> true,
+        false -> {
+            let claim_id: u64 = resident_claims[item_index];
+            let word_index: u64 = claim_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (claim_id & 63u64);
+            match word_index < RESIDENT_CLAIM_WORDS {
+                false -> false,
+                true -> {
+                    let word: u64 = installed_words[word_index];
+                    match (word & bit_mask) != 0u64 {
+                        true -> false,
+                        false -> {
+                            installed_words[word_index] = word | bit_mask;
+                            insert_resident_claims_step(resident_claims, item_index + 1u64, installed_words)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_local_claim_conflicts_step(
+    local_claims: @[u64],
+    item_index: u64,
+    installed_words: @[u64; 4]
+) -> bool
+    requires item_index <= local_claims.length
+    reaches none
+    terminates by local_claims.length - item_index
+{
+    transition item_index == local_claims.length {
+        true -> false,
+        false -> {
+            let claim_id: u64 = local_claims[item_index];
+            let word_index: u64 = claim_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (claim_id & 63u64);
+            match word_index < RESIDENT_CLAIM_WORDS && (installed_words[word_index] & bit_mask) != 0u64 {
+                true -> true,
+                false -> any_local_claim_conflicts_step(local_claims, item_index + 1u64, installed_words)
+            }
+        }
+    }
+}
+
+public machine validate_resident_and_local_claim_disjointness(
+    resident_claims: @[u64],
+    local_claims: @[u64]
+) -> u8
+    reaches none
+{
+    match resident_claims.length == 0u64 {
+        true -> RESIDENT_CLAIMS_OK,
+        false -> {
+            mutable installed_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+            match insert_resident_claims_step(resident_claims, 0u64, @mutable installed_words) {
+                false -> RESIDENT_CLAIMS_DUPLICATE,
+                true ->
+                    match any_local_claim_conflicts_step(local_claims, 0u64, @installed_words) {
+                        true -> RESIDENT_CLAIMS_LOCAL_CONFLICT,
+                        false -> RESIDENT_CLAIMS_OK
+                    }
+            }
+        }
+    }
+}
