@@ -50,6 +50,29 @@ impl SymbolResolvedTrees {
         SymbolCopy::new(self, &substitutions, type_arguments).type_span(source)
     }
 
+    /// Copy one resolved type reference while substituting formal type parameters
+    /// with arbitrary resolved type references (including compound types).
+    pub fn copy_type_reference_with_arguments(
+        &mut self,
+        source: &TypeReference,
+        type_arguments: &[(SymbolHandle, TypeReference)],
+    ) -> TypeReference {
+        if type_arguments.is_empty() {
+            return source.clone();
+        }
+        let substitutions = type_arguments
+            .iter()
+            .filter_map(|(formal, actual)| {
+                if let TypeReference::Named { symbol, .. } = actual {
+                    Some((*formal, *symbol))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        SymbolCopy::new(self, &substitutions, type_arguments).type_payload(source.clone())
+    }
+
     /// Transport the complete callable type to another declaration's
     /// parameter. Local binders receive derived children of that exact
     /// parameter; supplied outer operands retain their own context.
