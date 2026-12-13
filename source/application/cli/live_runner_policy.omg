@@ -3452,7 +3452,7 @@ public machine flush_batch_link(
             @out.bytes[..],
             out.len
         );
-        let syms_ok: bool = app_ok && rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, 1);
+        let syms_ok: bool = app_ok && rec_decls(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, 1);
         let fix_ok: bool = syms_ok && rec_fixes(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, 0);
         match out.has_dll_import != 0 {
             true -> {
@@ -3482,6 +3482,7 @@ public machine flush_batch_link(
         pool: @|pl_pool|::ProjectPool,
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
         fhash: u32,
@@ -3494,7 +3495,7 @@ public machine flush_batch_link(
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step_rd(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did),
+            true -> step_rd(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, did),
             _ -> true
         }
     }
@@ -3502,6 +3503,7 @@ public machine flush_batch_link(
         pool: @|pl_pool|::ProjectPool,
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
         fhash: u32,
@@ -3514,14 +3516,15 @@ public machine flush_batch_link(
         terminates?
     {
         transition out.decl_emitted[did] == 1 {
-            true -> reg_one(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did),
-            _ -> rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
+            true -> reg_one(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, did),
+            _ -> rec_decls(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
         }
     }
     machine reg_one(
         pool: @|pl_pool|::ProjectPool,
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
         fhash: u32,
@@ -3534,13 +3537,11 @@ public machine flush_batch_link(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
-        let ph: u64 = |lr_hlp|::comp_parent_hash(src, prog, did, 0);
-        let sid: u32 = |lr_hlp|::stream_sym_intern(link, pkg_id, fhash, ph, nh);
+        let sid: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, sidx, pkg_id, fhash, did, link);
         let sid64: u64 = sid as u64;
         let loff: u64 = out.decl_offsets[did];
         transition sid64 > 0 && sid64 < |loader|::STREAM_MAX_SYMS && loff <= 65536 {
-            true -> st_sym(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did, d, sid, sid64, batch_base + loff),
+            true -> st_sym(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, did, d, sid, sid64, batch_base + loff),
             _ -> false
         }
     }
@@ -3548,6 +3549,7 @@ public machine flush_batch_link(
         pool: @|pl_pool|::ProjectPool,
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
         fhash: u32,
@@ -3575,7 +3577,7 @@ public machine flush_batch_link(
             _ -> {}
         };
         transition {
-            _ -> rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
+            _ -> rec_decls(pool, src, prog, sidx, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
         }
     }
     machine rec_fixes(

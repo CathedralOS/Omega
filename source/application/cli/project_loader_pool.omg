@@ -2911,6 +2911,10 @@ public data StreamLinkView {
     sym_nhash: [u64; 16384];
     sym_buckets: [u16; 32768];
     sym_next: [u16; 16384];
+    // Concrete declarations are local to one source batch. Their link slots
+    // stay valid for the whole build, including calls flushed before a body.
+    batch_sym_base: u64;
+    instance_sym: [u16; 4096];
     decl_offsets: [u64; 16384];
     decl_emitted: [u8; 16384];
     main_sym_id: u32;
@@ -2931,6 +2935,7 @@ public machine stream_link_disabled(
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 1, 1, 0);
     link.enabled = false;
     link.sym_count = 0;
+    link.batch_sym_base = 0;
     link.main_sym_id = 0;
     link.main_code_off = 0;
     link.has_main = false;
@@ -2951,6 +2956,7 @@ public machine stream_link_init(
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_FILE, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 0);
     link.enabled = true;
     link.sym_count = 0;
+    link.batch_sym_base = 0;
     link.main_sym_id = 0;
     link.main_code_off = 0;
     link.has_main = false;
@@ -3005,6 +3011,12 @@ public machine stream_link_init(
     {
         link.decl_emitted[i] = 0;
         link.decl_offsets[i] = 0;
+        match i < |arena|::MAX_DECLS {
+            true -> {
+                link.instance_sym[i] = 0;
+            },
+            _ -> {}
+        };
         transition {
             _ -> clear_emitted(link, i + 1)
         }
@@ -3372,6 +3384,50 @@ public machine publish_batch_ret_sums_to_sidx(
     }
 }
 
+// Reset once alongside the monomorphization table, never on an output flush.
+// Slots allocated in an earlier batch cannot match a recycled declaration ID.
+public machine begin_link_batch(
+    link: @mutable StreamLinkView
+)
+    terminates?
+{
+    link.batch_sym_base = link.sym_count;
+}
+
+machine instance_symbol(
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    link: @mutable StreamLinkView
+) -> u32
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
+    let declaration: |ptab|::Decl = prog.decls[did];
+    let prior: u64 = link.instance_sym[did] as u64;
+    transition {
+        // Imported signatures do not carry a concrete cross-batch identity.
+        declaration.file_id > 1 || (declaration.flags & |arena|::FLAG_HAS_BODY) == 0 || prog.proof_only[did] -> {
+            link.ok = false;
+            0
+        },
+        prior > link.batch_sym_base && prior <= link.sym_count -> prior as u32,
+        link.sym_count < STREAM_MAX_SYMS - 1 -> {
+            // Reserve a private slot outside the source-name hash buckets.
+            let sid: u64 = link.sym_count + 1;
+            link.sym_count = sid;
+            link.instance_sym[did] = sid as u16;
+            link.decl_offsets[sid] = 0;
+            link.decl_emitted[sid] = 0;
+            sid as u32
+        },
+        _ -> {
+            link.overflowed = true;
+            link.ok = false;
+            0
+        }
+    }
+}
+
 public machine resolve_batch_decl_sym(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -3384,7 +3440,11 @@ public machine resolve_batch_decl_sym(
     terminates?
 {
     transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> do_res(src, prog, sidx, cur_pkg, cur_fhash, did, link),
+        true ->
+            match prog.decls[did].mono_origin_decl != 0 {
+                true -> instance_symbol(prog, did, link),
+                _ -> do_res(src, prog, sidx, cur_pkg, cur_fhash, did, link)
+            },
         _ -> {
             link.ok = false;
             0

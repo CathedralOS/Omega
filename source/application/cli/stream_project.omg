@@ -1018,6 +1018,7 @@ machine compile_batch_machines(
 {
     |cli|::cli_stream_reset_mono(ms);
     |chk|::reset_return_summaries(prog, cs);
+    |pl_pool|::begin_link_batch(link);
     |cli|::reset_excl_facts(ef);
     let batch_excl_svc_mask: u64 = match excl_active && excl_targets.count > 0 {
         true -> |lr_hlp|::match_batch_excl_targets(src, prog, excl_targets),
