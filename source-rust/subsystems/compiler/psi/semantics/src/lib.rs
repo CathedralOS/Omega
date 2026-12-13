@@ -10,6 +10,8 @@ pub(crate) mod descriptors;
 mod execution;
 mod invocations;
 mod proofs;
+#[cfg(feature = "publication-profile")]
+pub mod publication_profile;
 pub mod references;
 #[path = "../storage-bounds/src/lib.rs"]
 pub mod resource_bounds;

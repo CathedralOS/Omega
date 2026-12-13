@@ -809,8 +809,12 @@ impl<'a> Permissions<'_, 'a> {
 
     fn callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
         if let Some(known) = self.subject_callers.get(subject) {
+            #[cfg(feature = "publication-profile")]
+            let _copy = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
             return Ok(known.clone());
         }
+        #[cfg(feature = "publication-profile")]
+        let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
         let result = self.resolve_callers(subject)?;
         self.subject_callers.insert(subject.clone(), result.clone());
         Ok(result)
@@ -2458,6 +2462,8 @@ impl<'a> Permissions<'_, 'a> {
         static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     ) -> Judged<()> {
         let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
+        #[cfg(feature = "publication-profile")]
+        let frame_time = crate::publication_profile::ACCESS_FRAME.start(1);
         let accesses = match self
             .analysis
             .storage_access_frame(identity)
@@ -2492,6 +2498,10 @@ impl<'a> Permissions<'_, 'a> {
                 }
             }
         };
+        #[cfg(feature = "publication-profile")]
+        drop(frame_time);
+        #[cfg(feature = "publication-profile")]
+        let _rules = crate::publication_profile::ACCESS_RULES.start(accesses.len());
         for (position, input) in accesses {
             if !check_reads
                 && only_memory_rules
@@ -2719,6 +2729,8 @@ fn validate_collecting(
     errors: &mut Vec<StructuralQualificationError>,
 ) -> Judged<()> {
     let module = rows.module();
+    #[cfg(feature = "publication-profile")]
+    let setup = crate::publication_profile::PERMISSION_SETUP.start(module.machines.len());
     let has_rules = |id| has_operation_rules(module, id);
     let any_scalar_rules = module
         .types
@@ -2846,6 +2858,8 @@ fn validate_collecting(
                 .detail()
                 .unwrap_or("memory access storage history cannot be reconstructed"),
         })?;
+    #[cfg(feature = "publication-profile")]
+    let closure = crate::publication_profile::CLOSURE.start(roots.len());
     let graph = analyses
         .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
         .map_err(|error| StructuralQualificationError {
@@ -2855,6 +2869,8 @@ fn validate_collecting(
                 .detail()
                 .unwrap_or("memory access storage history cannot be reconstructed"),
         })?;
+    #[cfg(feature = "publication-profile")]
+    drop(closure);
     let mut by_id = graph.iter().collect::<Vec<_>>();
     if !by_id.is_sorted_by_key(|row| row.id) {
         by_id.sort_unstable_by_key(|row| row.id);
@@ -3176,6 +3192,8 @@ fn validate_collecting(
         }
     }
     let ctx = &ctx;
+    #[cfg(feature = "publication-profile")]
+    drop(setup);
     let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
     let new_permissions = || Permissions::new(ctx, new_analysis().with_permission_states(&states));

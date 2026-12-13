@@ -8,7 +8,7 @@ autoexamples = false
 autobenches = false
 
 [features]
-publication-profile = []
+publication-profile = ["terminal-semantics/publication-profile"]
 test-support = []
 
 [dependencies]

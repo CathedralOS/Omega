@@ -1499,6 +1499,16 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     diagnose: bool,
 ) -> Checked<ProofEvidenceEnvelope> {
     #[cfg(feature = "publication-profile")]
+    crate::reports::profile::search_inputs((
+        id.get(),
+        obligation.get(),
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        diagnose,
+    ));
+    #[cfg(feature = "publication-profile")]
     let _sample = crate::reports::profile::SEARCH.start(assumptions.len() + axioms.len());
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     if !diagnose {

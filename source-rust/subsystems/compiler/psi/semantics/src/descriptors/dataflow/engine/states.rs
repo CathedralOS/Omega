@@ -2,7 +2,14 @@
 
 use super::*;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+
+// Keep the original allowance for twice-seen histories. Once it fills,
+// reserve the rest for sustained demand. A single large machine must not
+// take over the additional space.
+const BASE_POSITIONS: usize = 65_536;
+const RESERVED_POSITIONS: usize = 7 * BASE_POSITIONS;
+const HOT_VISITS: u8 = 4;
 
 /// Operation permission checks walk back through many of the same callers.
 /// Keep only repeated top-level preparations, in this exact graph, for one
@@ -17,8 +24,29 @@ pub(crate) struct PermissionStates<'a> {
 
 #[derive(Default)]
 struct PermissionSlot {
-    seen: AtomicBool,
+    visits: AtomicU8,
     prepared: OnceLock<Box<PreparedStates>>,
+}
+
+impl PermissionSlot {
+    fn repeated(&self) -> bool {
+        // Visits affect retention only. OnceLock publishes the evidence.
+        let previous = self
+            .visits
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |visits| {
+                (visits < HOT_VISITS).then_some(visits + 1)
+            });
+        previous != Ok(0)
+    }
+
+    fn remaining_after(&self, remaining: usize, count: usize) -> Option<usize> {
+        if count > BASE_POSITIONS {
+            return None;
+        }
+        let left = remaining.checked_sub(count)?;
+        (left >= RESERVED_POSITIONS || self.visits.load(Ordering::Relaxed) >= HOT_VISITS)
+            .then_some(left)
+    }
 }
 
 impl<'a> PermissionStates<'a> {
@@ -34,13 +62,18 @@ impl<'a> PermissionStates<'a> {
             types: analysis.dataflow.types,
             owner: analysis.dataflow.shared,
             machines,
-            remaining: AtomicUsize::new(65_536),
+            remaining: AtomicUsize::new(BASE_POSITIONS + RESERVED_POSITIONS),
         }
     }
 
     fn repeated(&self, identity: MachineId) -> Option<&PermissionSlot> {
         let (_, slot) = unique_machine_row(&self.machines, identity, |row| row.0)?;
-        slot.seen.swap(true, Ordering::Relaxed).then_some(slot)
+        slot.repeated().then_some(slot)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exhaust_base(&mut self) {
+        *self.remaining.get_mut() = RESERVED_POSITIONS;
     }
 }
 
@@ -276,6 +309,10 @@ impl<'a> DescriptorDataflow<'a> {
             .insert(identity, PreparedStateCache::Preparing);
         // The Preparing marker must already be visible to dependency
         // adoption. Never reuse nested, specialized or recursive work.
+        #[cfg(feature = "publication-profile")]
+        let start = self
+            .permission_states
+            .and_then(|_| crate::publication_profile::clock());
         let repeated = self
             .permission_states
             .filter(|_| {
@@ -290,8 +327,39 @@ impl<'a> DescriptorDataflow<'a> {
         {
             self.snapshots
                 .insert(identity, PreparedStateCache::Ready((**known).clone()));
+            #[cfg(feature = "publication-profile")]
+            if let Some(start) = start {
+                crate::publication_profile::HISTORY_HIT.record(
+                    self.machine(identity).map_or(0, |row| row.flow.len()),
+                    start,
+                );
+            }
             return Some(known.before.clone());
         }
+        #[cfg(feature = "publication-profile")]
+        let measuring = start.map(|start| {
+            use crate::publication_profile as profile;
+            let positions = self.machine(identity).map_or(0, |row| row.flow.len());
+            let counter = match repeated {
+                None if depth > 0
+                    || !self.requested_frame_starts.is_empty()
+                    || matches!(self.summaries.get(&identity), Some(None)) =>
+                {
+                    &profile::HISTORY_NESTED
+                }
+                None => &profile::HISTORY_FIRST,
+                Some((_, slot)) if slot.prepared.get().is_some() => &profile::HISTORY_BLOCKED,
+                Some((table, slot))
+                    if slot
+                        .remaining_after(table.remaining.load(Ordering::Relaxed), positions.max(1))
+                        .is_none() =>
+                {
+                    &profile::HISTORY_FULL
+                }
+                Some(_) => &profile::HISTORY_REBUILD,
+            };
+            (counter, positions, start)
+        });
         let incomplete = |position, detail| DescriptorGraphError::IncompleteMachine {
             machine: identity,
             position,
@@ -330,13 +398,20 @@ impl<'a> DescriptorDataflow<'a> {
             if table
                 .remaining
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                    left.checked_sub(count)
+                    slot.remaining_after(left, count)
                 })
                 .is_ok()
-                && slot.prepared.set(Box::new(ready.clone())).is_err()
             {
-                table.remaining.fetch_add(count, Ordering::Relaxed);
+                #[cfg(feature = "publication-profile")]
+                let _save = crate::publication_profile::HISTORY_SAVED.start(count);
+                if slot.prepared.set(Box::new(ready.clone())).is_err() {
+                    table.remaining.fetch_add(count, Ordering::Relaxed);
+                }
             }
+        }
+        #[cfg(feature = "publication-profile")]
+        if let Some((counter, positions, start)) = measuring {
+            counter.record(positions, start);
         }
         prepared
     }
@@ -1320,6 +1395,37 @@ fn cleanup_selection_borrows_from_the_first_matching_action() {
     assert_eq!(exit.edge, edge(2));
     assert!(std::ptr::eq(exit.candidates, &calls[1..3]));
     assert!(CleanupCalls::for_exit(&calls).is_err());
+}
+
+#[test]
+fn permission_history_reserve_requires_sustained_demand() {
+    let slot = PermissionSlot::default();
+    assert!(!slot.repeated());
+    assert!(slot.repeated());
+    assert_eq!(
+        slot.remaining_after(RESERVED_POSITIONS + 1, 1),
+        Some(RESERVED_POSITIONS)
+    );
+    assert_eq!(slot.remaining_after(RESERVED_POSITIONS, 1), None);
+    assert!(slot.repeated());
+    assert_eq!(slot.remaining_after(RESERVED_POSITIONS, 1), None);
+    assert!(slot.repeated());
+    assert_eq!(
+        slot.remaining_after(RESERVED_POSITIONS, 1),
+        Some(RESERVED_POSITIONS - 1)
+    );
+    for _ in 0..=u8::MAX {
+        assert!(slot.repeated());
+    }
+    assert_eq!(
+        slot.remaining_after(BASE_POSITIONS, BASE_POSITIONS),
+        Some(0)
+    );
+    assert_eq!(
+        slot.remaining_after(RESERVED_POSITIONS, BASE_POSITIONS + 1),
+        None
+    );
+    assert_eq!(slot.remaining_after(0, 1), None);
 }
 
 #[cfg(test)]

@@ -646,14 +646,22 @@ fn validate_shape_from_facts_all(
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = rows.module();
     let mut errors = Vec::new();
+    #[cfg(feature = "publication-profile")]
+    let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
     for machine in &module.machines {
         if let Err(error) = validate_machine(rows, machine, facts, None) {
             errors.push(error);
         }
     }
+    #[cfg(feature = "publication-profile")]
+    drop(declarations);
+    #[cfg(feature = "publication-profile")]
+    let routed = crate::publication_profile::ROUTED.start(module.machines.len());
     if let Err(error) = validate_routed_replacements(rows) {
         errors.push(error);
     }
+    #[cfg(feature = "publication-profile")]
+    drop(routed);
     if let Err(mut permission_errors) = operation_permissions::validate_all(
         rows,
         static_parameters,
