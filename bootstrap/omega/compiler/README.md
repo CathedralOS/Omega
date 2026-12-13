@@ -693,6 +693,16 @@ field, regardless of source order. Missing initializers and mutable
 projections supply no evidence.
 [Field checks](../../../tests/fixtures/bootstrap/compiler_cases/extent_fields/cases.tsv)
 
+A record can require the same relation between two direct fields of
+`self`. Each address and length belongs to at most one pair. Record
+literals must prove each pair from their initializers. The all-zero
+state satisfies these range conditions. A whole-record replacement
+must itself be valid. Separate writes to either member and mutable
+scalar borrows of a constrained record remain outside this subset.
+An immutable record or shared loan preserves the relation for calls
+when both fields come from the same complete parent location.
+[Record invariants](../../../tests/fixtures/bootstrap/compiler_cases/extent_invariants/cases.tsv)
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
 machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,

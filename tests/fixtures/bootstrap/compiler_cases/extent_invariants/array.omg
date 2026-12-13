@@ -1,0 +1,10 @@
+data Region [copy]
+requires embed(self.base) + embed(self.length) <= address::Bound
+{ base: address; length: u64; spare: u64; }
+
+machine main() -> u8 {
+    mutable batch: [Region; 3];
+    batch[1] = Region { base: 1u64 as address, length: 18446744073709551615u64, spare: 0u64 };
+    batch[1].base = 2u64 as address;
+    42
+}

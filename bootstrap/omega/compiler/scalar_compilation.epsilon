@@ -383,6 +383,7 @@ data OmegaScalarCompiler {
     field_offsets: [i32; 32768];
     field_extents: [i32; 32768];
     field_upper_bounds: [i32; 32768];
+    extent_peers: [i32; 16384];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
     // Every region is word aligned; array elements retain their own stride.
@@ -8360,6 +8361,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         self.field_types[slot] = kind;
         self.field_offsets[slot] = size;
         self.field_upper_bounds[slot] = -1;
+        self.extent_peers[slot] = -1;
         transition (kind > 0) && (kind != 2) && (kind < 400000) {
             true -> field_size(offset, size, slot, self.field_type_size(source, kind))
             _ -> unsupported()
@@ -8444,16 +8446,28 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine requirement(offset: i32, size: i32, expression: i32) {
         transition self.parser.expressions[expression].kind {
-            OmegaExpressionKind::Binary -> predicate(offset, size,
+            OmegaExpressionKind::Call -> geometry(offset, size, expression)
+            OmegaExpressionKind::Binary -> predicate(offset, size, expression,
                 self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             _ -> unsupported()
         }
     }
-    machine predicate(offset: i32, size: i32, row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::LessEqual -> operands(offset, size,
-                self.parser.expressions[row.left], self.parser.expressions[row.right])
+    machine geometry(offset: i32, size: i32, expression: i32) {
+        transition self.record_extent_requirement(source, index, expression) {
+            1 -> requirements(offset + 1, size)
             _ -> unsupported()
+        }
+    }
+    machine predicate(offset: i32, size: i32, expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> left(offset, size, expression, row)
+            _ -> unsupported()
+        }
+    }
+    machine left(offset: i32, size: i32, expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Binary -> geometry(offset, size, expression)
+            _ -> operands(offset, size, self.parser.expressions[row.left], self.parser.expressions[row.right])
         }
     }
     machine operands(offset: i32, size: i32, left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
@@ -9358,7 +9372,14 @@ machine OmegaScalarCompiler::check_record_literal(
         self.value_kinds[expression] = OmegaCheckedValueKind::CaseLiteral;
         return 1;
     }
-    machine retain_record() { self.value_kinds[expression] = OmegaCheckedValueKind::RecordLiteral; return 1; }
+    machine retain_record() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::RecordLiteral;
+        transition self.prove_record_extents(state_index, expression, expected - 100000) {
+            1 -> return 1
+            _ -> unproved_extent(self.parser.struct_literals[self.parser.expressions[expression].payload0].start)
+        }
+    }
+    machine unproved_extent(site: i32) { self.record_incomplete(4, site); return 0; }
     machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
