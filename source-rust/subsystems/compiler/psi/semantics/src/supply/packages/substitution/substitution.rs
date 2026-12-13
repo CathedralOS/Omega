@@ -3,10 +3,71 @@ use super::*;
 
 mod storage;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Comparison {
     Storage(StructuralTypeId, StructuralTypeId),
     Callable(CallableContractId, CallableContractId),
+}
+
+const SEEN_COMPARISON_INLINE_LIMIT: usize = 16;
+
+fn hash_comparison(comparison: Comparison) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(comparison)
+}
+
+#[derive(Default)]
+struct SeenComparisonSet {
+    entries: Vec<Comparison>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl SeenComparisonSet {
+    fn insert(&mut self, comparison: Comparison) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&comparison) {
+                return false;
+            }
+            self.entries.push(comparison);
+            if self.entries.len() > SEEN_COMPARISON_INLINE_LIMIT {
+                self.rebuild_slots((SEEN_COMPARISON_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_comparison(comparison) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index] == comparison => return false,
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(comparison);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &entry_comparison) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_comparison(entry_comparison) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
 }
 
 pub(super) struct Substitution<'a> {
@@ -319,11 +380,10 @@ impl Substitution<'_> {
     fn check(&self, module: &TerminalModule, mut pending: Vec<Comparison>) -> bool {
         // Shared subtypes occur in multiple fields and in both contract headers.
         // Each pair denotes the same comparison throughout this substitution.
-        let mut seen = Vec::new();
+        let mut seen = SeenComparisonSet::default();
         while let Some(pair) = pending.pop() {
-            match seen.binary_search(&pair) {
-                Ok(_) => continue,
-                Err(index) => seen.insert(index, pair),
+            if !seen.insert(pair) {
+                continue;
             }
             let matches = match pair {
                 Comparison::Storage(from, to) => self.storage(module, from, to, &mut pending),
@@ -394,4 +454,49 @@ fn primitive_domain_argument(shape: &StructuralTypeShape, storage: &str, argumen
                 NameForm::CompilerType,
                 [atom(Label::Atom, &name)],
             ))
+}
+
+#[cfg(test)]
+mod seen_comparison_set_tests {
+    use super::{Comparison, SeenComparisonSet};
+    use semantic_vocabulary::{CallableContractId, StructuralTypeId};
+
+    #[test]
+    fn seen_comparison_set_promotes_past_inline_threshold() {
+        let mut seen = SeenComparisonSet::default();
+        for step in 1..=48u64 {
+            let pair = if step % 2 == 0 {
+                Comparison::Storage(
+                    StructuralTypeId::new(step).unwrap(),
+                    StructuralTypeId::new(step + 100).unwrap(),
+                )
+            } else {
+                Comparison::Callable(
+                    CallableContractId::new(step).unwrap(),
+                    CallableContractId::new(step + 200).unwrap(),
+                )
+            };
+            assert!(seen.insert(pair));
+            assert!(!seen.insert(pair));
+        }
+        assert!(seen.slots.is_some());
+        for step in 1..=48u64 {
+            let pair = if step % 2 == 0 {
+                Comparison::Storage(
+                    StructuralTypeId::new(step).unwrap(),
+                    StructuralTypeId::new(step + 100).unwrap(),
+                )
+            } else {
+                Comparison::Callable(
+                    CallableContractId::new(step).unwrap(),
+                    CallableContractId::new(step + 200).unwrap(),
+                )
+            };
+            assert!(!seen.insert(pair));
+        }
+        assert!(seen.insert(Comparison::Storage(
+            StructuralTypeId::new(999).unwrap(),
+            StructuralTypeId::new(1000).unwrap(),
+        )));
+    }
 }

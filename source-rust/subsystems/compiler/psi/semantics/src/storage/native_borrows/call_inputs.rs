@@ -169,6 +169,89 @@ fn necessary_block_matches_forward_fixed_point_on_three_blocks() {
     }
 }
 
+const VISITED_CALL_INPUT_INLINE_LIMIT: usize = 16;
+
+fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(key)
+}
+
+#[derive(Default)]
+struct VisitedCallInputSet {
+    entries: Vec<(MachineId, ValueId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedCallInputSet {
+    fn insert(&mut self, key: (MachineId, ValueId)) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&key) {
+                return false;
+            }
+            self.entries.push(key);
+            if self.entries.len() > VISITED_CALL_INPUT_INLINE_LIMIT {
+                self.rebuild_slots((VISITED_CALL_INPUT_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_call_input_key(key) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index] == key => return false,
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(key);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_call_input_key(entry_key) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[test]
+fn visited_call_input_set_promotes_past_inline_threshold() {
+    let mut visited = VisitedCallInputSet::default();
+    for step in 1..=48u64 {
+        let key = (
+            MachineId::new((step / 3) + 1).unwrap(),
+            ValueId::new(step * 5 + 1).unwrap(),
+        );
+        assert!(visited.insert(key));
+        assert!(!visited.insert(key));
+    }
+    assert!(visited.slots.is_some());
+    for step in 1..=48u64 {
+        let key = (
+            MachineId::new((step / 3) + 1).unwrap(),
+            ValueId::new(step * 5 + 1).unwrap(),
+        );
+        assert!(!visited.insert(key));
+    }
+    assert!(visited.insert((MachineId::new(99).unwrap(), ValueId::new(100).unwrap())));
+}
+
 #[test]
 fn necessary_block_counts_parallel_edges_and_keeps_unresolved_exits() {
     let mut edges = [vec![Some(1), Some(1)], vec![Some(2)], vec![Some(2)]];
@@ -212,17 +295,11 @@ pub fn receives_expired_address(
     if !incoming.is_sorted_by_key(|&(callee, _, _, _)| callee) {
         incoming.sort_unstable_by_key(|&(callee, _, _, _)| callee);
     }
-    let mut visited: Vec<(MachineId, ValueId)> = Vec::new();
+    let mut visited = VisitedCallInputSet::default();
     let mut pending = vec![(borrower, formal)];
     while let Some((callee, formal)) = pending.pop() {
-        let key = (callee.id, formal);
-        if visited.last().is_some_and(|&last| last < key) {
-            visited.push(key);
-        } else {
-            match visited.binary_search(&key) {
-                Ok(_) => continue,
-                Err(position) => visited.insert(position, key),
-            }
+        if !visited.insert((callee.id, formal)) {
+            continue;
         }
         let Some(ordinal) = callee.parameters.iter().position(|p| p.id == formal) else {
             continue;
