@@ -1,3 +1,4 @@
+use packed_integer_and_float_test.omg as packed_tests;
 use packed_simd_and_crypto_lowering_test.omg as tests;
 
 machine build(
@@ -5,4 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "packed_simd_and_crypto_lowering" };
     _ = builder.tests.group::<|tests|::PackedSimdAndCryptoLoweringTests::run>();
+    _ = builder.tests.group::<|packed_tests|::PackedIntegerAndFloatLoweringTests::run>();
 }

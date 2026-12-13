@@ -1,0 +1,1285 @@
+use packed_integer_and_float.omg as pif;
+use packed_simd_and_crypto_lowering.omg as base_lowering;
+
+public trait PackedIntegerAndFloatLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine instruction_at(
+    instructions: @[|pif|::EmittedInstruction],
+    index: u64
+) -> |pif|::EmittedInstruction
+    crashes? Trap
+{
+    match index < instructions.length {
+        true -> instructions[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine access_at(
+    memory_accesses: @[|pif|::EmittedMemoryAccess],
+    index: u64
+) -> |pif|::EmittedMemoryAccess
+    crashes? Trap
+{
+    match index < memory_accesses.length {
+        true -> memory_accesses[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine diagnostic_matches_ok(
+    diagnostic: |pif|::LoweringDiagnostic
+) -> bool {
+    match diagnostic {
+        |pif|::LoweringDiagnostic::Ok -> true,
+        _ -> false
+    }
+}
+
+machine fill_blank_instructions(
+    instructions: @mutable [|pif|::EmittedInstruction],
+    index: u64
+)
+    requires index <= instructions.length
+    terminates by instructions.length - index
+{
+    transition (index < instructions.length) {
+        false -> done(),
+        true -> {
+            instructions[index] = |pif|::blank_emitted_instruction();
+            fill_blank_instructions(instructions, index + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine fill_blank_accesses(
+    memory_accesses: @mutable [|pif|::EmittedMemoryAccess],
+    index: u64
+)
+    requires index <= memory_accesses.length
+    terminates by memory_accesses.length - index
+{
+    transition (index < memory_accesses.length) {
+        false -> done(),
+        true -> {
+            memory_accesses[index] = |pif|::blank_memory_access();
+            fill_blank_accesses(memory_accesses, index + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine test_lane_geometry_shuffle_patterns_and_feature_gates()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    let info_i8x16: |pif|::PackedLaneFormatInfo = |pif|::packed_lane_format_info(|pif|::PackedLaneFormat::I8x16);
+    require_true(info_i8x16.lane_bits == 8u32 && info_i8x16.lane_count == 16u32 && info_i8x16.byte_size == 16u32 && info_i8x16.is_signed && !info_i8x16.is_float);
+
+    let info_u64x2: |pif|::PackedLaneFormatInfo = |pif|::packed_lane_format_info(|pif|::PackedLaneFormat::U64x2);
+    require_true(info_u64x2.lane_bits == 64u32 && info_u64x2.lane_count == 2u32 && info_u64x2.byte_size == 16u32 && !info_u64x2.is_signed && !info_u64x2.is_float);
+
+    let info_f32x8: |pif|::PackedLaneFormatInfo = |pif|::packed_lane_format_info(|pif|::PackedLaneFormat::F32x8);
+    require_true(info_f32x8.lane_bits == 32u32 && info_f32x8.lane_count == 8u32 && info_f32x8.byte_size == 32u32 && info_f32x8.is_float);
+
+    let info_f32x16: |pif|::PackedLaneFormatInfo = |pif|::packed_lane_format_info(|pif|::PackedLaneFormat::F32x16);
+    require_true(info_f32x16.lane_count == 16u32 && info_f32x16.byte_size == 64u32 && info_f32x16.is_float);
+
+    let low_words: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
+    let pattern_low_words: |pif|::ShufflePatternKind = |pif|::classify_i16x8_shuffle_pattern(@low_words[..]);
+    match pattern_low_words {
+        |pif|::ShufflePatternKind::InterleaveLowWords -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|pif|::shuffle_pattern_is_fast(pattern_low_words));
+
+    let high_pair_dup: [u8; 8] = [6u8, 7u8, 14u8, 15u8, 6u8, 7u8, 14u8, 15u8];
+    let pattern_dup: |pif|::ShufflePatternKind = |pif|::classify_i16x8_shuffle_pattern(@high_pair_dup[..]);
+    match pattern_dup {
+        |pif|::ShufflePatternKind::HighPairDuplicateHigh -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let general_lanes: [u8; 8] = [7u8, 0u8, 5u8, 1u8, 12u8, 3u8, 9u8, 2u8];
+    let pattern_general: |pif|::ShufflePatternKind = |pif|::classify_i16x8_shuffle_pattern(@general_lanes[..]);
+    require_true(!|pif|::shuffle_pattern_is_fast(pattern_general));
+
+    let short_lanes: [u8; 4] = [0u8, 8u8, 1u8, 9u8];
+    require_true(!|pif|::shuffle_pattern_is_fast(|pif|::classify_i16x8_shuffle_pattern(@short_lanes[..])));
+
+    let x86_base: |pif|::TargetSimdCapabilities = |pif|::x86_64_baseline_capabilities();
+    let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
+    let arm_base: |pif|::TargetSimdCapabilities = |pif|::aarch64_baseline_capabilities();
+    let arm_apple: |pif|::TargetSimdCapabilities = |pif|::aarch64_apple_silicon_capabilities();
+    let wasm_caps: |pif|::TargetSimdCapabilities = |pif|::wasm64_capabilities();
+
+    require_true(diagnostic_matches_ok(|pif|::check_packed_target_features(x86_base, |pif|::PackedFeatureRequirement::BaselineVector)));
+    require_true(!diagnostic_matches_ok(|pif|::check_packed_target_features(x86_base, |pif|::PackedFeatureRequirement::X86Ssse3OrNeon)));
+    require_true(diagnostic_matches_ok(|pif|::check_packed_target_features(x86_avx2, |pif|::PackedFeatureRequirement::X86Ssse3OrNeon)));
+    require_true(!diagnostic_matches_ok(|pif|::check_packed_target_features(arm_base, |pif|::PackedFeatureRequirement::X86Avx2OrArmDotProd)));
+    require_true(diagnostic_matches_ok(|pif|::check_packed_target_features(arm_apple, |pif|::PackedFeatureRequirement::X86Avx2OrArmDotProd)));
+    require_true(diagnostic_matches_ok(|pif|::check_packed_target_features(arm_apple, |pif|::PackedFeatureRequirement::X86PclmulOrArmPmull)));
+    require_true(!diagnostic_matches_ok(|pif|::check_packed_target_features(wasm_caps, |pif|::PackedFeatureRequirement::BaselineVector)));
+}
+
+public machine test_packed_128_integer_and_float_lowering_routes()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    let x86_base: |pif|::TargetSimdCapabilities = |pif|::x86_64_baseline_capabilities();
+    let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
+    let blank_input: |pif|::PackedInputOperand = |pif|::blank_packed_input();
+
+    mutable instructions: [|pif|::EmittedInstruction; 32] = [
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction()
+    ];
+    mutable memory_accesses: [|pif|::EmittedMemoryAccess; 32] = [
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access()
+    ];
+
+    // 1. WrappingAddI16x8 returning in a 16-byte GPR pair (2 loads + reg add + PackedToGpr64 + PackedHighToGpr64).
+    mutable state_gpr: |pif|::EmissionState = |pif|::initial_emission_state(100u32);
+    let add_gpr_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::WrappingAddI16x8,
+        result_place_id: 3u32,
+        result_slot_id: 7u32,
+        result_byte_size: 16u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: true,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: true,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 10u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: true,
+            register_id: 20u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_2: blank_input
+    };
+    let status_gpr: |pif|::LoweringDiagnostic = |pif|::lower_packed_128_instruction(
+        x86_base,
+        add_gpr_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_gpr
+    );
+    require_true(diagnostic_matches_ok(status_gpr));
+    require_true(state_gpr.instruction_count == 4u64 && state_gpr.memory_access_count == 1u64);
+    require_true(state_gpr.result_in_gpr_fragments && state_gpr.gpr_fragment_count == 2u8);
+    let first_instruction: |pif|::EmittedInstruction = instruction_at(@instructions[..], 0u64);
+    match first_instruction.kind {
+        |pif|::SelectedOpTag::PackedLoad128 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let last_instruction: |pif|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
+    match last_instruction.kind {
+        |pif|::SelectedOpTag::PackedHighToGpr64 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2. NarrowI16x8ToU8x4Sat returning in GPRs emits PackedToGpr64 + ZeroExtendU32.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_narrow: |pif|::EmissionState = |pif|::initial_emission_state(200u32);
+    let narrow_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::NarrowI16x8ToU8x4Sat,
+        result_place_id: 4u32,
+        result_slot_id: 8u32,
+        result_byte_size: 4u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: true,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: true,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: true,
+            register_id: 21u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_128_instruction(
+        x86_base,
+        narrow_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_narrow
+    )));
+    require_true(state_narrow.instruction_count == 3u64 && state_narrow.gpr_fragment_count == 1u8);
+    let narrow_zext: |pif|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
+    match narrow_zext.kind {
+        |pif|::SelectedOpTag::ZeroExtendU32 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 3. ReduceAddI32x4 stored to local memory emits PackedLoad128 + PackedReduceIntReg + LocalStorageAddress + StoreBytes(4).
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_reduce: |pif|::EmissionState = |pif|::initial_emission_state(300u32);
+    let reduce_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::ReduceAddI32x4,
+        result_place_id: 5u32,
+        result_slot_id: 9u32,
+        result_byte_size: 4u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: false,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: true,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 11u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_128_instruction(
+        x86_base,
+        reduce_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_reduce
+    )));
+    require_true(state_reduce.instruction_count == 4u64 && state_reduce.memory_access_count == 2u64);
+    let reduce_op: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    match reduce_op.kind {
+        |pif|::SelectedOpTag::PackedReduceIntReg -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let reduce_store: |pif|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
+    require_true(reduce_store.sub_opcode == 4u32);
+
+    // 4. General ShuffleI16x8 on memory path allocates 1 scratch register (4 operands total).
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_shuffle: |pif|::EmissionState = |pif|::initial_emission_state(400u32);
+    let shuffle_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::ShuffleI16x8,
+        result_place_id: 6u32,
+        result_slot_id: 10u32,
+        result_byte_size: 16u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: false,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: false,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 12u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 13u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_128_instruction(
+        x86_base,
+        shuffle_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_shuffle
+    )));
+    require_true(state_shuffle.instruction_count == 2u64 && state_shuffle.memory_access_count == 3u64);
+    let shuffle_instruction: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    match shuffle_instruction.kind {
+        |pif|::SelectedOpTag::PackedShuffleGeneralI16x8 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(shuffle_instruction.operand_count == 4u8);
+
+    // 5. LoadLeU32x4 duplicates input_0 into a 2-operand binary instruction on memory path.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_load_le: |pif|::EmissionState = |pif|::initial_emission_state(450u32);
+    let load_le_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::LoadLeU32x4,
+        result_place_id: 6u32,
+        result_slot_id: 10u32,
+        result_byte_size: 16u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: false,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: false,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 14u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_128_instruction(
+        x86_base,
+        load_le_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_load_le
+    )));
+    let load_le_instruction: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    require_true(load_le_instruction.operand_count == 3u8 && load_le_instruction.operand_0 == 14u32 && load_le_instruction.operand_1 == 14u32);
+
+    // 6. Fail-closed diagnostics: missing F16C, aliased place, AvgU8x8 without register route.
+    mutable state_f16_fail: |pif|::EmissionState = |pif|::initial_emission_state(500u32);
+    let f16_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::ConvertF16x4ToF32x4,
+        result_place_id: 7u32,
+        result_slot_id: 11u32,
+        result_byte_size: 16u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: false,
+        local_vector_only: true,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: true,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 15u32,
+            byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    match |pif|::lower_packed_128_instruction(x86_base, f16_request, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_f16_fail) {
+        |pif|::LoweringDiagnostic::MissingTargetFeature -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Same F16C request succeeds on AVX2+F16C and keeps result in vector register.
+    mutable state_f16_ok: |pif|::EmissionState = |pif|::initial_emission_state(520u32);
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_128_instruction(
+        x86_avx2,
+        f16_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_f16_ok
+    )));
+    require_true(state_f16_ok.result_in_vector_register);
+
+    mutable state_avg_fail: |pif|::EmissionState = |pif|::initial_emission_state(550u32);
+    let avg_fail_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::AvgU8x8,
+        result_place_id: 8u32,
+        result_slot_id: 12u32,
+        result_byte_size: 8u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: false,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: false,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 16u32,
+            byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 17u32,
+            byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        input_2: blank_input
+    };
+    match |pif|::lower_packed_128_instruction(x86_base, avg_fail_request, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_avg_fail) {
+        |pif|::LoweringDiagnostic::VectorInputWithoutRegisterRoute -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_checked_crypto_round_lowering()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
+    let x86_base: |pif|::TargetSimdCapabilities = |pif|::x86_64_baseline_capabilities();
+    let blank_input: |pif|::PackedInputOperand = |pif|::blank_packed_input();
+
+    mutable instructions: [|pif|::EmittedInstruction; 16] = [
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction()
+    ];
+    mutable memory_accesses: [|pif|::EmittedMemoryAccess; 16] = [
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access()
+    ];
+
+    mutable state_aes: |pif|::EmissionState = |pif|::initial_emission_state(600u32);
+    let aes_request: |pif|::CryptoRoundLoweringRequest = |pif|::CryptoRoundLoweringRequest {
+        round: |base_lowering|::CryptoRoundKind::AesEncrypt,
+        is_authored_direct: true,
+        has_side_effects_or_claims: false,
+        result_place_id: 9u32,
+        result_slot_id: 1u32,
+        result_field_count: 1u64,
+        result_array_length: 16u64,
+        result_lane_is_unsigned: true,
+        result_lane_bits: 8u64,
+        result_byte_size: 16u64,
+        argument_count: 2u64,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 30u32,
+            byte_offset: 16u32,
+            byte_size: 16u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 31u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_checked_crypto_round(
+        x86_avx2,
+        aes_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_aes
+    )));
+    // AddressOffset(input_0) + LocalStorageAddress + PackedCryptoRound = 3 instructions; 2 reads + 1 write = 3 accesses.
+    require_true(state_aes.instruction_count == 3u64 && state_aes.memory_access_count == 3u64);
+    let offset_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 0u64);
+    match offset_inst.kind {
+        |pif|::SelectedOpTag::AddressOffset -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let round_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
+    match round_inst.kind {
+        |pif|::SelectedOpTag::PackedCryptoRound -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(round_inst.operand_count == 3u8);
+
+    // SHA-NI 3-input round succeeds and emits 4 operands.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_sha: |pif|::EmissionState = |pif|::initial_emission_state(650u32);
+    let sha_request: |pif|::CryptoRoundLoweringRequest = |pif|::CryptoRoundLoweringRequest {
+        round: |base_lowering|::CryptoRoundKind::Sha256Rounds2,
+        is_authored_direct: true,
+        has_side_effects_or_claims: false,
+        result_place_id: 9u32,
+        result_slot_id: 2u32,
+        result_field_count: 1u64,
+        result_array_length: 4u64,
+        result_lane_is_unsigned: true,
+        result_lane_bits: 32u64,
+        result_byte_size: 16u64,
+        argument_count: 3u64,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 32u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 33u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_2: |pif|::PackedInputOperand {
+            place_id: 3u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 34u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        }
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_checked_crypto_round(
+        x86_avx2,
+        sha_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_sha
+    )));
+    let sha_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    require_true(sha_inst.operand_count == 4u8 && state_sha.memory_access_count == 4u64);
+
+    // Baseline x86 without AES-NI fails closed.
+    mutable state_no_aes: |pif|::EmissionState = |pif|::initial_emission_state(700u32);
+    match |pif|::lower_checked_crypto_round(x86_base, aes_request, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_no_aes) {
+        |pif|::LoweringDiagnostic::MissingTargetFeature -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_packed_f32x8_and_f32x16_lowering_tiers()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    let x86_avx512: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx512_capabilities();
+    let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
+    let arm_base: |pif|::TargetSimdCapabilities = |pif|::aarch64_baseline_capabilities();
+    let wasm_caps: |pif|::TargetSimdCapabilities = |pif|::wasm64_capabilities();
+    let blank_input: |pif|::PackedInputOperand = |pif|::blank_packed_input();
+
+    mutable instructions: [|pif|::EmittedInstruction; 40] = [
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction()
+    ];
+    mutable memory_accesses: [|pif|::EmittedMemoryAccess; 40] = [
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access()
+    ];
+
+    // 1. AVX-512 ZMM tier for FmaF32x16: LocalStorageAddress + 3x Load512 + Copy512Reg + FmaF32x16Zmm + Store512 = 7 instructions.
+    mutable state_zmm: |pif|::EmissionState = |pif|::initial_emission_state(800u32);
+    let fma512_request: |pif|::PackedF32x8LoweringRequest = |pif|::PackedF32x8LoweringRequest {
+        operation: |pif|::PackedF32x8Operation::FmaF32x16,
+        result_place_id: 10u32,
+        result_slot_id: 1u32,
+        result_byte_size: 64u32,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 40u32,
+            byte_offset: 0u32,
+            byte_size: 64u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 41u32,
+            byte_offset: 0u32,
+            byte_size: 64u32
+        },
+        input_2: |pif|::PackedInputOperand {
+            place_id: 3u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 42u32,
+            byte_offset: 0u32,
+            byte_size: 64u32
+        }
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_f32x8(
+        x86_avx512,
+        fma512_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_zmm
+    )));
+    require_true(state_zmm.instruction_count == 7u64 && state_zmm.memory_access_count == 4u64);
+    let copy_zmm_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 4u64);
+    match copy_zmm_inst.kind {
+        |pif|::SelectedOpTag::PackedCopy512Reg -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let fma_zmm_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 5u64);
+    match fma_zmm_inst.kind {
+        |pif|::SelectedOpTag::PackedFmaF32x16Zmm -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Verify rotated operand order `[zmm_1, zmm_2, acc_copy, zmm_output]`.
+    let load_0_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    let load_1_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
+    let load_2_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
+    require_true(copy_zmm_inst.operand_0 == load_0_inst.operand_1);
+    require_true(fma_zmm_inst.operand_0 == load_1_inst.operand_1 && fma_zmm_inst.operand_1 == load_2_inst.operand_1 && fma_zmm_inst.operand_2 == copy_zmm_inst.operand_1);
+
+    // 2. AVX2 YMM tier splits FmaF32x16 into 2x 32-byte chunks: 1 LocalStorageAddress + 2 * (3 Load256 + 1 Fma256 + 1 Store256) = 11 instructions.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_ymm: |pif|::EmissionState = |pif|::initial_emission_state(900u32);
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_f32x8(
+        x86_avx2,
+        fma512_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_ymm
+    )));
+    require_true(state_ymm.instruction_count == 11u64 && state_ymm.memory_access_count == 8u64);
+    let second_chunk_store: |pif|::EmittedInstruction = instruction_at(@instructions[..], 10u64);
+    match second_chunk_store.kind {
+        |pif|::SelectedOpTag::PackedStore256 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(second_chunk_store.immediate_value == 32u64);
+
+    // 3. AArch64 128-bit fallback for HsumF32x8: 1 LocalStorageAddress + 8 Load32 + 7 NearestIeeeFloat32Add + 1 StoreBytes(4) = 17 instructions.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_hsum: |pif|::EmissionState = |pif|::initial_emission_state(1000u32);
+    let hsum_request: |pif|::PackedF32x8LoweringRequest = |pif|::PackedF32x8LoweringRequest {
+        operation: |pif|::PackedF32x8Operation::HsumF32x8,
+        result_place_id: 11u32,
+        result_slot_id: 2u32,
+        result_byte_size: 4u32,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 45u32,
+            byte_offset: 0u32,
+            byte_size: 32u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_f32x8(
+        arm_base,
+        hsum_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_hsum
+    )));
+    require_true(state_hsum.instruction_count == 17u64 && state_hsum.memory_access_count == 9u64);
+    let lane_0_load: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    let lane_4_load: |pif|::EmittedInstruction = instruction_at(@instructions[..], 5u64);
+    let first_tree_add: |pif|::EmittedInstruction = instruction_at(@instructions[..], 9u64);
+    match first_tree_add.kind {
+        |pif|::SelectedOpTag::NearestIeeeFloat32Add -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(first_tree_add.operand_0 == lane_0_load.operand_1 && first_tree_add.operand_1 == lane_4_load.operand_1);
+
+    // 4. AArch64 scalar fallback for SplatF32x8: 1 LocalStorageAddress + 1 Load32 + 8 StoreBytes(4) = 10 instructions.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_splat: |pif|::EmissionState = |pif|::initial_emission_state(1100u32);
+    let splat_request: |pif|::PackedF32x8LoweringRequest = |pif|::PackedF32x8LoweringRequest {
+        operation: |pif|::PackedF32x8Operation::SplatF32x8,
+        result_place_id: 12u32,
+        result_slot_id: 3u32,
+        result_byte_size: 32u32,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 46u32,
+            byte_offset: 0u32,
+            byte_size: 4u32
+        },
+        input_1: blank_input,
+        input_2: blank_input
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_f32x8(
+        arm_base,
+        splat_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_splat
+    )));
+    require_true(state_splat.instruction_count == 10u64 && state_splat.memory_access_count == 9u64);
+    let last_splat_store: |pif|::EmittedInstruction = instruction_at(@instructions[..], 9u64);
+    require_true(last_splat_store.immediate_value == 28u64);
+
+    // 5. AArch64 128-bit chunk split for FmaF32x8: 1 LocalStorageAddress + 2 * (3 Load128 + 1 FmaF32x4 + 1 Store128) = 11 instructions.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    mutable state_fma_arm: |pif|::EmissionState = |pif|::initial_emission_state(1200u32);
+    let fma256_request: |pif|::PackedF32x8LoweringRequest = |pif|::PackedF32x8LoweringRequest {
+        operation: |pif|::PackedF32x8Operation::FmaF32x8,
+        result_place_id: 13u32,
+        result_slot_id: 4u32,
+        result_byte_size: 32u32,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 47u32,
+            byte_offset: 0u32,
+            byte_size: 32u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 48u32,
+            byte_offset: 0u32,
+            byte_size: 32u32
+        },
+        input_2: |pif|::PackedInputOperand {
+            place_id: 3u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 49u32,
+            byte_offset: 0u32,
+            byte_size: 32u32
+        }
+    };
+    require_true(diagnostic_matches_ok(|pif|::lower_packed_f32x8(
+        arm_base,
+        fma256_request,
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_fma_arm
+    )));
+    require_true(state_fma_arm.instruction_count == 11u64 && state_fma_arm.memory_access_count == 8u64);
+    let arm_fma_0: |pif|::EmittedInstruction = instruction_at(@instructions[..], 4u64);
+    match arm_fma_0.kind {
+        |pif|::SelectedOpTag::PackedFmaF32x4Reg -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Verify 128-bit FMA operand order `[a, b, acc, out]`.
+    let arm_acc_load: |pif|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
+    let arm_a_load: |pif|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
+    let arm_b_load: |pif|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
+    require_true(arm_fma_0.operand_0 == arm_a_load.operand_1 && arm_fma_0.operand_1 == arm_b_load.operand_1 && arm_fma_0.operand_2 == arm_acc_load.operand_1);
+
+    // 6. Wasm64 fails closed with MissingTargetFeature.
+    mutable state_wasm: |pif|::EmissionState = |pif|::initial_emission_state(1300u32);
+    match |pif|::lower_packed_f32x8(wasm_caps, fma256_request, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_wasm) {
+        |pif|::LoweringDiagnostic::MissingTargetFeature -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_fragmented_scalar_lowering_and_masks()
+    satisfies PackedIntegerAndFloatLoweringTests::run
+    crashes? Trap
+{
+    // 1. Mask planning across AArch64, x86-64, and Wasm64.
+    let mask_id: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::X86_64, 64u64);
+    require_true(diagnostic_matches_ok(mask_id.diagnostic) && mask_id.is_identity && mask_id.mask_bits == |pif|::MAX_U64);
+
+    let mask_u16: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::X86_64, 16u64);
+    match mask_u16.strategy {
+        |pif|::SelectedOpTag::ZeroExtendU16 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let mask_arm_35: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::Aarch64, 35u64);
+    match mask_arm_35.strategy {
+        |pif|::SelectedOpTag::BitwiseAndI64Mask -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(!mask_arm_35.needs_materialize_and);
+
+    let mask_x86_35: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::X86_64, 35u64);
+    require_true(mask_x86_35.needs_materialize_and);
+
+    let mask_wasm_5: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::Wasm64, 5u64);
+    require_true(mask_wasm_5.needs_materialize_and && mask_wasm_5.mask_bits == 31u64);
+
+    let mask_zero: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::X86_64, 0u64);
+    match mask_zero.diagnostic {
+        |pif|::LoweringDiagnostic::InvalidBitFragment -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2. Container width validation.
+    let bad_container: |pif|::ContainerWidthCheck = |pif|::validate_fragment_container(|pif|::BitFragmentRecord {
+        container_byte_offset: 0u64,
+        container_width_bits: 12u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 4u64
+    });
+    require_true(!bad_container.valid);
+
+    mutable instructions: [|pif|::EmittedInstruction; 40] = [
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction(),
+        |pif|::blank_emitted_instruction()
+    ];
+    mutable memory_accesses: [|pif|::EmittedMemoryAccess; 40] = [
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access(),
+        |pif|::blank_memory_access()
+    ];
+
+    // 3. Container exceeding 8 bytes fails closed with ContainerExceedsRegisterCarrier.
+    let local_target: |pif|::StorageAccessTarget = |pif|::StorageAccessTarget {
+        kind: |pif|::StorageAccessKind::Local,
+        place_id: 2u32,
+        pointer_register: 50u32,
+        slot_id: 4u32,
+        base_byte_offset: 0u32
+    };
+    mutable state_wide: |pif|::EmissionState = |pif|::initial_emission_state(1400u32);
+    match |pif|::lower_fragmented_load_container(local_target, 0u32, 9u32, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_wide) {
+        |pif|::LoweringDiagnostic::ContainerExceedsRegisterCarrier -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 4. Two-fragment scalar read across Place storage with prefix calculation.
+    let place_target: |pif|::StorageAccessTarget = |pif|::StorageAccessTarget {
+        kind: |pif|::StorageAccessKind::Place,
+        place_id: 3u32,
+        pointer_register: 51u32,
+        slot_id: 0u32,
+        base_byte_offset: 8u32
+    };
+    let fragments: [|pif|::BitFragmentRecord; 2] = [
+        |pif|::BitFragmentRecord {
+            container_byte_offset: 4u64,
+            container_width_bits: 8u64,
+            destination_lsb: 3u64,
+            source_lsb: 0u64,
+            width: 5u64
+        },
+        |pif|::BitFragmentRecord {
+            container_byte_offset: 5u64,
+            container_width_bits: 8u64,
+            destination_lsb: 0u64,
+            source_lsb: 5u64,
+            width: 3u64
+        }
+    ];
+    mutable state_read: |pif|::EmissionState = |pif|::initial_emission_state(1500u32);
+    require_true(diagnostic_matches_ok(|pif|::lower_fragmented_scalar_read(
+        |pif|::TargetArchitecture::X86_64,
+        |pif|::ScalarCarrierKind::Integer,
+        place_target,
+        4u32,
+        4u64,
+        @fragments[..],
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_read
+    )));
+    // Fragment 0: Load8 + Shr(3) + Mask(5) = 3; Fragment 1: Load8 + Mask(3) + Shl(5) + Or = 4; CarrierNormalize = 1 -> 8 instructions.
+    require_true(state_read.instruction_count == 8u64 && state_read.memory_access_count == 2u64);
+    let read_access_0: |pif|::EmittedMemoryAccess = access_at(@memory_accesses[..], 0u64);
+    let read_access_1: |pif|::EmittedMemoryAccess = access_at(@memory_accesses[..], 1u64);
+    // base_byte_offset (8) + container_offset (4 and 5) = 12 and 13.
+    require_true(read_access_0.byte_offset == 12u32 && read_access_1.byte_offset == 13u32);
+    let normalize_inst: |pif|::EmittedInstruction = instruction_at(@instructions[..], 7u64);
+    match normalize_inst.kind {
+        |pif|::SelectedOpTag::CarrierNormalize -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 5. Two-fragment scalar write across Backing storage.
+    fill_blank_instructions(@mutable instructions[..], 0u64);
+    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
+    let backing_target: |pif|::StorageAccessTarget = |pif|::StorageAccessTarget {
+        kind: |pif|::StorageAccessKind::Backing,
+        place_id: 4u32,
+        pointer_register: 52u32,
+        slot_id: 0u32,
+        base_byte_offset: 0u32
+    };
+    mutable state_write: |pif|::EmissionState = |pif|::initial_emission_state(1600u32);
+    require_true(diagnostic_matches_ok(|pif|::lower_fragmented_scalar_write(
+        |pif|::TargetArchitecture::Aarch64,
+        |pif|::ScalarCarrierKind::Integer,
+        backing_target,
+        4u32,
+        4u64,
+        77u32,
+        true,
+        @fragments[..],
+        @mutable instructions[..],
+        @mutable memory_accesses[..],
+        @mutable state_write
+    )));
+    // Each fragment emits 1 read + 1 write access = 4 accesses total; final access is WriteBacking with scalar flag.
+    require_true(state_write.memory_access_count == 4u64 && state_write.instruction_count == 14u64);
+    let final_write_access: |pif|::EmittedMemoryAccess = access_at(@memory_accesses[..], 3u64);
+    match final_write_access.role {
+        |pif|::MemoryFootprintRole::WriteBacking -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(final_write_access.is_scalar_write);
+
+    // 6. Unsupported scalar type and envelope underflow fail closed.
+    mutable state_bad_scalar: |pif|::EmissionState = |pif|::initial_emission_state(1700u32);
+    match |pif|::lower_fragmented_scalar_read(
+            |pif|::TargetArchitecture::X86_64,
+            |pif|::ScalarCarrierKind::Unsupported,
+            place_target,
+            4u32,
+            4u64,
+            @fragments[..],
+            @mutable instructions[..],
+            @mutable memory_accesses[..],
+            @mutable state_bad_scalar
+        ) {
+        |pif|::LoweringDiagnostic::UnsupportedScalarType -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    mutable state_underflow: |pif|::EmissionState = |pif|::initial_emission_state(1750u32);
+    match |pif|::lower_fragmented_scalar_write(
+            |pif|::TargetArchitecture::X86_64,
+            |pif|::ScalarCarrierKind::Boolean,
+            backing_target,
+            2u32,
+            4u64,
+            77u32,
+            true,
+            @fragments[..],
+            @mutable instructions[..],
+            @mutable memory_accesses[..],
+            @mutable state_underflow
+        ) {
+        |pif|::LoweringDiagnostic::OffsetOverflow -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
