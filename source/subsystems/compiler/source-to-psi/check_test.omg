@@ -4928,7 +4928,10 @@ machine check_nested_array_and_tag(
     let taken_field: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let taken: PacketVerdict = move root.verdict; let ready:bool = root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
     require_true(!compile_and_check_mono(taken_field, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_RESTORE_MISSING);
     let payload: @[u8] = "data PacketVerdict { case Invalid { data_value:u64; } case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict == PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
-    require_true(!compile_and_check_mono(payload, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_RESTORE_MISSING);
+    // Missing equality is now refused before control can reach the later loan check.
+    require_true(!compile_and_check_mono(payload, tokens, program, mono, ir, state) && ir.err_diag == 172);
+    let payload_move: @[u8] = "data PacketVerdict { case Invalid(data_value:u64); case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let taken:PacketVerdict = root.verdict; let ready:bool = root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
+    require_true(!compile_and_check_mono(payload_move, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_RESTORE_MISSING);
 }
 
 machine check_partial_call_bindings(
@@ -4974,6 +4977,62 @@ machine check_partial_call_bindings(
     require_true(!compile_and_check_mono(first_access, tokens, program, mono, ir, state));
     let unbound: @[u8] = "machine start(first:u64) { apply::<u64>(first); } machine apply<First,Missing>(first:First) {}";
     require_true(!compile_and_check_mono(unbound, tokens, program, mono, ir, state));
+}
+
+machine check_fieldless_sum_equalities(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let projected: @[u8] = "data Verdict { case Invalid; case Sound; } data Header { verdict: Verdict; } machine observe(header:@Header)->bool { header.verdict == Verdict::Sound }";
+    require_true(compile_and_check_mono(projected, tokens, program, mono, ir, state) && state.ok && compares_tags(ir, |psi|::OP_CMP_EQ, 1));
+    let reversed: @[u8] = "data Verdict { case Invalid; case Sound; } data Header { verdict: Verdict; } machine observe(header:@Header)->bool { Verdict::Sound != header.verdict }";
+    require_true(compile_and_check_mono(reversed, tokens, program, mono, ir, state) && state.ok && compares_tags(ir, |psi|::OP_CMP_NEQ, 1));
+    let separated: @[u8] = "data Verdict { case Invalid; case Sound; } machine observe()->bool { Verdict::Sound == Verdict::Sound }";
+    require_true(compile_and_check_mono(separated, tokens, program, mono, ir, state) && state.ok && compares_tags(ir, |psi|::OP_CMP_EQ, 1));
+    let unrelated: @[u8] = "data Verdict { case Invalid; case Sound; } data Status { case Invalid; case Sound; } machine observe()->bool { Verdict::Sound == Status::Sound }";
+    require_true(!compile_and_check_mono(unrelated, tokens, program, mono, ir, state));
+    let payload: @[u8] = "data Verdict { case Invalid; case Sound(value:u64); } data Header { verdict: Verdict; } machine observe(header:@Header)->bool { header.verdict == Verdict::Invalid }";
+    require_true(!compile_and_check_mono(payload, tokens, program, mono, ir, state));
+    let mixed: @[u8] = "data Verdict { case Invalid; case Sound(value:u64); } machine observe()->bool { Verdict::Invalid == Verdict::Invalid }";
+    require_true(!compile_and_check_mono(mixed, tokens, program, mono, ir, state));
+    let constructed: @[u8] = "data Verdict { case Invalid; case Sound(value:u64); } machine observe()->bool { Verdict::Sound { value: 1 } != Verdict::Sound { value: 1 } }";
+    require_true(!compile_and_check_mono(constructed, tokens, program, mono, ir, state));
+    let record: @[u8] = "data Header { value:u64; } machine observe()->bool { Header { value:1 } == Header { value:1 } }";
+    require_true(!compile_and_check_mono(record, tokens, program, mono, ir, state));
+    let sparse: @[u8] = "data Verdict { #0 case Invalid; #19 case Sound; } machine observe()->bool { Verdict::Sound != Verdict::Invalid }";
+    require_true(compile_and_check_mono(sparse, tokens, program, mono, ir, state) && state.ok && compares_tags(ir, |psi|::OP_CMP_NEQ, 1));
+    let duplicate: @[u8] = "data Verdict { #0 case Invalid; #0 case Sound; } machine observe()->bool { Verdict::Sound != Verdict::Invalid }";
+    require_true(!compile_and_check_mono(duplicate, tokens, program, mono, ir, state));
+    let partial: @[u8] = "data Verdict { #1 case Invalid; case Sound; } machine observe()->bool { Verdict::Sound != Verdict::Invalid }";
+    require_true(!compile_and_check_mono(partial, tokens, program, mono, ir, state));
+    let late: @[u8] = "data Verdict { case Invalid; #1 case Sound; } machine observe()->bool { Verdict::Sound != Verdict::Invalid }";
+    require_true(!compile_and_check_mono(late, tokens, program, mono, ir, state));
+
+    machine compares_tags(
+        body: @|psi|::TerminalMachine,
+        operation: u8,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index > body.inst_count || index >= |psi|::MAX_INSTS -> false,
+            body.insts[index].op != operation -> compares_tags(body, operation, index + 1),
+            _ -> {
+                let left: u64 = |psi|::defining_inst(body, body.insts[index].arg0, index);
+                let right: u64 = |psi|::defining_inst(body, body.insts[index].arg1, index);
+                left > 0 && right > 0 && left < |psi|::MAX_INSTS && right < |psi|::MAX_INSTS && body.insts[left].op == |psi|::OP_GET_TAG && body.insts[right].op == |psi|::OP_GET_TAG
+                    && body.insts[left].arg0 != body.insts[right].arg0
+            }
+        }
+    }
 }
 
 machine check_projected_slice_ranges(

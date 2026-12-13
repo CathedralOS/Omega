@@ -4925,39 +4925,7 @@ machine observes_sum_tag(
         true -> |psi|::data_decl_id(field.type_id),
         _ -> 0
     };
-    declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].copy_kind == |arena|::COPY_AFFINE && fieldless_sum(prog, declaration)
-}
-
-public machine fieldless_sum(
-    prog: @|pops|::ProgramArena,
-    declaration: u64
-) -> bool
-    terminates?
-{
-    transition declaration > 0 && declaration < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, declaration) {
-        true -> {
-            let sum: |ptab|::Decl = prog.decls[declaration];
-            sum.member_count > 0 && sum.first_member < |arena|::MAX_VARIANTS && sum.member_count <= |arena|::MAX_VARIANTS - sum.first_member && fieldless(
-                prog,
-                sum.first_member,
-                sum.member_count
-            )
-        },
-        _ -> false
-    }
-    machine fieldless(
-        prog: @|pops|::ProgramArena,
-        slot: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            slot < |arena|::MAX_VARIANTS && prog.variants[slot].field_count == 0 -> fieldless(prog, slot + 1, remaining - 1),
-            _ -> false
-        }
-    }
+    declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].copy_kind == |arena|::COPY_AFFINE && |lcor|::fieldless_sum(prog, declaration)
 }
 
 // Standalone field read/move `var.field` or `move var.field` -> OP_FIELD_READ / OP_DEREF_FIELD_READ / OP_MOVE / OP_DEREF_MOVE_FIELD / OP_SLICE_LEN.
