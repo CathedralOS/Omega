@@ -12,8 +12,7 @@ machine require_true(
     reaches none
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -74,4 +73,43 @@ machine test_sorted_abi_row_index()
     require_true(index[0u64].signature_id == 100u64 && index[0u64].row_index == 1u64);
     require_true(index[1u64].signature_id == 200u64 && index[1u64].row_index == 2u64);
     require_true(index[2u64].signature_id == 300u64 && index[2u64].row_index == 0u64);
+}
+
+machine test_open_boundary_signature_key_set()
+    satisfies ServiceBoundarySignaturesTests::run
+    crashes? Trap
+{
+    let zero: |sigs|::BoundarySignatureKey = |sigs|::BoundarySignatureKey {
+        symbol_index: 0u32,
+        symbol_generation: 0u32,
+        application_identity: 0u32
+    };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keys: [|sigs|::BoundarySignatureKey; 8] = [zero, zero, zero, zero, zero, zero, zero, zero];
+    let k1: |sigs|::BoundarySignatureKey = |sigs|::BoundarySignatureKey {
+        symbol_index: 10u32,
+        symbol_generation: 1u32,
+        application_identity: 100u32
+    };
+    let k2: |sigs|::BoundarySignatureKey = |sigs|::BoundarySignatureKey {
+        symbol_index: 10u32,
+        symbol_generation: 1u32,
+        application_identity: 101u32
+    };
+    let k3: |sigs|::BoundarySignatureKey = |sigs|::BoundarySignatureKey {
+        symbol_index: 11u32,
+        symbol_generation: 1u32,
+        application_identity: 100u32
+    };
+
+    let r1: |sigs|::BoundaryKeyInsertResult = |sigs|::insert_boundary_signature_key_open(@mutable occupied[..], @mutable keys[..], 8u64, 0u64, k1);
+    require_true(r1.inserted && r1.new_count == 1u64);
+    let r2: |sigs|::BoundaryKeyInsertResult = |sigs|::insert_boundary_signature_key_open(@mutable occupied[..], @mutable keys[..], 8u64, r1.new_count, k1);
+    require_true(!r2.inserted && r2.new_count == 1u64);
+    let r3: |sigs|::BoundaryKeyInsertResult = |sigs|::insert_boundary_signature_key_open(@mutable occupied[..], @mutable keys[..], 8u64, r2.new_count, k2);
+    require_true(r3.inserted && r3.new_count == 2u64);
+    let r4: |sigs|::BoundaryKeyInsertResult = |sigs|::insert_boundary_signature_key_open(@mutable occupied[..], @mutable keys[..], 8u64, r3.new_count, k3);
+    require_true(r4.inserted && r4.new_count == 3u64);
+    let r5: |sigs|::BoundaryKeyInsertResult = |sigs|::insert_boundary_signature_key_open(@mutable occupied[..], @mutable keys[..], 8u64, r4.new_count, k2);
+    require_true(!r5.inserted && r5.new_count == 3u64);
 }
