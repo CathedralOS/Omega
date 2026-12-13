@@ -12,8 +12,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -240,4 +239,193 @@ public machine test_applied_service_and_requirement_header_cache()
     ];
     require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 99u64, 0u64, 2u64, 444u64, 555u64) == 5u64);
     require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 88u64, 0u64, 2u64, 444u64, 555u64) == 0u64);
+}
+
+machine insert_reverse_width_params_step(
+    remaining: u64,
+    table: @mutable |rw|::WidthParameterTable,
+    entries: @mutable [|rw|::WidthParameterRow],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let arena_value: u32 = (remaining + 9u64) as u32;
+            _ = |rw|::width_parameter_get_or_insert(
+                table,
+                entries,
+                slots,
+                |rw|::WidthParameterKey { is_signed: true, arena_index: arena_value, generation: 1u32 },
+                (arena_value as u64) + 100u64
+            );
+            insert_reverse_width_params_step(remaining - 1u64, table, entries, slots)
+        }
+    }
+}
+
+public machine test_width_parameter_table_inline_and_open_spill()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+{
+    let zero_row: |rw|::WidthParameterRow = |rw|::WidthParameterRow {
+        width_key: |rw|::WidthParameterKey { is_signed: false, arena_index: 0u32, generation: 0u32 },
+        type_reference_id: 0u64
+    };
+    mutable entries: [|rw|::WidthParameterRow; 48] = [
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row
+    ];
+    let e: u64 = |rw|::WIDTH_PARAM_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |rw|::WidthParameterTable = |rw|::new_width_parameter_table();
+
+    let key_signed: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 5u32, generation: 1u32 };
+    let key_unsigned: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: false, arena_index: 5u32, generation: 1u32 };
+    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 50u64) == 50u64);
+    // First-insert-wins preserves 50u64 when re-inserted inline.
+    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 999u64) == 50u64);
+    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_unsigned, 51u64) == 51u64);
+    require_ok(!table.using_open_slots && table.entry_count == 2u64);
+
+    // Spill past 16 entries in descending order.
+    _ = insert_reverse_width_params_step(30u64, @mutable table, @mutable entries[..], @mutable slots[..]);
+    require_ok(table.using_open_slots && table.entry_count == 32u64);
+
+    // First-insert-wins after spill + distinct generation stays separate.
+    let key_twenty: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 1u32 };
+    let key_twenty_gen2: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 2u32 };
+    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty, 888u64) == 120u64);
+    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty_gen2, 220u64) == 220u64);
+    require_ok(table.entry_count == 33u64);
+
+    let hit_signed: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_signed);
+    let hit_unsigned: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_unsigned);
+    let hit_twenty: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty);
+    let hit_twenty_gen2: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty_gen2);
+    let hit_miss: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(
+        table,
+        @entries[..],
+        @slots[..],
+        |rw|::WidthParameterKey { is_signed: true, arena_index: 999u32, generation: 1u32 }
+    );
+    require_ok(hit_signed.found && hit_signed.type_reference_id == 50u64);
+    require_ok(hit_unsigned.found && hit_unsigned.type_reference_id == 51u64);
+    require_ok(hit_twenty.found && hit_twenty.type_reference_id == 120u64);
+    require_ok(hit_twenty_gen2.found && hit_twenty_gen2.type_reference_id == 220u64);
+    require_ok(!hit_miss.found);
 }
