@@ -185,6 +185,42 @@ static callback parameter of `with_emit_arenas` in unit 0. This was the
 first unsupported declaration on that revision. No hosted executable
 was published. The construction result below uses a smaller application.
 
+### Hosted Product directory
+
+The constructor at `9b7473e96f1ab03fda032f2a6cb00d1ebde43acd` replayed
+the same frozen `88f05e3356e8` packet after the individual file limits
+and the CLI header checks changed. The diagnostic run above took 2,968.83
+seconds. It retained the same ten optimization choices, admitted the
+service files and counted all 1,172,072 expressions. The first directory
+failure moved to byte 19,065,566 at the start of unit 320,
+`psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg`.
+
+To check the cutoff, sort the 416 selected unit IDs in source order and
+sum their streaming state counts. The first 211 files held 16,309 states.
+The next file added 85, bringing the total to 16,394 and exceeding the
+old 16,384-state limit by ten. All 416 files together held 10,757
+machines, 25,224 states, 6,470 constants and 117,475 parameter rows.
+The directory now has 32,768 state slots. Parameters of nested states
+reuse space between files. These counts measure declaration capacity.
+They do not establish that the Product passes checking.
+
+### Hosted package inventory
+
+The CLI added a direct dependency on `source_acquisition_selection`
+in [its Product Build](../../../source/application/product.omg).
+At `c9aa24563cb7c6f2a8c67d95fe827f69dcbe0f2e` the adapter still
+supplied 38 packages and 79 edges. The macOS ARM64 plan stopped with
+`Incomplete` at byte 32,511,668, the start of the root `build.omg`.
+The reference compiler found exactly one edge missing from the packet,
+from `omega` to `source_acquisition_selection`. The refusal location
+identifies the Build whose replay failed.
+
+The [bootstrap input table](../../../tests/bootstrap/independent/construct.py)
+now supplies the additional package, its independent Build and the edge
+from the CLI. The source inventory reader checks nested package ownership
+and compares the supplied files against Git. Pinned historical deployments
+read their own package tables, so the older packet above remains reproducible.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
