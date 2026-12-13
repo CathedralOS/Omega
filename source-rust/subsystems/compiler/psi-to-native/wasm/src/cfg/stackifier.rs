@@ -234,11 +234,14 @@ pub fn structure_cfg<Op: Clone>(
         });
     }
 
-    // 7. Resolve interval crossings via fixed point so `[open, close]` intervals strictly nest.
+    // 7. Resolve interval crossings via single-pass monotone left-jump DSU in O(N * alpha(N))
+    //    so `[open, close]` intervals strictly nest:
     //    - Loop interval: `[L_start ..= L_end]`
     //    - ForwardBlock interval: `[open ..= k_pos - 1]` (targets block `k_pos`)
     //    Invariant: no two spans cross; if `[a, b]` crosses `[c, d]` (`a < c <= b < d`),
-    //    widen `c = a`.
+    //    widen `c = a`. Because widening only depends on intervals with strictly smaller
+    //    right endpoints (`b < d`), sweeping `close_pos = 0..n_order` once settles every
+    //    forward span in topological order.
     let loops: Vec<(usize, usize)> = loop_headers
         .iter()
         .enumerate()
@@ -250,45 +253,7 @@ pub fn structure_cfg<Op: Clone>(
         .filter_map(|(k_pos, &open)| open.map(|open_pos| (k_pos, open_pos)))
         .collect();
     if !fwd_spans.is_empty() && (!loops.is_empty() || fwd_spans.len() > 1) {
-        let mut updated_opens: Vec<usize> = vec![0; fwd_spans.len()];
-        loop {
-            let mut changed = false;
-            for (span_index, &(k_pos, open_pos)) in fwd_spans.iter().enumerate() {
-                let close_pos = k_pos - 1;
-                let mut new_open = open_pos;
-
-                // Check against all Loops: if Loop `[l_start, l_end]` satisfies `l_start < new_open <= l_end < close_pos`
-                // (forward branch exits Loop!), move `new_open = l_start` (outside the Loop).
-                for &(l_start, l_end) in &loops {
-                    if l_start < new_open && new_open <= l_end && l_end < close_pos {
-                        new_open = l_start;
-                    }
-                }
-
-                // Check against other ForwardBlocks `[o2, c2]`:
-                // if `o2 < new_open <= c2 < close_pos`, move `new_open = o2`.
-                for &(k2, o2) in &fwd_spans {
-                    let c2 = k2 - 1;
-                    if o2 < new_open && new_open <= c2 && c2 < close_pos {
-                        new_open = o2;
-                    }
-                }
-
-                updated_opens[span_index] = new_open;
-                if new_open != open_pos {
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-            for (span_index, &(k_pos, _)) in fwd_spans.iter().enumerate() {
-                fwd_open[k_pos] = Some(updated_opens[span_index]);
-            }
-            for (span_index, (_, open_pos)) in fwd_spans.iter_mut().enumerate() {
-                *open_pos = updated_opens[span_index];
-            }
-        }
+        resolve_forward_span_crossings(n_order, &loops, &mut fwd_open, &mut fwd_spans);
     }
 
     // 8. Build nested `StructuredNode` tree from open/close interval brackets.
@@ -1354,5 +1319,144 @@ mod tests {
                 Instruction::LocalSet(1),
             ]
         );
+    }
+
+    #[test]
+    fn forward_span_crossings_dsu_matches_naive_fixpoint() {
+        fn naive_resolve(
+            loops: &[(usize, usize)],
+            fwd_spans: &[(usize, usize)],
+        ) -> Vec<(usize, usize)> {
+            let mut settled = fwd_spans.to_vec();
+            let mut updated = vec![0usize; settled.len()];
+            loop {
+                let mut changed = false;
+                for (span_index, &(k_pos, open_pos)) in settled.iter().enumerate() {
+                    let close_pos = k_pos - 1;
+                    let mut new_open = open_pos;
+                    for &(l_start, l_end) in loops {
+                        if l_start < new_open && new_open <= l_end && l_end < close_pos {
+                            new_open = l_start;
+                        }
+                    }
+                    for &(k2, o2) in &settled {
+                        let c2 = k2 - 1;
+                        if o2 < new_open && new_open <= c2 && c2 < close_pos {
+                            new_open = o2;
+                        }
+                    }
+                    updated[span_index] = new_open;
+                    if new_open != open_pos {
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+                for (span_index, (_, open_pos)) in settled.iter_mut().enumerate() {
+                    *open_pos = updated[span_index];
+                }
+            }
+            settled
+        }
+
+        // Case 1: touching endpoints, nested loops sharing `l_end`, 1-block span, and crossing chains.
+        let n_order = 10;
+        let loops = vec![(1, 4), (2, 4), (5, 7)];
+        let initial_spans = vec![(2, 0), (5, 3), (6, 4), (7, 6), (9, 6)];
+        let expected = naive_resolve(&loops, &initial_spans);
+        let mut fwd_open = vec![None; n_order];
+        for &(k_pos, open_pos) in &initial_spans {
+            fwd_open[k_pos] = Some(open_pos);
+        }
+        let mut actual = initial_spans;
+        resolve_forward_span_crossings(n_order, &loops, &mut fwd_open, &mut actual);
+        assert_eq!(actual, expected);
+        for &(k_pos, open_pos) in &actual {
+            assert_eq!(fwd_open[k_pos], Some(open_pos));
+        }
+
+        // Case 2: 64-step transitive crossing chain across alternating forward spans and loops.
+        let chain_n = 70;
+        let mut chain_loops = Vec::new();
+        let mut chain_spans = Vec::new();
+        for pos in 1usize..65 {
+            if pos % 5 == 0 {
+                chain_loops.push((pos - 2, pos));
+            }
+            chain_spans.push((pos + 1, pos.saturating_sub(1)));
+        }
+        let chain_expected = naive_resolve(&chain_loops, &chain_spans);
+        let mut chain_open = vec![None; chain_n];
+        for &(k_pos, open_pos) in &chain_spans {
+            chain_open[k_pos] = Some(open_pos);
+        }
+        let mut chain_actual = chain_spans;
+        resolve_forward_span_crossings(chain_n, &chain_loops, &mut chain_open, &mut chain_actual);
+        assert_eq!(chain_actual, chain_expected);
+    }
+}
+
+fn find_leftmost_position(parent: &mut [usize], mut node: usize) -> usize {
+    let mut root = node;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    while parent[node] != root {
+        let next = parent[node];
+        parent[node] = root;
+        node = next;
+    }
+    root
+}
+
+fn merge_half_open_into_leftmost(parent: &mut [usize], start_pos: usize, close_pos: usize) {
+    if start_pos >= close_pos {
+        return;
+    }
+    let target = find_leftmost_position(parent, start_pos);
+    let mut current = find_leftmost_position(parent, close_pos);
+    while current > target {
+        parent[current] = target;
+        current = find_leftmost_position(parent, current - 1);
+    }
+}
+
+/// Resolves all loop/forward and forward/forward interval crossings in a single
+/// left-to-right sweep by right endpoint (`O(N * alpha(N))`).
+///
+/// Mirrors `resolve_forward_span_crossings_dsu` in `cfg_stackifier.omg`.
+fn resolve_forward_span_crossings(
+    n_order: usize,
+    loops: &[(usize, usize)],
+    fwd_open: &mut [Option<usize>],
+    fwd_spans: &mut [(usize, usize)],
+) {
+    if n_order == 0 || fwd_spans.is_empty() {
+        return;
+    }
+    let mut loop_min_start = vec![usize::MAX; n_order];
+    for &(l_start, l_end) in loops {
+        if l_end < n_order && l_start < loop_min_start[l_end] {
+            loop_min_start[l_end] = l_start;
+        }
+    }
+    let mut parent: Vec<usize> = (0..n_order).collect();
+    let mut span_cursor = 0usize;
+    for (close_pos, &min_loop_start) in loop_min_start.iter().enumerate() {
+        let mut merge_start = min_loop_start;
+        if span_cursor < fwd_spans.len() && fwd_spans[span_cursor].0 == close_pos + 1 {
+            let (k_pos, open_pos) = fwd_spans[span_cursor];
+            let settled_open = find_leftmost_position(&mut parent, open_pos);
+            fwd_spans[span_cursor].1 = settled_open;
+            fwd_open[k_pos] = Some(settled_open);
+            if settled_open < merge_start {
+                merge_start = settled_open;
+            }
+            span_cursor += 1;
+        }
+        if merge_start < close_pos {
+            merge_half_open_into_leftmost(&mut parent, merge_start, close_pos);
+        }
     }
 }
