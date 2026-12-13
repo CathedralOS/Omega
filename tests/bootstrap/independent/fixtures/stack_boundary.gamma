@@ -1,0 +1,22 @@
+; The value stack holds (128 MiB - 32 MiB) / 16 = 6,291,456 slots.
+; A tail call replaces main. Each of 98,304 dive frames keeps one parameter,
+; the saved frame pointer and 61 locals. Every suspended caller also keeps
+; the left operand of +. The final frame has room for exactly one operand.
+; Input byte 0 yields '*'. Byte 1 needs a second slot and must exit 3 silently.
+(def dive ((n Int)) Int
+  (let (
+    (v00 Int 0) (v01 Int 0) (v02 Int 0) (v03 Int 0) (v04 Int 0) (v05 Int 0)
+    (v06 Int 0) (v07 Int 0) (v08 Int 0) (v09 Int 0) (v10 Int 0) (v11 Int 0)
+    (v12 Int 0) (v13 Int 0) (v14 Int 0) (v15 Int 0) (v16 Int 0) (v17 Int 0)
+    (v18 Int 0) (v19 Int 0) (v20 Int 0) (v21 Int 0) (v22 Int 0) (v23 Int 0)
+    (v24 Int 0) (v25 Int 0) (v26 Int 0) (v27 Int 0) (v28 Int 0) (v29 Int 0)
+    (v30 Int 0) (v31 Int 0) (v32 Int 0) (v33 Int 0) (v34 Int 0) (v35 Int 0)
+    (v36 Int 0) (v37 Int 0) (v38 Int 0) (v39 Int 0) (v40 Int 0) (v41 Int 0)
+    (v42 Int 0) (v43 Int 0) (v44 Int 0) (v45 Int 0) (v46 Int 0) (v47 Int 0)
+    (v48 Int 0) (v49 Int 0) (v50 Int 0) (v51 Int 0) (v52 Int 0) (v53 Int 0)
+    (v54 Int 0) (v55 Int 0) (v56 Int 0) (v57 Int 0) (v58 Int 0) (v59 Int 0)
+    (answer Int 42))
+    (if n (+ v00 (dive (- n 1)))
+      (if (read 0) (+ answer v59) answer))))
+
+(def main () Int (dive 98303))

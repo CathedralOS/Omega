@@ -12,6 +12,32 @@ Runtime register and memory layout:
 - `i_limit` caps emitted code at `134,213,552` bytes (`(def i_limit () Int 134213553)`), keeping the 16 KiB-aligned image inside the 128 MiB buffered publication limit and returning exit 254 with no output on overflow.
 - Because Apple Silicon requires a valid code signature to `exec` a Mach-O binary, the compiler emits deterministic unsigned `.macho` artifacts (used for byte-exact fixed-point comparison) and realization copies the artifact, sets executable permissions, and applies ad-hoc `codesign -f -s - -i gamma`.
 
+## Value stack boundary
+
+The native push and pop helpers transfer each value and its tag together.
+The push checks the new top against the exclusive 128 MiB end before writing.
+The [stack fixture](../../../tests/bootstrap/independent/fixtures/stack_boundary.gamma)
+uses 98,304 frames to reach the last available slot below the call-depth
+limit. With input byte zero it prints `*`. Byte one requires another slot
+and must exit 3 with empty output.
+
+Run these commands from the repository root after the cold construction
+test below. Use a fresh temporary directory for the signed program.
+
+```sh
+set -eu
+work=$(mktemp -d)
+build/independent-native-reference/compiler2 < tests/bootstrap/independent/fixtures/stack_boundary.gamma > "$work/bounds"
+chmod +x "$work/bounds"
+codesign -f -s - -i gamma "$work/bounds"
+printf '\000' | "$work/bounds" > "$work/result"
+printf '*' | cmp - "$work/result"
+status=0
+printf '\001' | "$work/bounds" > "$work/overflow" || status=$?
+test "$status" = 3
+test ! -s "$work/overflow"
+```
+
 ## Cold construction and successor observations
 
 Measured on macOS ARM64 (`Darwin` `arm64`, base `f62818a5664`, audited macOS ARM64 Alpha seed `alpha_arm64_macos` `a8a198082d00...`):
