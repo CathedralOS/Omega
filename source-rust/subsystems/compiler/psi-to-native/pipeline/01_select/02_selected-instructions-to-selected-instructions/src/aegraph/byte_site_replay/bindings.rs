@@ -202,25 +202,61 @@ impl Input {
         }
         let producer = register.producer?;
         let site = self.rows.get(producer)?;
+        if site.kind == "BitwiseAndI64" {
+            // AND can only clear bits. Either operand alone supplies
+            // an unsigned upper bound. Inspect immediate definitions
+            // only, so shared subgraphs cannot multiply the replay work.
+            let &[left, right] = site.reads.as_slice() else {
+                return None;
+            };
+            if [left, right]
+                .iter()
+                .any(|&input| self.registers[input].class != register.class)
+            {
+                return None;
+            }
+            return [left, right]
+                .into_iter()
+                .filter_map(|input| {
+                    let operand = &self.registers[input];
+                    if operand.definitions != 1 || operand.producer? >= producer {
+                        return None;
+                    }
+                    operand
+                        .unsigned_width
+                        .map(|width| (0, (1i128 << width) - 1))
+                })
+                .min();
+        }
         let &[parent] = site.reads.as_slice() else {
             return None;
         };
-        // Only propagate across a strictly earlier instruction. In
-        // particular a cycle of logical shifts cannot prove its own zero.
-        if self.registers[parent].class != register.class
-            || self.registers[parent]
-                .producer
-                .is_some_and(|index| index >= producer)
-        {
+        if self.registers[parent].class != register.class || parent == source {
             return None;
         }
-        let prior = || self.carrier_bounds(parent, depth - 1, parameters);
+        // Block serialization need not be dominance order. An explicit
+        // mask constrains its result for every input word, even if the
+        // input definition appears later. Never follow a back edge for
+        // a stronger bound or let a shift cycle prove its own zero.
+        let earlier = self.registers[parent]
+            .producer
+            .is_none_or(|index| index < producer);
+        let prior = || {
+            if earlier {
+                self.carrier_bounds(parent, depth - 1, parameters)
+            } else {
+                None
+            }
+        };
         if let Some(width) = register.unsigned_width {
             let maximum = (1i128 << width) - 1;
             return Some(match prior() {
                 Some((low, high)) if low >= 0 && high <= maximum => (low, high),
                 _ => (0, maximum),
             });
+        }
+        if !earlier {
+            return None;
         }
         let count = |prefix: &str| {
             site.kind

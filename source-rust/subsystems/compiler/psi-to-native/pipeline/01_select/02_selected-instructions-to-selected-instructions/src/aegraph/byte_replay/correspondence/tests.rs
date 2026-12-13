@@ -73,6 +73,36 @@ fn a_unique_mask_producer_bounds_the_carrier_across_regions() {
 }
 
 #[test]
+fn an_explicit_mask_needs_no_bound_on_its_parent() {
+    let registers = (0..5)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let read = |producer: &str, combine: &str, sources: &str, edges: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,b1,p2,t3,b4,t5, {registers}!{producer}~0,~1,~;{combine}~{sources}~2,~;BitwiseAndI64Mask{{width:8}}~2,~3,~;~~~;CopyI64~4,~0,~;~~~;!u3,{edges}"
+        ));
+        coverage.read(
+            "DAGBYTES4 X86_64 1 0 2 1 3![]!!2~BitwiseAndI64Mask{width:8}~2.3.Use,3.3.Def,~1~5~[]~[]~[]~;!2,!= keep 5 5 0/,0 0 input~0@0",
+        );
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    read("ZeroExtendU8", "CopyI64", "1,", "");
+    read("BitwiseAndI64Mask{width:8}", "BitwiseAndI64", "1,0,", "");
+    read("ZeroExtendU8", "BitwiseAndI64", "0,1,", "");
+    for (producer, combine, sources, edges) in [
+        ("ZeroExtendU16", "BitwiseAndI64", "1,0,", ""),
+        ("SignExtendI8", "BitwiseAndI64", "0,1,", ""),
+        ("ZeroExtendU8", "BitwiseOrI64", "1,0,", ""),
+        ("ZeroExtendU8", "BitwiseAndI64", "1,0,", "d1,"),
+        ("ZeroExtendU8", "BitwiseAndI64", "1,0,", "d2,"),
+        ("ZeroExtendU8", "BitwiseAndI64", "1,", ""),
+    ] {
+        assert!(std::panic::catch_unwind(|| read(producer, combine, sources, edges)).is_err());
+    }
+}
+
+#[test]
 fn a_failed_interval_proof_keeps_the_extension() {
     let mut algebra = super::Algebra::default();
     let input = algebra.input(1);
@@ -761,6 +791,65 @@ fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
     }
     assert!(check(witness, &graph.replace("Const(1)", "Const(0)")).is_err());
     assert!(check(witness, &graph.replace("1/", "2/")).is_err());
+}
+
+#[test]
+fn tied_zero_arms_preserve_the_first_input_and_each_result() {
+    let premises = super::Premises {
+        literals: vec![(7, 0, 7), (5, 0, 5)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = concat!(
+        "0![RegisterUnitId(96)]!!",
+        "0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;",
+        "1~MaterializeI64{value:Unsigned(0)}~10.0.Def,~1~5~[]~[]~[]~;!7,5,!",
+        "0~CopyI64~7.0.Use,9.0.Def,~0~3~[]~[]~[]~;",
+        "1~CopyI64~9.0.Use,10.0.Def,~0~3~[]~[]~[]~;"
+    );
+    let graph = "rewrite 12 6 1/,0,0 0,0 Const(0)~1@5;input~0@0;input~0@0";
+    let check = |text: &str| super::transfers::verify(text, 2, graph, &premises);
+    check(witness).unwrap();
+    for changed in [
+        witness.replace("!7,5,!", "!5,7,!"),
+        witness.replace("CopyI64~7", "CopyI64~5"),
+        witness.replace("CopyI64~9", "CopyI64~7"),
+        witness.replace("Unsigned(0)", "Unsigned(1)"),
+        witness.replace("7.0.Use,5.0.Use", "5.0.Use,7.0.Use"),
+        witness.replace("~[RegisterUnitId(96)]", "~[]"),
+    ] {
+        assert!(check(&changed).is_err());
+    }
+}
+
+#[test]
+fn aarch64_select_can_be_replaced_at_equal_byte_cost_only_with_proved_arms() {
+    let mut premises = super::Premises {
+        literals: vec![(7, 3, 7), (5, 3, 5)],
+        flags: Some("RegisterUnitId(97)"),
+        ..Default::default()
+    };
+    let witness = "0![RegisterUnitId(97)]!5=3,!0~SelectI64{condition:Equal}~7.0.Use,5.0.Use,9.0.Def,~1~4~[RegisterUnitId(97)]~[]~[]~;!7,5,!0~CopyI64~7.0.Use,9.0.Def,~0~4~[]~[]~[]~;";
+    let graph = "rewrite 4 4 1/,0,0 0 Const(3)~1@4;input~0@0;input~0@0";
+    super::transfers::verify(witness, 1, graph, &premises).unwrap();
+    for changed in [
+        graph.replace("@4", "@5"),
+        graph.replace("4 4", "7 4"),
+        graph.replace("1/", "2/"),
+    ] {
+        assert!(super::transfers::verify(witness, 1, &changed, &premises).is_err());
+    }
+    assert!(
+        super::transfers::verify(
+            &witness.replace("CopyI64~7", "CopyI64~5"),
+            1,
+            graph,
+            &premises
+        )
+        .is_err()
+    );
+    premises.literals[0].1 = 2;
+    assert!(super::transfers::verify(witness, 1, graph, &premises).is_err());
 }
 
 #[test]
