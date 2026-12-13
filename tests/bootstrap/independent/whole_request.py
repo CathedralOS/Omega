@@ -26,11 +26,20 @@ def constructor_source(work, source_root=ROOT):
     return library + (source_root / "bootstrap/omega/construct_omega.epsilon").read_bytes()
 
 
-def deployment_constructor(work, packet, manifest, source_root=ROOT):
-    from independent.process_domain import embedding
+def deployment_constructor(work, packet, manifest, source_root=ROOT, *, plan_target=None):
+    from independent.process_domain import embedding, epsilon_literal
     roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
     library = pack(source_root / "bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
-    return embedding(library, packet, roots, source_root=source_root)
+    source = embedding(library, packet, roots, source_root=source_root)
+    if plan_target is None:
+        return source
+    # Change only the embedding call. The same captured roots and frame
+    # are compared with the independent guest input by the constructor.
+    hook = b'self.construct_deployment("'
+    if source.count(hook) != 1:
+        raise ValueError("expected one embedded deployment call")
+    call = b'self.verify_plan(' + epsilon_literal(plan_target.encode("utf-8")) + b', "'
+    return source.replace(hook, call, 1) + Path(__file__).with_name("deployment_plan.epsilon").read_bytes()
 
 
 def small_constructor_case(root):
@@ -54,7 +63,11 @@ def main():
                         help="capture source/application/build.omg and its packages instead of the construction application")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="prepare a v2 process deployment from the exact Git commit and package roots")
+    parser.add_argument("--plan-target", metavar="TARGET",
+                        help="replay the complete v2 Build graph for a concrete target without compiling a Product")
     args = parser.parse_args()
+    if args.plan_target is not None and not args.deployment_revision:
+        parser.error("--plan-target requires --deployment-revision")
     work = args.output.resolve()
     if args.frame_result:
         if args.receipt or args.entry_control or args.product_cli or args.deployment_revision:
@@ -78,8 +91,10 @@ def main():
         except (ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"{parser.prog}: {error}\n")
         write(work, "product.bin", packet)
+        if args.plan_target is not None:
+            manifest.update(target=args.plan_target, contract="Build plan only, no Product publication")
         product.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
-        guest = deployment_constructor(work, packet, manifest)
+        guest = deployment_constructor(work, packet, manifest, plan_target=args.plan_target)
     else:
         command = [sys.executable, Path(construct.__file__), "--input", product]
         if args.product_cli:
