@@ -199,7 +199,7 @@ public data CompilerState {
     op_b: [u64; 64];
     op_c: [u64; 64];
     op_sp: u64;
-    arg_origin: [u64; 3072];
+    arg_origin: [u8; 3072];
     arg_explicit: [u8; 3072];
     blk_k: [u64; 32];
     blk_p1: [u64; 32];
@@ -1738,6 +1738,27 @@ public machine constrain_parameter(
     }
 }
 
+// A field read also uses the record while earlier arguments are live.
+// There is no second record parameter to constrain for a projection.
+public machine check_record_read(
+    st: @mutable CompilerState,
+    variable: u64
+)
+    requires variable < MAX_VARS
+{
+    let record: u64 = st.v_dtype[variable];
+    let depth: u64 = st.op_sp;
+    st.last_origin = st.v_origin[variable];
+    st.last_explicit = 0;
+    transition {
+        st.tok_kind != TK_DOT || record >= MAX_DATAS || depth == 0 -> {
+        },
+        depth > MAX_OPS -> set_err(st, ERR_CAPACITY),
+        st.last_origin >= MAX_VARS -> set_err(st, ERR_UNSUPPORTED),
+        _ -> check_open_calls(st, MAX_MACHINES, 0, record, depth)
+    }
+}
+
 // The completed arguments of every open call stay live until that call
 // closes. Index by operator frame and argument position. op_b is the
 // initialized prefix, so popping and reusing a frame cannot revive a loan.
@@ -1750,7 +1771,6 @@ public machine retain_argument(
     requires frame < MAX_OPS
 {
     transition {
-        record < MAX_DATAS && st.last_origin >= MAX_VARS -> set_err(st, ERR_UNSUPPORTED),
         position < MAX_VARS -> save(st, frame, position, record),
         _ -> set_err(st, ERR_CAPACITY)
     }
@@ -1764,38 +1784,41 @@ public machine retain_argument(
         requires frame < MAX_OPS, position < MAX_VARS
     {
         let slot: u64 = frame * MAX_VARS + position;
-        st.arg_origin[slot] = MAX_VARS;
-        match record < MAX_DATAS {
-            true -> {
-                st.arg_origin[slot] = st.last_origin;
-                st.arg_explicit[slot] = st.last_explicit;
-                check_open_calls(st, frame, position, record, frame + 1);
+        let origin: u64 = st.last_origin;
+        transition {
+            record >= MAX_DATAS -> {
+                st.arg_origin[slot] = MAX_VARS as u8;
             },
-            _ -> {
-            }
-        };
+            origin < MAX_VARS -> {
+                st.arg_origin[slot] = origin as u8;
+                st.arg_explicit[slot] = st.last_explicit;
+                let callee: u64 = st.op_a[frame];
+                check_open_calls(st, callee, position, record, frame + 1)
+            },
+            _ -> set_err(st, ERR_UNSUPPORTED)
+        }
     }
 }
 
 machine check_open_calls(
     st: @mutable CompilerState,
-    frame: u64,
+    callee: u64,
     position: u64,
     record: u64,
     depth: u64
 )
-    requires frame < MAX_OPS, position < MAX_VARS, depth <= MAX_OPS
+    requires depth <= MAX_OPS
     terminates by depth
 {
     transition depth > 0 {
         true -> {
             let prior: u64 = depth - 1;
             match st.op_k[prior] == OPK_CALL {
-                true -> check_prior_arguments(st, frame, position, record, prior, 0),
+                true -> check_prior_arguments(st, callee, position, record, prior, 0),
                 _ -> {
                 }
             };
-            check_open_calls(st, frame, position, record, prior)
+            check_open_calls(st, callee, position, record, prior)
         },
         _ -> {
         }
@@ -1804,19 +1827,19 @@ machine check_open_calls(
 
 machine check_prior_arguments(
     st: @mutable CompilerState,
-    frame: u64,
+    callee: u64,
     position: u64,
     record: u64,
     prior: u64,
     index: u64
 )
-    requires frame < MAX_OPS, position < MAX_VARS, prior < MAX_OPS, index <= MAX_VARS
+    requires prior < MAX_OPS, index <= MAX_VARS
     terminates by MAX_VARS - index
 {
     transition index < st.op_b[prior] && index < MAX_VARS {
         true -> {
             let slot: u64 = prior * MAX_VARS + index;
-            match st.arg_origin[slot] == st.last_origin {
+            match st.arg_origin[slot] as u64 == st.last_origin {
                 true -> {
                     // An explicit mutable borrow is exclusive even when
                     // passed to a reader. A forwarded reference can be
@@ -1825,16 +1848,19 @@ machine check_prior_arguments(
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {
                             let first: u64 = st.op_a[prior];
-                            let second: u64 = st.op_a[frame];
                             constrain_parameter(st, first, index, SHARED, record);
-                            constrain_parameter(st, second, position, SHARED, record);
+                            match callee < MAX_MACHINES {
+                                true -> constrain_parameter(st, callee, position, SHARED, record),
+                                _ -> {
+                                }
+                            };
                         }
                     };
                 },
                 _ -> {
                 }
             };
-            check_prior_arguments(st, frame, position, record, prior, index + 1)
+            check_prior_arguments(st, callee, position, record, prior, index + 1)
         },
         _ -> {
         }

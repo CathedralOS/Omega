@@ -59,3 +59,7 @@ grouped-record-conflict	refuse	1
 same-record-writers	refuse	1
 distinct-record-writers	exit	42
 earlier-record-alias	refuse	2
+field-after-reader	exit	42
+field-after-writer	refuse	1
+field-after-exclusive	refuse	1
+field-after-reborrow	refuse	1

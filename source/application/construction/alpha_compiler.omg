@@ -358,7 +358,10 @@ machine emit_borrow_var_or_slice(
         }
     };
     transition st.tok_kind == |acor|::TK_DOT {
-        true -> emit_borrow_field_slice(st, base, off, kind, dtype, fuel),
+        true -> {
+            |acor|::check_record_read(st, vi);
+            emit_borrow_field_slice(st, base, off, kind, dtype, fuel)
+        },
         _ -> emit_borrow_sub_or_var(st, base, vi, off, kind, exclusive, fuel)
     }
 }
@@ -873,8 +876,7 @@ machine expr_var_access(
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
-    st.last_origin = st.v_origin[vi];
-    st.last_explicit = 0;
+    |acor|::check_record_read(st, vi);
     set_operand(st, dtype, exclusive);
     transition {
         // An owned record occupies its frame slot. A reader needs the
