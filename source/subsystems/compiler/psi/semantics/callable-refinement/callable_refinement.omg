@@ -183,8 +183,7 @@ machine insert_pair_shift_loop(
     terminates by idx - pos
 {
     match idx == pos {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = idx - 1u64;
             out[idx] = out[prev];
@@ -249,8 +248,7 @@ machine sort_pairs_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: IdPair = out[idx];
             sort_pairs_insert(out, idx, item);
@@ -342,8 +340,7 @@ machine sort_u64_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: u64 = out[idx];
             sort_u64_insert(out, idx, item);
@@ -405,8 +402,7 @@ machine copy_u64_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[idx] = src[idx];
             copy_u64_loop(src, dst, count, idx + 1u64)
@@ -1104,8 +1100,7 @@ public machine build_refinement_substitutions(
                                                 true -> {
                                                     sort_pairs_loop(out_values, v2.count, 1u64);
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             has_dup_pair_loop(out_values, v2.count, 0u64)
                                         }
@@ -1135,8 +1130,7 @@ public machine build_refinement_substitutions(
                                                                 true -> {
                                                                     sort_pairs_loop(out_places, p1.count, 1u64);
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             has_dup_pair_loop(out_places, p1.count, 0u64)
                                                         }
@@ -1258,8 +1252,7 @@ machine sort_goals_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: GoalKey = out[idx];
             sort_goal_insert(out, idx, item);
@@ -1388,8 +1381,7 @@ public machine collect_refinement_goal_keys(
                                 true -> {
                                     sort_goals_loop(out_goals, g2.count, 1u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match has_dup_goal_loop(out_goals, g2.count, 0u64) {
                                 true -> PairBuildResult { status: ERR_DUPLICATE_GOAL_COORDINATE, count: g2.count },
@@ -1453,8 +1445,7 @@ machine sort_lanes_loop(
     terminates by count - idx
 {
     match idx == count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: EvidenceLane = out[idx];
             sort_lane_insert(out, idx, item);
@@ -1705,11 +1696,364 @@ public machine validate_contract_evidence_roster(
                                         true -> {
                                             sort_lanes_loop(scratch_actual, collected.count, 1u64);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     check_roster_lanes_loop(expected_lanes, scratch_actual, decls, apps, terms, subjects, 0u64, false, 0u64, 0u64)
                                 }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 ports of `AtomCorrespondenceTable` and `RetainedObligationSet`
+// =========================================================================
+
+public const REFINEMENT_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const REFINEMENT_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const REFINEMENT_TABLE_SLOT_COUNT: u64 = 128u64;
+const REFINEMENT_TABLE_SLOT_MASK: u64 = 127u64;
+
+public data AtomCorrespondenceTable [copy] {
+    entries: [IdPair; 64];
+    entry_count: u64;
+    slots: [u16; 128];
+    promoted: bool;
+}
+
+public data RetainedObligationSet [copy] {
+    entries: [u64; 64];
+    entry_count: u64;
+    slots: [u16; 128];
+    promoted: bool;
+}
+
+public machine atom_correspondence_table_new(
+) -> AtomCorrespondenceTable {
+    zero_value::<AtomCorrespondenceTable>()
+}
+
+public machine retained_obligation_set_new(
+) -> RetainedObligationSet {
+    zero_value::<RetainedObligationSet>()
+}
+
+machine hash_u64_id(
+    value: u64
+) -> u64 {
+    let lo: u64 = value & 4294967295u64;
+    let hi: u64 = (value >> 32u64) & 4294967295u64;
+    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine atom_table_find_inline(
+    entries: @[IdPair],
+    entry_count: u64,
+    source: u64,
+    position: u64
+) -> u64
+    requires position <= entry_count && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> REFINEMENT_TABLE_MAX_ENTRIES,
+        false ->
+            match entries[position].source == source {
+                true -> position,
+                false -> atom_table_find_inline(entries, entry_count, source, position + 1u64)
+            }
+    }
+}
+
+machine atom_table_probe_slot(
+    entries: @[IdPair],
+    slots: @[u16],
+    source: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> REFINEMENT_TABLE_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entries.length && entries[entry_index].source == source {
+                        true -> slot_position,
+                        false -> atom_table_probe_slot(entries, slots, source, (slot_position + 1u64) & REFINEMENT_TABLE_SLOT_MASK, remaining_probes - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refinement_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < REFINEMENT_TABLE_MAX_ENTRIES && slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> refinement_place_slot(slots, entry_index, (slot_position + 1u64) & REFINEMENT_TABLE_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine atom_table_promote_loop(
+    table: @mutable AtomCorrespondenceTable,
+    entry_index: u64
+)
+    requires entry_index <= table.entry_count && table.entry_count <= REFINEMENT_TABLE_MAX_ENTRIES
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_u64_id(table.entries[entry_index].source) & REFINEMENT_TABLE_SLOT_MASK;
+            refinement_place_slot(@mutable table.slots[..], entry_index, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
+            atom_table_promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine atom_correspondence_table_lookup(
+    table: @AtomCorrespondenceTable,
+    source: u64
+) -> u64 {
+    match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+        true -> source,
+        false ->
+            match !table.promoted {
+                true -> {
+                    let found_index: u64 = atom_table_find_inline(@table.entries[..], table.entry_count, source, 0u64);
+                    match found_index < REFINEMENT_TABLE_MAX_ENTRIES {
+                        true -> table.entries[found_index].target,
+                        false -> source
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_u64_id(source) & REFINEMENT_TABLE_SLOT_MASK;
+                    let slot: u64 = atom_table_probe_slot(@table.entries[..], @table.slots[..], source, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
+                    match slot < REFINEMENT_TABLE_SLOT_COUNT {
+                        false -> source,
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 && encoded - 1u64 < REFINEMENT_TABLE_MAX_ENTRIES {
+                                true -> table.entries[encoded - 1u64].target,
+                                false -> source
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine atom_correspondence_table_insert_consistent(
+    table: @mutable AtomCorrespondenceTable,
+    source: u64,
+    target: u64
+) -> u64 {
+    match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+        true -> ERR_BUFFER_OVERFLOW,
+        false ->
+            match !table.promoted {
+                true -> {
+                    let found_index: u64 = atom_table_find_inline(@table.entries[..], table.entry_count, source, 0u64);
+                    match found_index < REFINEMENT_TABLE_MAX_ENTRIES {
+                        true ->
+                            match table.entries[found_index].target == target {
+                                true -> ERR_OK,
+                                false -> ERR_EVIDENCE_AMBIGUOUS
+                            },
+                        false ->
+                            match table.entry_count < REFINEMENT_TABLE_MAX_ENTRIES {
+                                false -> ERR_BUFFER_OVERFLOW,
+                                true -> {
+                                    let entry_index: u64 = table.entry_count;
+                                    table.entries[entry_index] = IdPair { source: source, target: target };
+                                    table.entry_count = entry_index + 1u64;
+                                    match table.entry_count > REFINEMENT_TABLE_INLINE_LIMIT {
+                                        true -> {
+                                            table.promoted = true;
+                                            atom_table_promote_loop(table, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    ERR_OK
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_u64_id(source) & REFINEMENT_TABLE_SLOT_MASK;
+                    let slot: u64 = atom_table_probe_slot(@table.entries[..], @table.slots[..], source, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
+                    match slot < REFINEMENT_TABLE_SLOT_COUNT {
+                        false -> ERR_BUFFER_OVERFLOW,
+                        true -> {
+                            let encoded: u64 = table.slots[slot] as u64;
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < REFINEMENT_TABLE_MAX_ENTRIES && table.entries[encoded - 1u64].target == target {
+                                        true -> ERR_OK,
+                                        false -> ERR_EVIDENCE_AMBIGUOUS
+                                    },
+                                false ->
+                                    match table.entry_count < REFINEMENT_TABLE_MAX_ENTRIES {
+                                        false -> ERR_BUFFER_OVERFLOW,
+                                        true -> {
+                                            let entry_index: u64 = table.entry_count;
+                                            table.entries[entry_index] = IdPair { source: source, target: target };
+                                            table.entry_count = entry_index + 1u64;
+                                            table.slots[slot] = (entry_index + 1u64) as u16;
+                                            ERR_OK
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine retained_obligation_scan_inline(
+    entries: @[u64],
+    entry_count: u64,
+    obligation_id: u64,
+    position: u64
+) -> bool
+    requires position <= entry_count && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> false,
+        false ->
+            match entries[position] == obligation_id {
+                true -> true,
+                false -> retained_obligation_scan_inline(entries, entry_count, obligation_id, position + 1u64)
+            }
+    }
+}
+
+machine retained_obligation_probe_slot(
+    entries: @[u64],
+    slots: @[u16],
+    obligation_id: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> REFINEMENT_TABLE_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entries.length && entries[entry_index] == obligation_id {
+                        true -> slot_position,
+                        false ->
+                            retained_obligation_probe_slot(
+                                entries,
+                                slots,
+                                obligation_id,
+                                (slot_position + 1u64) & REFINEMENT_TABLE_SLOT_MASK,
+                                remaining_probes - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retained_obligation_promote_loop(
+    set: @mutable RetainedObligationSet,
+    entry_index: u64
+)
+    requires entry_index <= set.entry_count && set.entry_count <= REFINEMENT_TABLE_MAX_ENTRIES
+    terminates by set.entry_count - entry_index
+{
+    transition entry_index == set.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_u64_id(set.entries[entry_index]) & REFINEMENT_TABLE_SLOT_MASK;
+            refinement_place_slot(@mutable set.slots[..], entry_index, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
+            retained_obligation_promote_loop(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine retained_obligation_set_insert(
+    set: @mutable RetainedObligationSet,
+    obligation_id: u64
+) -> bool {
+    match set.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match !set.promoted {
+                true ->
+                    match retained_obligation_scan_inline(@set.entries[..], set.entry_count, obligation_id, 0u64) {
+                        true -> false,
+                        false ->
+                            match set.entry_count < REFINEMENT_TABLE_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = set.entry_count;
+                                    set.entries[entry_index] = obligation_id;
+                                    set.entry_count = entry_index + 1u64;
+                                    match set.entry_count > REFINEMENT_TABLE_INLINE_LIMIT {
+                                        true -> {
+                                            set.promoted = true;
+                                            retained_obligation_promote_loop(set, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    },
+                false -> {
+                    let start_slot: u64 = hash_u64_id(obligation_id) & REFINEMENT_TABLE_SLOT_MASK;
+                    let slot: u64 = retained_obligation_probe_slot(@set.entries[..], @set.slots[..], obligation_id, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
+                    match slot < REFINEMENT_TABLE_SLOT_COUNT {
+                        false -> false,
+                        true ->
+                            match set.slots[slot] != 0u16 {
+                                true -> false,
+                                false ->
+                                    match set.entry_count < REFINEMENT_TABLE_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = set.entry_count;
+                                            set.entries[entry_index] = obligation_id;
+                                            set.entry_count = entry_index + 1u64;
+                                            set.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
                             }
                     }
                 }

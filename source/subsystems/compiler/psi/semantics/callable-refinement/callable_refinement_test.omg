@@ -330,3 +330,66 @@ public machine test_evidence_correspondence_and_roster()
     );
     require_true(r_bad_ord == |cr|::ERR_OBLIGATION_ORDER);
 }
+
+machine fill_atom_correspondence_loop(
+    table: @mutable |cr|::AtomCorrespondenceTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let source_id: u64 = step + 1u64;
+            let target_id: u64 = step + 1001u64;
+            require_true(|cr|::atom_correspondence_table_insert_consistent(table, source_id, target_id) == |cr|::ERR_OK);
+            require_true(|cr|::atom_correspondence_table_insert_consistent(table, source_id, target_id) == |cr|::ERR_OK);
+            fill_atom_correspondence_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine fill_retained_obligations_loop(
+    set: @mutable |cr|::RetainedObligationSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let obligation_id: u64 = (step + 1u64) * 7u64;
+            require_true(|cr|::retained_obligation_set_insert(set, obligation_id));
+            require_true(!|cr|::retained_obligation_set_insert(set, obligation_id));
+            fill_retained_obligations_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_atom_correspondence_and_retained_obligation_tables()
+    satisfies CallableRefinementTests::run
+    crashes? Trap
+{
+    mutable atoms: |cr|::AtomCorrespondenceTable = |cr|::atom_correspondence_table_new();
+    fill_atom_correspondence_loop(@mutable atoms, 0u64, 16u64);
+    require_true(!atoms.promoted && atoms.entry_count == 16u64);
+    fill_atom_correspondence_loop(@mutable atoms, 16u64, 32u64);
+    require_true(atoms.promoted && atoms.entry_count == 32u64);
+    require_true(|cr|::atom_correspondence_table_lookup(@atoms, 5u64) == 1005u64);
+    require_true(|cr|::atom_correspondence_table_lookup(@atoms, 500u64) == 500u64);
+    require_true(|cr|::atom_correspondence_table_insert_consistent(@mutable atoms, 5u64, 9999u64) == |cr|::ERR_EVIDENCE_AMBIGUOUS);
+
+    mutable retained: |cr|::RetainedObligationSet = |cr|::retained_obligation_set_new();
+    fill_retained_obligations_loop(@mutable retained, 0u64, 16u64);
+    require_true(!retained.promoted && retained.entry_count == 16u64);
+    fill_retained_obligations_loop(@mutable retained, 16u64, 36u64);
+    require_true(retained.promoted && retained.entry_count == 36u64);
+    require_true(!|cr|::retained_obligation_set_insert(@mutable retained, 7u64));
+    require_true(|cr|::retained_obligation_set_insert(@mutable retained, 9999u64));
+}
