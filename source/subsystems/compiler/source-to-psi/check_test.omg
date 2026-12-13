@@ -6892,6 +6892,39 @@ machine check_m6_type_eq_nested_shr_and_depth_cap(
     require_true(test_check_m6_type_eq_nested_shr_and_depth_cap(ts, prog, mono, ir, cs));
 }
 
+machine check_contextual_contract_projections(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let rhs_src: @[u8] = "machine f(blocks: @[u8], idx: u64) -> bool requires idx <= blocks.length terminates by blocks.length - idx { true }";
+    require_true(compile_and_check_mono(rhs_src, ts, prog, mono, ir, cs));
+    let start_src: @[u8] = "machine f(blocks: @[u8], idx: u64) -> bool requires blocks.length >= idx { true }";
+    require_true(compile_and_check_mono(start_src, ts, prog, mono, ir, cs));
+    let field_src: @[u8] = "data Row [copy] { blocks: bool; } machine f(row: Row) -> bool requires row.blocks { true }";
+    require_true(compile_and_check_mono(field_src, ts, prog, mono, ir, cs));
+    let sub_src: @[u8] = "machine f(blocks: @[u8]) -> bool requires blocks.length > 0, blocks[0] == 1 { true }";
+    require_true(compile_and_check_mono(sub_src, ts, prog, mono, ir, cs));
+    let secondary_src: @[u8] = "machine f(requires: @[u8]) -> bool requires requires.length > 0 { true }";
+    require_true(compile_and_check_mono(secondary_src, ts, prog, mono, ir, cs));
+    let call_src: @[u8] = "machine f(blocks: @[u8], idx: u64) requires idx <= blocks.length {} machine use_it(bytes: @[u8]) { f(bytes, 0); }";
+    require_true(compile_and_check_mono(call_src, ts, prog, mono, ir, cs));
+    let wrong_src: @[u8] = "machine f(blocks: @[u8], idx: u64) requires idx < blocks.length {} machine use_it(bytes: @[u8]) { f(bytes, 0); }";
+    require_true(!compile_and_check_mono(wrong_src, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let literal_src: @[u8] = "machine f() -> bool ensures result { true }";
+    require_true(compile_and_check_mono(literal_src, ts, prog, mono, ir, cs));
+    let stack_src: @[u8] = "data Leaf [copy] { blocks: bool; } data Row [copy] { leaf: Leaf; } machine f(row: Row) -> bool requires row.leaf.blocks { true }";
+    require_true(compile_and_check_mono(stack_src, ts, prog, mono, ir, cs));
+    let effect_src: @[u8] = "machine f(blocks: @[u8]) -> bool requires blocks.length > 0 blocks? ensures result { true }";
+    require_true(compile_and_check_mono(effect_src, ts, prog, mono, ir, cs));
+}
+
 machine check_open_type_contracts(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
