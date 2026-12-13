@@ -1,0 +1,1571 @@
+// Pure-region alpha-renamed capture and structural DAG profiling.
+// 1:1 Omega port of `aegraph/byte_capture.rs` and `aegraph/dag_profile.rs`.
+
+public const PROFILE_NONE_U32: u32 = 0xFFFFFFFFu32;
+
+public const CAPTURE_MAX_CLASSES: u64 = 32u64;
+public const CAPTURE_MAX_NODES: u64 = 48u64;
+public const CAPTURE_MAX_LEAVES: u64 = 32u64;
+public const CAPTURE_MAX_VREGS: u64 = 64u64;
+public const PROFILE_MAX_INSTS: u64 = 32u64;
+public const PROFILE_MAX_REGIONS: u64 = 8u64;
+
+// Capture recording statuses (`byte_capture.rs:100-204`).
+public const CAPTURE_STATUS_OK: u8 = 0u8;
+public const CAPTURE_STATUS_MISSING_CLASS_COST: u8 = 1u8;
+public const CAPTURE_STATUS_DUPLICATE_SCHEDULE_CLASS: u8 = 2u8;
+public const CAPTURE_STATUS_NO_EMITTABLE_ALTERNATIVES: u8 = 3u8;
+public const CAPTURE_STATUS_MISSING_EXT_USE: u8 = 4u8;
+public const CAPTURE_STATUS_EMPTY_OUTPUTS: u8 = 5u8;
+public const CAPTURE_STATUS_CAPACITY_EXCEEDED: u8 = 6u8;
+
+// Capture row modes (`byte_capture.rs:212-218`).
+public const CAPTURE_MODE_JOINED: u8 = 1u8;
+public const CAPTURE_MODE_REWRITE: u8 = 2u8;
+public const CAPTURE_MODE_KEEP: u8 = 3u8;
+
+// Excluded instruction reasons (`dag_profile.rs:156-178`).
+public const EXCLUDE_REASON_CALL: u8 = 1u8;
+public const EXCLUDE_REASON_PROTECTED: u8 = 2u8;
+public const EXCLUDE_REASON_EDGE: u8 = 3u8;
+public const EXCLUDE_REASON_IMPLICIT: u8 = 4u8;
+public const EXCLUDE_REASON_CONSTRAINED: u8 = 5u8;
+public const EXCLUDE_REASON_OTHER: u8 = 6u8;
+
+// Producer-to-consumer edge categories (`dag_profile.rs:198-215`).
+public const EDGE_CATEGORY_LOCAL: u8 = 0u8;
+public const EDGE_CATEGORY_SEPARATED_FLAGS: u8 = 1u8;
+public const EDGE_CATEGORY_SEPARATED_INST: u8 = 2u8;
+public const EDGE_CATEGORY_EXCLUDED: u8 = 3u8;
+
+public data CaptureNode [copy] {
+    class_id: u32;
+    node_id: u32;
+    is_external: bool;
+    external_vreg: u32;
+    emittable: bool;
+    shape_sort_key: u64;
+    latency: u32;
+    has_byte_cost: bool;
+    byte_cost: u32;
+    child_count: u8;
+    child0: u32;
+    child1: u32;
+    child2: u32;
+}
+
+public data CaptureRecordSummary [copy] {
+    status: u8;
+    output_count: u64;
+    interned_class_count: u64;
+    emitted_alt_count: u64;
+    leaf_count: u64;
+    all_eligible: bool;
+}
+
+public data DagScheduleProfile [copy] {
+    work: u64;
+    chosen_count: u64;
+    latency: u64;
+    reused_count: u64;
+    copy_count: u64;
+    alternatives_count: u64;
+    differs_from_tree: bool;
+    tree_work: u64;
+    tree_chosen_count: u64;
+}
+
+public data ProfileRegionSpan [copy] {
+    start_pos: u64;
+    end_pos: u64;
+}
+
+public data ProfileBlockInst [copy] {
+    inst_id: u32;
+    is_select: bool;
+    is_call: bool;
+    has_implicit: bool;
+    has_constrained: bool;
+    has_def: bool;
+    def_vreg: u32;
+    read_count: u8;
+    read0: u32;
+    read1: u32;
+    read2: u32;
+}
+
+public data BlockProfileSummary [copy] {
+    instruction_count: u64;
+    producer_count: u64;
+    region_count: u64;
+    local_edges: u64;
+    separated_flags_edges: u64;
+    separated_inst_edges: u64;
+    excluded_edges: u64;
+    fanout_producers: u64;
+    excluded_call_count: u64;
+    excluded_protected_count: u64;
+    excluded_edge_count: u64;
+    excluded_implicit_count: u64;
+    excluded_constrained_count: u64;
+    excluded_other_count: u64;
+    replayable: bool;
+}
+
+public data CaptureAndProfileWorkspace {
+    // `byte_capture.rs` scratch buffers.
+    alpha_ids: [u32; 32];
+    pending_classes: [u32; 32];
+    selected_node_by_class: [u32; 32];
+    output_alpha_ids: [u32; 32];
+    decisions: [u32; 32];
+    leaf_cutoffs: [u64; 32];
+    leaf_vregs: [u32; 32];
+    sorted_alt_indices: [u64; 48];
+    // `dag_profile.rs` scratch buffers.
+    class_depths: [u64; 32];
+    class_materialized: [u8; 32];
+    class_uses: [u64; 32];
+    region_ids: [u32; 32];
+    producer_pos_by_vreg: [u32; 64];
+    consumer_local: [u64; 32];
+    consumer_separated: [u64; 32];
+    consumer_excluded: [u64; 32];
+}
+
+// =========================================================================
+// Shared helpers (array initialization and idiomatic binary search).
+// =========================================================================
+
+machine fill_u32_slice_loop(
+    buf: @mutable [u32],
+    fill_value: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= buf.length
+    terminates by buf.length - cursor
+{
+    match cursor >= buf.length {
+        true -> cursor,
+        false -> {
+            buf[cursor] = fill_value;
+            fill_u32_slice_loop(buf, fill_value, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_u64_slice_loop(
+    buf: @mutable [u64],
+    fill_value: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= buf.length
+    terminates by buf.length - cursor
+{
+    match cursor >= buf.length {
+        true -> cursor,
+        false -> {
+            buf[cursor] = fill_value;
+            fill_u64_slice_loop(buf, fill_value, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_u8_slice_loop(
+    buf: @mutable [u8],
+    fill_value: u8,
+    cursor: u64
+) -> u64
+    requires cursor <= buf.length
+    terminates by buf.length - cursor
+{
+    match cursor >= buf.length {
+        true -> cursor,
+        false -> {
+            buf[cursor] = fill_value;
+            fill_u8_slice_loop(buf, fill_value, cursor + 1u64)
+        }
+    }
+}
+
+// Idiomatic Omega binary search over strictly ascending `values[lower_bound..upper_bound]`.
+machine binary_search_u32_loop(
+    values: @[u32],
+    lower_bound: u64,
+    upper_bound: u64,
+    remaining_steps: u64,
+    target_value: u32
+) -> bool
+    requires lower_bound <= upper_bound
+    requires upper_bound <= values.length
+    terminates by remaining_steps
+{
+    match lower_bound < upper_bound && remaining_steps > 0u64 {
+        false -> false,
+        true -> {
+            let middle_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match middle_index >= lower_bound && middle_index < upper_bound {
+                false -> false,
+                true -> {
+                    let candidate: u32 = values[middle_index];
+                    match candidate == target_value {
+                        true -> true,
+                        false ->
+                            match candidate < target_value {
+                                true -> binary_search_u32_loop(values, middle_index + 1u64, upper_bound, remaining_steps - 1u64, target_value),
+                                false -> binary_search_u32_loop(values, lower_bound, middle_index, remaining_steps - 1u64, target_value)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// `partition_point(|pos| pos < limit)` over ascending `live_out_positions`.
+machine partition_point_lt_u64_loop(
+    values: @[u64],
+    cursor: u64,
+    limit_value: u64
+) -> u64
+    requires cursor <= values.length
+    terminates by values.length - cursor
+{
+    match cursor >= values.length {
+        true -> cursor,
+        false ->
+            match values[cursor] < limit_value {
+                true -> partition_point_lt_u64_loop(values, cursor + 1u64, limit_value),
+                false -> cursor
+            }
+    }
+}
+
+// =========================================================================
+// `byte_capture.rs`: Canonical alpha-renaming BFS and decision recording.
+// =========================================================================
+
+public machine classify_capture_row_mode(
+    joined: bool,
+    has_rewrite: bool
+) -> u8 {
+    match joined {
+        true -> CAPTURE_MODE_JOINED,
+        false ->
+            match has_rewrite {
+                true -> CAPTURE_MODE_REWRITE,
+                false -> CAPTURE_MODE_KEEP
+            }
+    }
+}
+
+machine resolve_canonical_class(
+    class_id: u32,
+    canon_map: @[u32]
+) -> u32 {
+    let slot: u64 = class_id as u64;
+    match slot < canon_map.length {
+        true -> canon_map[slot],
+        false -> class_id
+    }
+}
+
+// 1:1 port of `intern(class, pending, ids)` (`byte_capture.rs:68-73`).
+machine intern_capture_class(
+    canon_class: u32,
+    alpha_ids: @mutable [u32],
+    pending_classes: @mutable [u32],
+    pending_len: @mutable u64,
+    out_alpha_id: @mutable u32
+) -> u8 {
+    let slot: u64 = canon_class as u64;
+    match slot < alpha_ids.length {
+        false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+        true -> {
+            let existing: u32 = alpha_ids[slot];
+            match existing != PROFILE_NONE_U32 {
+                true -> {
+                    $out_alpha_id = existing;
+                    CAPTURE_STATUS_OK
+                },
+                false -> {
+                    let cur_len: u64 = $pending_len;
+                    match cur_len < pending_classes.length && cur_len <= 0xFFFFFFFFu64 {
+                        false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                        true -> {
+                            let assigned: u32 = cur_len as u32;
+                            alpha_ids[slot] = assigned;
+                            pending_classes[cur_len] = canon_class;
+                            $pending_len = cur_len + 1u64;
+                            $out_alpha_id = assigned;
+                            CAPTURE_STATUS_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intern_roots_loop(
+    roots: @[u32],
+    root_cursor: u64,
+    canon_map: @[u32],
+    alpha_ids: @mutable [u32],
+    pending_classes: @mutable [u32],
+    pending_len: @mutable u64,
+    output_alpha_ids: @mutable [u32]
+) -> u8
+    requires root_cursor <= roots.length
+    terminates by roots.length - root_cursor
+{
+    match root_cursor >= roots.length {
+        true -> CAPTURE_STATUS_OK,
+        false ->
+            match root_cursor < output_alpha_ids.length {
+                false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                true -> {
+                    let canon_root: u32 = resolve_canonical_class(roots[root_cursor], canon_map);
+                    mutable alpha_id: u32 = 0u32;
+                    let status: u8 = intern_capture_class(canon_root, alpha_ids, pending_classes, pending_len, @mutable alpha_id);
+                    match status != CAPTURE_STATUS_OK {
+                        true -> status,
+                        false -> {
+                            output_alpha_ids[root_cursor] = alpha_id;
+                            intern_roots_loop(roots, root_cursor + 1u64, canon_map, alpha_ids, pending_classes, pending_len, output_alpha_ids)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine populate_selected_nodes_loop(
+    schedule: @[u32],
+    schedule_cursor: u64,
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    selected_node_by_class: @mutable [u32]
+) -> u8
+    requires schedule_cursor <= schedule.length
+    terminates by schedule.length - schedule_cursor
+{
+    match schedule_cursor >= schedule.length {
+        true -> CAPTURE_STATUS_OK,
+        false -> {
+            let canon_class: u32 = resolve_canonical_class(schedule[schedule_cursor], canon_map);
+            let slot: u64 = canon_class as u64;
+            match slot < selected_node_by_class.length && slot < plan_best_node.length {
+                false -> CAPTURE_STATUS_MISSING_CLASS_COST,
+                true -> {
+                    let best_node: u32 = plan_best_node[slot];
+                    match best_node == PROFILE_NONE_U32 {
+                        true -> CAPTURE_STATUS_MISSING_CLASS_COST,
+                        false ->
+                            match selected_node_by_class[slot] != PROFILE_NONE_U32 {
+                                true -> CAPTURE_STATUS_DUPLICATE_SCHEDULE_CLASS,
+                                false -> {
+                                    selected_node_by_class[slot] = best_node;
+                                    populate_selected_nodes_loop(schedule, schedule_cursor + 1u64, canon_map, plan_best_node, selected_node_by_class)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_alt_less_than(
+    left_node: CaptureNode,
+    right_node: CaptureNode
+) -> bool {
+    match left_node.shape_sort_key != right_node.shape_sort_key {
+        true -> left_node.shape_sort_key < right_node.shape_sort_key,
+        false ->
+            match left_node.latency != right_node.latency {
+                true -> left_node.latency < right_node.latency,
+                false -> left_node.node_id < right_node.node_id
+            }
+    }
+}
+
+machine insert_sorted_alt_loop(
+    nodes: @[CaptureNode],
+    alt_indices: @mutable [u64],
+    pos: u64,
+    node_index: u64
+) -> u64
+    requires pos < alt_indices.length
+    requires node_index < nodes.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            alt_indices[0u64] = node_index;
+            0u64
+        },
+        false -> {
+            let prev_pos: u64 = pos - 1u64;
+            let prev_idx: u64 = alt_indices[prev_pos];
+            match prev_idx < nodes.length && capture_alt_less_than(nodes[node_index], nodes[prev_idx]) {
+                true -> {
+                    alt_indices[pos] = prev_idx;
+                    insert_sorted_alt_loop(nodes, alt_indices, prev_pos, node_index)
+                },
+                false -> {
+                    alt_indices[pos] = node_index;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine collect_class_alts_loop(
+    nodes: @[CaptureNode],
+    node_cursor: u64,
+    canon_map: @[u32],
+    target_class: u32,
+    alt_indices: @mutable [u64],
+    alt_count: @mutable u64
+) -> u8
+    requires node_cursor <= nodes.length
+    terminates by nodes.length - node_cursor
+{
+    match node_cursor >= nodes.length {
+        true -> CAPTURE_STATUS_OK,
+        false -> {
+            let node: CaptureNode = nodes[node_cursor];
+            let node_class: u32 = resolve_canonical_class(node.class_id, canon_map);
+            match node_class == target_class && node.emittable {
+                true -> {
+                    let cur_count: u64 = $alt_count;
+                    match cur_count < alt_indices.length {
+                        false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                        true -> {
+                            _ = insert_sorted_alt_loop(nodes, alt_indices, cur_count, node_cursor);
+                            $alt_count = cur_count + 1u64;
+                            collect_class_alts_loop(nodes, node_cursor + 1u64, canon_map, target_class, alt_indices, alt_count)
+                        }
+                    }
+                },
+                false -> collect_class_alts_loop(nodes, node_cursor + 1u64, canon_map, target_class, alt_indices, alt_count)
+            }
+        }
+    }
+}
+
+machine intern_node_children(
+    node: CaptureNode,
+    canon_map: @[u32],
+    alpha_ids: @mutable [u32],
+    pending_classes: @mutable [u32],
+    pending_len: @mutable u64
+) -> u8 {
+    mutable dummy: u32 = 0u32;
+    let s0: u8 = match node.child_count >= 1u8 {
+        true -> intern_capture_class(resolve_canonical_class(node.child0, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+        false -> CAPTURE_STATUS_OK
+    };
+    match s0 != CAPTURE_STATUS_OK {
+        true -> s0,
+        false -> {
+            let s1: u8 = match node.child_count >= 2u8 {
+                true -> intern_capture_class(resolve_canonical_class(node.child1, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+                false -> CAPTURE_STATUS_OK
+            };
+            match s1 != CAPTURE_STATUS_OK {
+                true -> s1,
+                false ->
+                    match node.child_count >= 3u8 {
+                        true -> intern_capture_class(resolve_canonical_class(node.child2, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+                        false -> CAPTURE_STATUS_OK
+                    }
+            }
+        }
+    }
+}
+
+machine process_class_alts_loop(
+    nodes: @[CaptureNode],
+    alt_indices: @[u64],
+    alt_cursor: u64,
+    alt_count: u64,
+    chosen_node_id: u32,
+    canon_map: @[u32],
+    orig_last_ext_use: @[u64],
+    orig_last_ext_valid: @[u8],
+    live_out_positions: @[u64],
+    alpha_ids: @mutable [u32],
+    pending_classes: @mutable [u32],
+    pending_len: @mutable u64,
+    leaf_cutoffs: @mutable [u64],
+    leaf_vregs: @mutable [u32],
+    leaf_count: @mutable u64,
+    winner_position: @mutable u32
+) -> u8
+    requires alt_cursor <= alt_count
+    requires alt_count <= alt_indices.length
+    terminates by alt_count - alt_cursor
+{
+    match alt_cursor >= alt_count {
+        true -> CAPTURE_STATUS_OK,
+        false -> {
+            let node_index: u64 = alt_indices[alt_cursor];
+            match node_index < nodes.length {
+                false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                true -> {
+                    let node: CaptureNode = nodes[node_index];
+                    let leaf_status: u8 = match node.is_external {
+                        false -> CAPTURE_STATUS_OK,
+                        true -> {
+                            let vslot: u64 = node.external_vreg as u64;
+                            match vslot < orig_last_ext_use.length && vslot < orig_last_ext_valid.length && orig_last_ext_valid[vslot] != 0u8 {
+                                false -> CAPTURE_STATUS_MISSING_EXT_USE,
+                                true -> {
+                                    let cur_leaves: u64 = $leaf_count;
+                                    match cur_leaves < leaf_cutoffs.length && cur_leaves < leaf_vregs.length {
+                                        false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                                        true -> {
+                                            let cutoff: u64 = partition_point_lt_u64_loop(live_out_positions, 0u64, orig_last_ext_use[vslot]);
+                                            leaf_cutoffs[cur_leaves] = cutoff;
+                                            leaf_vregs[cur_leaves] = node.external_vreg;
+                                            $leaf_count = cur_leaves + 1u64;
+                                            CAPTURE_STATUS_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match leaf_status != CAPTURE_STATUS_OK {
+                        true -> leaf_status,
+                        false -> {
+                            match chosen_node_id != PROFILE_NONE_U32 && node.node_id == chosen_node_id && alt_cursor <= 0xFFFFFFFFu64 {
+                                true -> {
+                                    $winner_position = alt_cursor as u32;
+                                },
+                                false -> {}
+                            };
+                            let child_status: u8 = intern_node_children(node, canon_map, alpha_ids, pending_classes, pending_len);
+                            match child_status != CAPTURE_STATUS_OK {
+                                true -> child_status,
+                                false ->
+                                    process_class_alts_loop(
+                                        nodes,
+                                        alt_indices,
+                                        alt_cursor + 1u64,
+                                        alt_count,
+                                        chosen_node_id,
+                                        canon_map,
+                                        orig_last_ext_use,
+                                        orig_last_ext_valid,
+                                        live_out_positions,
+                                        alpha_ids,
+                                        pending_classes,
+                                        pending_len,
+                                        leaf_cutoffs,
+                                        leaf_vregs,
+                                        leaf_count,
+                                        winner_position
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_bfs_loop(
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    orig_last_ext_use: @[u64],
+    orig_last_ext_valid: @[u8],
+    live_out_positions: @[u64],
+    bfs_cursor: u64,
+    remaining_steps: u64,
+    pending_len: @mutable u64,
+    emitted_alts: @mutable u64,
+    leaf_count: @mutable u64,
+    all_eligible: @mutable bool,
+    workspace: @mutable CaptureAndProfileWorkspace
+) -> u8
+    terminates by remaining_steps
+{
+    let cur_pending: u64 = $pending_len;
+    match bfs_cursor >= cur_pending || remaining_steps == 0u64 {
+        true -> CAPTURE_STATUS_OK,
+        false ->
+            match bfs_cursor < CAPTURE_MAX_CLASSES {
+                false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                true -> {
+                    let class_id: u32 = workspace.pending_classes[bfs_cursor];
+                    let class_slot: u64 = class_id as u64;
+                    match class_slot < CAPTURE_MAX_CLASSES {
+                        false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
+                        true -> {
+                            let chosen_node_id: u32 = workspace.selected_node_by_class[class_slot];
+                            mutable alt_count: u64 = 0u64;
+                            let collect_status: u8 = collect_class_alts_loop(
+                                nodes,
+                                0u64,
+                                canon_map,
+                                class_id,
+                                @mutable workspace.sorted_alt_indices[..],
+                                @mutable alt_count
+                            );
+                            match collect_status != CAPTURE_STATUS_OK {
+                                true -> collect_status,
+                                false ->
+                                    match alt_count == 0u64 || alt_count > CAPTURE_MAX_NODES {
+                                        true -> CAPTURE_STATUS_NO_EMITTABLE_ALTERNATIVES,
+                                        false -> {
+                                            mutable winner_pos: u32 = PROFILE_NONE_U32;
+                                            let proc_status: u8 = process_class_alts_loop(
+                                                nodes,
+                                                @workspace.sorted_alt_indices[..],
+                                                0u64,
+                                                alt_count,
+                                                chosen_node_id,
+                                                canon_map,
+                                                orig_last_ext_use,
+                                                orig_last_ext_valid,
+                                                live_out_positions,
+                                                @mutable workspace.alpha_ids[..],
+                                                @mutable workspace.pending_classes[..],
+                                                pending_len,
+                                                @mutable workspace.leaf_cutoffs[..],
+                                                @mutable workspace.leaf_vregs[..],
+                                                leaf_count,
+                                                @mutable winner_pos
+                                            );
+                                            match proc_status != CAPTURE_STATUS_OK {
+                                                true -> proc_status,
+                                                false -> {
+                                                    workspace.decisions[bfs_cursor] = winner_pos;
+                                                    match winner_pos == PROFILE_NONE_U32 && chosen_node_id != PROFILE_NONE_U32 {
+                                                        true -> {
+                                                            $all_eligible = false;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    $emitted_alts = $emitted_alts +% alt_count;
+                                                    capture_bfs_loop(
+                                                        nodes,
+                                                        canon_map,
+                                                        orig_last_ext_use,
+                                                        orig_last_ext_valid,
+                                                        live_out_positions,
+                                                        bfs_cursor + 1u64,
+                                                        remaining_steps - 1u64,
+                                                        pending_len,
+                                                        emitted_alts,
+                                                        leaf_count,
+                                                        all_eligible,
+                                                        workspace
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `Capture::record(...)` (`byte_capture.rs:100-204`).
+public machine record_capture_graph(
+    roots: @[u32],
+    schedule: @[u32],
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    orig_last_ext_use: @[u64],
+    orig_last_ext_valid: @[u8],
+    live_out_positions: @[u64],
+    workspace: @mutable CaptureAndProfileWorkspace
+) -> CaptureRecordSummary {
+    match roots.length == 0u64 {
+        true ->
+            CaptureRecordSummary {
+                status: CAPTURE_STATUS_EMPTY_OUTPUTS,
+                output_count: 0u64,
+                interned_class_count: 0u64,
+                emitted_alt_count: 0u64,
+                leaf_count: 0u64,
+                all_eligible: false
+            },
+        false -> {
+            _ = fill_u32_slice_loop(@mutable workspace.alpha_ids[..], PROFILE_NONE_U32, 0u64);
+            _ = fill_u32_slice_loop(@mutable workspace.selected_node_by_class[..], PROFILE_NONE_U32, 0u64);
+            _ = fill_u32_slice_loop(@mutable workspace.decisions[..], PROFILE_NONE_U32, 0u64);
+            mutable pending_len: u64 = 0u64;
+            let root_status: u8 = intern_roots_loop(
+                roots,
+                0u64,
+                canon_map,
+                @mutable workspace.alpha_ids[..],
+                @mutable workspace.pending_classes[..],
+                @mutable pending_len,
+                @mutable workspace.output_alpha_ids[..]
+            );
+            match root_status != CAPTURE_STATUS_OK {
+                true ->
+                    CaptureRecordSummary {
+                        status: root_status,
+                        output_count: 0u64,
+                        interned_class_count: 0u64,
+                        emitted_alt_count: 0u64,
+                        leaf_count: 0u64,
+                        all_eligible: false
+                    },
+                false -> {
+                    let sel_status: u8 = populate_selected_nodes_loop(schedule, 0u64, canon_map, plan_best_node, @mutable workspace.selected_node_by_class[..]);
+                    match sel_status != CAPTURE_STATUS_OK {
+                        true ->
+                            CaptureRecordSummary {
+                                status: sel_status,
+                                output_count: roots.length,
+                                interned_class_count: pending_len,
+                                emitted_alt_count: 0u64,
+                                leaf_count: 0u64,
+                                all_eligible: false
+                            },
+                        false -> {
+                            mutable emitted_alts: u64 = 0u64;
+                            mutable leaf_count: u64 = 0u64;
+                            mutable all_eligible: bool = true;
+                            let bfs_status: u8 = capture_bfs_loop(
+                                nodes,
+                                canon_map,
+                                orig_last_ext_use,
+                                orig_last_ext_valid,
+                                live_out_positions,
+                                0u64,
+                                CAPTURE_MAX_CLASSES,
+                                @mutable pending_len,
+                                @mutable emitted_alts,
+                                @mutable leaf_count,
+                                @mutable all_eligible,
+                                workspace
+                            );
+                            CaptureRecordSummary {
+                                status: bfs_status,
+                                output_count: roots.length,
+                                interned_class_count: pending_len,
+                                emitted_alt_count: emitted_alts,
+                                leaf_count: leaf_count,
+                                all_eligible: all_eligible
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// `dag_profile.rs`: Schedule work/latency/reuse/copies & block edge report.
+// =========================================================================
+
+machine find_node_by_id_loop(
+    nodes: @[CaptureNode],
+    node_cursor: u64,
+    target_node_id: u32
+) -> u64
+    requires node_cursor <= nodes.length
+    terminates by nodes.length - node_cursor
+{
+    match node_cursor >= nodes.length {
+        true -> nodes.length,
+        false ->
+            match nodes[node_cursor].node_id == target_node_id {
+                true -> node_cursor,
+                false -> find_node_by_id_loop(nodes, node_cursor + 1u64, target_node_id)
+            }
+    }
+}
+
+machine profile_schedule_loop(
+    schedule: @[u32],
+    sched_cursor: u64,
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    tree_best_node: @[u32],
+    class_depths: @mutable [u64],
+    class_materialized: @mutable [u8],
+    class_uses: @mutable [u64],
+    out_work: @mutable u64,
+    out_chosen: @mutable u64,
+    out_latency: @mutable u64,
+    out_differs: @mutable bool
+) -> u64
+    requires sched_cursor <= schedule.length
+    terminates by schedule.length - sched_cursor
+{
+    match sched_cursor >= schedule.length {
+        true -> sched_cursor,
+        false -> {
+            let class_id: u32 = resolve_canonical_class(schedule[sched_cursor], canon_map);
+            let class_slot: u64 = class_id as u64;
+            match class_slot < plan_best_node.length && class_slot < class_depths.length && class_slot < class_materialized.length && class_slot < class_uses.length {
+                false -> sched_cursor,
+                true -> {
+                    let best_id: u32 = plan_best_node[class_slot];
+                    match class_slot < tree_best_node.length && tree_best_node[class_slot] != best_id {
+                        true -> {
+                            $out_differs = true;
+                        },
+                        false -> {}
+                    };
+                    let node_idx: u64 = find_node_by_id_loop(nodes, 0u64, best_id);
+                    match node_idx < nodes.length {
+                        false -> sched_cursor,
+                        true -> {
+                            let node: CaptureNode = nodes[node_idx];
+                            let own: u64 = node.latency as u64;
+                            $out_work = $out_work +% own;
+                            mutable max_child_depth: u64 = 0u64;
+                            let c0: u32 = resolve_canonical_class(node.child0, canon_map);
+                            let c1: u32 = resolve_canonical_class(node.child1, canon_map);
+                            let c2: u32 = resolve_canonical_class(node.child2, canon_map);
+                            let s0: u64 = c0 as u64;
+                            let s1: u64 = c1 as u64;
+                            let s2: u64 = c2 as u64;
+                            match node.child_count >= 1u8 && s0 < class_uses.length && s0 < class_depths.length {
+                                true -> {
+                                    class_uses[s0] = class_uses[s0] +% 1u64;
+                                    match class_depths[s0] > max_child_depth {
+                                        true -> {
+                                            max_child_depth = class_depths[s0];
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match node.child_count >= 2u8 && s1 < class_uses.length && s1 < class_depths.length {
+                                true -> {
+                                    match c1 != c0 {
+                                        true -> {
+                                            class_uses[s1] = class_uses[s1] +% 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    match class_depths[s1] > max_child_depth {
+                                        true -> {
+                                            max_child_depth = class_depths[s1];
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match node.child_count >= 3u8 && s2 < class_uses.length && s2 < class_depths.length {
+                                true -> {
+                                    match c2 != c0 && c2 != c1 {
+                                        true -> {
+                                            class_uses[s2] = class_uses[s2] +% 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    match class_depths[s2] > max_child_depth {
+                                        true -> {
+                                            max_child_depth = class_depths[s2];
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let total_depth: u64 = max_child_depth +% own;
+                            class_depths[class_slot] = total_depth;
+                            match total_depth > $out_latency {
+                                true -> {
+                                    $out_latency = total_depth;
+                                },
+                                false -> {}
+                            };
+                            match !node.is_external {
+                                true -> {
+                                    class_materialized[class_slot] = 1u8;
+                                    $out_chosen = $out_chosen +% 1u64;
+                                },
+                                false -> {
+                                    class_materialized[class_slot] = 0u8;
+                                }
+                            };
+                            profile_schedule_loop(
+                                schedule,
+                                sched_cursor + 1u64,
+                                nodes,
+                                canon_map,
+                                plan_best_node,
+                                tree_best_node,
+                                class_depths,
+                                class_materialized,
+                                class_uses,
+                                out_work,
+                                out_chosen,
+                                out_latency,
+                                out_differs
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_reused_classes_loop(
+    class_uses: @[u64],
+    class_materialized: @[u8],
+    cursor: u64,
+    limit: u64,
+    running: u64
+) -> u64
+    requires cursor <= limit
+    requires limit <= class_uses.length
+    requires limit <= class_materialized.length
+    terminates by limit - cursor
+{
+    match cursor >= limit {
+        true -> running,
+        false -> {
+            let add: u64 = match class_materialized[cursor] != 0u8 && class_uses[cursor] > 1u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_reused_classes_loop(class_uses, class_materialized, cursor + 1u64, limit, running +% add)
+        }
+    }
+}
+
+machine count_root_copies_loop(
+    roots: @[u32],
+    root_cursor: u64,
+    canon_map: @[u32],
+    class_materialized: @mutable [u8],
+    running_copies: u64
+) -> u64
+    requires root_cursor <= roots.length
+    terminates by roots.length - root_cursor
+{
+    match root_cursor >= roots.length {
+        true -> running_copies,
+        false -> {
+            let root_slot: u64 = resolve_canonical_class(roots[root_cursor], canon_map) as u64;
+            let needs_copy: u64 = match root_slot < class_materialized.length && class_materialized[root_slot] != 0u8 {
+                true -> {
+                    class_materialized[root_slot] = 0u8;
+                    0u64
+                },
+                false -> 1u64
+            };
+            count_root_copies_loop(roots, root_cursor + 1u64, canon_map, class_materialized, running_copies +% needs_copy)
+        }
+    }
+}
+
+machine sum_tree_schedule_loop(
+    tree_schedule: @[u32],
+    sched_cursor: u64,
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    tree_best_node: @[u32],
+    out_work: @mutable u64,
+    out_chosen: @mutable u64
+) -> u64
+    requires sched_cursor <= tree_schedule.length
+    terminates by tree_schedule.length - sched_cursor
+{
+    match sched_cursor >= tree_schedule.length {
+        true -> sched_cursor,
+        false -> {
+            let class_slot: u64 = resolve_canonical_class(tree_schedule[sched_cursor], canon_map) as u64;
+            match class_slot < tree_best_node.length {
+                false -> sched_cursor,
+                true -> {
+                    let node_idx: u64 = find_node_by_id_loop(nodes, 0u64, tree_best_node[class_slot]);
+                    match node_idx < nodes.length {
+                        true -> {
+                            let node: CaptureNode = nodes[node_idx];
+                            $out_work = $out_work +% (node.latency as u64);
+                            match !node.is_external {
+                                true -> {
+                                    $out_chosen = $out_chosen +% 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    sum_tree_schedule_loop(tree_schedule, sched_cursor + 1u64, nodes, canon_map, tree_best_node, out_work, out_chosen)
+                }
+            }
+        }
+    }
+}
+
+machine count_nodes_in_class_loop(
+    nodes: @[CaptureNode],
+    node_cursor: u64,
+    canon_map: @[u32],
+    target_class: u32,
+    running: u64
+) -> u64
+    requires node_cursor <= nodes.length
+    terminates by nodes.length - node_cursor
+{
+    match node_cursor >= nodes.length {
+        true -> running,
+        false -> {
+            let add: u64 = match resolve_canonical_class(nodes[node_cursor].class_id, canon_map) == target_class {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_nodes_in_class_loop(nodes, node_cursor + 1u64, canon_map, target_class, running +% add)
+        }
+    }
+}
+
+machine count_alternative_classes_loop(
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    class_cursor: u64,
+    class_count: u64,
+    running: u64
+) -> u64
+    requires class_cursor <= class_count
+    terminates by class_count - class_cursor
+{
+    match class_cursor >= class_count {
+        true -> running,
+        false -> {
+            let add: u64 = match class_cursor <= 0xFFFFFFFFu64 {
+                true ->
+                    match count_nodes_in_class_loop(nodes, 0u64, canon_map, class_cursor as u32, 0u64) > 1u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                false -> 0u64
+            };
+            count_alternative_classes_loop(nodes, canon_map, class_cursor + 1u64, class_count, running +% add)
+        }
+    }
+}
+
+// 1:1 port of `Block::record(...)` (`dag_profile.rs:28-124`).
+public machine profile_dag_schedule(
+    class_count: u64,
+    roots: @[u32],
+    schedule: @[u32],
+    tree_schedule: @[u32],
+    nodes: @[CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    tree_best_node: @[u32],
+    workspace: @mutable CaptureAndProfileWorkspace
+) -> DagScheduleProfile {
+    let clamped_classes: u64 = match class_count <= CAPTURE_MAX_CLASSES {
+        true -> class_count,
+        false -> CAPTURE_MAX_CLASSES
+    };
+    _ = fill_u64_slice_loop(@mutable workspace.class_depths[..], 0u64, 0u64);
+    _ = fill_u8_slice_loop(@mutable workspace.class_materialized[..], 0u8, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.class_uses[..], 0u64, 0u64);
+    mutable work: u64 = 0u64;
+    mutable chosen_count: u64 = 0u64;
+    mutable latency: u64 = 0u64;
+    mutable differs_from_tree: bool = false;
+    _ = profile_schedule_loop(
+        schedule,
+        0u64,
+        nodes,
+        canon_map,
+        plan_best_node,
+        tree_best_node,
+        @mutable workspace.class_depths[..],
+        @mutable workspace.class_materialized[..],
+        @mutable workspace.class_uses[..],
+        @mutable work,
+        @mutable chosen_count,
+        @mutable latency,
+        @mutable differs_from_tree
+    );
+    let reused_count: u64 = count_reused_classes_loop(@workspace.class_uses[..], @workspace.class_materialized[..], 0u64, clamped_classes, 0u64);
+    let copy_count: u64 = count_root_copies_loop(roots, 0u64, canon_map, @mutable workspace.class_materialized[..], 0u64);
+    let alternatives_count: u64 = count_alternative_classes_loop(nodes, canon_map, 0u64, clamped_classes, 0u64);
+    mutable tree_work: u64 = 0u64;
+    mutable tree_chosen_count: u64 = 0u64;
+    match alternatives_count != 0u64 && differs_from_tree {
+        true -> {
+            _ = sum_tree_schedule_loop(tree_schedule, 0u64, nodes, canon_map, tree_best_node, @mutable tree_work, @mutable tree_chosen_count);
+        },
+        false -> {}
+    };
+    DagScheduleProfile {
+        work: work,
+        chosen_count: chosen_count,
+        latency: latency,
+        reused_count: reused_count,
+        copy_count: copy_count,
+        alternatives_count: alternatives_count,
+        differs_from_tree: differs_from_tree,
+        tree_work: tree_work,
+        tree_chosen_count: tree_chosen_count
+    }
+}
+
+// 1:1 port of exclusion reason priority (`dag_profile.rs:156-178`).
+public machine classify_excluded_reason(
+    inst: ProfileBlockInst,
+    protected_ids: @[u32],
+    edge_arguments: @[u8]
+) -> u8 {
+    match inst.is_call {
+        true -> EXCLUDE_REASON_CALL,
+        false ->
+            match binary_search_u32_loop(protected_ids, 0u64, protected_ids.length, 64u64, inst.inst_id) {
+                true -> EXCLUDE_REASON_PROTECTED,
+                false -> {
+                    let def_slot: u64 = inst.def_vreg as u64;
+                    let is_edge_arg: bool = inst.has_def && def_slot < edge_arguments.length && edge_arguments[def_slot] != 0u8;
+                    match is_edge_arg {
+                        true -> EXCLUDE_REASON_EDGE,
+                        false ->
+                            match inst.has_implicit {
+                                true -> EXCLUDE_REASON_IMPLICIT,
+                                false ->
+                                    match inst.has_constrained {
+                                        true -> EXCLUDE_REASON_CONSTRAINED,
+                                        false -> EXCLUDE_REASON_OTHER
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine inst_reads_all_single_def(
+    inst: ProfileBlockInst,
+    definitions: @[u32]
+) -> bool {
+    let r0_ok: bool = inst.read_count < 1u8 || ((inst.read0 as u64) < definitions.length && definitions[inst.read0 as u64] == 1u32);
+    let r1_ok: bool = inst.read_count < 2u8 || ((inst.read1 as u64) < definitions.length && definitions[inst.read1 as u64] == 1u32);
+    let r2_ok: bool = inst.read_count < 3u8 || ((inst.read2 as u64) < definitions.length && definitions[inst.read2 as u64] == 1u32);
+    r0_ok && r1_ok && r2_ok
+}
+
+machine mark_region_insts_loop(
+    insts: @[ProfileBlockInst],
+    region_index: u32,
+    pos_cursor: u64,
+    pos_end: u64,
+    definitions: @[u32],
+    region_ids: @mutable [u32],
+    producer_pos_by_vreg: @mutable [u32],
+    producer_count: @mutable u64,
+    replayable: @mutable bool
+) -> u64
+    requires pos_cursor <= pos_end
+    requires pos_end <= insts.length
+    terminates by pos_end - pos_cursor
+{
+    match pos_cursor >= pos_end {
+        true -> pos_cursor,
+        false -> {
+            let inst: ProfileBlockInst = insts[pos_cursor];
+            match pos_cursor < region_ids.length {
+                true -> {
+                    region_ids[pos_cursor] = region_index;
+                },
+                false -> {}
+            };
+            match inst.has_def && (inst.def_vreg as u64) < producer_pos_by_vreg.length && pos_cursor <= 0xFFFFFFFFu64 {
+                true -> {
+                    producer_pos_by_vreg[inst.def_vreg as u64] = pos_cursor as u32;
+                    $producer_count = $producer_count +% 1u64;
+                },
+                false -> {}
+            };
+            match inst.is_select || !inst_reads_all_single_def(inst, definitions) {
+                true -> {
+                    $replayable = false;
+                },
+                false -> {}
+            };
+            mark_region_insts_loop(insts, region_index, pos_cursor + 1u64, pos_end, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
+        }
+    }
+}
+
+machine mark_all_regions_loop(
+    regions: @[ProfileRegionSpan],
+    region_cursor: u64,
+    insts: @[ProfileBlockInst],
+    definitions: @[u32],
+    region_ids: @mutable [u32],
+    producer_pos_by_vreg: @mutable [u32],
+    producer_count: @mutable u64,
+    replayable: @mutable bool
+) -> u64
+    requires region_cursor <= regions.length
+    terminates by regions.length - region_cursor
+{
+    match region_cursor >= regions.length {
+        true -> region_cursor,
+        false -> {
+            let span: ProfileRegionSpan = regions[region_cursor];
+            match span.start_pos <= span.end_pos && span.end_pos <= insts.length && region_cursor <= 0xFFFFFFFFu64 {
+                true -> {
+                    _ = mark_region_insts_loop(
+                        insts,
+                        region_cursor as u32,
+                        span.start_pos,
+                        span.end_pos,
+                        definitions,
+                        region_ids,
+                        producer_pos_by_vreg,
+                        producer_count,
+                        replayable
+                    );
+                },
+                false -> {}
+            };
+            mark_all_regions_loop(regions, region_cursor + 1u64, insts, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
+        }
+    }
+}
+
+machine record_operand_edge(
+    consumer_pos: u64,
+    read_vreg: u32,
+    regions: @[ProfileRegionSpan],
+    region_ids: @[u32],
+    producer_pos_by_vreg: @[u32],
+    consumer_local: @mutable [u64],
+    consumer_separated: @mutable [u64],
+    consumer_excluded: @mutable [u64],
+    local_edges: @mutable u64,
+    sep_flags_edges: @mutable u64,
+    sep_inst_edges: @mutable u64,
+    excluded_edges: @mutable u64
+) {
+    let vslot: u64 = read_vreg as u64;
+    match vslot < producer_pos_by_vreg.length {
+        false -> {},
+        true -> {
+            let prod_raw: u32 = producer_pos_by_vreg[vslot];
+            let prod_pos: u64 = prod_raw as u64;
+            match prod_raw != PROFILE_NONE_U32 && prod_pos < consumer_pos && prod_pos < region_ids.length && consumer_pos < region_ids.length
+                    && prod_pos < consumer_local.length && prod_pos < consumer_separated.length && prod_pos < consumer_excluded.length {
+                false -> {},
+                true -> {
+                    let consumer_reg: u32 = region_ids[consumer_pos];
+                    let prod_reg: u32 = region_ids[prod_pos];
+                    match consumer_reg == PROFILE_NONE_U32 {
+                        true -> {
+                            consumer_excluded[prod_pos] = consumer_excluded[prod_pos] +% 1u64;
+                            $excluded_edges = $excluded_edges +% 1u64;
+                        },
+                        false ->
+                            match prod_reg == consumer_reg {
+                                true -> {
+                                    consumer_local[prod_pos] = consumer_local[prod_pos] +% 1u64;
+                                    $local_edges = $local_edges +% 1u64;
+                                },
+                                false -> {
+                                    consumer_separated[prod_pos] = consumer_separated[prod_pos] +% 1u64;
+                                    let prod_reg_slot: u64 = prod_reg as u64;
+                                    let is_flags_boundary: bool = match prod_reg_slot < regions.length {
+                                        true -> {
+                                            let first_after: u64 = regions[prod_reg_slot].end_pos;
+                                            first_after < region_ids.length && region_ids[first_after] != PROFILE_NONE_U32
+                                        },
+                                        false -> false
+                                    };
+                                    match is_flags_boundary {
+                                        true -> {
+                                            $sep_flags_edges = $sep_flags_edges +% 1u64;
+                                        },
+                                        false -> {
+                                            $sep_inst_edges = $sep_inst_edges +% 1u64;
+                                        }
+                                    };
+                                }
+                            }
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine scan_block_insts_loop(
+    insts: @[ProfileBlockInst],
+    pos_cursor: u64,
+    regions: @[ProfileRegionSpan],
+    protected_ids: @[u32],
+    edge_arguments: @[u8],
+    workspace: @mutable CaptureAndProfileWorkspace,
+    local_edges: @mutable u64,
+    sep_flags_edges: @mutable u64,
+    sep_inst_edges: @mutable u64,
+    excluded_edges: @mutable u64,
+    excl_call: @mutable u64,
+    excl_prot: @mutable u64,
+    excl_edge: @mutable u64,
+    excl_imp: @mutable u64,
+    excl_con: @mutable u64,
+    excl_other: @mutable u64
+) -> u64
+    requires pos_cursor <= insts.length
+    terminates by insts.length - pos_cursor
+{
+    match pos_cursor >= insts.length {
+        true -> pos_cursor,
+        false -> {
+            let inst: ProfileBlockInst = insts[pos_cursor];
+            match pos_cursor < PROFILE_MAX_INSTS && workspace.region_ids[pos_cursor] == PROFILE_NONE_U32 {
+                true -> {
+                    let reason: u8 = classify_excluded_reason(inst, protected_ids, edge_arguments);
+                    match reason == EXCLUDE_REASON_CALL {
+                        true -> {
+                            $excl_call = $excl_call +% 1u64;
+                        },
+                        false ->
+                            match reason == EXCLUDE_REASON_PROTECTED {
+                                true -> {
+                                    $excl_prot = $excl_prot +% 1u64;
+                                },
+                                false ->
+                                    match reason == EXCLUDE_REASON_EDGE {
+                                        true -> {
+                                            $excl_edge = $excl_edge +% 1u64;
+                                        },
+                                        false ->
+                                            match reason == EXCLUDE_REASON_IMPLICIT {
+                                                true -> {
+                                                    $excl_imp = $excl_imp +% 1u64;
+                                                },
+                                                false ->
+                                                    match reason == EXCLUDE_REASON_CONSTRAINED {
+                                                        true -> {
+                                                            $excl_con = $excl_con +% 1u64;
+                                                        },
+                                                        false -> {
+                                                            $excl_other = $excl_other +% 1u64;
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    };
+                },
+                false -> {}
+            };
+            match inst.read_count >= 1u8 {
+                true -> {
+                    record_operand_edge(
+                        pos_cursor,
+                        inst.read0,
+                        regions,
+                        @workspace.region_ids[..],
+                        @workspace.producer_pos_by_vreg[..],
+                        @mutable workspace.consumer_local[..],
+                        @mutable workspace.consumer_separated[..],
+                        @mutable workspace.consumer_excluded[..],
+                        local_edges,
+                        sep_flags_edges,
+                        sep_inst_edges,
+                        excluded_edges
+                    );
+                },
+                false -> {}
+            };
+            match inst.read_count >= 2u8 && inst.read1 != inst.read0 {
+                true -> {
+                    record_operand_edge(
+                        pos_cursor,
+                        inst.read1,
+                        regions,
+                        @workspace.region_ids[..],
+                        @workspace.producer_pos_by_vreg[..],
+                        @mutable workspace.consumer_local[..],
+                        @mutable workspace.consumer_separated[..],
+                        @mutable workspace.consumer_excluded[..],
+                        local_edges,
+                        sep_flags_edges,
+                        sep_inst_edges,
+                        excluded_edges
+                    );
+                },
+                false -> {}
+            };
+            match inst.read_count >= 3u8 && inst.read2 != inst.read0 && inst.read2 != inst.read1 {
+                true -> {
+                    record_operand_edge(
+                        pos_cursor,
+                        inst.read2,
+                        regions,
+                        @workspace.region_ids[..],
+                        @workspace.producer_pos_by_vreg[..],
+                        @mutable workspace.consumer_local[..],
+                        @mutable workspace.consumer_separated[..],
+                        @mutable workspace.consumer_excluded[..],
+                        local_edges,
+                        sep_flags_edges,
+                        sep_inst_edges,
+                        excluded_edges
+                    );
+                },
+                false -> {}
+            };
+            scan_block_insts_loop(
+                insts,
+                pos_cursor + 1u64,
+                regions,
+                protected_ids,
+                edge_arguments,
+                workspace,
+                local_edges,
+                sep_flags_edges,
+                sep_inst_edges,
+                excluded_edges,
+                excl_call,
+                excl_prot,
+                excl_edge,
+                excl_imp,
+                excl_con,
+                excl_other
+            )
+        }
+    }
+}
+
+machine count_fanout_producers_loop(
+    region_ids: @[u32],
+    consumer_local: @[u64],
+    consumer_separated: @[u64],
+    consumer_excluded: @[u64],
+    cursor: u64,
+    limit: u64,
+    running: u64
+) -> u64
+    requires cursor <= limit
+    requires limit <= region_ids.length
+    requires limit <= consumer_local.length
+    requires limit <= consumer_separated.length
+    requires limit <= consumer_excluded.length
+    terminates by limit - cursor
+{
+    match cursor >= limit {
+        true -> running,
+        false -> {
+            let total: u64 = consumer_local[cursor] +% consumer_separated[cursor] +% consumer_excluded[cursor];
+            let add: u64 = match region_ids[cursor] != PROFILE_NONE_U32 && total >= 2u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_fanout_producers_loop(region_ids, consumer_local, consumer_separated, consumer_excluded, cursor + 1u64, limit, running +% add)
+        }
+    }
+}
+
+// 1:1 port of `Block::report(...)` (`dag_profile.rs:126-249`).
+public machine profile_block_regions(
+    insts: @[ProfileBlockInst],
+    regions: @[ProfileRegionSpan],
+    recorded_region_count: u64,
+    protected_ids: @[u32],
+    edge_arguments: @[u8],
+    definitions: @[u32],
+    workspace: @mutable CaptureAndProfileWorkspace
+) -> BlockProfileSummary {
+    _ = fill_u32_slice_loop(@mutable workspace.region_ids[..], PROFILE_NONE_U32, 0u64);
+    _ = fill_u32_slice_loop(@mutable workspace.producer_pos_by_vreg[..], PROFILE_NONE_U32, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.consumer_local[..], 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.consumer_separated[..], 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.consumer_excluded[..], 0u64, 0u64);
+    mutable producer_count: u64 = 0u64;
+    mutable replayable: bool = regions.length >= 2u64 && regions.length == recorded_region_count;
+    _ = mark_all_regions_loop(
+        regions,
+        0u64,
+        insts,
+        definitions,
+        @mutable workspace.region_ids[..],
+        @mutable workspace.producer_pos_by_vreg[..],
+        @mutable producer_count,
+        @mutable replayable
+    );
+    mutable local_edges: u64 = 0u64;
+    mutable sep_flags_edges: u64 = 0u64;
+    mutable sep_inst_edges: u64 = 0u64;
+    mutable excluded_edges: u64 = 0u64;
+    mutable excl_call: u64 = 0u64;
+    mutable excl_prot: u64 = 0u64;
+    mutable excl_edge: u64 = 0u64;
+    mutable excl_imp: u64 = 0u64;
+    mutable excl_con: u64 = 0u64;
+    mutable excl_other: u64 = 0u64;
+    _ = scan_block_insts_loop(
+        insts,
+        0u64,
+        regions,
+        protected_ids,
+        edge_arguments,
+        workspace,
+        @mutable local_edges,
+        @mutable sep_flags_edges,
+        @mutable sep_inst_edges,
+        @mutable excluded_edges,
+        @mutable excl_call,
+        @mutable excl_prot,
+        @mutable excl_edge,
+        @mutable excl_imp,
+        @mutable excl_con,
+        @mutable excl_other
+    );
+    let clamped_insts: u64 = match insts.length <= PROFILE_MAX_INSTS {
+        true -> insts.length,
+        false -> PROFILE_MAX_INSTS
+    };
+    let fanout_producers: u64 = count_fanout_producers_loop(
+        @workspace.region_ids[..],
+        @workspace.consumer_local[..],
+        @workspace.consumer_separated[..],
+        @workspace.consumer_excluded[..],
+        0u64,
+        clamped_insts,
+        0u64
+    );
+    BlockProfileSummary {
+        instruction_count: insts.length,
+        producer_count: producer_count,
+        region_count: regions.length,
+        local_edges: local_edges,
+        separated_flags_edges: sep_flags_edges,
+        separated_inst_edges: sep_inst_edges,
+        excluded_edges: excluded_edges,
+        fanout_producers: fanout_producers,
+        excluded_call_count: excl_call,
+        excluded_protected_count: excl_prot,
+        excluded_edge_count: excl_edge,
+        excluded_implicit_count: excl_imp,
+        excluded_constrained_count: excl_con,
+        excluded_other_count: excl_other,
+        replayable: replayable && producer_count <= 128u64
+    }
+}

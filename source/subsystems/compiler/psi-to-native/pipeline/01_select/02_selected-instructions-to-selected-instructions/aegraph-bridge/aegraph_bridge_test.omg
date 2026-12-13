@@ -19,6 +19,7 @@ use bindings_and_arguments_audit.omg as ba;
 use visits_and_arm_inputs_audit.omg as va;
 use sealed_invocations_audit.omg as sa;
 use byte_matrix_and_report.omg as bmr;
+use byte_capture_and_dag_profile.omg as bcp;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -35,6 +36,7 @@ public data TestBufs {
     visit_ws: |va|::VisitsWorkspace;
     sealed_ws: |sa|::SealedAuditWorkspace;
     matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
+    capture_ws: |bcp|::CaptureAndProfileWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -5184,4 +5186,364 @@ machine test_byte_matrix_and_report(
     require_true(bufs.matrix_ws.unique_totals.solved == 1u64 && bufs.matrix_ws.unique_totals.optimal == 0u64);
     require_true(bufs.matrix_ws.unique_totals.minimum.low == 6u64 && bufs.matrix_ws.unique_totals.excess.low == 2u64);
     require_true(bufs.matrix_ws.visit_totals.minimum.low == 15u64 && bufs.matrix_ws.visit_totals.excess.low == 2u64);
+}
+
+// Test 23: Pure-region alpha-renamed capture (`byte_capture.rs`) and structural
+// DAG schedule + block region profiling (`dag_profile.rs`).
+machine test_byte_capture_and_dag_profile(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Capture graph: 4 classes (3 unioned -> 2), 2 roots [3, 0], schedule [0, 1, 2].
+    //    Class 0: external leaf vreg 5 (node 10, lat 0)
+    //    Class 1: internal unary(0) (node 11, lat 2)
+    //    Class 2: two emittable alternatives:
+    //      - node 12: shape_key 200, lat 3, children [1, 1] (duplicate child)
+    //      - node 13: shape_key 100, lat 4, children [1, 0] (sorts FIRST!)
+    let canon_map: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
+    let nodes: [|bcp|::CaptureNode; 4] = [
+        |bcp|::CaptureNode {
+            class_id: 0u32,
+            node_id: 10u32,
+            is_external: true,
+            external_vreg: 5u32,
+            emittable: true,
+            shape_sort_key: 1u64,
+            latency: 0u32,
+            has_byte_cost: true,
+            byte_cost: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |bcp|::CaptureNode {
+            class_id: 1u32,
+            node_id: 11u32,
+            is_external: false,
+            external_vreg: 0u32,
+            emittable: true,
+            shape_sort_key: 50u64,
+            latency: 2u32,
+            has_byte_cost: true,
+            byte_cost: 4u32,
+            child_count: 1u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |bcp|::CaptureNode {
+            class_id: 2u32,
+            node_id: 12u32,
+            is_external: false,
+            external_vreg: 0u32,
+            emittable: true,
+            shape_sort_key: 200u64,
+            latency: 3u32,
+            has_byte_cost: true,
+            byte_cost: 4u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 1u32,
+            child2: 0u32
+        },
+        |bcp|::CaptureNode {
+            class_id: 3u32,
+            node_id: 13u32,
+            is_external: false,
+            external_vreg: 0u32,
+            emittable: true,
+            shape_sort_key: 100u64,
+            latency: 4u32,
+            has_byte_cost: true,
+            byte_cost: 8u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 0u32,
+            child2: 0u32
+        }
+    ];
+    let roots: [u32; 2] = [3u32, 0u32];
+    let schedule: [u32; 3] = [0u32, 1u32, 2u32];
+    let plan_best: [u32; 4] = [10u32, 11u32, 12u32, 12u32];
+    let tree_best: [u32; 4] = [10u32, 11u32, 13u32, 13u32];
+    mutable ext_last_use: [u64; 8];
+    mutable ext_valid: [u8; 8];
+    _ = fill_u64_buf(@mutable ext_last_use[..], 0u64, 0u64);
+    _ = zero_u8_buf(@mutable ext_valid[..], 0u64);
+    ext_last_use[5u64] = 10u64;
+    ext_valid[5u64] = 1u8;
+    let live_out_positions: [u64; 4] = [2u64, 7u64, 10u64, 15u64];
+
+    let cap: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_out_positions[..],
+        @mutable bufs.capture_ws
+    );
+    require_true(cap.status == |bcp|::CAPTURE_STATUS_OK && cap.output_count == 2u64 && cap.interned_class_count == 3u64 && cap.emitted_alt_count == 4u64
+        && cap.leaf_count == 1u64 && cap.all_eligible);
+    // Root 3 (canon 2) -> alpha 0, root 0 -> alpha 1, child class 1 -> alpha 2.
+    require_true(bufs.capture_ws.output_alpha_ids[0u64] == 0u32 && bufs.capture_ws.output_alpha_ids[1u64] == 1u32);
+    // In alpha 0 (class 2): node 13 (key 100) sorts at pos 0, node 12 (key 200, chosen) sorts at pos 1.
+    require_true(bufs.capture_ws.decisions[0u64] == 1u32 && bufs.capture_ws.decisions[1u64] == 0u32 && bufs.capture_ws.decisions[2u64] == 0u32);
+    // External vreg 5 last_use=10 -> 2 live-outs strictly < 10 ([2, 7]).
+    require_true(bufs.capture_ws.leaf_vregs[0u64] == 5u32 && bufs.capture_ws.leaf_cutoffs[0u64] == 2u64);
+
+    // Duplicate canonical class in schedule (2 and 3 both map to 2) rejected.
+    let dup_sched: [u32; 2] = [2u32, 3u32];
+    require_true(|bcp|::record_capture_graph(
+        @roots[..],
+        @dup_sched[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_out_positions[..],
+        @mutable bufs.capture_ws
+    ).status == |bcp|::CAPTURE_STATUS_DUPLICATE_SCHEDULE_CLASS);
+    // Missing external last-use rejected.
+    ext_valid[5u64] = 0u8;
+    require_true(|bcp|::record_capture_graph(
+        @roots[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_out_positions[..],
+        @mutable bufs.capture_ws
+    ).status == |bcp|::CAPTURE_STATUS_MISSING_EXT_USE);
+    ext_valid[5u64] = 1u8;
+    // Unemittable chosen node clears `all_eligible` (`!` mode).
+    mutable unemit_nodes: [|bcp|::CaptureNode; 4] = nodes;
+    unemit_nodes[2u64].emittable = false;
+    let cap_inelig: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph(
+        @roots[..],
+        @schedule[..],
+        @unemit_nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @ext_last_use[..],
+        @ext_valid[..],
+        @live_out_positions[..],
+        @mutable bufs.capture_ws
+    );
+    require_true(cap_inelig.status == |bcp|::CAPTURE_STATUS_OK && !cap_inelig.all_eligible);
+    // Row mode classification.
+    require_true(|bcp|::classify_capture_row_mode(true, false) == |bcp|::CAPTURE_MODE_JOINED);
+    require_true(|bcp|::classify_capture_row_mode(false, true) == |bcp|::CAPTURE_MODE_REWRITE);
+    require_true(|bcp|::classify_capture_row_mode(false, false) == |bcp|::CAPTURE_MODE_KEEP);
+
+    // 2. Schedule profiling (`dag_profile.rs:28-124`):
+    //    Schedule [0 (lat 0, ext), 1 (lat 2, int), 2 (lat 3, int, children [1, 1])]:
+    //    work = 0 + 2 + 3 = 5, chosen_count = 2, latency = 2 + 3 = 5.
+    //    node 12 has duplicate child [1, 1] -> class 1 uses = 1 (deduplicated) -> reused_count = 0.
+    //    roots = [3 (canon 2, int -> 0 copies), 0 (ext -> 1 copy)] -> copy_count = 1.
+    //    alternatives_count = 1 (class 2 has 2 nodes), differs_from_tree = true, tree_work = 2 + 4 = 6.
+    let prof: |bcp|::DagScheduleProfile = |bcp|::profile_dag_schedule(
+        3u64,
+        @roots[..],
+        @schedule[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @tree_best[..],
+        @mutable bufs.capture_ws
+    );
+    require_true(prof.work == 5u64 && prof.chosen_count == 2u64 && prof.latency == 5u64 && prof.reused_count == 0u64 && prof.copy_count == 1u64);
+    require_true(prof.alternatives_count == 1u64 && prof.differs_from_tree && prof.tree_work == 6u64 && prof.tree_chosen_count == 2u64);
+    // Duplicate root [2, 2] forces 1 copy for the second occurrence of the internal class.
+    let dup_roots: [u32; 2] = [2u32, 2u32];
+    require_true(|bcp|::profile_dag_schedule(
+        3u64,
+        @dup_roots[..],
+        @schedule[..],
+        @schedule[..],
+        @nodes[..],
+        @canon_map[..],
+        @plan_best[..],
+        @plan_best[..],
+        @mutable bufs.capture_ws
+    ).copy_count == 1u64);
+
+    // 3. Block region & exclusion profiling (`dag_profile.rs:126-249`):
+    //    Insts:
+    //    [0] Region 0: v10 = pure(v1)
+    //    [1] Region 0: v11 = pure(v10, v10)  (deduped -> 1 local edge from 0)
+    //    [2] Region 1 (immediately contiguous -> flags boundary!): v12 = pure(v10) (1 separated_flags edge from 0)
+    //    [3] Excluded (call): reads v11 (1 excluded edge from 1)
+    //    [4] Region 2: v13 = pure(v12) (1 separated_inst edge from 2 across call [3])
+    //    [5..9] Excluded: protected, edge, implicit, constrained, other.
+    let b_insts: [|bcp|::ProfileBlockInst; 10] = [
+        |bcp|::ProfileBlockInst {
+            inst_id: 1u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: true,
+            def_vreg: 10u32,
+            read_count: 1u8,
+            read0: 1u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 2u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: true,
+            def_vreg: 11u32,
+            read_count: 2u8,
+            read0: 10u32,
+            read1: 10u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 3u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: true,
+            def_vreg: 12u32,
+            read_count: 1u8,
+            read0: 10u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 4u32,
+            is_select: false,
+            is_call: true,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: false,
+            def_vreg: 0u32,
+            read_count: 1u8,
+            read0: 11u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 5u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: true,
+            def_vreg: 13u32,
+            read_count: 1u8,
+            read0: 12u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 6u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: false,
+            def_vreg: 0u32,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 7u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: true,
+            def_vreg: 20u32,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 8u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: true,
+            has_constrained: false,
+            has_def: false,
+            def_vreg: 0u32,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 9u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: true,
+            has_def: false,
+            def_vreg: 0u32,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            read2: 0u32
+        },
+        |bcp|::ProfileBlockInst {
+            inst_id: 10u32,
+            is_select: false,
+            is_call: false,
+            has_implicit: false,
+            has_constrained: false,
+            has_def: false,
+            def_vreg: 0u32,
+            read_count: 0u8,
+            read0: 0u32,
+            read1: 0u32,
+            read2: 0u32
+        }
+    ];
+    let b_regions: [|bcp|::ProfileRegionSpan; 3] = [
+        |bcp|::ProfileRegionSpan { start_pos: 0u64, end_pos: 2u64 },
+        |bcp|::ProfileRegionSpan { start_pos: 2u64, end_pos: 3u64 },
+        |bcp|::ProfileRegionSpan { start_pos: 4u64, end_pos: 5u64 }
+    ];
+    let protected_ids: [u32; 1] = [6u32];
+    mutable edge_args: [u8; 32];
+    _ = zero_u8_buf(@mutable edge_args[..], 0u64);
+    edge_args[20u64] = 1u8;
+    mutable defs: [u32; 32];
+    _ = fill_u32_buf(@mutable defs[..], 1u32, 0u64);
+
+    let bprof: |bcp|::BlockProfileSummary = |bcp|::profile_block_regions(
+        @b_insts[..],
+        @b_regions[..],
+        3u64,
+        @protected_ids[..],
+        @edge_args[..],
+        @defs[..],
+        @mutable bufs.capture_ws
+    );
+    require_true(bprof.instruction_count == 10u64 && bprof.producer_count == 4u64 && bprof.region_count == 3u64);
+    require_true(bprof.local_edges == 1u64 && bprof.separated_flags_edges == 1u64 && bprof.separated_inst_edges == 1u64 && bprof.excluded_edges == 1u64);
+    require_true(bprof.fanout_producers == 1u64 && bprof.replayable);
+    require_true(bprof.excluded_call_count == 1u64 && bprof.excluded_protected_count == 1u64 && bprof.excluded_edge_count == 1u64 && bprof.excluded_implicit_count == 1u64
+        && bprof.excluded_constrained_count == 1u64 && bprof.excluded_other_count == 1u64);
+    // Multi-def read (defs[10] = 2) or SelectI64 disables replayable.
+    defs[10u64] = 2u32;
+    require_true(!|bcp|::profile_block_regions(@b_insts[..], @b_regions[..], 3u64, @protected_ids[..], @edge_args[..], @defs[..], @mutable bufs.capture_ws).replayable);
 }
