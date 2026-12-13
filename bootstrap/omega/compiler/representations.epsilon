@@ -284,6 +284,7 @@ data OmegaDeclarationKind {
     case Implementation;
     case Const;
     case OrdinaryTrait;
+    case Domain;
 }
 
 data OmegaRootKind {

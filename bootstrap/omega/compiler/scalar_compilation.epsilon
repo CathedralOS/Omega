@@ -1169,7 +1169,7 @@ machine OmegaScalarCompiler::core_policy_domain(@mutable self, source: @[u8], in
     }
 }
 
-machine OmegaScalarCompiler::first_non_policy_domain(@mutable self, source: @[u8]) -> i32 {
+machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> scan(0) }
     machine scan(index: i32) {
         transition index < self.parser.domain_count {
@@ -1179,6 +1179,7 @@ machine OmegaScalarCompiler::first_non_policy_domain(@mutable self, source: @[u8
     }
     machine check(index: i32) {
         transition (self.core_policy_domain(source, index) == 1) ||
+            (self.no_nul_domain(source, index) == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
             true -> scan(index + 1)
             _ -> return index
@@ -3388,7 +3389,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine slice_cast(row: OmegaCastExpressionSyntax, target: i32) {
-        transition target == expected {
+        transition (target == expected) && (omega_byte_domain_type(target) == 0) {
             true -> return self.check_array_view_cast(source, state_index, before, expression, row, target)
             _ -> rejected(row.start)
         }
@@ -3559,6 +3560,12 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine domain_cast(row: OmegaCastExpressionSyntax) {
+        transition (expected == omega_shared_byte_slice()) || (omega_byte_domain_type(expected) == 1) {
+            true -> return self.check_byte_domain_cast(source, owner, state_index, before, expression, expected, row)
+            _ -> scalar_domain_cast(row)
+        }
+    }
+    machine scalar_domain_cast(row: OmegaCastExpressionSyntax) {
         transition self.read_cast_policies(source, self.parser.expressions[expression].payload0) {
             OmegaCastPolicyStatus::Complete -> cast_policies(row, self.cast_operand, self.cast_input_policy, self.cast_output_policy)
             OmegaCastPolicyStatus::ConflictingEntries -> rejected(self.cast_policy_error)
@@ -4104,7 +4111,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ForwardedReference -> return self.emit_value_load(self.value_payloads[expression])
         OmegaCheckedValueKind::ConstantArray -> return self.emit_constant_address(self.value_payloads[expression])
         OmegaCheckedValueKind::ConstantElement -> return self.emit_constant_element(expression)
-        OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[self.quoted_byte_row(expression)], 0)
         OmegaCheckedValueKind::QuotedBytesArray -> return self.emit_quoted_bytes_array(expression)
         OmegaCheckedValueKind::SliceRange -> return self.emit_slice_range(expression)
         OmegaCheckedValueKind::SliceSubrange -> return self.emit_slice_subrange(expression)
@@ -4976,10 +4983,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_ordinary_roots() {
-        // A parsed domain owns a carrier and proof obligations. Built-in core
-        // numeric policy domains (Wrapping, Trapping, Saturating) are checked
-        // directly by word_policy; any other domain remains outside coverage.
-        let bad_domain: i32 = self.first_non_policy_domain(source);
+        // Check the complete carrier and obligation of every subject domain.
+        let bad_domain: i32 = self.first_unsupported_domain(source);
         transition bad_domain >= 0 {
             true -> incomplete(4, self.parser.domains[bad_domain].keyword_start)
             _ -> check_known_roots()
@@ -7093,7 +7098,7 @@ machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8],
         _ -> access()
     }
     machine access() {
-        transition (actual / 100000 == 5) && (expected / 100000 == 4) {
+        transition (actual / 100000 == 5) && (expected / 100000 == 4) && (omega_byte_domain_type(expected) == 0) {
             true -> weaken()
             _ -> return 0
         }
@@ -7311,6 +7316,14 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
             OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
             OmegaTypeReferenceKind::Slice -> slice(row, target)
+            OmegaTypeReferenceKind::Constrained -> qualified(row, target)
+            _ -> return 0
+        }
+    }
+    machine qualified(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
+        transition (row.payload1 == 0) && (self.simple_type_domain(target) >= 0) &&
+            (self.plain_byte_slice(source, target.payload0) == 1) {
+            true -> return self.byte_domain_type(source, self.parser.type_domains[target.payload1].name)
             _ -> return 0
         }
     }

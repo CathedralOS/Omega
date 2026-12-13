@@ -1,0 +1,32 @@
+library-path	exit	42
+library-nul	exit	9
+library-literal	exit	42
+library-forward	exit	42
+library-copy	exit	42
+library-inherited	exit	42
+library-bad-literal	refuse	2	0	"*\0" as +
+library-unguarded	refuse	2	0	path as +
+local-domain	exit	42
+checked-literal	exit	42
+nested-transfer	exit	42
+false-arm	exit	9
+nul-literal	refuse	2	0	"*\0" as +
+nul-copy	refuse	2	0	raw as +
+implicit	refuse	2	0	"*X"
+wrong-domain	refuse	2	0	"*X" as +
+wrong-removal	refuse	2
+duplicate	refuse	2
+missing	refuse	2
+repeated-add	refuse	2
+partial-view	refuse	2	0	domain [u8]
+wrong-subject	refuse	2	0	domain [u8]
+wrong-carrier	refuse	2	0	domain [u32]
+extra-requirement	refuse	2	0	domain [u8]
+unsupported-operation	refuse	2	0	domain [u8]
+raw-destination	refuse	2
+unqualified-return	refuse	2
+array-bypass	refuse	2
+mutable-bypass	refuse	2
+branch-only	refuse	2	0	path as +
+hidden	refuse	2
+lookalike	refuse	2
