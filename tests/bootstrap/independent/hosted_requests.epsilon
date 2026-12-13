@@ -109,14 +109,14 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
     machine publish(first: i32) {
         self.observe_word(row.supplier);
         self.observe_word(self.compiler.parser.machine_states[self.compiler.parser.machine_items[first].first_state].statement_count);
-        self.observe_word(self.compiler.build.optimization_count);
+        self.observe_word(self.compiler.build.optimizations.count);
         transition true { true -> tags(1) }
     }
     machine tags(tag: i32) {
         transition tag < 64 { true -> selected(tag) _ -> requests() }
     }
     machine selected(tag: i32) {
-        transition self.compiler.build.optimization_selected[tag] { 1 -> enabled(tag) _ -> tags(tag + 1) }
+        transition self.compiler.build.optimizations.selected[tag] { 1 -> enabled(tag) _ -> tags(tag + 1) }
     }
     machine enabled(tag: i32) { self.observe_word(tag); transition true { true -> tags(tag + 1) } }
     machine requests() {

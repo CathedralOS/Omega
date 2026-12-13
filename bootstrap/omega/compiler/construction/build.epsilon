@@ -67,12 +67,7 @@ data ConstructionBuildResult {
     // Product's declaration demand. Keep its unserved conformance obligation
     // across package replay until ordinary traits have a Product checker.
     external_test_trait: OmegaRelativeSpan;
-    // Indexed by the toolchain Optimization selection tag, independent of
-    // source order. Only a reached call writes the current activation's slots.
-    optimization_selected: [i32; 64];
-    optimization_count: i32;
-    first_optimization: i32;
-    unapplied_optimization: i32;
+    optimizations: GroundOptimizationProfile;
     machine_end: i32;
     // Build helpers follow the retained Product signatures in machine_items.
     calls_active: [i32; 16384];

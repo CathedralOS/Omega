@@ -50,6 +50,7 @@ data Main {
     deployment_exit_targets: i32;
     deployment_console_targets: i32;
     deployment_entry: OmegaRelativeSpan;
+    deployment_optimizations: GroundOptimizationProfile;
     deployment_slot: OmegaRelativeSpan;
     deployment_provider: OmegaRelativeSpan;
     deployment_primitive: OmegaRelativeSpan;
@@ -133,7 +134,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.compiler.build.terminal_failure_code = 0;
-    self.compiler.build.unapplied_optimization = -1;
+    self.compiler.reset_build_optimizations();
     self.compiler.build.external_test_trait.end = 0;
     self.compiler.build.invalid_test_group = -1;
     self.compiler.build.pending_test_group = -1;
@@ -444,8 +445,8 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         }
     }
     machine optimization() {
-        transition self.compiler.build.unapplied_optimization >= 0 {
-            true -> refusal(2, self.compiler.build.unapplied_optimization, 0)
+        transition self.compiler.build.optimizations.count > 0 {
+            true -> refusal(2, self.compiler.build.optimizations.first, 0)
             _ -> publish(self.compiler.tape.bytes[0..self.compiler.tape.payload_length()], 0)
         }
     }
@@ -811,6 +812,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     }
     machine keep_entry() {
         self.deployment_entry = self.compiler.build.entry_definition;
+        self.deployment_optimizations = self.compiler.build.optimizations;
         return self.collect_choices();
     }
 }
@@ -968,6 +970,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
     }
     machine publish() {
         self.compiler.build.entry_definition = self.deployment_entry;
+        self.compiler.build.optimizations = self.deployment_optimizations;
         self.compiler.build.slot_definition = self.deployment_slot;
         self.compiler.build.provider_definition = self.deployment_provider;
         self.compiler.build.primitive_definition = self.deployment_primitive;
@@ -1028,16 +1031,7 @@ machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBu
     let result: i32 = self.compiler.check_ground_application(source, count, self.entry_unit, self.entry_name,
         application, self.requested_target);
     self.compiler.parser.sources.unit_count = count;
-    transition (result == 1) && (application == 1) && (self.compiler.build.optimization_count > 0) {
-        true -> retain_root_selection()
-        _ -> return result
-    }
-    // Supplier settings belong to their own Builds. Keep the root's first
-    // selected operation across supplier validation and unoptimized Product checking.
-    machine retain_root_selection() {
-        self.compiler.build.unapplied_optimization = self.compiler.build.first_optimization;
-        return 1;
-    }
+    return result;
 }
 
 // External roots use one NUL-terminated canonical relative path per package,

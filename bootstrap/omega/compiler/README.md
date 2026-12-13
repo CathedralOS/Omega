@@ -508,7 +508,10 @@ The ground Build evaluator records an executed
 against the current BuildPlan. Its 60 selection tags and writable counter
 operation are checked against the toolchain's installed Build prelude. Each
 activation starts with empty selections. An uncalled helper contributes none,
-and enabling a case twice refuses the activation. The current Alpha publisher
+and enabling a case twice refuses the activation. The deployment keeps the
+root's complete set of tags, count and first source site next to its resolved
+entry. Each supplier has its own selection. Only successful graph replay
+restores the root profile for Product compilation. The current Alpha publisher
 reports Incomplete at the first selected operation if a completed Build needs
 an optimization profile. [Build selections](construction/optimizations.epsilon)
 
