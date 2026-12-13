@@ -272,7 +272,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
     for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals",
-                  "byte_arguments", "scalar_constants", "cast_operands", "boolean_values"):
+                  "byte_arguments", "scalar_constants", "cast_operands", "boolean_values", "boolean_arguments"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):

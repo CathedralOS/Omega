@@ -1463,6 +1463,18 @@ machine expr_end_builtin(
     }
 }
 
+machine argument_shape(
+    kind: u64,
+    record: u64
+) -> u64 {
+    transition {
+        kind == |acor|::EXPR_BOOL -> |acor|::BOOLEAN_SCALAR,
+        kind == |acor|::EXPR_NONBYTE || |acor|::outside_byte(kind) -> |acor|::WIDE_INTEGER,
+        kind == |acor|::EXPR_INTEGER || kind == |acor|::EXPR_POSITIVE_BYTE -> |acor|::INTEGER_ARGUMENT,
+        _ -> record
+    }
+}
+
 machine expr_end_call(
     st: @mutable |acor|::CompilerState,
     base: u64,
@@ -1479,10 +1491,7 @@ machine expr_end_call(
         true -> 0,
         _ -> |acor|::SHARED
     };
-    let shape: u64 = match incompatible_byte(st.last_expr_kind) {
-        true -> |acor|::NONBYTE_ARGUMENT,
-        _ -> record
-    };
+    let shape: u64 = argument_shape(st.last_expr_kind, record);
     |acor|::constrain_parameter(st, fn_idx, argc, restriction, shape);
     match st.last_expr_kind == |acor|::EXPR_CALL {
         true -> |acor|::bind_argument_result(st, fn_idx, argc),
@@ -3073,6 +3082,18 @@ machine set_machine_defined_ok(
     st.m_defined[idx] = 1;
 }
 
+machine parameter_shape(
+    kind: u64,
+    record: u64
+) -> u64 {
+    transition {
+        kind == |acor|::BOOL_SLOT -> |acor|::BOOLEAN_SCALAR,
+        kind == |acor|::BYTE_SLOT -> |acor|::BYTE_PARAMETER,
+        kind == |acor|::NONBYTE_SLOT -> |acor|::WIDE_INTEGER,
+        _ -> record
+    }
+}
+
 machine parse_params(
     st: @mutable |acor|::CompilerState,
     count: u64,
@@ -3111,10 +3132,7 @@ machine parse_param_one(
         true -> |acor|::EXCLUSIVE,
         _ -> 0
     };
-    let shape: u64 = match kind == |acor|::BYTE_SLOT {
-        true -> |acor|::BYTE_PARAMETER,
-        _ -> record
-    };
+    let shape: u64 = parameter_shape(kind, record);
     // By-value record parameters need a copy, not a borrowed address.
     match kind == 2 {
         true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
@@ -3260,12 +3278,17 @@ machine check_argument_result(
     callee: u64,
     slot: u64
 ) {
-    transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS {
+    transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS && callee < |acor|::MAX_MACHINES {
         true -> {
-            match st.m_param[slot] as u64 / 4 == |acor|::BYTE_PARAMETER + 1 {
-                true -> |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT),
+            // Both declarations are available by the time calls are patched.
+            let tag: u64 = st.m_param[slot] as u64 / 4;
+            let result: u8 = st.m_result[callee];
+            transition {
+                tag == |acor|::BYTE_PARAMETER + 1 -> |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT),
+                tag == |acor|::BOOLEAN_SCALAR + 1 -> |acor|::constrain_result(st, callee, |acor|::BOOL_RESULT),
+                tag == |acor|::WIDE_INTEGER + 1 && (result == |acor|::BOOL_RESULT || result == |acor|::UNIT_RESULT) -> |acor|::set_err(st, |acor|::ERR_TYPING),
                 _ -> {}
-            };
+            }
         },
         _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
     }
