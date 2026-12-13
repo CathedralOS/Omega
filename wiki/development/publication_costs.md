@@ -75,3 +75,113 @@ input to each sampled operation, including speculative attempts.
 The work counters describe opportunities for reuse. They cannot show by
 themselves that two queries have identical evidence, or how much memory
 an operation allocated.
+
+## Full compiler baseline
+
+The first full trace completed source publication in 1,857.855 s. The
+1,900 s command timeout fired during release, after inspecting Psi and
+before writing the report. Do not count this run as a completed analysis.
+The two main structural qualification checks took 699 s together.
+By comparison, application of the selected optimizations took 6.578 s.
+The [optimization contract](../spec/build/optimizations.md) requires a
+verdict before and after transformation. Look for repeated work *within*
+each judgment. Carrying evidence across the transformation is unsound.
+
+| Scope | Wall seconds |
+| --- | ---: |
+| Build planning | 33.328 |
+| Source publication, inclusive | 1,857.855 |
+| Product resolution | 56.688 |
+| Typed preparation | 11.324 |
+| Lowering | 218.873 |
+| Checking including optimization | 1,519.363 |
+| First / second main structural qualification | 336.906 / 362.094 |
+| First / second main discharge completion | 243.081 / 260.380 |
+| Final Product publication including encoding | 17.535 |
+| Encoding checked module | 8.178 |
+| Psi inspection | 0.864 |
+
+Reproduce on the full Compiler input from the [workload list](../../source-rust/subsystems/source/analysis/validation.md#inputs-and-counting)
+at `ca06db0de8b83d5c3eb1c8453f775b03542c4aa4`. The development CLI at
+`2c78b1eca36` (PR #14815, SHA-256 prefix `7fa8862789870352`) was built by
+the feature-enabled CLI tests. Run from the input checkout. This was a
+single Linux x86-64 process on a four-CPU quota with 16 GiB RAM, fresh
+Omega cache and uncontrolled OS page cache. It used 6,114.09 user and
+329.04 system CPU seconds and peaked at 13,526 MiB RSS.
+
+```sh
+export OMEGA_CACHE_DIR="$(mktemp -d)"
+MIMALLOC_SHOW_STATS=1 timeout -k 5s 1900s omega source analyze source/application/build.omg --timings --details --wire "$OMEGA_CACHE_DIR/compiler.omanalysis" </dev/null >compiler.txt 2>compiler.log
+```
+
+The main checker window recorded 833,980 searches, 826,975 proof
+verifications, 94,136 knowledge index constructions and 41,802 byte
+qualification checks. The byte checks alone saw 49,207,042 structural
+declaration entries in aggregate. That path spent 17.13 worker-seconds,
+separate from the two main structural qualification windows. Its
+allocation volume warrants attention but it cannot explain the 699 s.
+
+## Reducing repeated structural work
+
+Two complete runs on the pinned compiler input above reduced publication
+from 1,825.16 to 1,636.58 s. Peak RSS rose 75 MiB. The reports matched
+byte for byte. These single runs compare the same profiled development
+build command at `5b3a0f08b73` and `d191e39ffe3` before rebasing the
+patches. They do not isolate each patch's effect. Use a 2,650 s timeout,
+fresh Omega cache and no allocator statistics for each variant.
+
+| Scope | Earlier | Changed |
+| --- | ---: | ---: |
+| Planning, s | 31.45 | 39.11 |
+| Resolution, s | 42.49 | 55.35 |
+| Lowering, s | 231.80 | 197.16 |
+| Checking, s | 1,490.33 | 1,327.92 |
+| Two main structural checks, s | 659.05 | 566.27 |
+| Two main discharge completions, s | 516.90 | 477.94 |
+| Final Product publication, s | 16.00 | 11.96 |
+| Inspection, ms | 329 | 278 |
+| Whole command, s | 1,865.76 | 1,685.43 |
+| Process user + system CPU, s | 6,512.65 | 5,635.59 |
+| Peak RSS, MiB | 13,608 | 13,683 |
+
+GNU gprofng sampled caller lookup at 51% of inclusive CPU time during
+235 s of the first structural check. Rebuilding descriptor histories
+accounted for much of that time. Permission checking now retains completed
+top-level histories after a repeated visit, up to 65,536 flow positions
+per validation. A position can own multiple records. This bound does
+not cap bytes. Reuse requires the same rows, type table and summary owner.
+The receiving analysis checks callee availability and remaining depth
+before accepting the history. Entry and permission decisions stay local.
+The two checks still perform 833,980 searches and 826,975 verifications
+in the main window in both runs.
+
+The liveness walk now indexes the first location at each position
+directly on ordinary graphs. Other locations and oversized graphs retain
+sparse lookup. Results on the math kernel were mixed. Emitting Psi took
+204.68 s before and 234.40 s after. A reverse-order pair under the same
+20 ms sampling interval took 196.84 s after and 198.16 s before. The four
+Psi files matched. Do not infer a kernel elapsed-time win from the profile.
+
+The byte check still validates declarations and edges but builds the type
+index only on a matching transfer. Its accumulated time fell from 18.98
+to 0.44 worker-seconds on the compiler. Run the isolated scaling probe
+with `mbx test -p terminal-semantics --lib byte_check -- --nocapture --test-threads=1`.
+At 4,096 types, 2,048 no-change calls previously initialized 7 GiB of
+logical slot payload on this host (eight 112-byte cells per declaration
+per call). The probe now constructs none of those indexes. This measures
+avoided initialization, separate from peak resident memory.
+
+On Squalr CLI `a69cc151fd49`, using the same source analysis command with
+the CLI build root, publication took 81.34 and 75.73 s. Inspection took
+47 and 50 ms. Both binary reports matched. Separate `--emit-psi` commands
+took 107.36 and 103.73 s and produced identical Psi with 77,652 kernel
+verifications each. The remaining time in checking warrants profiling
+the individual obligations. Similar block counts in a recursive component
+do not prove its different entries have interchangeable assumptions.
+
+A fresh comparison with the updated tools on `c7735c93f25` and
+`f0216d19fae` found no repeatable Squalr publication speedup. Publication
+took 87.536 and 87.552 s despite checking falling from 42.41 to 40.06 s.
+The binary reports matched again. The two binaries came from the
+feature-enabled CLI integration tests. Keep these results separate from
+the earlier development build pair.

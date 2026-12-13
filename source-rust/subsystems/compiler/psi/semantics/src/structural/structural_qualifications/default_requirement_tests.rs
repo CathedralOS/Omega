@@ -80,6 +80,115 @@ fn machine() -> TerminalMachine {
     }
 }
 
+#[test]
+fn byte_checks_validate_declarations_even_without_matching_changes() {
+    use super::byte_qualification_change_judgments_in as check;
+    let mut machine = machine();
+    let mut module = TerminalModule::for_entry(machine.id);
+    module.types.structural_types = types(8);
+    let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &[],
+    );
+    assert!(check(&module, &machine, &mut analysis).unwrap().is_empty());
+    let parameter = machine.contract.structural_parameters[0].clone();
+    machine
+        .contract
+        .structural_parameters
+        .push(parameter.clone());
+    let error = check(&module, &machine, &mut analysis).unwrap_err();
+    assert_eq!(error.machine, Some(machine.id));
+    assert_eq!(
+        error.detail,
+        "a structural place declares its memberships twice"
+    );
+    machine.contract.structural_parameters.pop();
+    machine.blocks.push(terminal_psi::Block {
+        id: machine.entry,
+        parameters: Vec::new(),
+        erased_scalar_formals: Vec::new(),
+        erased_proof_formals: Vec::new(),
+        structural_parameters: Vec::new(),
+        assembly_exit: None,
+        operations: Vec::new(),
+        terminator: terminal_psi::Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: BlockId::new(2).unwrap(),
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        },
+    });
+    let error = check(&module, &machine, &mut analysis).unwrap_err();
+    assert_eq!(error.machine, Some(machine.id));
+    assert_eq!(
+        error.detail,
+        "byte qualification successor names an absent block"
+    );
+    machine.blocks.clear();
+
+    let change = terminal_psi::StructuralQualificationChange {
+        machine: machine.id,
+        edge: EdgeId::new(1).unwrap(),
+        argument_ordinal: 0,
+        source: parameter.place,
+        destination: parameter.place,
+        establishments: Vec::new(),
+    };
+    module
+        .types
+        .structural_qualification_changes
+        .push(change.clone());
+    assert_eq!(
+        check(&module, &machine, &mut analysis).unwrap_err().detail,
+        "byte qualification change names no successor argument"
+    );
+    module.types.structural_qualification_changes.push(change);
+    assert_eq!(
+        check(&module, &machine, &mut analysis).unwrap_err().detail,
+        "byte qualification change repeats an exact successor argument"
+    );
+}
+
+#[test]
+fn byte_check_scaling_without_changes() {
+    use crate::descriptors::descriptor_lifetimes::locations::SlotInventoryTemplate;
+    use std::hint::black_box;
+    use std::sync::OnceLock;
+    let machine = machine();
+    let mut module = TerminalModule::for_entry(machine.id);
+    module.types.structural_types = types(8);
+    let scalar = module.types.structural_types[0].shape.clone();
+    eprintln!(
+        "slot_bytes={}",
+        std::mem::size_of::<OnceLock<Option<SlotInventoryTemplate>>>()
+    );
+    for count in [128, 1024, 4096] {
+        while module.types.structural_types.len() < count {
+            let id = module.types.structural_types.len() as u64 + 1;
+            module.types.structural_types.push(ty(id, scalar.clone()));
+        }
+        let mut analysis =
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &[],
+            );
+        let start = std::time::Instant::now();
+        for _ in 0..2048 {
+            let rows =
+                byte_qualification_change_judgments_in(black_box(&module), &machine, &mut analysis)
+                    .unwrap();
+            assert!(rows.is_empty());
+        }
+        eprintln!(
+            "types={count} calls=2048 elapsed_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+}
+
 fn domain(carrier: StructuralTypeId) -> StructuralDomainDeclaration {
     let subject = PlaceId::new(9).unwrap();
     StructuralDomainDeclaration {

@@ -714,8 +714,9 @@ pub fn byte_qualification_change_judgments_in(
     }
     let mut used = vec![false; changes.len()];
     let mut judgments = Vec::new();
-    let types =
-        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    // Even a machine without casts must validate its declarations and
+    // successors. Only a matching transfer needs the module-wide index.
+    let mut types = None;
     for block in &machine.blocks {
         let position =
             u32::try_from(block.operations.len()).map_err(|_| StructuralQualificationError {
@@ -751,7 +752,11 @@ pub fn byte_qualification_change_judgments_in(
                 used[change_idx] = true;
                 if let Some(established) = byte_change_judgment(
                     module,
-                    &types,
+                    types.get_or_insert_with(|| {
+                        crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                            &module.types.structural_types,
+                        )
+                    }),
                     &places,
                     change,
                     source,

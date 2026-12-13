@@ -41,9 +41,10 @@ fn occ_hash(key: u64, mask: usize) -> usize {
 struct LivePositionsScratch {
     pos_count: usize,
     stamp: u32,
-    /// Flat open-addressing hash slab mapping `(loc_idx << 32) | pos_idx` to
-    /// dense occurrence IDs (`0..occ_pos.len()`), sizing memory to actual
-    /// visited `(pos, loc)` pairs instead of `|locs| * |positions|`.
+    /// First occurrence per position. An entry is current only if the
+    /// reverse mapping in this walk's occ_pos points back to the position.
+    first_occurrence: Vec<u32>,
+    /// Additional locations at the same position use sparse packed keys.
     occ_keys: Vec<u64>,
     occ_vals: Vec<u32>,
     occ_count: usize,
@@ -75,6 +76,7 @@ impl LivePositionsScratch {
         Self {
             pos_count: 0,
             stamp: 0,
+            first_occurrence: Vec::new(),
             occ_keys: Vec::new(),
             occ_vals: Vec::new(),
             occ_count: 0,
@@ -129,6 +131,13 @@ impl LivePositionsScratch {
         if self.stamp == 0 || self.pos_count != pos_count {
             self.pos_count = pos_count;
             self.stamp = 1;
+            // Oversized walks discard position scratch after every query.
+            // Keep their occurrence index sparse even on a short walk.
+            if pos_count <= SCRATCH_RETENTION_LIMIT {
+                self.first_occurrence.resize(pos_count, u32::MAX);
+            } else {
+                self.first_occurrence.clear();
+            }
             self.live_pos_stamp.clear();
             self.live_pos_stamp.resize(pos_count, 0);
             self.escaped_pos_stamp.clear();
@@ -179,6 +188,7 @@ impl LivePositionsScratch {
         if self.live_pos_stamp.capacity() > SCRATCH_RETENTION_LIMIT {
             self.pos_count = 0;
             self.stamp = 0;
+            self.first_occurrence = Vec::new();
             self.live_pos_stamp = Vec::new();
             self.escaped_pos_stamp = Vec::new();
             self.touched_live_pos = Vec::new();
@@ -319,7 +329,35 @@ impl LivePositionsScratch {
         }
     }
 
+    #[inline]
+    fn push_occurrence(&mut self, position_index: u32, location_index: u32) -> u32 {
+        let occurrence_id = self.occ_pos.len() as u32;
+        self.occ_pos.push(position_index);
+        self.occ_loc.push(location_index);
+        self.pred_head.push(u32::MAX);
+        self.pending.push(occurrence_id);
+        occurrence_id
+    }
+
+    #[inline]
     fn intern_occ(&mut self, position_index: u32, location_index: u32) -> u32 {
+        let Some(&first) = self.first_occurrence.get(position_index as usize) else {
+            return self.intern_additional_occurrence(position_index, location_index);
+        };
+        // reset clears occ_pos. A reused ID belonging to a different
+        // position cannot match, so no per-walk table clear is necessary.
+        if self.occ_pos.get(first as usize) != Some(&position_index) {
+            let id = self.push_occurrence(position_index, location_index);
+            self.first_occurrence[position_index as usize] = id;
+            return id;
+        }
+        if self.occ_loc[first as usize] == location_index {
+            return first;
+        }
+        self.intern_additional_occurrence(position_index, location_index)
+    }
+
+    fn intern_additional_occurrence(&mut self, position_index: u32, location_index: u32) -> u32 {
         let key = occ_key(position_index, location_index);
         if self.occ_keys.is_empty() {
             self.occ_keys = vec![OCC_EMPTY_KEY; OCC_INITIAL_CAPACITY];
@@ -335,14 +373,10 @@ impl LivePositionsScratch {
                 return self.occ_vals[bucket_index];
             }
             if stored_key == OCC_EMPTY_KEY {
-                let occurrence_id = self.occ_pos.len() as u32;
+                let occurrence_id = self.push_occurrence(position_index, location_index);
                 self.occ_keys[bucket_index] = key;
                 self.occ_vals[bucket_index] = occurrence_id;
                 self.occ_count += 1;
-                self.occ_pos.push(position_index);
-                self.occ_loc.push(location_index);
-                self.pred_head.push(u32::MAX);
-                self.pending.push(occurrence_id);
                 return occurrence_id;
             }
             bucket_index = (bucket_index + 1) & mask;
@@ -786,4 +820,54 @@ fn run_live_positions_with_scratch(
         }
     }
     has_escape
+}
+
+#[test]
+fn occurrence_ids_match_first_visit_order_across_walks() {
+    let mut scratch = LivePositionsScratch::new();
+    for positions in [64, 64, 7, 32, 64] {
+        scratch.reset(positions);
+        let mut seen = Vec::new();
+        for location in [12, 9, 12, 4, 1, 4, 9, 8] {
+            for step in 0..positions {
+                let position = (step * 3 + location) % positions;
+                let pair = (position as u32, location as u32);
+                let expected = seen.iter().position(|row| *row == pair).unwrap_or_else(|| {
+                    seen.push(pair);
+                    seen.len() - 1
+                });
+                assert_eq!(scratch.intern_occ(pair.0, pair.1) as usize, expected);
+            }
+        }
+        assert!(
+            scratch
+                .occ_pos
+                .iter()
+                .copied()
+                .zip(scratch.occ_loc.iter().copied())
+                .eq(seen)
+        );
+        assert!(
+            scratch
+                .pending
+                .iter()
+                .copied()
+                .eq(0..scratch.occ_pos.len() as u32)
+        );
+        assert_eq!(scratch.pred_head, vec![u32::MAX; scratch.occ_pos.len()]);
+    }
+    scratch.reset(3);
+    assert_eq!(scratch.intern_occ(1, 4), 0);
+    scratch.reset(3);
+    assert_eq!(scratch.intern_occ(2, 4), 0);
+    assert_eq!(scratch.intern_occ(1, 4), 1);
+    assert_eq!(scratch.intern_occ(2, 4), 0);
+    for _ in 0..2 {
+        scratch.reset(SCRATCH_RETENTION_LIMIT + 1);
+        assert!(scratch.first_occurrence.is_empty());
+        assert_eq!(scratch.intern_occ(7, 4), 0);
+        assert_eq!(scratch.intern_occ(7, 5), 1);
+        assert_eq!(scratch.intern_occ(7, 4), 0);
+        scratch.release_oversized();
+    }
 }

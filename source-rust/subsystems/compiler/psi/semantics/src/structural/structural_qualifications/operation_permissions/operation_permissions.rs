@@ -3176,31 +3176,26 @@ fn validate_collecting(
         }
     }
     let ctx = &ctx;
+    let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
+    let new_permissions = || Permissions::new(ctx, new_analysis().with_permission_states(&states));
     if worker_budget::current_workers() > 1 && work.len() >= 2 {
         use worker_budget::prelude::*;
         let results: Vec<Judged<()>> = work
             .into_par_iter()
             .with_max_len(1)
-            .map_init(
-                || {
-                    Permissions::new(
-                        ctx,
-                        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                    )
-                },
-                |permissions, entry| {
-                    let identity = entry?;
-                    let result = permissions.check_machine(
-                        identity,
-                        check_reads,
-                        only_memory_rules,
-                        static_parameters,
-                    );
-                    permissions.subject_callers.clear();
-                    permissions.analysis.release_storage_snapshots();
-                    result
-                },
-            )
+            .map_init(new_permissions, |permissions, entry| {
+                let identity = entry?;
+                let result = permissions.check_machine(
+                    identity,
+                    check_reads,
+                    only_memory_rules,
+                    static_parameters,
+                );
+                permissions.subject_callers.clear();
+                permissions.analysis.release_storage_snapshots();
+                result
+            })
             .collect();
         for result in results {
             if let Err(error) = result {
@@ -3208,10 +3203,7 @@ fn validate_collecting(
             }
         }
     } else {
-        let mut permissions = Permissions::new(
-            ctx,
-            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-        );
+        let mut permissions = new_permissions();
         for entry in work {
             let identity = match entry {
                 Ok(identity) => identity,
