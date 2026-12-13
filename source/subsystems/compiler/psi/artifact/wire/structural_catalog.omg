@@ -189,7 +189,7 @@ machine payload(
             let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable resident);
             transition {
                 status != |codec|::CODEC_OK -> status,
-                supported_resident(resident) -> |codec|::CODEC_OK,
+                valid_field_type(resident, tag, names.length) -> |codec|::CODEC_OK,
                 _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
         },
@@ -235,10 +235,13 @@ machine payload(
 
 // Match StructuralFieldType::atomic_cell_type. Only a plain unsigned
 // 128-bit integer qualifies for the compare-exchange-only exception.
-machine supported_resident(
-    resident: |fields|::FieldType
+machine valid_field_type(
+    field_type: |fields|::FieldType,
+    shape_tag: u8,
+    identity_count: u64
 ) -> bool {
-    match resident {
+    let allows_non_atomic: bool = shape_tag != |types|::TAG_ATOMIC_CELL;
+    match field_type {
         |fields|::FieldType::Atomic { value } -> {
             transition {
                 value.tag == |places|::SCALAR_BOOLEAN -> true,
@@ -248,7 +251,9 @@ machine supported_resident(
             }
         },
         |fields|::FieldType::AtomicBoundedInteger { bounds } -> supported_integer(bounds.integer_type),
-        _ -> false
+        |fields|::FieldType::Erased { identity } -> allows_non_atomic && identity != 0 && (identity as u64) < identity_count,
+        |fields|::FieldType::ErasedScalar { identity, value } -> allows_non_atomic && identity != 0 && (identity as u64) < identity_count,
+        _ -> allows_non_atomic
     }
 
     machine supported_integer(
@@ -382,17 +387,6 @@ machine field_list(
     }
 }
 
-machine valid_field_type_identity(
-    field_type: |fields|::FieldType,
-    identity_count: u64
-) -> bool {
-    match field_type {
-        |fields|::FieldType::Erased { identity } -> identity != 0 && (identity as u64) < identity_count,
-        |fields|::FieldType::ErasedScalar { identity, value } -> identity != 0 && (identity as u64) < identity_count,
-        _ -> true
-    }
-}
-
 machine read_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -415,7 +409,7 @@ machine read_fields(
                 field.header.identity == 0 || (field.header.identity as u64) >= names.length || (field.header.declaration_identity as u64) >= names.length ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 names[field.header.identity as u64].start == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                !valid_field_type_identity(field.field_type, names.length) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !valid_field_type(field.field_type, row.header.shape.shape_tag, names.length) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     names[field.header.identity as u64].start = list_start;
                     reader.offset = field.end;
