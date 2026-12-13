@@ -98,12 +98,7 @@ public machine test_structural_shape_payload_boundaries()
     // Reuse a single header to distinguish a literal zero array extent
     // from an invalid zero application ID and the two access encodings.
     mutable bytes: [u8; 45];
-    bytes[0] = 1; // type count
-    bytes[5] = 1; // type ID
-    bytes[13] = 2; // identity
-    bytes[22] = 1; // no-code affine cleanup
-    bytes[25] = 1; // multiplicity
-    bytes[27] = 2; // fixed array
+    single_header(@mutable bytes[..], 2); // fixed array
     bytes[28] = 1; // element type
     check_status(@bytes[..], |codec|::CODEC_OK);
     bytes[36] = 1;
@@ -138,6 +133,96 @@ public machine test_structural_shape_payload_boundaries()
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
 }
 
+machine single_header(
+    bytes: @mutable [u8],
+    shape: u8
+)
+    requires bytes.length >= 28
+{
+    bytes[0] = 1; // type count
+    bytes[5] = 1; // type ID
+    bytes[13] = 2; // identity
+    bytes[22] = 1; // no-code affine cleanup
+    bytes[25] = 1; // multiplicity
+    bytes[27] = shape;
+}
+
+public machine test_atomic_resident_contract()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 33];
+    single_header(@mutable bytes[..], 16);
+    bytes[28] = 8; // atomic scalar
+    bytes[29] = 1; // boolean
+    check_status(@bytes[..30], |codec|::CODEC_OK);
+    bytes[28] = 1; // a plain scalar does not define an atomic cell
+    check_status(@bytes[..30], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[28] = 8;
+    bytes[29] = 3;
+    bytes[30] = 1;
+    check_status(@bytes[..31], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[29] = 2; // integer
+    bytes[31] = 64;
+    check_status(@bytes[..32], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[30] = 3; // address
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[30] = 1;
+    bytes[31] = 128;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[30] = 2;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[31] = 24;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+public machine test_atomic_bounded_resident()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 66];
+    single_header(@mutable bytes[..], 16);
+    bytes[28] = 10; // atomic bounded unsigned integer
+    bytes[29] = 2;
+    bytes[30] = 32;
+    bytes[32] = 2;
+    bytes[49] = 2;
+    bytes[50] = 42;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[30] = 128;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[30] = 32;
+    bytes[28] = 6; // non-atomic bounded integer
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+public machine test_restricted_primitive_payload()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 70];
+    single_header(@mutable bytes[..], 12);
+    bytes[28] = 2; // unsigned byte carrier
+    bytes[29] = 2;
+    bytes[30] = 8;
+    bytes[32] = 6; // restricted to [1, 7]
+    bytes[33] = 2;
+    bytes[34] = 8;
+    bytes[36] = 2;
+    bytes[37] = 1;
+    bytes[53] = 2;
+    bytes[54] = 7;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    check_status(@bytes[..69], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[54] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[32] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[30] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+}
+
 machine check_status(
     bytes: @[u8],
     expected: u8
@@ -159,12 +244,7 @@ public machine test_authored_record_storage_precedes_requirements()
     crashes? Trap
 {
     mutable bytes: [u8; 130];
-    bytes[0] = 1;
-    bytes[5] = 1;
-    bytes[13] = 2;
-    bytes[22] = 1;
-    bytes[25] = 1;
-    bytes[27] = 17; // record with requires
+    single_header(@mutable bytes[..], 17); // record with requires
     bytes[28] = 10;
     bytes[29] = 16; // size
     bytes[37] = 8; // alignment
