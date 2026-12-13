@@ -1118,19 +1118,25 @@ impl<'a> DefaultRequirements<'a> {
                 continue;
             }
             let carrier = self.carrier(root, prefix)?;
-            // A record viewed over a scalar's bytes can have member stores.
-            // Restore obligations on both sides of that representation change.
-            if matches!(
-                self.declaration(carrier)?.shape,
-                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_)
-            ) && !matches!(
-                path.get(length),
-                Some(StructuralPathSegment::RepresentationView { .. })
-            ) {
+            let relative = &path[length..];
+            // A field store changes the displayed record. Once changed_storage
+            // strips that view, the scalar at the end of the backing path
+            // owes restoration of its own defaults without selecting a member.
+            let changes_child = changes_member || !relative.is_empty();
+            let crosses_leaf = match self.declaration(carrier)?.shape {
+                StructuralTypeShape::PrimitiveScalar(_) => changes_child,
+                StructuralTypeShape::AtomicCell(_) => true,
+                _ => false,
+            };
+            if crosses_leaf
+                && !matches!(
+                    relative.first(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                )
+            {
                 return Err(self.error("a default store owner crosses a scalar leaf"));
             }
-            let relative = &path[length..];
-            let demand = if (changes_member || !relative.is_empty())
+            let demand = if changes_child
                 && !relative.iter().any(|step| {
                     matches!(
                         step,

@@ -371,6 +371,13 @@ fn member_store_in_a_record_view_restores_the_record_and_its_underlying_scalar()
         .map(|row| row.path.as_slice())
         .collect::<Vec<_>>();
     assert_eq!(paths, [path.as_slice(), &path[..1]]);
+
+    // After stripping the representation step, the same scalar defaults
+    // remain due. A field directly on the scalar is still impossible.
+    let backing = &path[..1];
+    let restored = defaults.owners(root, backing, false).unwrap();
+    assert_eq!(restored, owners[1..]);
+    assert!(defaults.owners(root, backing, true).is_err());
 }
 
 #[test]

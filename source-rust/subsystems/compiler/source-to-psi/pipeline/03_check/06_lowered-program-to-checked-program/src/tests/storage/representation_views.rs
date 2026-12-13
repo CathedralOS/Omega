@@ -136,6 +136,14 @@ machine entry() crashes? Trap {
     };
     run(source);
     run(&source.replace("@mutable byte", "@write byte"));
+    let field = source.replace("$view = Packet { count: 6u8 };", "view.count = 6u8;");
+    run(&field);
+    run(&field.replace("@mutable byte", "@write byte"));
+    run(&field.replace("@write Packet", "@mutable Packet"));
+    assert_eq!(
+        verdict(&field.replace("view.count =", "byte = 1u8; view.count =")),
+        "rejected"
+    );
     run(&source.replace("Packet [copy]", "Packet"));
     run(&source
         .replace("byte: u8 = 0u8", "byte: [u8; 1] = [0]")
