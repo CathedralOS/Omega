@@ -2066,6 +2066,8 @@ enum TightRange {
     Signed(IntegerType, i128, i128),
 }
 
+// Base assignments keep using the collected hints after an individual
+// comparison fails. A rejected bound must leave both endpoints intact.
 impl TightRange {
     fn is_point(&self) -> bool {
         match self {
@@ -2119,8 +2121,11 @@ impl TightRange {
                 } else {
                     raw
                 };
+                if bound < *lo {
+                    return false;
+                }
                 *hi = (*hi).min(bound);
-                *lo <= *hi
+                true
             }
             Self::Signed(integer, lo, hi) => {
                 let Some(width) = integer.bits().map(u32::from) else {
@@ -2135,8 +2140,11 @@ impl TightRange {
                 } else {
                     signed
                 };
+                if bound < *lo {
+                    return false;
+                }
                 *hi = (*hi).min(bound);
-                *lo <= *hi
+                true
             }
         }
     }
@@ -2156,8 +2164,11 @@ impl TightRange {
                 } else {
                     raw
                 };
+                if bound > *hi {
+                    return false;
+                }
                 *lo = (*lo).max(bound);
-                *lo <= *hi
+                true
             }
             Self::Signed(integer, lo, hi) => {
                 let Some(width) = integer.bits().map(u32::from) else {
@@ -2172,8 +2183,11 @@ impl TightRange {
                 } else {
                     signed
                 };
+                if bound > *hi {
+                    return false;
+                }
                 *lo = (*lo).max(bound);
-                *lo <= *hi
+                true
             }
         }
     }
@@ -2313,9 +2327,6 @@ fn solve_join_arithmetic(
             found
         }
         JoinArithmeticKind::Add => {
-            if *a_lo > *a_hi || *b_lo > *b_hi {
-                return None;
-            }
             let a = desired.saturating_sub(*b_lo).clamp(*a_lo, *a_hi);
             let b = desired.saturating_sub(a).clamp(*b_lo, *b_hi);
             a.checked_add(b)
@@ -2513,6 +2524,56 @@ mod tests {
             IdTable::from_rows(pairs).unwrap(),
             PropositionContext::from_value_types(ctx_pairs).unwrap(),
         )
+    }
+
+    #[test]
+    fn guided_counterexample_checks_addition_with_conflicting_operand_bounds() {
+        let integer = u64_ty();
+        let scalar = ScalarType::Integer(integer);
+        let (values, context) = make_table(&[(1, scalar), (2, scalar), (3, scalar)]);
+        let operand = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar);
+        for (bounded, other) in [(1, 2), (2, 1)] {
+            let mut assumptions = [
+                Proposition::Equal(
+                    operand(3),
+                    ScalarTerm::ExactIntegerAdd {
+                        scalar_type: integer,
+                        left: Box::new(operand(1)),
+                        right: Box::new(operand(2)),
+                    },
+                ),
+                Proposition::LessOrEqual(operand(3), u64_lit(4090)),
+                Proposition::LessOrEqual(operand(other), u64_lit(0)),
+                Proposition::LessOrEqual(u64_lit(4090), operand(bounded)),
+                Proposition::LessThan(operand(bounded), u64_lit(4091)),
+            ];
+            let mut activity = ProofSearchActivity::default();
+            let mut has_model = |premises: &[Proposition]| {
+                let prover = Prover::new(&context, premises, &[], &values, &mut activity);
+                prover.has_scalar_counterexample(&Proposition::Falsehood)
+            };
+            assert!(has_model(&assumptions));
+            assumptions[4] = Proposition::LessThan(operand(bounded), u64_lit(4089));
+            assert!(!has_model(&assumptions));
+            assumptions.swap(3, 4);
+            assert!(!has_model(&assumptions));
+        }
+    }
+
+    #[test]
+    fn rejected_bounds_preserve_signed_and_unsigned_endpoints() {
+        for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+            let integer = IntegerType::new(sign, 64).unwrap();
+            let mut range = TightRange::carrier(integer).unwrap();
+            assert!(range.tighten_lower(4090, false));
+            assert!(range.tighten_upper(4092, false));
+            let before = [range.pick(false), range.pick(true)];
+            assert!(!range.tighten_upper(4089, true));
+            assert!(!range.tighten_lower(4093, false));
+            assert_eq!([range.pick(false), range.pick(true)], before);
+            assert!(range.tighten_upper(4090, false));
+            assert_eq!(range.pick(true), before[0]);
+        }
     }
 
     #[test]
