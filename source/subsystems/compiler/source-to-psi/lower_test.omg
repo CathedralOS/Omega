@@ -2037,6 +2037,28 @@ machine lower_nested_block_tails(
     require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
 }
 
+machine lower_direct_nested_arms(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let block: @[u8] = "machine f(a:bool,b:bool,c:bool) -> u8 { match c { true -> match a { true -> match b { true -> { let r:u8 = 10; r }, _ -> 12 }, _ -> 14 }, _ -> 19 } }";
+    require_true(accepts_last_machine(block, ts, prog, mono, ir));
+    let guard: @[u8] = "machine f(a:bool,b:bool,c:bool) -> u8 { mutable x:u8 = 1; match c { true -> match { a -> match b { true -> { x = 11; }, _ -> { x = 13; } }, _ -> { x = 14; } }, _ -> { x = 19; } }; x }";
+    require_true(accepts_last_machine(guard, ts, prog, mono, ir));
+    let pattern: @[u8] = "machine f(n:u8,b:bool,c:bool) -> u8 { match c { true -> match n { 1 -> match b { true -> { 10 }, _ -> 12 }, _ -> 14 }, _ -> 19 } }";
+    require_true(accepts_last_machine(pattern, ts, prog, mono, ir));
+    let operand: @[u8] = "machine f(a:bool,b:bool,c:bool) -> u8 { match c { true -> match a { true -> match b { true -> 10, _ -> 12 } + 2, _ -> 14 }, _ -> 19 } }";
+    require_true(accepts_last_machine(operand, ts, prog, mono, ir));
+    let leaked: @[u8] = "machine f(a:bool,b:bool,c:bool) -> u8 { match c { true -> match a { true -> match b { true -> { let r:u8 = 10; r }, _ -> 12 }, _ -> r }, _ -> 19 } }";
+    require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
+}
+
 machine lower_embedded_match_expressions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
