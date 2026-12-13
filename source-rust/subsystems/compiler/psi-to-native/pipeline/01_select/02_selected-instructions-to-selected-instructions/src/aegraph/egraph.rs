@@ -33,6 +33,21 @@ pub(super) fn extracted_range(
     if !valid_extract(shift, width) {
         return None;
     }
+    unsigned_field_range(input, shift, width)
+}
+
+pub(super) fn low_bits_range(input: Option<ValueRange>, width: u8) -> Option<ValueRange> {
+    if !(1..=63).contains(&width) {
+        return None;
+    }
+    unsigned_field_range(input, 0, width)
+}
+
+// A field repeats every 2^(shift + width) words. Within a single period
+// its extrema occur at the endpoints. Across a boundary the last word
+// before it sets every field bit and the next word clears every bit.
+// Arithmetic shifts compare periods even for negative input bounds.
+fn unsigned_field_range(input: Option<ValueRange>, shift: u8, width: u8) -> Option<ValueRange> {
     let mask = (1i128 << width) - 1;
     if let Some(input) = input
         && input.min >> (shift + width) == input.max >> (shift + width)
@@ -1592,21 +1607,9 @@ impl AeGraph {
             ENode::ExtractBits(input, shift, width) => {
                 extracted_range(self.value_range(input), shift, width)
             }
-            ENode::AndMask(a, w) if (1..=63).contains(&w) => {
-                let mask_max = (1i128 << w) - 1;
-                let base = ValueRange::new(0, mask_max)?;
-                match self.value_range(a) {
-                    Some(r) if r.min >= 0 && r.max <= mask_max => Some(r),
-                    _ => Some(base),
-                }
-            }
-            ENode::Zext(a, bits) if matches!(bits, 8 | 16 | 32) => {
-                let mask_max = (1i128 << bits) - 1;
-                let base = ValueRange::new(0, mask_max)?;
-                match self.value_range(a) {
-                    Some(r) if r.min >= 0 && r.max <= mask_max => Some(r),
-                    _ => Some(base),
-                }
+            ENode::AndMask(input, width) => low_bits_range(self.value_range(input), width),
+            ENode::Zext(input, width) if matches!(width, 8 | 16 | 32) => {
+                low_bits_range(self.value_range(input), width)
             }
             ENode::Sext(_, bits) if matches!(bits, 8 | 16 | 32) => {
                 let half = 1i128 << (bits - 1);
@@ -1886,7 +1889,6 @@ impl AeGraph {
             | ENode::Or(..)
             | ENode::Xor(..)
             | ENode::Not(_)
-            | ENode::AndMask(..)
             | ENode::Zext(..)
             | ENode::Sext(..)
             | ENode::ShrUImm(..)
