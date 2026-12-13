@@ -12,6 +12,36 @@ public data FormatOut [copy] {
     next_pos: u64;
 }
 
+machine write_byte(
+    byte_value: u8,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    match write_offset < output.length {
+        true -> {
+            output[write_offset] = byte_value;
+            FormatOut { ok: true, next_pos: write_offset + 1u64 }
+        },
+        _ -> FormatOut { ok: false, next_pos: write_offset }
+    }
+}
+
+machine write_two_bytes(
+    first_byte: u8,
+    second_byte: u8,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    match output.length >= 2u64 && write_offset <= output.length - 2u64 {
+        true -> {
+            output[write_offset] = first_byte;
+            output[write_offset + 1u64] = second_byte;
+            FormatOut { ok: true, next_pos: write_offset + 2u64 }
+        },
+        _ -> FormatOut { ok: false, next_pos: write_offset }
+    }
+}
+
 machine write_raw(
     source_bytes: @[u8],
     start: u64,
@@ -22,8 +52,13 @@ machine write_raw(
     match start <= end && end <= source_bytes.length && write_offset <= output.length && (end - start) <= output.length - write_offset {
         true -> {
             let count: u64 = end - start;
-            loop_write(source_bytes, start, count, output, write_offset, 0u64);
-            FormatOut { ok: true, next_pos: write_offset + count }
+            match count == 0u64 {
+                true -> FormatOut { ok: true, next_pos: write_offset },
+                _ -> {
+                    loop_write(source_bytes, start, count, output, write_offset, 0u64);
+                    FormatOut { ok: true, next_pos: write_offset + count }
+                }
+            }
         },
         _ -> FormatOut { ok: false, next_pos: write_offset }
     }
@@ -34,20 +69,19 @@ machine write_raw(
         count: u64,
         output: @mutable [u8],
         dst_base: u64,
-        idx: u64
+        byte_index: u64
     )
-        requires idx <= count
+        requires byte_index <= count
         requires src_base <= source_bytes.length && count <= source_bytes.length - src_base
         requires dst_base <= output.length && count <= output.length - dst_base
-        terminates by count - idx
+        terminates by count - byte_index
     {
-        transition idx < count {
+        transition byte_index < count {
             true -> {
-                output[dst_base + idx] = source_bytes[src_base + idx];
-                loop_write(source_bytes, src_base, count, output, dst_base, idx + 1u64)
+                output[dst_base + byte_index] = source_bytes[src_base + byte_index];
+                loop_write(source_bytes, src_base, count, output, dst_base, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -57,7 +91,7 @@ machine write_slice(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    write_raw(source_bytes, 0, source_bytes.length, output, write_offset)
+    write_raw(source_bytes, 0u64, source_bytes.length, output, write_offset)
 }
 
 machine write_u64_dec(
@@ -65,30 +99,41 @@ machine write_u64_dec(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    mutable digits: [u8; 20];
-    let count: u64 = extract(value, @mutable digits, 0);
-    let safe_count: u64 = match count <= 20 {
-        true -> count,
-        _ -> 20
-    };
-    emit_reversed(@digits, safe_count, output, write_offset)
+    match value < 10u64 {
+        true -> write_byte((value as u8) + 48u8, output, write_offset),
+        _ -> {
+            mutable digits: [u8; 20];
+            let count: u64 = extract(value, @mutable digits, 0u64);
+            let safe_count: u64 = match count <= 20u64 {
+                true -> count,
+                _ -> 20u64
+            };
+            match write_offset <= output.length && safe_count <= output.length - write_offset {
+                true -> {
+                    emit_reversed(@digits, safe_count, 0u64, output, write_offset);
+                    FormatOut { ok: true, next_pos: write_offset + safe_count }
+                },
+                _ -> FormatOut { ok: false, next_pos: write_offset }
+            }
+        }
+    }
 
     machine extract(
         remaining_value: u64,
         digit_buffer: @mutable [u8; 20],
         digit_index: u64
     ) -> u64
-        requires digit_index <= 20
+        requires digit_index <= 20u64
         terminates by 20u64 - digit_index
     {
-        transition digit_index < 20 {
+        transition digit_index < 20u64 {
             true -> {
                 let digit_ascii: u8 = ((remaining_value % 10u64) as u8) + 48u8;
                 digit_buffer[digit_index] = digit_ascii;
                 let quotient: u64 = remaining_value / 10u64;
-                match quotient > 0 {
-                    true -> extract(quotient, digit_buffer, digit_index + 1),
-                    _ -> digit_index + 1
+                match quotient > 0u64 {
+                    true -> extract(quotient, digit_buffer, digit_index + 1u64),
+                    _ -> digit_index + 1u64
                 }
             },
             _ -> digit_index
@@ -97,23 +142,22 @@ machine write_u64_dec(
 
     machine emit_reversed(
         digit_buffer: @[u8; 20],
-        remaining_digits: u64,
+        count: u64,
+        digit_index: u64,
         output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut
-        requires remaining_digits <= 20
-        terminates by remaining_digits
+        dst_base: u64
+    )
+        requires digit_index <= count && count <= 20u64
+        requires dst_base <= output.length && count <= output.length - dst_base
+        terminates by count - digit_index
     {
-        transition remaining_digits > 0 {
-            true ->
-                match write_offset < output.length {
-                    true -> {
-                        output[write_offset] = digit_buffer[remaining_digits - 1];
-                        emit_reversed(digit_buffer, remaining_digits - 1, output, write_offset + 1)
-                    },
-                    _ -> FormatOut { ok: false, next_pos: write_offset }
-                },
-            _ -> FormatOut { ok: true, next_pos: write_offset }
+        transition digit_index < count {
+            true -> {
+                let src_index: u64 = (count - 1u64) - digit_index;
+                output[dst_base + digit_index] = digit_buffer[src_index];
+                emit_reversed(digit_buffer, count, digit_index + 1u64, output, dst_base)
+            },
+            _ -> {}
         }
     }
 }
@@ -123,21 +167,35 @@ machine write_stage_label(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let s1: [u8; 6] = "lexing";
-    let s2: [u8; 7] = "parsing";
-    let s3: [u8; 15] = "name resolution";
-    let s4: [u8; 6] = "typing";
-    let s5: [u8; 18] = "source preparation";
-    let s6: [u8; 8] = "lowering";
-    let s7: [u8; 21] = "lowered-form checking";
     match stage {
-        1u8 -> write_slice(@s1[..], output, write_offset),
-        2u8 -> write_slice(@s2[..], output, write_offset),
-        3u8 -> write_slice(@s3[..], output, write_offset),
-        4u8 -> write_slice(@s4[..], output, write_offset),
-        5u8 -> write_slice(@s5[..], output, write_offset),
-        6u8 -> write_slice(@s6[..], output, write_offset),
-        7u8 -> write_slice(@s7[..], output, write_offset),
+        1u8 -> {
+            let label: [u8; 6] = "lexing";
+            write_slice(@label[..], output, write_offset)
+        },
+        2u8 -> {
+            let label: [u8; 7] = "parsing";
+            write_slice(@label[..], output, write_offset)
+        },
+        3u8 -> {
+            let label: [u8; 15] = "name resolution";
+            write_slice(@label[..], output, write_offset)
+        },
+        4u8 -> {
+            let label: [u8; 6] = "typing";
+            write_slice(@label[..], output, write_offset)
+        },
+        5u8 -> {
+            let label: [u8; 18] = "source preparation";
+            write_slice(@label[..], output, write_offset)
+        },
+        6u8 -> {
+            let label: [u8; 8] = "lowering";
+            write_slice(@label[..], output, write_offset)
+        },
+        7u8 -> {
+            let label: [u8; 21] = "lowered-form checking";
+            write_slice(@label[..], output, write_offset)
+        },
         _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
@@ -147,48 +205,20 @@ machine write_build_ctx_label(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let c1: [u8; 24] = "preparing the dependency";
-    let c2: [u8; 47] = "resuming the Build after dependency preparation";
-    let c3: [u8; 24] = "running registered tests";
     match build_context {
-        1u8 -> write_slice(@c1[..], output, write_offset),
-        2u8 -> write_slice(@c2[..], output, write_offset),
-        3u8 -> write_slice(@c3[..], output, write_offset),
+        1u8 -> {
+            let label: [u8; 24] = "preparing the dependency";
+            write_slice(@label[..], output, write_offset)
+        },
+        2u8 -> {
+            let label: [u8; 47] = "resuming the Build after dependency preparation";
+            write_slice(@label[..], output, write_offset)
+        },
+        3u8 -> {
+            let label: [u8; 24] = "running registered tests";
+            write_slice(@label[..], output, write_offset)
+        },
         _ -> FormatOut { ok: false, next_pos: write_offset }
-    }
-}
-
-machine starts_with_bytes(
-    text: @[u8],
-    start: u64,
-    end: u64,
-    prefix: @[u8]
-) -> bool {
-    match start <= end && end <= text.length && prefix.length <= end - start {
-        true -> cmp(text, start, end, prefix, 0),
-        _ -> false
-    }
-
-    machine cmp(
-        text: @[u8],
-        text_index: u64,
-        end: u64,
-        prefix: @[u8],
-        prefix_index: u64
-    ) -> bool
-        requires text_index <= end && end <= text.length && prefix_index <= prefix.length
-        terminates by prefix.length - prefix_index
-    {
-        transition prefix_index < prefix.length && text_index < end {
-            true ->
-                match text[text_index] == prefix[prefix_index] {
-                    true -> cmp(text, text_index + 1, end, prefix, prefix_index + 1),
-                    _ -> false
-                },
-            _ -> {
-                prefix_index == prefix.length
-            }
-        }
     }
 }
 
@@ -199,25 +229,24 @@ public machine write_display_diagnostic_path(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let unc_prefix: [u8; 8] = [92u8, 92u8, 63u8, 92u8, 85u8, 78u8, 67u8, 92u8]; // \\?\UNC\
-    let verbatim_prefix: [u8; 4] = [92u8, 92u8, 63u8, 92u8]; // \\?\
-    let unc_lead: [u8; 2] = [92u8, 92u8]; // \\
-
-    match path_span.start <= path_span.end && path_span.end <= pool.length {
+    let start: u64 = path_span.start;
+    let end: u64 = path_span.end;
+    match start <= end && end <= pool.length {
         true ->
-            match starts_with_bytes(pool, path_span.start, path_span.end, @unc_prefix[..]) && path_span.end - path_span.start >= 8 {
-                true -> {
-                    let after_lead: FormatOut = write_slice(@unc_lead[..], output, write_offset);
-                    match after_lead.ok {
-                        true -> write_raw(pool, path_span.start + 8, path_span.end, output, after_lead.next_pos),
-                        _ -> after_lead
-                    }
-                },
-                _ ->
-                    match starts_with_bytes(pool, path_span.start, path_span.end, @verbatim_prefix[..]) && path_span.end - path_span.start >= 4 {
-                        true -> write_raw(pool, path_span.start + 4, path_span.end, output, write_offset),
-                        _ -> write_raw(pool, path_span.start, path_span.end, output, write_offset)
-                    }
+            match end >= 4u64 && start <= end - 4u64 && pool[start] == 92u8 && pool[start + 1u64] == 92u8 && pool[start + 2u64] == 63u8 && pool[start + 3u64] == 92u8 {
+                true ->
+                    match end >= 8u64 && start <= end - 8u64 && pool[start + 4u64] == 85u8 && pool[start + 5u64] == 78u8 && pool[start + 6u64] == 67u8
+                            && pool[start + 7u64] == 92u8 {
+                        true -> {
+                            let after_lead: FormatOut = write_two_bytes(92u8, 92u8, output, write_offset);
+                            match after_lead.ok {
+                                true -> write_raw(pool, start + 8u64, end, output, after_lead.next_pos),
+                                _ -> after_lead
+                            }
+                        },
+                        _ -> write_raw(pool, start + 4u64, end, output, write_offset)
+                    },
+                _ -> write_raw(pool, start, end, output, write_offset)
             },
         _ -> FormatOut { ok: false, next_pos: write_offset }
     }
@@ -228,13 +257,19 @@ machine write_severity_prefix(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let error_label: [u8; 7] = "error: ";
-    let warning_label: [u8; 9] = "warning: ";
-    let note_label: [u8; 6] = "note: ";
     match severity {
-        0u8 -> write_slice(@error_label[..], output, write_offset),
-        1u8 -> write_slice(@warning_label[..], output, write_offset),
-        _ -> write_slice(@note_label[..], output, write_offset)
+        0u8 -> {
+            let label: [u8; 7] = "error: ";
+            write_slice(@label[..], output, write_offset)
+        },
+        1u8 -> {
+            let label: [u8; 9] = "warning: ";
+            write_slice(@label[..], output, write_offset)
+        },
+        _ -> {
+            let label: [u8; 6] = "note: ";
+            write_slice(@label[..], output, write_offset)
+        }
     }
 }
 
@@ -255,45 +290,12 @@ machine write_escaped_byte(
     write_offset: u64
 ) -> FormatOut {
     match byte {
-        92u8 -> write_two_byte_escape(92u8, output, write_offset),
-        34u8 -> write_two_byte_escape(34u8, output, write_offset),
-        10u8 -> write_two_byte_escape(110u8, output, write_offset),
-        13u8 -> write_two_byte_escape(114u8, output, write_offset),
-        9u8 -> write_two_byte_escape(116u8, output, write_offset),
-        _ ->
-            match byte >= 32u8 && byte <= 126u8 {
-                true -> write_plain_byte(byte, output, write_offset),
-                _ -> write_hex_escape(byte, output, write_offset)
-            }
-    }
-
-    machine write_plain_byte(
-        byte: u8,
-        output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut {
-        transition write_offset < output.length {
-            true -> {
-                output[write_offset] = byte;
-                FormatOut { ok: true, next_pos: write_offset + 1u64 }
-            },
-            _ -> FormatOut { ok: false, next_pos: write_offset }
-        }
-    }
-
-    machine write_two_byte_escape(
-        escape_code: u8,
-        output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut {
-        transition output.length >= 2u64 && write_offset <= output.length - 2u64 {
-            true -> {
-                output[write_offset] = 92u8;
-                output[write_offset + 1u64] = escape_code;
-                FormatOut { ok: true, next_pos: write_offset + 2u64 }
-            },
-            _ -> FormatOut { ok: false, next_pos: write_offset }
-        }
+        92u8 -> write_two_bytes(92u8, 92u8, output, write_offset),
+        34u8 -> write_two_bytes(92u8, 34u8, output, write_offset),
+        10u8 -> write_two_bytes(92u8, 110u8, output, write_offset),
+        13u8 -> write_two_bytes(92u8, 114u8, output, write_offset),
+        9u8 -> write_two_bytes(92u8, 116u8, output, write_offset),
+        _ -> write_hex_escape(byte, output, write_offset)
     }
 
     machine write_hex_escape(
@@ -341,10 +343,23 @@ public machine write_escaped_literal_bytes(
     {
         transition byte_index < end {
             true -> {
-                let step: FormatOut = write_escaped_byte(source_bytes[byte_index], output, write_offset);
-                transition step.ok {
-                    true -> loop_escape(source_bytes, byte_index + 1u64, end, output, step.next_pos),
-                    _ -> step
+                let byte_value: u8 = source_bytes[byte_index];
+                match byte_value >= 32u8 && byte_value <= 126u8 && byte_value != 92u8 && byte_value != 34u8 {
+                    true ->
+                        match write_offset < output.length {
+                            true -> {
+                                output[write_offset] = byte_value;
+                                loop_escape(source_bytes, byte_index + 1u64, end, output, write_offset + 1u64)
+                            },
+                            _ -> FormatOut { ok: false, next_pos: write_offset }
+                        },
+                    _ -> {
+                        let step: FormatOut = write_escaped_byte(byte_value, output, write_offset);
+                        transition step.ok {
+                            true -> loop_escape(source_bytes, byte_index + 1u64, end, output, step.next_pos),
+                            _ -> step
+                        }
+                    }
                 }
             },
             _ -> FormatOut { ok: true, next_pos: write_offset }
@@ -448,9 +463,8 @@ public machine write_location(
             true -> write_display_diagnostic_path(pool, location.path_span, output, after_head.next_pos),
             _ -> after_head
         };
-        let colon: [u8; 1] = ":";
         let after_first_colon: FormatOut = match after_path.ok {
-            true -> write_slice(@colon[..], output, after_path.next_pos),
+            true -> write_byte(58u8, output, after_path.next_pos),
             _ -> after_path
         };
         let after_line: FormatOut = match after_first_colon.ok {
@@ -458,7 +472,7 @@ public machine write_location(
             _ -> after_first_colon
         };
         let after_second_colon: FormatOut = match after_line.ok {
-            true -> write_slice(@colon[..], output, after_line.next_pos),
+            true -> write_byte(58u8, output, after_line.next_pos),
             _ -> after_line
         };
         let after_column: FormatOut = match after_second_colon.ok {
@@ -477,14 +491,13 @@ public machine write_location(
         write_offset: u64
     ) -> FormatOut {
         let range_prefix: [u8; 18] = "\n    source bytes ";
-        let dots: [u8; 2] = "..";
         let after_prefix: FormatOut = write_slice(@range_prefix[..], output, write_offset);
         let after_start: FormatOut = match after_prefix.ok {
             true -> write_u64_dec(span.start, output, after_prefix.next_pos),
             _ -> after_prefix
         };
         let after_dots: FormatOut = match after_start.ok {
-            true -> write_slice(@dots[..], output, after_start.next_pos),
+            true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
             _ -> after_start
         };
         match after_dots.ok {
@@ -500,7 +513,6 @@ public machine write_location(
     ) -> FormatOut {
         let unit_prefix: [u8; 17] = "\n    source-unit ";
         let bytes_infix: [u8; 8] = ", bytes ";
-        let dots: [u8; 2] = "..";
         let after_prefix: FormatOut = write_slice(@unit_prefix[..], output, write_offset);
         let after_unit: FormatOut = match after_prefix.ok {
             true -> write_u64_dec(source_span.source_id.index, output, after_prefix.next_pos),
@@ -515,7 +527,7 @@ public machine write_location(
             _ -> after_bytes_infix
         };
         let after_dots: FormatOut = match after_start.ok {
-            true -> write_slice(@dots[..], output, after_start.next_pos),
+            true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
             _ -> after_start
         };
         match after_dots.ok {
@@ -610,7 +622,7 @@ public machine write_diagnostics(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    loop_diagnostics(pool, diagnostics, 0, output, write_offset)
+    loop_diagnostics(pool, diagnostics, 0u64, output, write_offset)
 
     machine loop_diagnostics(
         pool: @[u8],
@@ -624,9 +636,8 @@ public machine write_diagnostics(
     {
         transition diagnostic_index < diagnostics.length {
             true -> {
-                let newline: [u8; 1] = "\n";
-                let after_separator: FormatOut = match diagnostic_index > 0 {
-                    true -> write_slice(@newline[..], output, write_offset),
+                let after_separator: FormatOut = match diagnostic_index > 0u64 {
+                    true -> write_byte(10u8, output, write_offset),
                     _ -> FormatOut { ok: true, next_pos: write_offset }
                 };
                 let current_diagnostic: |diag|::Diagnostic = diagnostics[diagnostic_index];
@@ -643,7 +654,7 @@ public machine write_diagnostics(
                     _ -> after_message
                 };
                 match after_location.ok {
-                    true -> loop_diagnostics(pool, diagnostics, diagnostic_index + 1, output, after_location.next_pos),
+                    true -> loop_diagnostics(pool, diagnostics, diagnostic_index + 1u64, output, after_location.next_pos),
                     _ -> after_location
                 }
             },
@@ -659,13 +670,11 @@ public machine join_messages(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let separator: [u8; 2] = "; ";
-    loop_join(pool, diagnostics, @separator[..], 0, output, write_offset)
+    loop_join(pool, diagnostics, 0u64, output, write_offset)
 
     machine loop_join(
         pool: @[u8],
         diagnostics: @[|diag|::Diagnostic],
-        separator: @[u8],
         diagnostic_index: u64,
         output: @mutable [u8],
         write_offset: u64
@@ -675,8 +684,8 @@ public machine join_messages(
     {
         transition diagnostic_index < diagnostics.length {
             true -> {
-                let after_separator: FormatOut = match diagnostic_index > 0 {
-                    true -> write_slice(separator, output, write_offset),
+                let after_separator: FormatOut = match diagnostic_index > 0u64 {
+                    true -> write_two_bytes(59u8, 32u8, output, write_offset),
                     _ -> FormatOut { ok: true, next_pos: write_offset }
                 };
                 let message_span: |st|::Span = diagnostics[diagnostic_index].message_span;
@@ -685,7 +694,7 @@ public machine join_messages(
                     _ -> after_separator
                 };
                 match after_message.ok {
-                    true -> loop_join(pool, diagnostics, separator, diagnostic_index + 1, output, after_message.next_pos),
+                    true -> loop_join(pool, diagnostics, diagnostic_index + 1u64, output, after_message.next_pos),
                     _ -> after_message
                 }
             },
@@ -701,13 +710,11 @@ public machine write_comma_joined_names(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let separator: [u8; 2] = ", ";
-    loop_names(pool, name_spans, @separator[..], 0u64, output, write_offset)
+    loop_names(pool, name_spans, 0u64, output, write_offset)
 
     machine loop_names(
         pool: @[u8],
         name_spans: @[|st|::Span],
-        separator: @[u8],
         name_index: u64,
         output: @mutable [u8],
         write_offset: u64
@@ -718,7 +725,7 @@ public machine write_comma_joined_names(
         transition name_index < name_spans.length {
             true -> {
                 let after_separator: FormatOut = match name_index > 0u64 {
-                    true -> write_slice(separator, output, write_offset),
+                    true -> write_two_bytes(44u8, 32u8, output, write_offset),
                     _ -> FormatOut { ok: true, next_pos: write_offset }
                 };
                 let span: |st|::Span = name_spans[name_index];
@@ -727,7 +734,7 @@ public machine write_comma_joined_names(
                     _ -> after_separator
                 };
                 match after_name.ok {
-                    true -> loop_names(pool, name_spans, separator, name_index + 1u64, output, after_name.next_pos),
+                    true -> loop_names(pool, name_spans, name_index + 1u64, output, after_name.next_pos),
                     _ -> after_name
                 }
             },
@@ -743,10 +750,9 @@ public machine write_error_in_context(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let separator: [u8; 2] = ": ";
     let after_ctx: FormatOut = write_slice(context, output, write_offset);
     let after_sep: FormatOut = match after_ctx.ok {
-        true -> write_slice(@separator[..], output, after_ctx.next_pos),
+        true -> write_two_bytes(58u8, 32u8, output, after_ctx.next_pos),
         _ -> after_ctx
     };
     match after_sep.ok {
@@ -762,15 +768,13 @@ public machine write_bracketed_names(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let open_bracket: [u8; 1] = "[";
-    let close_bracket: [u8; 1] = "]";
-    let after_open: FormatOut = write_slice(@open_bracket[..], output, write_offset);
+    let after_open: FormatOut = write_byte(91u8, output, write_offset);
     let after_names: FormatOut = match after_open.ok {
         true -> write_comma_joined_names(pool, name_spans, output, after_open.next_pos),
         _ -> after_open
     };
     match after_names.ok {
-        true -> write_slice(@close_bracket[..], output, after_names.next_pos),
+        true -> write_byte(93u8, output, after_names.next_pos),
         _ -> after_names
     }
 }
