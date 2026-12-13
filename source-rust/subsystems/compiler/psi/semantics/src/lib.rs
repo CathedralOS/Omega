@@ -16,6 +16,7 @@ pub mod references;
 #[path = "../storage-bounds/src/lib.rs"]
 pub mod resource_bounds;
 pub(crate) mod scalars;
+mod slot_worklist;
 pub mod storage;
 pub mod structural;
 mod supply;

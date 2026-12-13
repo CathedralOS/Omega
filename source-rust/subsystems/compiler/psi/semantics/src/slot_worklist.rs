@@ -1,4 +1,4 @@
-//! Visit each slot in a machine or type catalog once per synchronization query.
+//! Visit each slot in a machine or type catalog at most once per query.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::StructuralTypeDeclaration;
@@ -13,7 +13,7 @@ struct WorklistWord {
 }
 
 #[derive(Default)]
-pub(super) struct SlotWorklist {
+pub(crate) struct SlotWorklist {
     inline: [WorklistWord; 4],
     overflow: Vec<WorklistWord>,
     // One-based word handle. Zero ends the list.
@@ -33,7 +33,7 @@ impl SlotWorklist {
     }
 
     /// Returns false only when the type is missing. A repeated edge is valid.
-    pub(super) fn enqueue_type(
+    pub(crate) fn enqueue_type(
         &mut self,
         catalog: &[StructuralTypeDeclaration],
         identity: StructuralTypeId,
@@ -45,7 +45,7 @@ impl SlotWorklist {
         true
     }
 
-    pub(super) fn enqueue_slot(&mut self, slot: usize) {
+    pub(crate) fn enqueue_slot(&mut self, slot: usize) {
         let index = slot / 64;
         let bit = 1u64 << (slot % 64);
         let head = self.head;
@@ -62,7 +62,7 @@ impl SlotWorklist {
         }
     }
 
-    pub(super) fn pop(&mut self) -> Option<usize> {
+    pub(crate) fn pop(&mut self) -> Option<usize> {
         let index = self.head.checked_sub(1)?;
         let word = self.word(index);
         let slot = index * 64 + word.pending.trailing_zeros() as usize;

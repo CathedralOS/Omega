@@ -211,53 +211,62 @@ public machine target_carriers(
     }
 }
 
-// =========================================================================
-// 1:1 port of `all_bit_patterns_are_valid` DFS
-// =========================================================================
-
-data PushFieldsResult [copy] {
-    ok: bool;
-    stack_len: u64;
+// The pending stack stores distinct declaration slots. Check a field's
+// qualifications before sharing traversal of its type with other fields.
+data PendingTypes [copy] {
+    status: u64;
+    valid: bool;
+    count: u64;
 }
 
-machine push_record_total_fields_loop(
-    fields: @[FieldRow],
-    start: u64,
-    len: u64,
-    off: u64,
+machine enqueue_type(
+    slot: u64,
+    type_count: u64,
     pending: @mutable [u64],
-    stack_len: u64
-) -> PushFieldsResult
-    requires off <= len && stack_len <= pending.length
-    ensures result.stack_len <= pending.length
-    terminates by len - off
+    visited: @mutable [bool],
+    count: u64
+) -> PendingTypes
+    requires count <= pending.length
+    ensures result.count <= pending.length
 {
-    match off == len {
-        true -> PushFieldsResult { ok: true, stack_len: stack_len },
+    match {
+        slot >= type_count || slot >= visited.length -> PendingTypes { status: ERR_MISSING_TYPE, valid: false, count: count },
+        visited[slot] -> PendingTypes { status: ERR_OK, valid: true, count: count },
+        count == pending.length -> PendingTypes { status: ERR_OK, valid: false, count: count },
+        _ -> {
+            pending[count] = slot;
+            visited[slot] = true;
+            PendingTypes { status: ERR_OK, valid: true, count: count + 1u64 }
+        }
+    }
+}
+
+machine check_record_fields(
+    fields: @[FieldRow],
+    index: u64,
+    type_count: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool],
+    count: u64
+) -> PendingTypes
+    requires index <= fields.length && count <= pending.length
+    ensures result.count <= pending.length
+    terminates by fields.length - index
+{
+    match index == fields.length {
+        true -> PendingTypes { status: ERR_OK, valid: true, count: count },
         false -> {
-            let idx: u64 = start +% off;
-            match idx < fields.length {
-                false -> PushFieldsResult { ok: false, stack_len: stack_len },
-                true -> {
-                    let f: FieldRow = fields[idx];
-                    match f.is_erased {
-                        true -> push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len),
-                        false ->
-                            match f.has_nonzero_qual {
-                                true -> PushFieldsResult { ok: false, stack_len: stack_len },
-                                false ->
-                                    match f.kind == FIELD_SCALAR_TOTAL {
-                                        true -> push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len),
-                                        false ->
-                                            match f.kind == FIELD_STRUCTURAL && stack_len < pending.length {
-                                                false -> PushFieldsResult { ok: false, stack_len: stack_len },
-                                                true -> {
-                                                    pending[stack_len] = f.child_type;
-                                                    push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len + 1u64)
-                                                }
-                                            }
-                                    }
-                            }
+            let field: FieldRow = fields[index];
+            match {
+                field.is_erased -> check_record_fields(fields, index + 1u64, type_count, pending, visited, count),
+                field.has_nonzero_qual -> PendingTypes { status: ERR_OK, valid: false, count: count },
+                field.kind == FIELD_SCALAR_TOTAL -> check_record_fields(fields, index + 1u64, type_count, pending, visited, count),
+                field.kind != FIELD_STRUCTURAL -> PendingTypes { status: ERR_OK, valid: false, count: count },
+                _ -> {
+                    let next: PendingTypes = enqueue_type(field.child_type, type_count, pending, visited, count);
+                    match next.valid {
+                        true -> check_record_fields(fields, index + 1u64, type_count, pending, visited, next.count),
+                        false -> next
                     }
                 }
             }
@@ -265,85 +274,46 @@ machine push_record_total_fields_loop(
     }
 }
 
-machine all_bit_patterns_dfs_loop(
+machine check_bit_patterns(
     types: @[TypeRow],
     fields: @[FieldRow],
     pending: @mutable [u64],
-    stack_len: u64,
     visited: @mutable [bool],
-    rem_unvisited: u64
+    work: PendingTypes,
+    remaining: u64
 ) -> TotalCheckResult
-    requires stack_len <= pending.length && pending.length <= 1000000u64 && rem_unvisited <= 1000000u64
-    terminates by 1000001u64 * rem_unvisited + stack_len
+    requires work.count <= pending.length
+    terminates by remaining
 {
-    match stack_len == 0u64 {
-        true -> TotalCheckResult { status: ERR_OK, is_total: true },
-        false -> {
-            let top_idx: u64 = stack_len - 1u64;
-            let cur: u64 = pending[top_idx];
-            match cur < types.length && cur < visited.length {
+    match {
+        !work.valid -> TotalCheckResult { status: work.status, is_total: false },
+        work.count == 0u64 -> TotalCheckResult { status: ERR_OK, is_total: true },
+        remaining == 0u64 -> TotalCheckResult { status: ERR_OK, is_total: false },
+        _ -> {
+            let count: u64 = work.count - 1u64;
+            let slot: u64 = pending[count];
+            match slot < types.length {
                 false -> TotalCheckResult { status: ERR_MISSING_TYPE, is_total: false },
-                true ->
-                    match visited[cur] {
-                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> TotalCheckResult { status: ERR_OK, is_total: true },
-                                false -> {
-                                    let next_rem: u64 = rem_unvisited - 1u64;
-                                    visited[cur] = true;
-                                    let t: TypeRow = types[cur];
-                                    match t.shape == SHAPE_SUM_ZERO_SENTINEL {
-                                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, next_rem),
-                                        false ->
-                                            match t.owns_linear_claim || t.has_scalar_restriction || t.has_requires {
-                                                true -> TotalCheckResult { status: ERR_OK, is_total: false },
-                                                false ->
-                                                    match t.shape == SHAPE_PRIMITIVE_TOTAL {
-                                                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, next_rem),
-                                                        false ->
-                                                            match t.shape == SHAPE_FIXED_ARRAY {
-                                                                true -> {
-                                                                    pending[top_idx] = t.child_type;
-                                                                    all_bit_patterns_dfs_loop(types, fields, pending, top_idx + 1u64, visited, next_rem)
-                                                                },
-                                                                false ->
-                                                                    match t.shape == SHAPE_RECORD {
-                                                                        false -> TotalCheckResult { status: ERR_OK, is_total: false },
-                                                                        true -> {
-                                                                            let pushed: PushFieldsResult = push_record_total_fields_loop(
-                                                                                fields,
-                                                                                t.field_start,
-                                                                                t.field_len,
-                                                                                0u64,
-                                                                                pending,
-                                                                                top_idx
-                                                                            );
-                                                                            match pushed.ok {
-                                                                                false -> TotalCheckResult { status: ERR_OK, is_total: false },
-                                                                                true ->
-                                                                                    match 1000001u64 * next_rem + pushed.stack_len < 1000001u64 * rem_unvisited + stack_len {
-                                                                                        true ->
-                                                                                            all_bit_patterns_dfs_loop(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                pending,
-                                                                                                pushed.stack_len,
-                                                                                                visited,
-                                                                                                next_rem
-                                                                                            ),
-                                                                                        false -> TotalCheckResult { status: ERR_OK, is_total: true }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+                true -> {
+                    let declaration: TypeRow = types[slot];
+                    let rest: PendingTypes = PendingTypes { status: ERR_OK, valid: true, count: count };
+                    let invalid: PendingTypes = PendingTypes { status: ERR_OK, valid: false, count: count };
+                    let next: PendingTypes = match {
+                        declaration.shape == SHAPE_SUM_ZERO_SENTINEL -> rest,
+                        declaration.owns_linear_claim || declaration.has_scalar_restriction || declaration.has_requires -> invalid,
+                        declaration.shape == SHAPE_PRIMITIVE_TOTAL -> rest,
+                        declaration.shape == SHAPE_FIXED_ARRAY -> enqueue_type(declaration.child_type, types.length, pending, visited, count),
+                        declaration.shape != SHAPE_RECORD -> invalid,
+                        declaration.field_len == 0u64 -> rest,
+                        declaration.field_start > fields.length -> invalid,
+                        declaration.field_len > fields.length - declaration.field_start -> invalid,
+                        _ -> {
+                            let end: u64 = declaration.field_start + declaration.field_len;
+                            check_record_fields(@fields[declaration.field_start..end], 0u64, types.length, pending, visited, count)
+                        }
+                    };
+                    check_bit_patterns(types, fields, pending, visited, next, remaining - 1u64)
+                }
             }
         }
     }
@@ -359,12 +329,26 @@ public machine all_bit_patterns_are_valid(
 ) -> TotalCheckResult
     requires pending.length > 0u64
 {
+    // Each slot is scheduled at most once, so the catalog bounds the walk.
     let _ignored_fuel: u64 = fuel;
-    match pending.length <= 1000000u64 && types.length <= 1000000u64 {
-        false -> TotalCheckResult { status: ERR_OK, is_total: false },
-        true -> {
-            pending[0u64] = root;
-            all_bit_patterns_dfs_loop(types, fields, pending, 1u64, visited, types.length)
+    clear_visited(visited, types.length, 0u64);
+    let initial: PendingTypes = enqueue_type(root, types.length, pending, visited, 0u64);
+    check_bit_patterns(types, fields, pending, visited, initial, types.length)
+
+    machine clear_visited(
+        visited: @mutable [bool],
+        type_count: u64,
+        index: u64
+    )
+        requires index <= visited.length
+        terminates by visited.length - index
+    {
+        match index < visited.length && index < type_count {
+            true -> {
+                visited[index] = false;
+                clear_visited(visited, type_count, index + 1u64)
+            },
+            false -> {}
         }
     }
 }

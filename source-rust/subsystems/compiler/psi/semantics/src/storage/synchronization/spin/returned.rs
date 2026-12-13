@@ -65,7 +65,7 @@ fn structural_type_may_contain_atomic(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    use crate::storage::synchronization::slot_worklist::SlotWorklist;
+    use crate::slot_worklist::SlotWorklist;
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
     let catalog = &module.types.structural_types;
     let Some(root_slot) = terminal_psi::types::structural_type_position(catalog, root) else {
@@ -421,7 +421,7 @@ fn calls_may_spin(states: &mut [SpinState], callee_offsets: &[usize], callees: &
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
 /// state if a reachable scalar helper can actually observe an atomic word.
 pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable) -> bool {
-    use crate::storage::synchronization::slot_worklist::SlotWorklist;
+    use crate::slot_worklist::SlotWorklist;
 
     // Boundaries have no local body to schedule. For a machine, reserve its
     // catalog bit before following another edge to the same body.
