@@ -578,12 +578,40 @@ fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
             "{refusal}"
         );
 
-        let upgrade = program
-            .replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])")
-            .replace("consume(@bytes", "consume(@mutable bytes");
+        // Request mutable access without changing the consumer. This
+        // isolates the permission on the subslice itself.
+        let upgrade = program.replace("consume(@bytes", "consume(@mutable bytes");
         let refusal = verdict(&upgrade);
         assert!(
             refusal.contains("a subslice without authenticated backing and access"),
+            "{refusal}"
+        );
+
+        // An actual write through a local also requires that permission.
+        let write = program.replace(
+            "consume(@bytes[1..bytes.length])",
+            "{
+                let denied: @mutable [u8] = @mutable bytes[1..bytes.length];
+                match denied.length > 0 {
+                    true -> { denied[0] = 7; },
+                    false -> {}
+                };
+            }",
+        );
+        let refusal = verdict(&write);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access"),
+            "{refusal}"
+        );
+
+        // With a mutable callee, checking the call can first require
+        // the exact storage address that the returning helper erased.
+        let call = upgrade.replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])");
+        let refusal = verdict(&call);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access")
+                || (program == returned
+                    && refusal.contains("captured storage address has an erased element selector")),
             "{refusal}"
         );
     }
