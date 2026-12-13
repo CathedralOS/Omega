@@ -156,72 +156,87 @@ impl SmallTypeStack {
 }
 
 struct SmallTypeSet {
-    inline: [StructuralTypeId; INLINE_TYPE_WALK_CAP],
-    inline_len: usize,
-    overflow: Option<Vec<StructuralTypeId>>,
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
 }
 
 impl SmallTypeSet {
     fn with_first(first: StructuralTypeId) -> Self {
-        Self {
-            inline: [first; INLINE_TYPE_WALK_CAP],
-            inline_len: 1,
-            overflow: None,
+        let mut set = Self {
+            inline_words: [0; 4],
+            overflow_slots: None,
+            overflow_count: 0,
+        };
+        set.insert(first);
+        set
+    }
+
+    #[inline]
+    fn insert(&mut self, id: StructuralTypeId) -> bool {
+        let raw = id.get();
+        if raw < 256 {
+            let word_index = (raw >> 6) as usize;
+            let bit_mask = 1u64 << (raw & 63);
+            let word = &mut self.inline_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        self.insert_overflow(raw)
+    }
+
+    fn insert_overflow(&mut self, raw: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow structural type set initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_structural_type_raw(raw) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(raw);
+                    self.overflow_count += 1;
+                    return true;
+                }
+                Some(existing) if existing == raw => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
         }
     }
 
-    fn insert(&mut self, id: StructuralTypeId) -> bool {
-        if let Some(overflow) = &mut self.overflow {
-            if overflow.is_empty() {
-                overflow.push(id);
-                return true;
-            }
-            let last_index = overflow.len() - 1;
-            match overflow[last_index].cmp(&id) {
-                std::cmp::Ordering::Less => {
-                    overflow.push(id);
-                    return true;
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_structural_type_raw(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
                 }
-                std::cmp::Ordering::Equal => return false,
-                std::cmp::Ordering::Greater => {}
+                next_slots[slot_position] = Some(existing);
             }
-            match overflow[0].cmp(&id) {
-                std::cmp::Ordering::Greater => {
-                    overflow.insert(0, id);
-                    return true;
-                }
-                std::cmp::Ordering::Equal => return false,
-                std::cmp::Ordering::Less => {}
-            }
-            if last_index == 1 {
-                overflow.insert(1, id);
-                return true;
-            }
-            return match overflow[1..last_index].binary_search(&id) {
-                Ok(_) => false,
-                Err(pos) => {
-                    overflow.insert(1 + pos, id);
-                    true
-                }
-            };
         }
-        if self.inline[..self.inline_len].contains(&id) {
-            return false;
-        }
-        if self.inline_len < INLINE_TYPE_WALK_CAP {
-            self.inline[self.inline_len] = id;
-            self.inline_len += 1;
-            return true;
-        }
-        let mut sorted = Vec::with_capacity(self.inline_len + 1);
-        sorted.extend_from_slice(&self.inline[..self.inline_len]);
-        sorted.push(id);
-        if !sorted.is_sorted() {
-            sorted.sort_unstable();
-        }
-        self.overflow = Some(sorted);
-        true
+        self.overflow_slots = Some(next_slots);
     }
+}
+
+#[inline]
+fn mix_structural_type_raw(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
 }
 
 fn push_concrete_reference_children(shape: &StructuralTypeShape, pending: &mut SmallTypeStack) {
@@ -679,5 +694,20 @@ mod tests {
             lookup, ref_deep
         ));
         assert!(structural_type_has_borrowed_storage_by(lookup, ref_deep));
+    }
+
+    #[test]
+    fn small_type_set_tracks_inline_and_overflow_ids() {
+        let mut seen = SmallTypeSet::with_first(StructuralTypeId::new(1).unwrap());
+        assert!(!seen.insert(StructuralTypeId::new(1).unwrap()));
+        for raw in [255u64, 63, 64, 128, 192] {
+            assert!(seen.insert(StructuralTypeId::new(raw).unwrap()));
+        }
+        assert!(seen.overflow_slots.is_none());
+        for step in (0..40u64).rev() {
+            assert!(seen.insert(StructuralTypeId::new(10_000 + step * 7).unwrap()));
+        }
+        assert!(seen.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        assert!(!seen.insert(StructuralTypeId::new(10_000 + 19 * 7).unwrap()));
     }
 }
