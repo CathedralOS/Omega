@@ -1780,6 +1780,28 @@ public machine lower_contract_index_sub(
     }
 }
 
+// A contract group checks its clauses in whichever order establishes
+// their operands. A definition inside a sibling may still be unavailable
+// when the checker retries this clause. Completed groups and definitions
+// preceding the open group remain available within the current block.
+machine available_to_clause(
+    ir: @|psi|::TerminalMachine,
+    definition: u64
+) -> bool {
+    let count: u64 = ir.contract_conjunct_count as u64;
+    let groups: u64 = ir.contract_group_count as u64;
+    let first: u64 = match groups > 0 && groups <= 32 {
+        true -> (ir.contract_groups[groups - 1].first_conj as u64) + (ir.contract_groups[groups - 1].conj_count as u64),
+        _ -> 0
+    };
+    match {
+        count == first -> true,
+        first < count && first < 128 && count > 0 && count <= 128 ->
+            definition < (ir.contract_conjuncts[first].start_inst as u64) || definition >= (ir.contract_conjuncts[count - 1].end_inst as u64),
+        _ -> false
+    }
+}
+
 // Reuse only erased observations of the same scalar cell, in one basic
 // block. Stop at any possible mutation or loan boundary. A scalar store
 // through this borrow preserves every provably disjoint byte interval.
@@ -1824,7 +1846,7 @@ machine unchanged_index_read(
                 let disjoint: bool = prior.op == |psi|::OP_DEREF_FIELD_WRITE && prior.dst == place && prior.imm < 4294967296 && ((prior.type_id == element
                     && prior.imm <= offset && offset - prior.imm >= width) || (offset <= prior.imm && prior.imm - offset >= width));
                 transition {
-                    prior.op == |psi|::OP_INDEX_READ && prior.type_id == element && prior.arg0 == place && prior.arg1 == index && prior.imm == shape && ir.inst_flags[at] == ir.erased_mode ->
+                    prior.op == |psi|::OP_INDEX_READ && prior.type_id == element && prior.arg0 == place && prior.arg1 == index && prior.imm == shape && ir.inst_flags[at] == ir.erased_mode && available_to_clause(ir, at) ->
                         prior.dst,
                     disjoint || prior.op == |psi|::OP_INDEX_READ || prior.op == |psi|::OP_CONST_INT || prior.op == |psi|::OP_CMP_LE || prior.op == |psi|::OP_ASSERT_REQ || prior.op == |psi|::OP_ASSUME || prior.op == |psi|::OP_ADMIT_DOMAIN || prior.op == |psi|::OP_STRIP_DOMAIN || prior.op == |psi|::OP_FIELD_READ || prior.op == |psi|::OP_DEREF_FIELD_READ || prior.op == |psi|::OP_DOMAIN_ASSERT ->
                         scan(ir, at - 1, place, index, shape, element, offset, width),
@@ -2771,7 +2793,7 @@ public machine lower_leaf_slice(
             true -> {
                 let ins: |psi|::Inst = ir.insts[at];
                 transition ins.op == |psi|::OP_CONST_INT && ins.type_id == ty && ins.arg0 == neg_flag && ins.arg1 == 0 && ins.imm == imm && ir.inst_flags[at] == ir.erased_mode
-                        && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
+                        && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && available_to_clause(ir, at) {
                     true -> ins.dst,
                     _ -> find_erased_constant(ir, at - 1, imm, neg_flag, ty, remaining - 1)
                 }
