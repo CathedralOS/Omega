@@ -1716,10 +1716,13 @@ public machine check_arity(
     }
 }
 
-// Shapes below MAX_DATAS identify records. MAX_DATAS is a scalar with
-// no byte constraint. These two refinements conflict with one another.
-public const BYTE_PARAMETER: u64 = 17;
-public const NONBYTE_ARGUMENT: u64 = 18;
+// Shapes below MAX_DATAS identify records. MAX_DATAS is an unclassified
+// scalar. An integer argument may fit either integer class. The other
+// three shapes are mutually exclusive. Keep the most specific shape.
+public const INTEGER_ARGUMENT: u64 = 17;
+public const BYTE_PARAMETER: u64 = 18;
+public const WIDE_INTEGER: u64 = 19;
+public const BOOLEAN_SCALAR: u64 = 20;
 
 // A call without exclusive access rules out a writable parameter. An
 // exclusive argument can also satisfy a reader. Accumulate the constraint
@@ -1734,7 +1737,7 @@ public machine constrain_parameter(
     access: u8,
     shape: u64
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= NONBYTE_ARGUMENT && access <= EXCLUSIVE {
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= BOOLEAN_SCALAR && access <= EXCLUSIVE {
         true -> constrain(compiler, machine_index, position, access, shape),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
@@ -1746,7 +1749,7 @@ public machine constrain_parameter(
         access: u8,
         shape: u64
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= NONBYTE_ARGUMENT, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= BOOLEAN_SCALAR, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
@@ -1754,9 +1757,13 @@ public machine constrain_parameter(
         let prior: u64 = packed % 4;
         let tag: u64 = shape + 1;
         let any_scalar: u64 = MAX_DATAS + 1;
+        let integer: u64 = INTEGER_ARGUMENT + 1;
+        let different: bool = previous_tag != 0 && previous_tag != tag;
         transition {
-            previous_tag != 0 && previous_tag != tag && (previous_tag < any_scalar || tag < any_scalar) -> set_err(compiler, ERR_TYPING),
-            previous_tag > any_scalar && tag > any_scalar && previous_tag != tag -> set_err(compiler, ERR_TYPING),
+            different && (previous_tag < any_scalar || tag < any_scalar) -> set_err(compiler, ERR_TYPING),
+            different && previous_tag > integer && tag > integer -> set_err(compiler, ERR_TYPING),
+            previous_tag == integer && tag == BOOLEAN_SCALAR + 1 -> set_err(compiler, ERR_TYPING),
+            tag == integer && previous_tag == BOOLEAN_SCALAR + 1 -> set_err(compiler, ERR_TYPING),
             prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
             _ -> {
                 // Retain each restriction independently across later calls.

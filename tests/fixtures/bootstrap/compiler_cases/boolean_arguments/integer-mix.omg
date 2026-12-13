@@ -1,0 +1,3 @@
+machine main() -> u8 { let first: u32 = value(1); transition value(256) == 256 { true -> 42, _ -> 0 } }
+
+machine value(n: u32) -> u32 { n }

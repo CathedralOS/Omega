@@ -1,0 +1,5 @@
+machine main() -> u8 { take(nothing()) }
+
+machine take(value: u32) -> u8 { 42 }
+
+machine nothing() {}
