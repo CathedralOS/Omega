@@ -73,7 +73,7 @@ public machine handle_check(
     let ok: bool = |cli|::cli_check_source_diag(path, src, ts, prog, ir, cs, @mutable diag_buf);
     transition ok {
         true -> ok_out(path),
-        _ -> |lr_hlp|::report_compiler_fail("check", path, "check", ts, prog, ir, cs)
+        _ -> |lr_hlp|::report_compiler_fail("check", path, src, "check", ts, prog, ir, cs)
     }
     machine ok_out(
         path: @[u8]
@@ -105,7 +105,7 @@ public machine handle_run(
     transition res.outcome {
         1 -> ok_out(path, res.exit_code),
         2 -> |lr_hlp|::report_simple_fail("run", path, "psi_paused", "psi work budget exhausted"),
-        _ -> |lr_hlp|::report_compiler_fail("run", path, "psi", ts, prog, ir, cs)
+        _ -> |lr_hlp|::report_compiler_fail("run", path, src, "psi", ts, prog, ir, cs)
     }
     machine ok_out(
         path: @[u8],
@@ -141,7 +141,7 @@ public machine handle_build(
     let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
     transition main_id > 0 {
         true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
-        _ -> |lr_hlp|::report_compiler_fail("build", path, "emit", ts, prog, ir, cs)
+        _ -> |lr_hlp|::report_compiler_fail("build", path, src, "emit", ts, prog, ir, cs)
     }
     machine emit_img(
         path: @[u8],
@@ -228,7 +228,8 @@ public machine report_load_fail(
     cs_z.err_pos = 0;
     transition {
         stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof evidence verification failed"),
-        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "index", failure.code, failure.position, ts, prog, @ir_z, @cs_z),
+        stage == |loader|::LOAD_ERR_INDEX ->
+            |lr_hlp|::report_err_compiler_fail("load", path, "", "index", failure.code, failure.position, ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {
             |stderr_svc|::ErrorConsole::write("error: check ");
@@ -324,8 +325,7 @@ public machine report_load_fail_pool(
                 |stderr_svc|::ErrorConsole::write(":");
                 |lr_hlp|::write_err_u64(position.col as u64);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |stderr_svc|::ErrorConsole::write(": ");
         transition failure.code == |arena|::CHK_IMPORT_DUP_ALIAS && base <= first && first < site && site < |pl_pool|::POOL_CAP && len <= |pl_pool|::POOL_CAP - site {

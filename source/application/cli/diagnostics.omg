@@ -31,6 +31,7 @@ Part of MARK III Tier 4 Milestone M22
 
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
@@ -201,14 +202,14 @@ public machine chk_message(
             4 -> "integer addition may overflow",
             5 -> "integer subtraction may underflow",
             6 -> "malformed lowered IR",
-            7 -> "callee requires precondition not proved",
+            7 -> "cannot prove requires contract",
             8 -> "array or slice index out of bounds",
             9 -> "conflicting active borrow on place",
             10 -> "division or remainder by zero not ruled out",
             11 -> "shift amount out of valid bit width",
             12 -> "cannot prove selected case for payload access: a path to this access does not establish the case",
             13 -> "non-exhaustive transition or match",
-            14 -> "ensures postcondition not proved",
+            14 -> "cannot prove ensures contract",
             15 -> "Never-typed expression cannot return normally",
             16 -> "use of place after move",
             17 -> "linear resource not consumed before exit",
@@ -651,16 +652,127 @@ public machine check_error_carrier(
     }
 }
 
-public machine format_check_message(
+// Names refer to the same source image as the diagnostic position.
+// For deferred stream failures that image has already been replaced.
+// In that case retain the code and numeric carrier without any name spans.
+public data CheckMessage [copy] {
+    code: u8;
+    carrier: u16;
+    caller_start: u64;
+    caller_length: u64;
+    target_start: u64;
+    target_length: u64;
+    target_kind: u8;
+    clause: u64;
+}
+
+public machine checked_message(
     code: u8,
-    carrier: u16,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> CheckMessage {
+    let carrier: u16 = check_error_carrier(prog, ir, cs);
+    let owner: u64 = ir.decl_id;
+    let index: u64 = cs.err_inst;
+    let contract: bool = code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_POSTCOND;
+    transition contract && code == cs.err_kind && index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS && owner > 0 && owner <= prog.decl_count
+            && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE {
+        true -> {
+            let op: |psi|::Inst = ir.insts[index];
+            let declared: u64 = ir.inst_contract[index];
+            let target: u64 = match {
+                op.op == |psi|::OP_CALL && declared == 0 -> op.arg0,
+                op.op == |psi|::OP_CALL -> declared,
+                op.op == |psi|::OP_ASSERT_REQ && declared > 0 && declared <= prog.contract_count && declared < |arena|::MAX_CONTRACTS ->
+                    contract_owner(prog, declared, prog.decl_count),
+                _ -> 0
+            };
+            mutable message: CheckMessage = CheckMessage {
+                code: code,
+                carrier: carrier,
+                caller_start: prog.decls[owner].name_start,
+                caller_length: prog.decls[owner].name_len,
+                ..
+            };
+            match target > 0 && target <= prog.decl_count && target < |arena|::MAX_DECLS {
+                true -> {
+                    message.target_start = prog.decls[target].name_start;
+                    message.target_length = prog.decls[target].name_len;
+                    message.target_kind = prog.decls[target].kind;
+                    let first: u64 = prog.decls[target].first_contract;
+                    match op.op == |psi|::OP_ASSERT_REQ && declared >= first && declared < |arena|::MAX_CONTRACTS {
+                        true -> {
+                            message.clause = declared - first + 1;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            message
+        },
+        _ -> CheckMessage { code: code, carrier: carrier, .. }
+    }
+
+    // Resolve only on failure. Declaration contract ranges remain in the
+    // program arena, including for obligations lowered before their calls.
+    machine contract_owner(
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        did: u64
+    ) -> u64
+        terminates by did
+    {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> {
+                let first: u64 = prog.decls[did].first_contract;
+                transition first > 0 && first <= slot && slot - first < prog.decls[did].contract_count {
+                    true -> did,
+                    _ -> contract_owner(prog, slot, did - 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+public machine format_check_message(
+    src: @[u8],
+    message: CheckMessage,
     out: @mutable DiagBuffer
 ) -> bool {
     out.len = 0;
-    append_check_message(code, carrier, out)
+    append_check_message(src, message, out)
 }
 
 machine append_check_message(
+    src: @[u8],
+    message: CheckMessage,
+    out: @mutable DiagBuffer
+) -> bool {
+    let code: u8 = message.code;
+    let caller: bool = message.caller_length > 0 && message.caller_length <= 128 && message.caller_start <= src.length && message.caller_length <= src.length - message.caller_start;
+    let target: bool = message.target_length > 0 && message.target_length <= 128 && message.target_start <= src.length && message.target_length <= src.length - message.target_start;
+    match {
+        caller && code == |cst|::CHK_POSTCOND ->
+            diag_push_slice(out, "cannot prove ensures contract for exit from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
+        caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_MACHINE ->
+            diag_push_slice(out, "cannot prove requires contract for call ") && diag_push_subslice(out, src, message.target_start, message.target_length)
+                && diag_push_slice(out, " from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
+        caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_DATA && message.clause > 0 ->
+            diag_push_slice(out, "cannot prove requires clause ") && diag_push_u64(out, message.clause) && diag_push_slice(out, " of a data type in machine `")
+                && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "` (type `") && diag_push_subslice(
+                out,
+                src,
+                message.target_start,
+                message.target_length
+            ) && diag_push_slice(out, "`)"),
+        _ -> append_simple_message(code, message.carrier, out)
+    }
+}
+
+machine append_simple_message(
     code: u8,
     carrier: u16,
     out: @mutable DiagBuffer
@@ -695,7 +807,7 @@ public machine format_diagnostic(
     err_code: u8,
     out: @mutable DiagBuffer
 ) -> bool {
-    format_checked_diagnostic(file_name, src, byte_pos, span_len, err_code, |psi|::TY_NONE, out)
+    format_checked_diagnostic(file_name, src, byte_pos, span_len, CheckMessage { code: err_code,.. }, out)
 }
 
 public machine format_checked_diagnostic(
@@ -703,8 +815,7 @@ public machine format_checked_diagnostic(
     src: @[u8],
     byte_pos: u64,
     span_len: u64,
-    err_code: u8,
-    carrier: u16,
+    message: CheckMessage,
     out: @mutable DiagBuffer
 ) -> bool {
     out.len = 0;
@@ -728,8 +839,8 @@ public machine format_checked_diagnostic(
     };
     let ok: bool = diag_push_slice(out, file_name) && diag_push_u8(out, 58) // ':'
         && diag_push_u64(out, sp.line as u64) && diag_push_u8(out, 58) // ':'
-        && diag_push_u64(out, sp.col as u64) && diag_push_slice(out, ": error[E") && diag_push_u64(out, err_code as u64) && diag_push_slice(out, "]: ")
-        && append_check_message(err_code, carrier, out) && diag_push_u8(out, 10) // '\n'
+        && diag_push_u64(out, sp.col as u64) && diag_push_slice(out, ": error[E") && diag_push_u64(out, message.code as u64) && diag_push_slice(out, "]: ")
+        && append_check_message(src, message, out) && diag_push_u8(out, 10) // '\n'
         && diag_push_slice(out, "  ") && diag_push_subslice(out, src, sp.line_start, line_cap) && diag_push_u8(out, 10) // '\n'
         && diag_push_slice(out, "  ") && diag_push_repeat(out, 32, spaces) // ' '
         && diag_push_repeat(out, 94, carets); // '^'
@@ -751,8 +862,7 @@ public machine print_diagnostic(
     let ok: bool = format_diagnostic(file_name, src, byte_pos, span_len, err_code, @mutable buf);
     match ok && buf.len <= 1024 {
         true -> emit_line(@buf),
-        _ -> {
-        }
+        _ -> {}
     };
     machine emit_line(
         b: @DiagBuffer
@@ -860,8 +970,7 @@ machine print_grouped_tail(
     buf.ok = ok;
     match ok && buf.len <= 1024 {
         true -> emit_line(@buf),
-        _ -> {
-        }
+        _ -> {}
     };
     machine emit_line(
         b: @DiagBuffer
@@ -888,8 +997,7 @@ machine print_overflow_tail(
     buf.ok = ok;
     match ok && buf.len <= 1024 {
         true -> emit_line(@buf),
-        _ -> {
-        }
+        _ -> {}
     };
     machine emit_line(
         b: @DiagBuffer
@@ -916,8 +1024,7 @@ public machine print_refusal_log(
     walk(file_name, src, log, 0, cap, verbose);
     match log.overflow > 0 {
         true -> print_overflow_tail(log.overflow),
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         file_name: @[u8],
@@ -933,8 +1040,7 @@ public machine print_refusal_log(
     {
         transition idx < cap {
             true -> step(file_name, src, log, idx, cap, verbose),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -960,16 +1066,13 @@ public machine print_refusal_log(
                         let same: u64 = refusal_kind_count_from(log, idx, cap, code);
                         match same > 1 {
                             true -> print_grouped_tail(same - 1, code),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         walk(file_name, src, log, idx + 1, cap, verbose)
     }
