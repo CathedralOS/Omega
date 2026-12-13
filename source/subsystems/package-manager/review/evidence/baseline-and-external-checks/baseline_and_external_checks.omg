@@ -42,18 +42,18 @@ public const PARAMETER_KIND_CONST: u8 = 1u8;
 public const PARAMETER_KIND_MACHINE: u8 = 2u8;
 
 public data BaselineHeaderSummary [copy] {
-    schema_version: u32;
     package_identity: u64;
-    target_profile: u8;
     callables_package: u64;
-    callables_target: u8;
     providers_package: u64;
-    providers_target: u8;
     terminal_package: u64;
-    terminal_target: u8;
     representation_package: u64;
-    representation_target: u8;
+    schema_version: u32;
     minimum_reach_schema: u32;
+    target_profile: u8;
+    callables_target: u8;
+    providers_target: u8;
+    terminal_target: u8;
+    representation_target: u8;
     has_provider_application_grants: bool;
     has_applied_providers: bool;
     has_network_authority: bool;
@@ -61,14 +61,14 @@ public data BaselineHeaderSummary [copy] {
 
 public data BaselineCallableRow [copy] {
     callable_identity: u64;
-    role: u8;
-    supply: u8;
     target_context_digest: u64;
     signature_digest: u64;
-    conformance_count: u16;
     conformance_digest: u64;
-    operator_count: u16;
     operator_digest: u64;
+    conformance_count: u16;
+    operator_count: u16;
+    role: u8;
+    supply: u8;
 }
 
 public data ExternalSupplyRow [copy] {
@@ -85,8 +85,8 @@ public data DangerousCapabilityRow [copy] {
 }
 
 public data AuthoritySlackRow [copy] {
-    authority_class: u8;
     service_identity: u64;
+    authority_class: u8;
     declared_contains_service: bool;
     realized_contains_service: bool;
 }

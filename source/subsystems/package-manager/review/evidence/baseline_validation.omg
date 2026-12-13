@@ -78,13 +78,9 @@ public const BASELINE_ERR_ASSUMPTION_UNORDERED_ROWS: u8 = 25u8;
 
 public data CallableSummary [copy] {
     identity_id: u64;
-    role: u8;
-    supply: u8;
     target_context_id: u64;
-    has_declared_reach: bool;
     declared_reach_start: u64;
     declared_reach_len: u64;
-    has_realized_reach: bool;
     realized_reach_start: u64;
     realized_reach_len: u64;
     concrete_reach_start: u64;
@@ -93,6 +89,10 @@ public data CallableSummary [copy] {
     type_param_len: u64;
     signature_hash: u64;
     requirement_hash: u64;
+    role: u8;
+    supply: u8;
+    has_declared_reach: bool;
+    has_realized_reach: bool;
 }
 
 public data DangerousAuthorityRow [copy] {
@@ -108,25 +108,25 @@ public data DangerousAuthoritySlackRow [copy] {
 
 public data ExternalSupplySummary [copy] {
     callable_id: u64;
-    owner_kind: u8;
     owner_pkg_id: u64;
     target_context_id: u64;
     expected_target_id: u64;
-    has_binding_target: bool;
     binding_target_id: u64;
     signature_hash: u64;
     requirement_hash: u64;
+    owner_kind: u8;
+    has_binding_target: bool;
 }
 
 public data SemanticDependencyRow [copy] {
-    kind: u8;
-    dep_owner_kind: u8;
     dep_owner_pkg_id: u64;
     dep_id: u64;
-    consumer_kind: u8;
     consumer_callable_id: u64;
-    exposure: u8;
     supplier_commitment_id: u64;
+    kind: u8;
+    dep_owner_kind: u8;
+    consumer_kind: u8;
+    exposure: u8;
 }
 
 public data SymbolicDemandRow [copy] {

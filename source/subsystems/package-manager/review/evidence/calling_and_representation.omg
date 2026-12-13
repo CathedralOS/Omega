@@ -113,29 +113,29 @@ public data SemanticFormalSummary [copy] {
 }
 
 public data NativeParamSummary [copy] {
-    origin_kind: u8;
-    formal_or_binder_index: u32;
-    shape_root: u16;
     name_hash: u64;
+    formal_or_binder_index: u32;
+    physical_byte_size: u32;
+    shape_root: u16;
     byte_size: u16;
     alignment: u16;
-    physical_byte_size: u32;
     physical_alignment: u16;
+    origin_kind: u8;
 }
 
 public data ReprProducerSummary [copy] {
     conformance_id: u64;
-    conformance_owner_kind: u8;
     conformance_owner_pkg: u64;
-    opaque_owner_kind: u8;
     opaque_owner_pkg: u64;
     opaque_id: u64;
     carrier_id: u64;
     trait_id: u64;
+    args_hash: u64;
     arg_count: u32;
     lifetime_arg_count: u32;
     req_count: u32;
-    args_hash: u64;
+    conformance_owner_kind: u8;
+    opaque_owner_kind: u8;
 }
 
 public data ReprSelectionSummary [copy] {

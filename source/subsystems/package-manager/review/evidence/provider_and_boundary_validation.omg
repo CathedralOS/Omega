@@ -65,7 +65,6 @@ public const PROV_ERR_BOUNDARY_REALIZATION_ROW: u8 = 20u8;
 public const PROV_ERR_BOUNDARY_REALIZATION_SHAPE: u8 = 21u8;
 
 public data ForeignLocatorSummary [copy] {
-    kind: u8;
     field1_start: u64;
     field1_len: u64;
     field2_start: u64;
@@ -73,6 +72,7 @@ public data ForeignLocatorSummary [copy] {
     field3_start: u64;
     field3_len: u64;
     ordinal: u16;
+    kind: u8;
 }
 
 public data ProviderMethodSummary [copy] {
@@ -81,69 +81,69 @@ public data ProviderMethodSummary [copy] {
 }
 
 public data ProviderRowSummary [copy] {
-    requirement_owner_kind: u8;
     requirement_owner_pkg: u64;
     requirement_id: u64;
     method_name_hash: u64;
-    has_realization: bool;
-    realization_owner_kind: u8;
     realization_owner_pkg: u64;
     realization_id: u64;
-    has_native_build: bool;
     native_build_pkg: u64;
-    has_intrinsic_exec: bool;
     intrinsic_exec_id: u64;
-    has_lifetime_partition: bool;
-    has_installation_reach: bool;
     reach_upper_start: u64;
     reach_upper_len: u64;
     reach_resolved_start: u64;
     reach_resolved_len: u64;
+    binding_syscall_number: i64;
+    binding_vtable_slot: i64;
+    binding_adapter_pkg: u64;
+    requirement_owner_kind: u8;
+    has_realization: bool;
+    realization_owner_kind: u8;
+    has_native_build: bool;
+    has_intrinsic_exec: bool;
+    has_lifetime_partition: bool;
+    has_installation_reach: bool;
     binding_kind: u8;
     binding_target: u8;
-    binding_syscall_number: i64;
     binding_has_evaluated: bool;
-    binding_vtable_slot: i64;
     binding_nonempty: bool;
     binding_adapter_has_pkg: bool;
-    binding_adapter_pkg: u64;
 }
 
 public data ProviderPlanSummary [copy] {
     plan_order_key: u64;
-    has_realizing_pkg: bool;
     realizing_pkg: u64;
-    has_provider_decl: bool;
     provider_decl_id: u64;
-    has_provider_app: bool;
-    schema_decl_owner_kind: u8;
     schema_decl_owner_pkg: u64;
     schema_decl_id: u64;
-    target: u8;
-    plan_name_nonempty: bool;
     method_start: u64;
     method_len: u64;
     row_start: u64;
     row_len: u64;
+    has_realizing_pkg: bool;
+    has_provider_decl: bool;
+    has_provider_app: bool;
+    schema_decl_owner_kind: u8;
+    target: u8;
+    plan_name_nonempty: bool;
 }
 
 public data ProviderFamilyCoordinateSummary [copy] {
     requirement_id: u64;
-    operator_decl_owner_kind: u8;
     operator_decl_owner_pkg: u64;
     operator_decl_id: u64;
     plan_index: u32;
+    operator_decl_owner_kind: u8;
 }
 
 public data ProviderFamilySummary [copy] {
     family_order_key: u64;
-    family_decl_owner_kind: u8;
     family_decl_owner_pkg: u64;
     family_decl_id: u64;
     provider_decl_id: u64;
-    target: u8;
     coord_start: u64;
     coord_len: u64;
+    family_decl_owner_kind: u8;
+    target: u8;
 }
 
 public data TerminalServiceSummary [copy] {
@@ -170,16 +170,16 @@ public data BoundaryDemandSummary [copy] {
 
 public data BoundaryRealizationSummary [copy] {
     order_key: u64;
-    operator_owner_kind: u8;
     operator_owner_pkg: u64;
     operator_decl_id: u64;
     requirement_id: u64;
-    has_empty_application: bool;
-    selected_plan_index: u32;
-    kind: u8;
     declaration_id: u64;
-    callable_owner_matches: bool;
     intrinsic_exec_id: u64;
+    selected_plan_index: u32;
+    operator_owner_kind: u8;
+    has_empty_application: bool;
+    kind: u8;
+    callable_owner_matches: bool;
 }
 
 machine bytes_valid_nonempty_no_nul(

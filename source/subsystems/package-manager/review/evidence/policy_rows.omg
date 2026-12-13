@@ -40,9 +40,9 @@ public data TextRange [copy] {
 }
 
 public data PackagePolicyRow [copy] {
-    kind: u8;
     key_bytes: TextRange;
     canonical_text: TextRange;
+    kind: u8;
     initial_requires_decision: bool;
     audit_recommended_when_present: bool;
 }

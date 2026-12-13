@@ -18,11 +18,11 @@ public const PATCH_MODIFIED: u8 = 2u8;
 
 public data SemanticBindingInputRow [copy] {
     consumer_key: u64;
-    purpose: u8;
     checked_target: u32;
-    has_exec_profile: bool;
     exec_profile: u32;
     role_id: u32;
+    purpose: u8;
+    has_exec_profile: bool;
 }
 
 public data RosterOccurrenceRow [copy] {

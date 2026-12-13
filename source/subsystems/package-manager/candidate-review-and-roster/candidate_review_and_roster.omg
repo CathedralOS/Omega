@@ -61,36 +61,36 @@ public data AdmitResult [copy] {
 }
 
 public data HandoffCustodyCheck [copy] {
-    resolution_matches: bool;
     bundle_package_id: u64;
     expected_package_id: u64;
-    bundle_purpose: u8;
-    expected_purpose: u8;
     bundle_source_commit: u64;
     review_handoff_commit: u64;
     review_source_commit: u64;
+    resolution_matches: bool;
+    bundle_purpose: u8;
+    expected_purpose: u8;
 }
 
 public data CompiledOccurrenceCheck [copy] {
     key_id: u64;
     subject_root_id: u64;
     handoff_root_id: u64;
-    purpose: u8;
     source_commit: u64;
     handoff_commit: u64;
     bundle_pkg_id: u64;
     bundle_commit: u64;
     bundle_target: u64;
     expected_target: u64;
+    bundle_exec_profile: u64;
+    expected_exec_profile: u64;
+    selection_observation_digest: u64;
+    observation_summary_digest: u64;
+    purpose: u8;
     bundle_purpose: u8;
     bundle_exec_profile_present: bool;
-    bundle_exec_profile: u64;
     expected_exec_profile_present: bool;
-    expected_exec_profile: u64;
     has_selection_observation: bool;
-    selection_observation_digest: u64;
     has_observation_summary: bool;
-    observation_summary_digest: u64;
 }
 
 public data PriorMatchFacts [copy] {

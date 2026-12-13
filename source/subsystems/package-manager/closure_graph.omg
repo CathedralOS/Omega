@@ -253,8 +253,7 @@ machine zero_walk_states(
     reaches none
 {
     transition idx < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             ws.states[idx] = 0u8;
             zero_walk_states(ws, idx + 1u64, len)
@@ -319,8 +318,7 @@ public machine validate_canonical_subject_walk(
                             true -> {
                                 w.states[pkg] = 2u8;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         dfs_step(pkgs, edg, w, top, budget - 1u64)
                     },
@@ -397,7 +395,11 @@ public machine validate_closure_graph(
             match root_role == ROLE_WORKSPACE {
                 true -> ClosureValidationResult { status: CLOSURE_ERR_INVALID_ROOT_ROLE, cycle_len: 0u64 },
                 false -> {
-                    let dup_status: u8 = check_duplicate_packages(nodes, 0u64);
+                    let strictly_sorted: bool = nodes_strictly_sorted(nodes, 0u64);
+                    let dup_status: u8 = match strictly_sorted {
+                        true -> CLOSURE_OK,
+                        false -> check_duplicate_packages(nodes, 0u64)
+                    };
                     match dup_status != CLOSURE_OK {
                         true -> ClosureValidationResult { status: dup_status, cycle_len: 0u64 },
                         false -> {
@@ -405,18 +407,19 @@ public machine validate_closure_graph(
                             match alias_status != CLOSURE_OK {
                                 true -> ClosureValidationResult { status: alias_status, cycle_len: 0u64 },
                                 false -> {
-                                    let root_idx: u64 = find_node_linear(nodes, root_key, 0u64);
+                                    let root_idx: u64 = lookup_node_index(nodes, strictly_sorted, root_key);
                                     match root_idx >= nodes.length {
                                         true -> ClosureValidationResult { status: CLOSURE_ERR_MISSING_ROOT, cycle_len: 0u64 },
                                         false -> {
-                                            let target_status: u8 = check_targets_exist(nodes, edges, 0u64);
+                                            mutable resolved_targets: [u8; 256];
+                                            let target_status: u8 = resolve_and_check_targets(nodes, edges, strictly_sorted, 0u64, @mutable resolved_targets);
                                             match target_status != CLOSURE_OK {
                                                 true -> ClosureValidationResult { status: target_status, cycle_len: 0u64 },
                                                 false -> {
-                                                    let reach_status: u8 = check_reachable(nodes, edges, root_idx, ws);
+                                                    let reach_status: u8 = check_reachable(nodes, edges.length, @resolved_targets, root_idx, ws);
                                                     match reach_status != CLOSURE_OK {
                                                         true -> ClosureValidationResult { status: reach_status, cycle_len: 0u64 },
-                                                        false -> detect_cycle(nodes, edges, ws, cycle_out)
+                                                        false -> detect_cycle(nodes, edges.length, @resolved_targets, ws, cycle_out)
                                                     }
                                                 }
                                             }
@@ -430,190 +433,351 @@ public machine validate_closure_graph(
             }
     }
 
-    machine find_node_linear(
-        ns: @[ClosurePackageNode],
-        key: u64,
-        idx: u64
-    ) -> u64
-        requires idx <= ns.length
-        terminates by ns.length - idx
+    machine nodes_strictly_sorted(
+        nodes_slice: @[ClosurePackageNode],
+        node_index: u64
+    ) -> bool
+        requires node_index <= nodes_slice.length
+        terminates by nodes_slice.length - node_index
     {
-        transition idx < ns.length {
-            false -> ns.length,
-            true ->
-                match ns[idx].key_hash == key {
-                    true -> idx,
-                    false -> find_node_linear(ns, key, idx + 1u64)
+        transition nodes_slice.length <= 1u64 || node_index >= nodes_slice.length - 1u64 {
+            true -> true,
+            false ->
+                match nodes_slice[node_index].key_hash < nodes_slice[node_index + 1u64].key_hash {
+                    true -> nodes_strictly_sorted(nodes_slice, node_index + 1u64),
+                    false -> false
                 }
         }
     }
 
-    machine check_duplicate_packages(
-        ns: @[ClosurePackageNode],
-        i: u64
-    ) -> u8
-        requires i <= ns.length
-        terminates by ns.length - i
+    machine find_node_binary(
+        nodes_slice: @[ClosurePackageNode],
+        target_key: u64,
+        low_index: u64,
+        span: u64
+    ) -> u64
+        terminates by span
     {
-        transition i < ns.length {
+        transition span == 0u64 {
+            true -> nodes_slice.length,
+            false -> {
+                let half_span: u64 = span / 2u64;
+                match half_span < span && half_span <= 18446744073709551615u64 - low_index {
+                    false -> nodes_slice.length,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let remaining_span: u64 = span - half_span;
+                        match middle_index < nodes_slice.length {
+                            false -> nodes_slice.length,
+                            true -> {
+                                let candidate_key: u64 = nodes_slice[middle_index].key_hash;
+                                match candidate_key == target_key {
+                                    true -> middle_index,
+                                    false ->
+                                        match candidate_key < target_key {
+                                            true ->
+                                                match remaining_span >= 1u64 {
+                                                    true -> find_node_binary(nodes_slice, target_key, middle_index + 1u64, remaining_span - 1u64),
+                                                    false -> nodes_slice.length
+                                                },
+                                            false -> find_node_binary(nodes_slice, target_key, low_index, half_span)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_node_linear(
+        nodes_slice: @[ClosurePackageNode],
+        target_key: u64,
+        node_index: u64
+    ) -> u64
+        requires node_index <= nodes_slice.length
+        terminates by nodes_slice.length - node_index
+    {
+        transition node_index < nodes_slice.length {
+            false -> nodes_slice.length,
+            true ->
+                match nodes_slice[node_index].key_hash == target_key {
+                    true -> node_index,
+                    false -> find_node_linear(nodes_slice, target_key, node_index + 1u64)
+                }
+        }
+    }
+
+    machine lookup_node_index(
+        nodes_slice: @[ClosurePackageNode],
+        strictly_sorted: bool,
+        target_key: u64
+    ) -> u64 {
+        match strictly_sorted {
+            true -> find_node_binary(nodes_slice, target_key, 0u64, nodes_slice.length),
+            false -> find_node_linear(nodes_slice, target_key, 0u64)
+        }
+    }
+
+    machine check_duplicate_packages(
+        nodes_slice: @[ClosurePackageNode],
+        outer_index: u64
+    ) -> u8
+        requires outer_index <= nodes_slice.length
+        terminates by nodes_slice.length - outer_index
+    {
+        transition outer_index < nodes_slice.length {
             false -> CLOSURE_OK,
             true -> {
-                let s: u8 = scan_rest(ns, i, i + 1u64);
-                match s != CLOSURE_OK {
-                    true -> s,
-                    false -> check_duplicate_packages(ns, i + 1u64)
+                let status: u8 = scan_rest(nodes_slice, outer_index, outer_index + 1u64);
+                match status != CLOSURE_OK {
+                    true -> status,
+                    false -> check_duplicate_packages(nodes_slice, outer_index + 1u64)
                 }
             }
         }
 
         machine scan_rest(
-            arr: @[ClosurePackageNode],
-            cur: u64,
-            j: u64
+            nodes_arr: @[ClosurePackageNode],
+            current_index: u64,
+            candidate_index: u64
         ) -> u8
-            requires cur < arr.length && j <= arr.length
-            terminates by arr.length - j
+            requires current_index < nodes_arr.length && candidate_index <= nodes_arr.length
+            terminates by nodes_arr.length - candidate_index
         {
-            transition j < arr.length {
+            transition candidate_index < nodes_arr.length {
                 false -> CLOSURE_OK,
                 true ->
-                    match arr[cur].key_hash == arr[j].key_hash {
+                    match nodes_arr[current_index].key_hash == nodes_arr[candidate_index].key_hash {
                         true ->
-                            match arr[cur].resolution_hash == arr[j].resolution_hash {
+                            match nodes_arr[current_index].resolution_hash == nodes_arr[candidate_index].resolution_hash {
                                 true -> CLOSURE_ERR_DUPLICATE_PACKAGE,
                                 false -> CLOSURE_ERR_CONFLICTING_RESOLUTION
                             },
-                        false -> scan_rest(arr, cur, j + 1u64)
+                        false -> scan_rest(nodes_arr, current_index, candidate_index + 1u64)
                     }
             }
         }
     }
 
+    machine alias_pair_less(
+        left_purpose: u8,
+        left_alias_hash: u64,
+        right_purpose: u8,
+        right_alias_hash: u64
+    ) -> bool {
+        match left_purpose < right_purpose {
+            true -> true,
+            false -> left_purpose == right_purpose && left_alias_hash < right_alias_hash
+        }
+    }
+
     machine check_duplicate_aliases(
-        ns: @[ClosurePackageNode],
-        edg: @[ClosureEdge],
-        i: u64
+        nodes_slice: @[ClosurePackageNode],
+        edges_slice: @[ClosureEdge],
+        node_index: u64
     ) -> u8
-        requires i <= ns.length
-        terminates by ns.length - i
+        requires node_index <= nodes_slice.length
+        terminates by nodes_slice.length - node_index
     {
-        transition i < ns.length {
+        transition node_index < nodes_slice.length {
             false -> CLOSURE_OK,
             true -> {
-                let es: u64 = ns[i].edge_start;
-                let ee: u64 = ns[i].edge_end;
-                match es <= ee && ee <= edg.length {
+                let edge_start: u64 = nodes_slice[node_index].edge_start;
+                let edge_end: u64 = nodes_slice[node_index].edge_end;
+                match edge_start <= edge_end && edge_end <= edges_slice.length {
                     false -> CLOSURE_ERR_MISSING_TARGET,
                     true -> {
-                        let s: u8 = check_node_edges(edg, es, ee);
-                        match s != CLOSURE_OK {
-                            true -> s,
-                            false -> check_duplicate_aliases(ns, edg, i + 1u64)
+                        let status: u8 = check_node_edges(edges_slice, edge_start, edge_end);
+                        match status != CLOSURE_OK {
+                            true -> status,
+                            false -> check_duplicate_aliases(nodes_slice, edges_slice, node_index + 1u64)
                         }
                     }
                 }
             }
         }
 
-        machine check_node_edges(
-            arr: @[ClosureEdge],
-            a: u64,
-            end: u64
-        ) -> u8
-            requires a <= end && end <= arr.length
-            terminates by end - a
+        machine has_duplicate_alias_prior(
+            edges_arr: @[ClosureEdge],
+            scan_index: u64,
+            limit_index: u64,
+            target_purpose: u8,
+            target_alias_hash: u64
+        ) -> bool
+            requires scan_index <= limit_index && limit_index <= edges_arr.length
+            terminates by limit_index - scan_index
         {
-            transition a < end {
+            transition scan_index < limit_index {
+                false -> false,
+                true ->
+                    match edges_arr[scan_index].purpose == target_purpose && edges_arr[scan_index].alias_hash == target_alias_hash {
+                        true -> true,
+                        false -> has_duplicate_alias_prior(edges_arr, scan_index + 1u64, limit_index, target_purpose, target_alias_hash)
+                    }
+            }
+        }
+
+        machine check_node_edges_sorted_loop(
+            edges_arr: @[ClosureEdge],
+            range_start: u64,
+            edge_index: u64,
+            range_end: u64,
+            previous_purpose: u8,
+            previous_alias_hash: u64,
+            is_strictly_sorted: bool
+        ) -> u8
+            requires range_start <= edge_index && edge_index <= range_end && range_end <= edges_arr.length
+            terminates by range_end - edge_index
+        {
+            transition edge_index < range_end {
                 false -> CLOSURE_OK,
                 true -> {
-                    let s: u8 = scan_alias_pair(arr, a, a + 1u64, end);
-                    match s != CLOSURE_OK {
-                        true -> s,
-                        false -> check_node_edges(arr, a + 1u64, end)
+                    let current_purpose: u8 = edges_arr[edge_index].purpose;
+                    let current_alias_hash: u64 = edges_arr[edge_index].alias_hash;
+                    match is_strictly_sorted {
+                        true ->
+                            match alias_pair_less(previous_purpose, previous_alias_hash, current_purpose, current_alias_hash) {
+                                true ->
+                                    check_node_edges_sorted_loop(
+                                        edges_arr,
+                                        range_start,
+                                        edge_index + 1u64,
+                                        range_end,
+                                        current_purpose,
+                                        current_alias_hash,
+                                        true
+                                    ),
+                                false ->
+                                    match previous_purpose == current_purpose && previous_alias_hash == current_alias_hash {
+                                        true -> CLOSURE_ERR_DUPLICATE_ALIAS,
+                                        false ->
+                                            match has_duplicate_alias_prior(edges_arr, range_start, edge_index, current_purpose, current_alias_hash) {
+                                                true -> CLOSURE_ERR_DUPLICATE_ALIAS,
+                                                false ->
+                                                    check_node_edges_sorted_loop(
+                                                        edges_arr,
+                                                        range_start,
+                                                        edge_index + 1u64,
+                                                        range_end,
+                                                        current_purpose,
+                                                        current_alias_hash,
+                                                        false
+                                                    )
+                                            }
+                                    }
+                            },
+                        false ->
+                            match has_duplicate_alias_prior(edges_arr, range_start, edge_index, current_purpose, current_alias_hash) {
+                                true -> CLOSURE_ERR_DUPLICATE_ALIAS,
+                                false ->
+                                    check_node_edges_sorted_loop(
+                                        edges_arr,
+                                        range_start,
+                                        edge_index + 1u64,
+                                        range_end,
+                                        current_purpose,
+                                        current_alias_hash,
+                                        false
+                                    )
+                            }
                     }
                 }
             }
         }
 
-        machine scan_alias_pair(
-            arr: @[ClosureEdge],
-            a: u64,
-            b: u64,
-            end: u64
+        machine check_node_edges(
+            edges_arr: @[ClosureEdge],
+            range_start: u64,
+            range_end: u64
         ) -> u8
-            requires a < end && b <= end && end <= arr.length
-            terminates by end - b
+            requires range_start <= range_end && range_end <= edges_arr.length
         {
-            transition b < end {
-                false -> CLOSURE_OK,
-                true ->
-                    match arr[a].purpose == arr[b].purpose && arr[a].alias_hash == arr[b].alias_hash {
-                        true -> CLOSURE_ERR_DUPLICATE_ALIAS,
-                        false -> scan_alias_pair(arr, a, b + 1u64, end)
+            let node_edges: @[ClosureEdge] = edges_arr[range_start..range_end];
+            match node_edges.length <= 1u64 {
+                true -> CLOSURE_OK,
+                false ->
+                    match node_edges.length == 2u64 {
+                        true ->
+                            match node_edges[0u64].purpose == node_edges[1u64].purpose && node_edges[0u64].alias_hash == node_edges[1u64].alias_hash {
+                                true -> CLOSURE_ERR_DUPLICATE_ALIAS,
+                                false -> CLOSURE_OK
+                            },
+                        false ->
+                            check_node_edges_sorted_loop(node_edges, 0u64, 1u64, node_edges.length, node_edges[0u64].purpose, node_edges[0u64].alias_hash, true)
                     }
             }
         }
     }
 
-    machine check_targets_exist(
-        ns: @[ClosurePackageNode],
-        edg: @[ClosureEdge],
-        i: u64
+    machine resolve_and_check_targets(
+        nodes_slice: @[ClosurePackageNode],
+        edges_slice: @[ClosureEdge],
+        strictly_sorted: bool,
+        edge_index: u64,
+        resolved_targets: @mutable [u8; 256]
     ) -> u8
-        requires i <= edg.length
-        terminates by edg.length - i
+        requires nodes_slice.length <= MAX_CLOSURE_NODES && edges_slice.length <= MAX_CLOSURE_EDGES && edge_index <= edges_slice.length
+        terminates by edges_slice.length - edge_index
     {
-        transition i < edg.length {
+        transition edge_index < edges_slice.length {
             false -> CLOSURE_OK,
-            true ->
-                match find_node_linear(ns, edg[i].target_key, 0u64) >= ns.length {
+            true -> {
+                let target_index: u64 = lookup_node_index(nodes_slice, strictly_sorted, edges_slice[edge_index].target_key);
+                match target_index >= nodes_slice.length {
                     true -> CLOSURE_ERR_MISSING_TARGET,
-                    false -> check_targets_exist(ns, edg, i + 1u64)
+                    false -> {
+                        resolved_targets[edge_index] = target_index as u8;
+                        resolve_and_check_targets(nodes_slice, edges_slice, strictly_sorted, edge_index + 1u64, resolved_targets)
+                    }
                 }
+            }
         }
     }
 
     machine check_reachable(
-        ns: @[ClosurePackageNode],
-        edg: @[ClosureEdge],
-        r_idx: u64,
-        w: @mutable ClosureWalkWorkspace
+        nodes_slice: @[ClosurePackageNode],
+        edge_count: u64,
+        resolved_targets: @[u8; 256],
+        root_index: u64,
+        workspace: @mutable ClosureWalkWorkspace
     ) -> u8
-        requires ns.length <= MAX_CLOSURE_NODES && r_idx < ns.length && edg.length <= MAX_CLOSURE_EDGES
+        requires nodes_slice.length <= MAX_CLOSURE_NODES && root_index < nodes_slice.length && edge_count <= MAX_CLOSURE_EDGES
     {
-        zero_walk_states(w, 0u64, ns.length);
-        w.states[r_idx] = 1u8;
-        w.stack_pkg[0] = r_idx as u8;
-        let budget: u64 = ns.length + edg.length + 1u64;
-        reach_dfs(ns, edg, w, 1u64, budget);
-        verify_reach(w, 0u64, ns.length)
+        zero_walk_states(workspace, 0u64, nodes_slice.length);
+        workspace.states[root_index] = 1u8;
+        workspace.stack_pkg[0] = root_index as u8;
+        let budget: u64 = nodes_slice.length + edge_count + 1u64;
+        reach_dfs(nodes_slice, edge_count, resolved_targets, workspace, 1u64, budget);
+        verify_reach(workspace, 0u64, nodes_slice.length)
 
         machine reach_dfs(
-            arr: @[ClosurePackageNode],
-            e: @[ClosureEdge],
-            ws_r: @mutable ClosureWalkWorkspace,
-            sp: u64,
+            nodes_arr: @[ClosurePackageNode],
+            edge_limit: u64,
+            targets: @[u8; 256],
+            workspace_ref: @mutable ClosureWalkWorkspace,
+            stack_depth: u64,
             budget: u64
         )
-            requires arr.length <= MAX_CLOSURE_NODES && sp <= MAX_CLOSURE_NODES
+            requires nodes_arr.length <= MAX_CLOSURE_NODES && edge_limit <= MAX_CLOSURE_EDGES && stack_depth <= MAX_CLOSURE_NODES
             terminates by budget
         {
-            transition sp == 0u64 || budget == 0u64 {
-                true -> {
-                },
+            transition stack_depth == 0u64 || budget == 0u64 {
+                true -> {},
                 false -> {
-                    let pkg: u64 = ws_r.stack_pkg[sp - 1u64] as u64;
-                    let next_sp: u64 = sp - 1u64;
-                    match pkg < arr.length {
-                        false -> reach_dfs(arr, e, ws_r, next_sp, budget - 1u64),
+                    let package_index: u64 = workspace_ref.stack_pkg[stack_depth - 1u64] as u64;
+                    let next_depth: u64 = stack_depth - 1u64;
+                    match package_index < nodes_arr.length {
+                        false -> reach_dfs(nodes_arr, edge_limit, targets, workspace_ref, next_depth, budget - 1u64),
                         true -> {
-                            let es: u64 = arr[pkg].edge_start;
-                            let ee: u64 = arr[pkg].edge_end;
-                            match es <= ee && ee <= e.length {
-                                false -> reach_dfs(arr, e, ws_r, next_sp, budget - 1u64),
+                            let edge_start: u64 = nodes_arr[package_index].edge_start;
+                            let edge_end: u64 = nodes_arr[package_index].edge_end;
+                            match edge_start <= edge_end && edge_end <= edge_limit && edge_end <= MAX_CLOSURE_EDGES {
+                                false -> reach_dfs(nodes_arr, edge_limit, targets, workspace_ref, next_depth, budget - 1u64),
                                 true -> {
-                                    let pushed_sp: u64 = push_neighbors(arr, e, ws_r, es, ee, next_sp);
-                                    reach_dfs(arr, e, ws_r, pushed_sp, budget - 1u64)
+                                    let pushed_depth: u64 = push_neighbors(nodes_arr.length, targets, workspace_ref, edge_start, edge_end, next_depth);
+                                    reach_dfs(nodes_arr, edge_limit, targets, workspace_ref, pushed_depth, budget - 1u64)
                                 }
                             }
                         }
@@ -623,89 +787,91 @@ public machine validate_closure_graph(
         }
 
         machine push_neighbors(
-            arr: @[ClosurePackageNode],
-            e: @[ClosureEdge],
-            ws_r: @mutable ClosureWalkWorkspace,
-            ei: u64,
-            ee: u64,
-            sp: u64
+            node_count: u64,
+            targets: @[u8; 256],
+            workspace_ref: @mutable ClosureWalkWorkspace,
+            edge_index: u64,
+            edge_end: u64,
+            stack_depth: u64
         ) -> u64
-            requires arr.length <= MAX_CLOSURE_NODES && ei <= ee && ee <= e.length && sp <= MAX_CLOSURE_NODES
+            requires node_count <= MAX_CLOSURE_NODES && edge_index <= edge_end && edge_end <= MAX_CLOSURE_EDGES && stack_depth <= MAX_CLOSURE_NODES
             ensures result <= MAX_CLOSURE_NODES
-            terminates by ee - ei
+            terminates by edge_end - edge_index
         {
-            transition ei < ee {
-                false -> sp,
+            transition edge_index < edge_end {
+                false -> stack_depth,
                 true -> {
-                    let tgt: u64 = find_node_linear(arr, e[ei].target_key, 0u64);
-                    match tgt < arr.length && ws_r.states[tgt] == 0u8 && sp < MAX_CLOSURE_NODES {
+                    let target_index: u64 = targets[edge_index] as u64;
+                    match target_index < node_count && workspace_ref.states[target_index] == 0u8 && stack_depth < MAX_CLOSURE_NODES {
                         true -> {
-                            ws_r.states[tgt] = 1u8;
-                            ws_r.stack_pkg[sp] = tgt as u8;
-                            push_neighbors(arr, e, ws_r, ei + 1u64, ee, sp + 1u64)
+                            workspace_ref.states[target_index] = 1u8;
+                            workspace_ref.stack_pkg[stack_depth] = target_index as u8;
+                            push_neighbors(node_count, targets, workspace_ref, edge_index + 1u64, edge_end, stack_depth + 1u64)
                         },
-                        false -> push_neighbors(arr, e, ws_r, ei + 1u64, ee, sp)
+                        false -> push_neighbors(node_count, targets, workspace_ref, edge_index + 1u64, edge_end, stack_depth)
                     }
                 }
             }
         }
 
         machine verify_reach(
-            ws_r: @ClosureWalkWorkspace,
-            idx: u64,
-            len: u64
+            workspace_ref: @ClosureWalkWorkspace,
+            node_index: u64,
+            node_count: u64
         ) -> u8
-            requires idx <= len && len <= MAX_CLOSURE_NODES
-            terminates by len - idx
+            requires node_index <= node_count && node_count <= MAX_CLOSURE_NODES
+            terminates by node_count - node_index
         {
-            transition idx < len {
+            transition node_index < node_count {
                 false -> CLOSURE_OK,
                 true ->
-                    match ws_r.states[idx] == 0u8 {
+                    match workspace_ref.states[node_index] == 0u8 {
                         true -> CLOSURE_ERR_UNREACHABLE,
-                        false -> verify_reach(ws_r, idx + 1u64, len)
+                        false -> verify_reach(workspace_ref, node_index + 1u64, node_count)
                     }
             }
         }
     }
 
     machine detect_cycle(
-        ns: @[ClosurePackageNode],
-        edg: @[ClosureEdge],
-        w: @mutable ClosureWalkWorkspace,
+        nodes_slice: @[ClosurePackageNode],
+        edge_count: u64,
+        resolved_targets: @[u8; 256],
+        workspace: @mutable ClosureWalkWorkspace,
         out: @mutable [u64]
     ) -> ClosureValidationResult
-        requires ns.length <= MAX_CLOSURE_NODES && edg.length <= MAX_CLOSURE_EDGES
+        requires nodes_slice.length <= MAX_CLOSURE_NODES && edge_count <= MAX_CLOSURE_EDGES
     {
-        zero_walk_states(w, 0u64, ns.length);
-        let step_budget: u64 = ns.length * 2u64 + edg.length + 1u64;
-        loop_roots(ns, edg, w, out, 0u64, step_budget)
+        zero_walk_states(workspace, 0u64, nodes_slice.length);
+        let step_budget: u64 = nodes_slice.length * 2u64 + edge_count + 1u64;
+        loop_roots(nodes_slice, edge_count, resolved_targets, workspace, out, 0u64, step_budget)
 
         machine loop_roots(
-            arr: @[ClosurePackageNode],
-            e: @[ClosureEdge],
-            ws_c: @mutable ClosureWalkWorkspace,
-            c_out: @mutable [u64],
-            root: u64,
+            nodes_arr: @[ClosurePackageNode],
+            edge_limit: u64,
+            targets: @[u8; 256],
+            workspace_ref: @mutable ClosureWalkWorkspace,
+            cycle_buffer: @mutable [u64],
+            root_index: u64,
             budget: u64
         ) -> ClosureValidationResult
-            requires arr.length <= MAX_CLOSURE_NODES && root <= arr.length
-            terminates by arr.length - root
+            requires nodes_arr.length <= MAX_CLOSURE_NODES && edge_limit <= MAX_CLOSURE_EDGES && root_index <= nodes_arr.length
+            terminates by nodes_arr.length - root_index
         {
-            transition root < arr.length {
+            transition root_index < nodes_arr.length {
                 false -> ClosureValidationResult { status: CLOSURE_OK, cycle_len: 0u64 },
                 true ->
-                    match ws_c.states[root] != 0u8 {
-                        true -> loop_roots(arr, e, ws_c, c_out, root + 1u64, budget),
+                    match workspace_ref.states[root_index] != 0u8 {
+                        true -> loop_roots(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, root_index + 1u64, budget),
                         false -> {
-                            ws_c.states[root] = 1u8;
-                            ws_c.stack_pkg[0] = root as u8;
-                            ws_c.stack_next[0] = arr[root].edge_start;
-                            ws_c.stack_end[0] = arr[root].edge_end;
-                            let res: ClosureValidationResult = cycle_dfs(arr, e, ws_c, c_out, 1u64, budget);
-                            match res.status != CLOSURE_OK {
-                                true -> res,
-                                false -> loop_roots(arr, e, ws_c, c_out, root + 1u64, budget)
+                            workspace_ref.states[root_index] = 1u8;
+                            workspace_ref.stack_pkg[0] = root_index as u8;
+                            workspace_ref.stack_next[0] = nodes_arr[root_index].edge_start;
+                            workspace_ref.stack_end[0] = nodes_arr[root_index].edge_end;
+                            let cycle_res: ClosureValidationResult = cycle_dfs(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, 1u64, budget);
+                            match cycle_res.status != CLOSURE_OK {
+                                true -> cycle_res,
+                                false -> loop_roots(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, root_index + 1u64, budget)
                             }
                         }
                     }
@@ -713,58 +879,66 @@ public machine validate_closure_graph(
         }
 
         machine cycle_dfs(
-            arr: @[ClosurePackageNode],
-            e: @[ClosureEdge],
-            ws_c: @mutable ClosureWalkWorkspace,
-            c_out: @mutable [u64],
-            sp: u64,
+            nodes_arr: @[ClosurePackageNode],
+            edge_limit: u64,
+            targets: @[u8; 256],
+            workspace_ref: @mutable ClosureWalkWorkspace,
+            cycle_buffer: @mutable [u64],
+            stack_depth: u64,
             budget: u64
         ) -> ClosureValidationResult
-            requires arr.length <= MAX_CLOSURE_NODES && sp <= MAX_CLOSURE_NODES
+            requires nodes_arr.length <= MAX_CLOSURE_NODES && edge_limit <= MAX_CLOSURE_EDGES && stack_depth <= MAX_CLOSURE_NODES
             terminates by budget
         {
-            transition sp == 0u64 || budget == 0u64 {
+            transition stack_depth == 0u64 || budget == 0u64 {
                 true -> ClosureValidationResult { status: CLOSURE_OK, cycle_len: 0u64 },
                 false -> {
-                    let top: u64 = sp - 1u64;
-                    let next_e: u64 = ws_c.stack_next[top];
-                    let end_e: u64 = ws_c.stack_end[top];
-                    match next_e < end_e && next_e < e.length {
+                    let top_index: u64 = stack_depth - 1u64;
+                    let next_edge: u64 = workspace_ref.stack_next[top_index];
+                    let end_edge: u64 = workspace_ref.stack_end[top_index];
+                    match next_edge < end_edge && next_edge < edge_limit {
                         false -> {
-                            let pkg: u64 = ws_c.stack_pkg[top] as u64;
-                            match pkg < MAX_CLOSURE_NODES {
+                            let package_index: u64 = workspace_ref.stack_pkg[top_index] as u64;
+                            match package_index < MAX_CLOSURE_NODES {
                                 true -> {
-                                    ws_c.states[pkg] = 2u8;
+                                    workspace_ref.states[package_index] = 2u8;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
-                            cycle_dfs(arr, e, ws_c, c_out, top, budget - 1u64)
+                            cycle_dfs(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, top_index, budget - 1u64)
                         },
                         true -> {
-                            ws_c.stack_next[top] = next_e + 1u64;
-                            let tgt: u64 = find_node_linear(arr, e[next_e].target_key, 0u64);
-                            match tgt >= arr.length {
-                                true -> cycle_dfs(arr, e, ws_c, c_out, sp, budget - 1u64),
+                            workspace_ref.stack_next[top_index] = next_edge + 1u64;
+                            let target_index: u64 = targets[next_edge] as u64;
+                            match target_index >= nodes_arr.length || target_index >= MAX_CLOSURE_NODES {
+                                true -> cycle_dfs(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, stack_depth, budget - 1u64),
                                 false ->
-                                    match ws_c.states[tgt] == 1u8 {
+                                    match workspace_ref.states[target_index] == 1u8 {
                                         true -> {
-                                            let start_pos: u64 = find_in_stack(ws_c, tgt as u8, 0u64, sp);
-                                            let written: u64 = emit_cycle(arr, ws_c, c_out, start_pos, sp, tgt, 0u64);
+                                            let start_pos: u64 = find_in_stack(workspace_ref, target_index as u8, 0u64, stack_depth);
+                                            let written: u64 = emit_cycle(nodes_arr, workspace_ref, cycle_buffer, start_pos, stack_depth, target_index, 0u64);
                                             ClosureValidationResult { status: CLOSURE_ERR_CYCLE, cycle_len: written }
                                         },
                                         false ->
-                                            match ws_c.states[tgt] == 2u8 {
-                                                true -> cycle_dfs(arr, e, ws_c, c_out, sp, budget - 1u64),
+                                            match workspace_ref.states[target_index] == 2u8 {
+                                                true -> cycle_dfs(nodes_arr, edge_limit, targets, workspace_ref, cycle_buffer, stack_depth, budget - 1u64),
                                                 false ->
-                                                    match sp >= MAX_CLOSURE_NODES {
+                                                    match stack_depth >= MAX_CLOSURE_NODES {
                                                         true -> ClosureValidationResult { status: CLOSURE_ERR_CAPACITY, cycle_len: 0u64 },
                                                         false -> {
-                                                            ws_c.states[tgt] = 1u8;
-                                                            ws_c.stack_pkg[sp] = tgt as u8;
-                                                            ws_c.stack_next[sp] = arr[tgt].edge_start;
-                                                            ws_c.stack_end[sp] = arr[tgt].edge_end;
-                                                            cycle_dfs(arr, e, ws_c, c_out, sp + 1u64, budget - 1u64)
+                                                            workspace_ref.states[target_index] = 1u8;
+                                                            workspace_ref.stack_pkg[stack_depth] = target_index as u8;
+                                                            workspace_ref.stack_next[stack_depth] = nodes_arr[target_index].edge_start;
+                                                            workspace_ref.stack_end[stack_depth] = nodes_arr[target_index].edge_end;
+                                                            cycle_dfs(
+                                                                nodes_arr,
+                                                                edge_limit,
+                                                                targets,
+                                                                workspace_ref,
+                                                                cycle_buffer,
+                                                                stack_depth + 1u64,
+                                                                budget - 1u64
+                                                            )
                                                         }
                                                     }
                                             }
@@ -867,8 +1041,7 @@ public machine build_shortest_paths(
         terminates by len - idx
     {
         transition idx < len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 t.parent_req[idx] = PARENT_NONE;
                 t.parent_edge[idx] = PARENT_NONE;
@@ -979,8 +1152,7 @@ public machine reconstruct_dependency_path(
                                 true -> {
                                     reverse_prefix(out_edges, 0u64, written - 1u64);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             PathResult { status: PATH_OK, step_count: written }
                         }
@@ -1055,8 +1227,7 @@ public machine reconstruct_dependency_path(
         terminates by hi
     {
         transition lo < hi {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let tmp: u64 = out[lo];
                 out[lo] = out[hi];
@@ -1115,8 +1286,7 @@ public machine compute_dependency_first_order(
         terminates by len - idx
     {
         transition idx < len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 w.visited[idx] = 0u8;
                 clear_visited(w, idx + 1u64, len)

@@ -50,8 +50,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -441,6 +440,114 @@ public machine test_closure_validation_and_canonical_walk(
     );
     assert_true(cyc_res.status == |cg|::CLOSURE_ERR_CYCLE && cyc_res.cycle_len == 3u64);
     assert_true(bufs.cycle_out[0] == 20u64 && bufs.cycle_out[1] == 30u64 && bufs.cycle_out[2] == 20u64);
+
+    // Unsorted node order fallback: valid graph [30, 10, 20] with 10 -> 30, 10 -> 20, 20 -> 30.
+    let unsorted_edges: [|cg|::ClosureEdge; 3] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            dependency_index: 0u64,
+            alias_hash: 9u64,
+            target_key: 30u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 2u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 20u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 0u64,
+            alias_hash: 3u64,
+            target_key: 30u64
+        }
+    ];
+    let unsorted_nodes: [|cg|::ClosurePackageNode; 3] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 30u64,
+            resolution_hash: 300u64,
+            edge_start: 3u64,
+            edge_end: 3u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 2u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 20u64,
+            resolution_hash: 200u64,
+            edge_start: 2u64,
+            edge_end: 3u64
+        }
+    ];
+    let unsorted_ok: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @unsorted_nodes[..],
+        @unsorted_edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(unsorted_ok.status == |cg|::CLOSURE_OK && unsorted_ok.cycle_len == 0u64);
+
+    // Unsorted 3-edge duplicate alias on requester 10: (Build, 9), (Product, 2), (Build, 9).
+    let unsorted_dup_alias_edges: [|cg|::ClosureEdge; 3] = [
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            dependency_index: 0u64,
+            alias_hash: 9u64,
+            target_key: 30u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            dependency_index: 1u64,
+            alias_hash: 2u64,
+            target_key: 20u64
+        },
+        |cg|::ClosureEdge {
+            requester_key: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            dependency_index: 2u64,
+            alias_hash: 9u64,
+            target_key: 20u64
+        }
+    ];
+    let unsorted_dup_alias_nodes: [|cg|::ClosurePackageNode; 3] = [
+        |cg|::ClosurePackageNode {
+            key_hash: 10u64,
+            resolution_hash: 100u64,
+            edge_start: 0u64,
+            edge_end: 3u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 20u64,
+            resolution_hash: 200u64,
+            edge_start: 3u64,
+            edge_end: 3u64
+        },
+        |cg|::ClosurePackageNode {
+            key_hash: 30u64,
+            resolution_hash: 300u64,
+            edge_start: 3u64,
+            edge_end: 3u64
+        }
+    ];
+    let unsorted_dup_alias_res: |cg|::ClosureValidationResult = |cg|::validate_closure_graph(
+        |cg|::ROLE_PACKAGE,
+        10u64,
+        @unsorted_dup_alias_nodes[..],
+        @unsorted_dup_alias_edges[..],
+        @mutable bufs.walk_ws,
+        @mutable bufs.cycle_out[..]
+    );
+    assert_true(unsorted_dup_alias_res.status == |cg|::CLOSURE_ERR_DUPLICATE_ALIAS);
 }
 
 public machine test_shortest_paths_and_dependency_first_order(
