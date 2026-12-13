@@ -756,7 +756,7 @@ fn exact_selected_synchronous_plans<'plan>(
         selected.push(plan);
     }
 
-    let mut seen_schemas = Vec::with_capacity(selected.len());
+    let mut seen_schemas = SeenSchemaSlots::with_capacity(selected.len());
     for plan in &selected {
         if plan
             .schema
@@ -770,22 +770,11 @@ fn exact_selected_synchronous_plans<'plan>(
             continue;
         }
         let schema_identity = plan.schema.selection_slot_identity();
-        if seen_schemas
-            .last()
-            .is_none_or(|last| *last < schema_identity)
-        {
-            seen_schemas.push(schema_identity);
-        } else {
-            match seen_schemas.binary_search(&schema_identity) {
-                Ok(_) => {
-                    diagnostics.push(diagnostics::Diagnostic::error(format!(
-                        "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
-                        plan.schema.identity_text(plan.schema.declaration.trait_name),
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
-                    continue;
-                }
-                Err(pos) => seen_schemas.insert(pos, schema_identity),
-            }
+        if !seen_schemas.insert(schema_identity) {
+            diagnostics.push(diagnostics::Diagnostic::error(format!(
+                "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
+                plan.schema.identity_text(plan.schema.declaration.trait_name),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
         }
     }
 
@@ -793,6 +782,107 @@ fn exact_selected_synchronous_plans<'plan>(
         Ok(selected)
     } else {
         Err(diagnostics)
+    }
+}
+
+type SchemaSlotKey<'a> = (
+    Option<semantic_vocabulary::PackageKeyIdentity>,
+    &'a str,
+    Option<&'a str>,
+);
+
+struct SchemaSlotHasher(u64);
+
+impl std::hash::Hasher for SchemaSlotHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+fn hash_schema_slot(key: &SchemaSlotKey<'_>) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = SchemaSlotHasher(0xcbf2_9ce4_8422_2325);
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Inline-first open-addressed set detecting duplicate selected schema slots.
+struct SeenSchemaSlots<'a> {
+    entries: Vec<(u64, SchemaSlotKey<'a>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'a> SeenSchemaSlots<'a> {
+    const INLINE_LIMIT: usize = 16;
+
+    fn with_capacity(expected: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(expected),
+            slots: None,
+        }
+    }
+
+    fn insert(&mut self, key: SchemaSlotKey<'a>) -> bool {
+        let hash = hash_schema_slot(&key);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, existing)| *entry_hash == hash && *existing == key)
+            {
+                return false;
+            }
+            self.entries.push((hash, key));
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, existing) = &self.entries[entry_index];
+                    if *entry_hash == hash && *existing == key {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, key));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
 }
 
@@ -972,5 +1062,21 @@ mod tests {
                 linear_first.map(|(i, p)| (i, p.name.as_str()))
             );
         }
+    }
+
+    #[test]
+    fn seen_schema_slots_promotes_past_inline_limit_and_detects_duplicates() {
+        let names: Vec<String> = (0..24).map(|step| format!("Schema_{step:02}")).collect();
+        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0x33; 32]).unwrap();
+        let mut seen = SeenSchemaSlots::with_capacity(names.len());
+        for (step, name) in names.iter().enumerate().rev() {
+            let key = (Some(pkg), name.as_str(), (step % 2 == 0).then_some("App"));
+            assert!(seen.insert(key));
+            assert!(!seen.insert(key));
+        }
+        assert!(seen.slots.is_some());
+        assert_eq!(seen.entries.len(), 24);
+        assert!(!seen.insert((Some(pkg), names[0].as_str(), Some("App"))));
+        assert!(seen.insert((Some(pkg), names[0].as_str(), None)));
     }
 }

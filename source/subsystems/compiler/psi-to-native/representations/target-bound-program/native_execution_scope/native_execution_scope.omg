@@ -231,40 +231,95 @@ machine asm_ret_is_sorted(
     }
 }
 
-machine insert_asm_ret_step(
+machine asm_ret_heap_sift_down(
     arr: @mutable [AssemblyCallingPlan; 16],
-    j: u64,
-    key: AssemblyCallingPlan
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.machine_id < arr[j - 1].machine_id {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_asm_ret_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                        true ->
+                            match arr[left_child].machine_id < arr[right_child].machine_id {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match arr[root_index].machine_id < arr[best_child].machine_id {
+                        true -> {
+                            let tmp: AssemblyCallingPlan = arr[root_index];
+                            arr[root_index] = arr[best_child];
+                            arr[best_child] = tmp;
+                            asm_ret_heap_sift_down(arr, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine sort_asm_ret_loop(
+machine asm_ret_heap_build(
     arr: @mutable [AssemblyCallingPlan; 16],
-    i: u64,
-    n: u64
+    len: u64,
+    remaining_parents: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires len <= 16u64 && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition i < n {
-        true -> {
-            let key: AssemblyCallingPlan = arr[i];
-            insert_asm_ret_step(arr, i, key);
-            sort_asm_ret_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            asm_ret_heap_sift_down(arr, parent_index, len, len);
+            asm_ret_heap_build(arr, len, parent_index)
+        }
+    }
+}
+
+machine asm_ret_heap_extract(
+    arr: @mutable [AssemblyCallingPlan; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_item: AssemblyCallingPlan = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = max_item;
+            asm_ret_heap_sift_down(arr, 0u64, last_index, last_index);
+            asm_ret_heap_extract(arr, last_index)
+        }
+    }
+}
+
+machine sort_asm_ret_heapsort(
+    arr: @mutable [AssemblyCallingPlan; 16],
+    len: u64
+)
+    requires len <= 16u64
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            asm_ret_heap_build(arr, len, len / 2u64);
+            asm_ret_heap_extract(arr, len);
         }
     }
 }
@@ -318,40 +373,95 @@ machine asm_hw_is_sorted(
     }
 }
 
-machine insert_asm_hw_step(
+machine asm_hw_heap_sift_down(
     arr: @mutable [AssemblyHardwareEntryPlan; 16],
-    j: u64,
-    key: AssemblyHardwareEntryPlan
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.machine_id < arr[j - 1].machine_id {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_asm_hw_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                        true ->
+                            match arr[left_child].machine_id < arr[right_child].machine_id {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match arr[root_index].machine_id < arr[best_child].machine_id {
+                        true -> {
+                            let tmp: AssemblyHardwareEntryPlan = arr[root_index];
+                            arr[root_index] = arr[best_child];
+                            arr[best_child] = tmp;
+                            asm_hw_heap_sift_down(arr, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine sort_asm_hw_loop(
+machine asm_hw_heap_build(
     arr: @mutable [AssemblyHardwareEntryPlan; 16],
-    i: u64,
-    n: u64
+    len: u64,
+    remaining_parents: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires len <= 16u64 && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition i < n {
-        true -> {
-            let key: AssemblyHardwareEntryPlan = arr[i];
-            insert_asm_hw_step(arr, i, key);
-            sort_asm_hw_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            asm_hw_heap_sift_down(arr, parent_index, len, len);
+            asm_hw_heap_build(arr, len, parent_index)
+        }
+    }
+}
+
+machine asm_hw_heap_extract(
+    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_item: AssemblyHardwareEntryPlan = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = max_item;
+            asm_hw_heap_sift_down(arr, 0u64, last_index, last_index);
+            asm_hw_heap_extract(arr, last_index)
+        }
+    }
+}
+
+machine sort_asm_hw_heapsort(
+    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    len: u64
+)
+    requires len <= 16u64
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            asm_hw_heap_build(arr, len, len / 2u64);
+            asm_hw_heap_extract(arr, len);
         }
     }
 }
@@ -405,40 +515,95 @@ machine workers_is_sorted(
     }
 }
 
-machine insert_worker_step(
+machine worker_heap_sift_down(
     arr: @mutable [PreparedWorkerRow; 16],
-    j: u64,
-    key: PreparedWorkerRow
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
 )
-    requires j < 16
-    terminates by j
+    requires heap_len <= 16u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.preparation_boundary < arr[j - 1].preparation_boundary {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_worker_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 16u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                        true ->
+                            match arr[left_child].preparation_boundary < arr[right_child].preparation_boundary {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match arr[root_index].preparation_boundary < arr[best_child].preparation_boundary {
+                        true -> {
+                            let tmp: PreparedWorkerRow = arr[root_index];
+                            arr[root_index] = arr[best_child];
+                            arr[best_child] = tmp;
+                            worker_heap_sift_down(arr, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine sort_workers_loop(
+machine worker_heap_build(
     arr: @mutable [PreparedWorkerRow; 16],
-    i: u64,
-    n: u64
+    len: u64,
+    remaining_parents: u64
 )
-    requires i <= n && n <= 16
-    terminates by n - i
+    requires len <= 16u64 && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition i < n {
-        true -> {
-            let key: PreparedWorkerRow = arr[i];
-            insert_worker_step(arr, i, key);
-            sort_workers_loop(arr, i + 1, n)
-        },
-        _ -> {
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            worker_heap_sift_down(arr, parent_index, len, len);
+            worker_heap_build(arr, len, parent_index)
+        }
+    }
+}
+
+machine worker_heap_extract(
+    arr: @mutable [PreparedWorkerRow; 16],
+    heap_len: u64
+)
+    requires heap_len <= 16u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_item: PreparedWorkerRow = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = max_item;
+            worker_heap_sift_down(arr, 0u64, last_index, last_index);
+            worker_heap_extract(arr, last_index)
+        }
+    }
+}
+
+machine sort_workers_heapsort(
+    arr: @mutable [PreparedWorkerRow; 16],
+    len: u64
+)
+    requires len <= 16u64
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            worker_heap_build(arr, len, len / 2u64);
+            worker_heap_extract(arr, len);
         }
     }
 }
@@ -694,29 +859,25 @@ public machine bind_target_reach(
 
     mutable asm_rets: [AssemblyCallingPlan; 16] = input.asm_returns;
     match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets, 1, asm_ret_n) {
-        true -> sort_asm_ret_loop(@mutable asm_rets, 1, asm_ret_n),
-        _ -> {
-        }
+        true -> sort_asm_ret_heapsort(@mutable asm_rets, asm_ret_n),
+        _ -> {}
     };
     mutable asm_hws: [AssemblyHardwareEntryPlan; 16] = input.asm_hw_entries;
     match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws, 1, asm_hw_n) {
-        true -> sort_asm_hw_loop(@mutable asm_hws, 1, asm_hw_n),
-        _ -> {
-        }
+        true -> sort_asm_hw_heapsort(@mutable asm_hws, asm_hw_n),
+        _ -> {}
     };
     mutable workers: [PreparedWorkerRow; 16] = input.workers;
     mutable workers_ok: bool = true;
     match workers_n > 0 {
         true -> {
             match workers_n > 1 && !workers_is_sorted(@workers, 1, workers_n) {
-                true -> sort_workers_loop(@mutable workers, 1, workers_n),
-                _ -> {
-                }
+                true -> sort_workers_heapsort(@mutable workers, workers_n),
+                _ -> {}
             };
             workers_ok = workers_valid_loop(@workers, 0, workers_n, input.artifact_id, @input.emitted_boundaries, em_b_n, @input.emitted_machines, em_m_n);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition !workers_ok {
         true -> {
