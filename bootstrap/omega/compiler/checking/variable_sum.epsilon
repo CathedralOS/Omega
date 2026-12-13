@@ -215,7 +215,15 @@ machine OmegaScalarCompiler::sum_cancelled(@mutable self, state: i32, part: i32,
     let value: i32 = self.immutable_value_source(part);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[value].payload0])
         _ -> return 0
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
+            _ -> return 0
+        }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
         return (self.same_sum_operand(state, row.left, limit) == 1) &&
@@ -275,7 +283,8 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
 }
 
 // Return an entry ceiling slot `ceiling` proved to satisfy `left + right <= ceiling`
-// (or `< ceiling` when `strict_needed == 1`) from an entry `VariableSum` bound.
+// (or `< ceiling` when `strict_needed == 1`) from an entry `VariableSum` bound or
+// `Equation(Difference(hi, lo))` bound (`span == hi - lo` <=> `lo + span == hi`).
 machine OmegaScalarCompiler::variable_sum_upper_slot(
     @mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32,
@@ -295,18 +304,42 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
     }
     machine fact(index: i32, lslot: i32, rslot: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::VariableSum{ceiling, order} -> check(index, lslot, rslot, row, ceiling, order)
+            OmegaEntryBoundKind::VariableSum{ceiling, order} -> check(index, lslot, rslot, row.root, row.right, ceiling, order)
+            OmegaEntryBoundKind::Equation{term} -> eq_diff(index, lslot, rslot, row.root, self.equation_terms[term])
             _ -> next(index + 1, lslot, rslot)
         }
     }
-    machine check(index: i32, lslot: i32, rslot: i32, row: OmegaEntryBound, ceiling: i32, order: OmegaSumRelation) {
+    machine eq_diff(index: i32, lslot: i32, rslot: i32, span_slot: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Difference{hi_term, lo_term} -> eq_hi(index, lslot, rslot, span_slot,
+                self.equation_terms[hi_term], self.equation_terms[lo_term])
+            _ -> next(index + 1, lslot, rslot)
+        }
+    }
+    machine eq_hi(index: i32, lslot: i32, rslot: i32, span_slot: i32,
+        hi_node: OmegaEquationTerm, lo_node: OmegaEquationTerm) {
+        transition hi_node {
+            OmegaEquationTerm::Parameter{slot} -> eq_lo(index, lslot, rslot, span_slot, slot, lo_node)
+            _ -> next(index + 1, lslot, rslot)
+        }
+    }
+    machine eq_lo(index: i32, lslot: i32, rslot: i32, span_slot: i32,
+        hi_slot: i32, lo_node: OmegaEquationTerm) {
+        transition lo_node {
+            OmegaEquationTerm::Parameter{slot} -> check(index, lslot, rslot, slot, span_slot, hi_slot, OmegaSumRelation::Equal)
+            _ -> next(index + 1, lslot, rslot)
+        }
+    }
+    machine check(index: i32, lslot: i32, rslot: i32, a_slot: i32, b_slot: i32, ceiling: i32, order: OmegaSumRelation) {
         let need_strict: i32 = (strict_needed == 1) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 0);
         transition ((max_width == 0) || (omega_unsigned_width(self.parameter_types[ceiling]) <= max_width)) &&
+            (self.preserve_entry_place(state, before, a_slot, 0) == 1) &&
+            (self.preserve_entry_place(state, before, b_slot, 0) == 1) &&
             (self.preserve_entry_place(state, before, ceiling, 0) == 1) &&
-            (((lslot == row.root) && (self.expr_below_entry_slot(source, state, before, right, row.right, guard, truth, need_strict) == 1)) ||
-             ((lslot == row.right) && (self.expr_below_entry_slot(source, state, before, right, row.root, guard, truth, need_strict) == 1)) ||
-             ((rslot == row.root) && (self.expr_below_entry_slot(source, state, before, left, row.right, guard, truth, need_strict) == 1)) ||
-             ((rslot == row.right) && (self.expr_below_entry_slot(source, state, before, left, row.root, guard, truth, need_strict) == 1))) {
+            (((lslot == a_slot) && (self.expr_below_entry_slot(source, state, before, right, b_slot, guard, truth, need_strict) == 1)) ||
+             ((lslot == b_slot) && (self.expr_below_entry_slot(source, state, before, right, a_slot, guard, truth, need_strict) == 1)) ||
+             ((rslot == a_slot) && (self.expr_below_entry_slot(source, state, before, left, b_slot, guard, truth, need_strict) == 1)) ||
+             ((rslot == b_slot) && (self.expr_below_entry_slot(source, state, before, left, a_slot, guard, truth, need_strict) == 1))) {
             true -> return ceiling
             _ -> next(index + 1, lslot, rslot)
         }

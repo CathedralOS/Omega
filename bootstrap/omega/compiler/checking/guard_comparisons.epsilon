@@ -33,6 +33,7 @@ data OmegaGuardGoal {
     case PlaceModuloEqual(root: i32, offset: i32, field: i32, divisor: i32, remainder: i32);
     case ValuesNotEqual(state: i32, left: i32, right: i32);
     case SumBelowCell(state: i32, a: i32, b: i32, limit_slot: i32, limit_offset: i32, strength: i32);
+    case SliceTermReverse(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -463,9 +464,11 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
-            return self.prove_sum_from_difference(left, right, width, subject, other)
+            return self.prove_sum_from_difference(left, right, width, subject, other,
+                0, strict, scope, scope_truth, depth, use_active, stable_only)
         OmegaGuardGoal::SumStrictWithinCarrier{left, right, width} ->
-            return (strict == 1) && (self.prove_sum_from_difference(left, right, width, subject, other) == 1)
+            return self.prove_sum_from_difference(left, right, width, subject, other,
+                1, strict, scope, scope_truth, depth, use_active, stable_only)
         _ -> more()
     }
     machine more() {
@@ -527,6 +530,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 return self.guard_signed_i64_fits_binary(op, left, right, subject, other)
             OmegaGuardGoal::SumBelowCell{state, a, b, limit_slot, limit_offset, strength} ->
                 return (strict >= strength) && (self.guard_sum_below_cell(state, a, b, limit_slot, limit_offset, subject, other) == 1)
+            OmegaGuardGoal::SliceTermReverse{state, term, slice, slice_offset, bindings, width} ->
+                return self.guard_slice_term(state, term, slice, slice_offset, bindings, width, other, subject)
             _ -> return 0
         }
     }
@@ -1429,17 +1434,27 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
 // If a <= limit - b, the mathematical sum a+b fits wherever limit fits.
 // The subtraction must already have passed its own Exact underflow check.
 machine OmegaScalarCompiler::prove_sum_from_difference(
-    @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32
+    @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32,
+    strength: i32, strict: i32, scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     let value: i32 = self.immutable_value_source(other);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
         _ -> return 0
+    }
+    machine word_sub(value: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(value, row)
+            _ -> return 0
+        }
     }
     machine difference(value: i32, row: OmegaBinaryExpressionSyntax) {
         // A stored difference still bounds the original addend. Re-reading
         // a mutable home after capture would compare a different value.
-        transition (value == other) || (self.sum_operand(self.value_states[other], row.right) >= 0) {
+        transition (value == other) || (self.sum_operand(self.value_states[other], row.right) >= 0) ||
+            (self.stable_predicate(self.value_states[other], row.right) == 1) {
             true -> word(row)
             _ -> return 0
         }
@@ -1447,7 +1462,12 @@ machine OmegaScalarCompiler::prove_sum_from_difference(
     machine word(row: OmegaBinaryExpressionSyntax) {
         let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
         transition (bits > 0) && (bits <= width) {
-            true -> return self.same_sum_places(left, right, subject, row.right)
+            true -> return ((strict >= strength) && (self.same_sum_places(left, right, subject, row.right) == 1)) ||
+                ((depth > 0) &&
+                    (((self.same_sum_place_at(row.right, left, 0, -1) == 1) &&
+                      (self.transitive_guard_lower_ordered(right, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                     ((self.same_sum_place_at(row.right, right, 0, -1) == 1) &&
+                      (self.transitive_guard_lower_ordered(left, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1))))
             _ -> return 0
         }
     }
@@ -2149,36 +2169,42 @@ machine OmegaScalarCompiler::guard_sum_at_length(
         }
     }
     machine symbolic_sum(row: OmegaBinaryExpressionSyntax, base_strict: i32) {
-        transition base_strict >= strength {
-            true -> sum_kind(self.immutable_value_source(index), row.right)
+        transition (base_strict >= strength) || (depth > 0) {
+            true -> sum_kind(self.immutable_value_source(index), row.right, base_strict)
             _ -> return 0
         }
     }
-    machine sum_kind(sum: i32, sub: i32) {
+    machine sum_kind(sum: i32, sub: i32, base_strict: i32) {
         transition self.value_kinds[sum] {
-            OmegaCheckedValueKind::ExactAddition -> sum_check(sum, self.parser.binary_expressions[self.value_payloads[sum]], sub)
-            OmegaCheckedValueKind::ExactWordArithmetic -> sum_word(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0], sub)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> sum_word(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0], sub)
+            OmegaCheckedValueKind::ExactAddition -> sum_check(sum, self.parser.binary_expressions[self.value_payloads[sum]], sub, base_strict)
+            OmegaCheckedValueKind::ExactWordArithmetic -> sum_word(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0], sub, base_strict)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sum_word(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0], sub, base_strict)
             _ -> return 0
         }
     }
-    machine sum_word(origin: i32, row: OmegaBinaryExpressionSyntax, sub: i32) {
+    machine sum_word(origin: i32, row: OmegaBinaryExpressionSyntax, sub: i32, base_strict: i32) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> sum_check(origin, row, sub)
+            OmegaBinaryOperatorKind::Add -> sum_check(origin, row, sub, base_strict)
             _ -> return 0
         }
     }
-    machine sum_check(origin: i32, row: OmegaBinaryExpressionSyntax, sub: i32) {
+    machine sum_check(origin: i32, row: OmegaBinaryExpressionSyntax, sub: i32, base_strict: i32) {
         transition (origin == index) ||
             ((self.stable_predicate(self.value_states[origin], row.left) == 1) &&
              (self.stable_predicate(self.value_states[origin], row.right) == 1)) {
-            true -> match_addends(row, sub)
+            true -> match_addends(row, sub, base_strict)
             _ -> return 0
         }
     }
-    machine match_addends(row: OmegaBinaryExpressionSyntax, sub: i32) {
-        return ((self.same_unsigned_value(row.left, subject) == 1) && (self.same_unsigned_value(row.right, sub) == 1)) ||
-            ((self.same_unsigned_value(row.right, subject) == 1) && (self.same_unsigned_value(row.left, sub) == 1));
+    machine match_addends(row: OmegaBinaryExpressionSyntax, sub: i32, base_strict: i32) {
+        let l_is_sub: i32 = (self.same_unsigned_value(row.left, sub) == 1) || (self.same_scalar_place(row.left, sub) == 1);
+        let r_is_sub: i32 = (self.same_unsigned_value(row.right, sub) == 1) || (self.same_scalar_place(row.right, sub) == 1);
+        let l_is_subj: i32 = (self.same_unsigned_value(row.left, subject) == 1) || (self.same_scalar_place(row.left, subject) == 1);
+        let r_is_subj: i32 = (self.same_unsigned_value(row.right, subject) == 1) || (self.same_scalar_place(row.right, subject) == 1);
+        return ((base_strict >= strength) && ((l_is_subj && r_is_sub) || (r_is_subj && l_is_sub))) ||
+            ((depth > 0) &&
+                ((l_is_sub && (self.transitive_guard_lower_ordered(row.right, subject, strength, base_strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                 (r_is_sub && (self.transitive_guard_lower_ordered(row.left, subject, strength, base_strict, scope, scope_truth, use_active, stable_only) == 1))));
     }
 }
 

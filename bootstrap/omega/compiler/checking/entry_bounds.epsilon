@@ -93,14 +93,23 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine equality(row: OmegaBinaryExpressionSyntax) {
-        transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
-            true -> pair(row.left, row.right, OmegaEntryBoundKind::EqualOrder)
+        let rslice: i32 = self.slice_length_cell(source, state_index, 0, row.right);
+        transition rslice >= 0 {
+            true -> right_slice_eq(row, rslice)
             _ -> other_side(row)
         }
     }
+    machine right_slice_eq(row: OmegaBinaryExpressionSyntax, rslice: i32) {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Binary -> return self.decode_slice_diff_equality(source, state_index,
+                rslice, self.parser.binary_expressions[self.parser.expressions[row.left].payload0], row.operator_start)
+            _ -> pair(row.left, row.right, OmegaEntryBoundKind::EqualOrder)
+        }
+    }
     machine other_side(row: OmegaBinaryExpressionSyntax) {
-        transition self.slice_length_cell(source, state_index, 0, row.left) >= 0 {
-            true -> left_slice_eq(row, self.u64_index_parameter(source, state_index, 0, row.right))
+        let lslice: i32 = self.slice_length_cell(source, state_index, 0, row.left);
+        transition lslice >= 0 {
+            true -> left_slice_eq(row, lslice, self.u64_index_parameter(source, state_index, 0, row.right))
             _ -> equality_dispatch(row, self.unsigned_formal(source, state_index, 0, row.left, 1))
         }
     }
@@ -130,9 +139,16 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             _ -> return self.decode_unsigned_equality(source, state_index, row)
         }
     }
-    machine left_slice_eq(row: OmegaBinaryExpressionSyntax, right_param: i32) {
+    machine left_slice_eq(row: OmegaBinaryExpressionSyntax, lslice: i32, right_param: i32) {
         transition right_param >= 0 {
             true -> pair(row.right, row.left, OmegaEntryBoundKind::EqualOrder)
+            _ -> left_slice_eq_rhs(row, lslice)
+        }
+    }
+    machine left_slice_eq_rhs(row: OmegaBinaryExpressionSyntax, lslice: i32) {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Binary -> return self.decode_slice_diff_equality(source, state_index,
+                lslice, self.parser.binary_expressions[self.parser.expressions[row.right].payload0], row.operator_start)
             _ -> subject(row)
         }
     }
@@ -1222,6 +1238,14 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine upper_subrange_end(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition (sub.end >= 0) &&
             (self.prove_word_ceiling(source, state_index, before, sub.end,
+                bound.maximum, bound.ceiling_high, guard, truth) == 1) {
+            true -> requirement(index + 1)
+            _ -> upper_subrange_exact(index, bound, argument, self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine upper_subrange_exact(index: i32, bound: OmegaEntryBound, argument: i32, len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_word_ceiling(source, state_index, before, len_expr,
                 bound.maximum, bound.ceiling_high, guard, truth) == 1) {
             true -> requirement(index + 1)
             _ -> upper_known_slice(index, bound, self.known_slice_length(source, argument))

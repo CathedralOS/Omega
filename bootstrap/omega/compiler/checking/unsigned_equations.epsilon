@@ -398,6 +398,64 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
             OmegaEquationHead::Difference{x, y} ->
                 return (self.match_equation_term(state, left, x, bindings) == 1) &&
                     (self.match_equation_term(state, right, y, bindings) == 1)
+            _ -> difference_call(left, right)
+        }
+    }
+    machine difference_call(left: i32, right: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> difference_zero(left, right, first, count, target)
+            _ -> return 0
+        }
+    }
+    machine difference_zero(left: i32, right: i32, first: i32, count: i32, target: i32) {
+        transition self.evaluate_equation_term(right, first, count, target) == 0 {
+            true -> return self.match_equation_term(state, left, actual, bindings)
+            _ -> difference_inv_actual(left, right, first, count, target)
+        }
+    }
+    machine difference_inv_actual(left: i32, right: i32, first: i32, count: i32, target: i32) {
+        transition actual {
+            OmegaEquationValue::Checked{actual_expr} -> difference_inv_left(left, right, actual_expr, first, count, target)
+            _ -> return 0
+        }
+    }
+    machine difference_inv_left(left: i32, right: i32, actual_expr: i32, first: i32, count: i32, target: i32) {
+        transition self.equation_terms[left] {
+            OmegaEquationTerm::Parameter{slot} -> difference_inv_hi(right, actual_expr,
+                self.equation_argument(slot, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine difference_inv_hi(right: i32, actual_expr: i32, hi_arg: i32) {
+        transition hi_arg >= 0 {
+            true -> difference_inv_head(right, actual_expr, hi_arg,
+                self.immutable_value_source(hi_arg),
+                self.equation_head(state, OmegaEquationValue::Checked(hi_arg)))
+            _ -> return 0
+        }
+    }
+    machine difference_inv_head(right: i32, actual_expr: i32, hi_arg: i32, hi_src: i32, hi_head: OmegaEquationHead) {
+        transition hi_head {
+            OmegaEquationHead::Addition{x, y} -> difference_inv_x(right, actual_expr, hi_arg, hi_src, x, y)
+            _ -> return 0
+        }
+    }
+    machine difference_inv_x(right: i32, actual_expr: i32, hi_arg: i32, hi_src: i32,
+        x: OmegaEquationValue, y: OmegaEquationValue) {
+        transition x {
+            OmegaEquationValue::Checked{x_expr} -> difference_inv_y(right, actual_expr, hi_arg, hi_src, x, x_expr, y)
+            _ -> return 0
+        }
+    }
+    machine difference_inv_y(right: i32, actual_expr: i32, hi_arg: i32, hi_src: i32,
+        x: OmegaEquationValue, x_expr: i32, y: OmegaEquationValue) {
+        transition y {
+            OmegaEquationValue::Checked{y_expr} -> return ((hi_src == hi_arg) ||
+                    ((self.stable_predicate(state, x_expr) == 1) && (self.stable_predicate(state, y_expr) == 1))) &&
+                (((self.match_equation_term(state, right, x, bindings) == 1) &&
+                  (self.same_sum_operand(state, actual_expr, y_expr) == 1)) ||
+                 ((self.match_equation_term(state, right, y, bindings) == 1) &&
+                  (self.same_sum_operand(state, actual_expr, x_expr) == 1)))
             _ -> return 0
         }
     }
