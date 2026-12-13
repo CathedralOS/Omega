@@ -19,6 +19,7 @@ public const ANON_OWNER_ERR_DUPLICATE_EDGE: u8 = 3u8;
 public const ANON_OWNER_ERR_UNORDERED_CORE: u8 = 4u8;
 public const ANON_OWNER_ERR_INVALID_SPAN: u8 = 5u8;
 public const ANON_OWNER_ERR_ZERO_DIGEST: u8 = 6u8;
+public const ANON_OWNER_NOT_SELECTED: u8 = 7u8;
 
 public data ResolvedDependencyEdgeRow [copy] {
     purpose: u8;
@@ -31,6 +32,71 @@ public data ResolvedDependencyEdgeRow [copy] {
 public data OwnerDigestResult [copy] {
     status: u8;
     digest: [u8; 32];
+}
+
+// Core and the admitted toolchain sources contribute a set of revisions.
+// Repeated imports and selection order must leave the owner unchanged.
+public const MAX_SEMANTIC_INPUTS: u64 = 256;
+
+public data SemanticInputs {
+    rows: [[u8; 32]; MAX_SEMANTIC_INPUTS];
+    count: u64;
+}
+
+public machine retain_revision(
+    inputs: @mutable SemanticInputs,
+    revision: [u8; 32]
+) -> bool {
+    let n: u64 = inputs.count;
+    transition n <= MAX_SEMANTIC_INPUTS {
+        true -> find(inputs, revision, 0, n),
+        _ -> false
+    }
+
+    machine find(
+        inputs: @mutable SemanticInputs,
+        revision: [u8; 32],
+        at: u64,
+        n: u64
+    ) -> bool
+        requires at <= n, n <= MAX_SEMANTIC_INPUTS
+        terminates by n - at
+    {
+        let order: i8 = match at < n {
+            true -> |tree|::cmp_bytes(@inputs.rows[at][..], @revision[..]),
+            _ -> 1i8
+        };
+        transition {
+            order == 0 -> true,
+            at < n && order < 0 -> find(inputs, revision, at + 1, n),
+            n < MAX_SEMANTIC_INPUTS -> {
+                shift(inputs, at, n);
+                inputs.rows[at] = revision;
+                inputs.count = n + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine shift(
+        inputs: @mutable SemanticInputs,
+        start: u64,
+        i: u64
+    )
+        requires start <= i, i < MAX_SEMANTIC_INPUTS
+        terminates by i - start
+    {
+        transition i > start {
+            true -> {
+                let prev: [u8; 32] = inputs.rows[i - 1];
+                inputs.rows[i] = prev;
+                shift(inputs, start, i - 1)
+            },
+            _ -> {
+            }
+        }
+    }
 }
 
 machine is_zero_digest(

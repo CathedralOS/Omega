@@ -56,6 +56,20 @@ machine bytes_eq(
     }
 }
 
+machine test_revisions_are_an_ordered_set()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable inputs: |ao|::SemanticInputs;
+    inputs.count = 0;
+    let first: [u8; 32] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let last: [u8; 32] = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    require_true(|ao|::retain_revision(@mutable inputs, last));
+    require_true(|ao|::retain_revision(@mutable inputs, first));
+    require_true(|ao|::retain_revision(@mutable inputs, last));
+    require_true(inputs.count == 2 && bytes_eq(@inputs.rows[0][..], @first[..]) && bytes_eq(@inputs.rows[1][..], @last[..]));
+}
+
 machine test_anonymous_owner_domains_and_edge_binding()
     satisfies AnonymousOwnerTests::run
     crashes? Trap

@@ -121,69 +121,44 @@ machine ascii_lower(
     }
 }
 
-machine is_dot_git_name(
-    name: @[u8; 64],
-    len: u64
-) -> bool {
-    transition (len == 4u64) {
-        false -> false,
-        true -> {
-            // ".git" = [46, 103, 105, 116]
-            name[0u64] == 46u8 && name[1u64] == 103u8 && name[2u64] == 105u8 && name[3u64] == 116u8
-        }
-    }
-}
-
-machine is_default_build_output_dir(
-    name: @[u8; 64],
-    len: u64
-) -> bool {
-    transition (len == 6u64) {
-        false -> false,
-        true -> {
-            // "target" = [116, 97, 114, 103, 101, 116]
-            name[0u64] == 116u8 && name[1u64] == 97u8 && name[2u64] == 114u8 && name[3u64] == 103u8 && name[4u64] == 101u8 && name[5u64] == 116u8
-        }
+machine name_matches(
+    name: @[u8],
+    expected: @[u8],
+    fold_ascii: bool,
+    at: u64
+) -> bool
+    requires at <= name.length
+    terminates by name.length - at
+{
+    transition {
+        name.length != expected.length -> false,
+        at < name.length && at < expected.length -> {
+            let byte: u8 = match fold_ascii {
+                true -> ascii_lower(name[at]),
+                _ -> name[at]
+            };
+            transition byte == expected[at] {
+                true -> name_matches(name, expected, fold_ascii, at + 1),
+                _ -> false
+            }
+        },
+        _ -> true
     }
 }
 
 public machine is_root_control_file(
-    name: @[u8; 64],
-    len: u64
+    name: @[u8]
 ) -> bool {
-    transition (len == 10u64) {
-        false -> false,
-        true -> {
-            // "omega.lock" case-insensitive ASCII
-            ascii_lower(name[0u64]) == 111u8 && ascii_lower(name[1u64]) == 109u8 && ascii_lower(name[2u64]) == 101u8 && ascii_lower(name[3u64]) == 103u8
-                && ascii_lower(name[4u64]) == 97u8 && name[5u64] == 46u8 && ascii_lower(name[6u64]) == 108u8 && ascii_lower(name[7u64]) == 111u8
-                && ascii_lower(name[8u64]) == 99u8 && ascii_lower(name[9u64]) == 107u8
-        }
-    }
+    name_matches(name, "omega.lock", true, 0)
 }
 
 public machine excluded_from_capture(
     policy: u64,
     logical_dir_len: u64,
-    name: @[u8; 64],
-    name_len: u64
+    name: @[u8]
 ) -> bool {
-    transition (policy != POLICY_LOCAL_PACKAGE) {
-        true -> false,
-        false -> {
-            transition (is_dot_git_name(name, name_len)) {
-                true -> true,
-                false -> {
-                    transition (logical_dir_len == 0u64) {
-                        false -> false,
-                        true -> {
-                            is_default_build_output_dir(name, name_len) || is_root_control_file(name, name_len)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    policy == POLICY_LOCAL_PACKAGE && (name_matches(name, ".git", false, 0) || (logical_dir_len == 0 && (name_matches(name, "build", false, 0)
+        || is_root_control_file(name))))
 }
 
 machine canonical_path_loop(
