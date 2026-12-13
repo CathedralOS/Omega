@@ -368,188 +368,181 @@ public machine check_abstract_call_candidate(
     }
 }
 
-machine any_use_touches_governed_loop(
+machine touches_governed(
     uses: @[StorageUseRow],
-    u_start: u64,
-    u_len: u64,
     governed: @[GovernedPath],
-    segs: @[PathSeg],
-    off: u64
+    segments: @[PathSeg],
+    index: u64
 ) -> bool
-    requires off <= u_len
-    terminates by u_len - off
+    requires index <= uses.length
+    terminates by uses.length - index
 {
-    match off < u_len {
-        false -> false,
-        true -> {
-            let ui: u64 = u_start +% off;
-            match ui < uses.length {
-                false -> false,
-                true -> {
-                    let u: StorageUseRow = uses[ui];
-                    match is_separate_from_governed(governed, segs, u.place, u.seg_start, u.seg_len) {
-                        false -> true,
-                        true -> any_use_touches_governed_loop(uses, u_start, u_len, governed, segs, off + 1u64)
-                    }
-                }
+    match index == uses.length {
+        true -> false,
+        false -> {
+            let storage: StorageUseRow = uses[index];
+            match is_separate_from_governed(governed, segments, storage.place, storage.seg_start, storage.seg_len) {
+                false -> true,
+                true -> touches_governed(uses, governed, segments, index + 1u64)
             }
         }
     }
 }
 
-machine push_seed_edges_loop(
-    edges: @[FlowEdgeRow],
-    e_start: u64,
-    e_len: u64,
-    may_expose: bool,
+data ExposureWork [copy] {
+    valid: bool;
+    count: u64;
+}
+
+// Mark on enqueue. Duplicates never crowd another successor out of scratch.
+machine expose_step(
+    target: u64,
+    should_expose: bool,
+    exposed: @mutable [bool],
     pending: @mutable [u64],
-    pending_len: u64,
-    off: u64
-) -> u64
-    requires off <= e_len
-    terminates by e_len - off
+    work: ExposureWork
+) -> ExposureWork
+    requires work.count <= pending.length
+    ensures result.count <= pending.length
 {
-    match off < e_len {
-        false -> pending_len,
-        true -> {
-            let ei: u64 = e_start +% off;
-            match ei < edges.length {
-                false -> pending_len,
-                true -> {
-                    let edge: FlowEdgeRow = edges[ei];
-                    match (may_expose || edge.has_effects) && pending_len < pending.length {
-                        true -> {
-                            pending[pending_len] = edge.target_step;
-                            push_seed_edges_loop(edges, e_start, e_len, may_expose, pending, pending_len + 1u64, off + 1u64)
-                        },
-                        false -> push_seed_edges_loop(edges, e_start, e_len, may_expose, pending, pending_len, off + 1u64)
-                    }
-                }
+    let invalid: ExposureWork = ExposureWork { valid: false, count: work.count };
+    match {
+        !should_expose -> work,
+        !work.valid || target >= exposed.length -> invalid,
+        exposed[target] -> work,
+        work.count == pending.length -> invalid,
+        _ -> {
+            exposed[target] = true;
+            pending[work.count] = target;
+            ExposureWork { valid: true, count: work.count + 1u64 }
+        }
+    }
+}
+
+machine expose_successors(
+    step: FlowStepRow,
+    edges: @[FlowEdgeRow],
+    follow_all: bool,
+    exposed: @mutable [bool],
+    pending: @mutable [u64],
+    work: ExposureWork
+) -> ExposureWork
+    requires work.count <= pending.length
+    ensures result.count <= pending.length
+{
+    let invalid: ExposureWork = ExposureWork { valid: false, count: work.count };
+    match {
+        step.edges_len == 0u64 || !work.valid -> work,
+        step.edges_start > edges.length -> invalid,
+        step.edges_len > edges.length - step.edges_start -> invalid,
+        _ -> {
+            let end: u64 = step.edges_start + step.edges_len;
+            visit_edges(@edges[step.edges_start..end], 0u64, follow_all, exposed, pending, work)
+        }
+    }
+
+    machine visit_edges(
+        edges: @[FlowEdgeRow],
+        index: u64,
+        follow_all: bool,
+        exposed: @mutable [bool],
+        pending: @mutable [u64],
+        work: ExposureWork
+    ) -> ExposureWork
+        requires index <= edges.length && work.count <= pending.length
+        ensures result.count <= pending.length
+        terminates by edges.length - index
+    {
+        match !work.valid || index == edges.length {
+            true -> work,
+            false -> {
+                let edge: FlowEdgeRow = edges[index];
+                let next: ExposureWork = expose_step(edge.target_step, follow_all || edge.has_effects, exposed, pending, work);
+                visit_edges(edges, index + 1u64, follow_all, exposed, pending, next)
             }
         }
     }
 }
 
-data ScanCounts [copy] {
-    cand_len: u64;
-    pending_len: u64;
-}
-
-machine scan_steps_loop(
-    steps: @[FlowStepRow],
-    uses: @[StorageUseRow],
-    edges: @[FlowEdgeRow],
-    governed: @[GovernedPath],
-    segs: @[PathSeg],
-    candidates: @mutable [u64],
-    cand_len: u64,
-    pending: @mutable [u64],
-    pending_len: u64,
-    idx: u64
-) -> ScanCounts
-    requires idx <= steps.length
-    terminates by steps.length - idx
-{
-    match idx < steps.length {
-        false -> ScanCounts { cand_len: cand_len, pending_len: pending_len },
-        true -> {
-            let st: FlowStepRow = steps[idx];
-            let next_pending_0: u64 = match st.is_block_entry_governed && pending_len < pending.length {
-                true -> {
-                    pending[pending_len] = idx;
-                    pending_len + 1u64
-                },
-                false -> pending_len
-            };
-            let next_cand_len: u64 = match st.is_abstract_candidate && cand_len < candidates.length {
-                true -> {
-                    candidates[cand_len] = idx;
-                    cand_len + 1u64
-                },
-                false -> cand_len
-            };
-            let may_expose: bool = st.introduces_rules || (!st.is_abstract_candidate && (st.has_other_call || any_use_touches_governed_loop(
-                uses,
-                st.uses_start,
-                st.uses_len,
-                governed,
-                segs,
-                0u64
-            )));
-            let next_pending_1: u64 = push_seed_edges_loop(edges, st.edges_start, st.edges_len, may_expose, pending, next_pending_0, 0u64);
-            scan_steps_loop(steps, uses, edges, governed, segs, candidates, next_cand_len, pending, next_pending_1, idx + 1u64)
-        }
-    }
-}
-
-machine push_all_edges_loop(
-    edges: @[FlowEdgeRow],
-    e_start: u64,
-    e_len: u64,
-    exposed: @[bool],
-    pending: @mutable [u64],
-    pending_len: u64,
-    off: u64
-) -> u64
-    requires off <= e_len
-    terminates by e_len - off
-{
-    match off < e_len {
-        false -> pending_len,
-        true -> {
-            let ei: u64 = e_start +% off;
-            match ei < edges.length {
-                false -> pending_len,
-                true -> {
-                    let target: u64 = edges[ei].target_step;
-                    match target < exposed.length && !exposed[target] && pending_len < pending.length {
-                        true -> {
-                            pending[pending_len] = target;
-                            push_all_edges_loop(edges, e_start, e_len, exposed, pending, pending_len + 1u64, off + 1u64)
-                        },
-                        false -> push_all_edges_loop(edges, e_start, e_len, exposed, pending, pending_len, off + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine propagate_exposure_dfs(
+machine propagate_exposure(
     steps: @[FlowStepRow],
     edges: @[FlowEdgeRow],
     exposed: @mutable [bool],
     pending: @mutable [u64],
-    pending_len: u64,
-    unvisited: u64
-)
-    requires pending_len <= pending.length && pending.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + pending_len
+    work: ExposureWork,
+    remaining: u64
+) -> bool
+    requires work.count <= pending.length
+    terminates by remaining
 {
-    match pending_len == 0u64 {
-        true -> {},
-        false -> {
-            let top: u64 = pending_len - 1u64;
-            let pos: u64 = pending[top];
-            match pos < exposed.length && pos < steps.length {
-                false -> propagate_exposure_dfs(steps, edges, exposed, pending, top, unvisited),
-                true ->
-                    match exposed[pos] {
-                        true -> propagate_exposure_dfs(steps, edges, exposed, pending, top, unvisited),
-                        false ->
-                            match unvisited > 0u64 {
-                                false -> {},
-                                true -> {
-                                    exposed[pos] = true;
-                                    let next_len: u64 = push_all_edges_loop(edges, steps[pos].edges_start, steps[pos].edges_len, exposed, pending, top, 0u64);
-                                    let next_u: u64 = unvisited - 1u64;
-                                    match next_len <= pending.length && 1000001u64 * next_u + next_len < 1000001u64 * unvisited + pending_len {
-                                        true -> propagate_exposure_dfs(steps, edges, exposed, pending, next_len, next_u),
-                                        false -> {}
-                                    }
-                                }
-                            }
-                    }
+    match {
+        !work.valid -> false,
+        work.count == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let count: u64 = work.count - 1u64;
+            let slot: u64 = pending[count];
+            match slot < steps.length {
+                false -> false,
+                true -> {
+                    let rest: ExposureWork = ExposureWork { valid: true, count: count };
+                    let next: ExposureWork = expose_successors(steps[slot], edges, true, exposed, pending, rest);
+                    propagate_exposure(steps, edges, exposed, pending, next, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine scan_steps(
+    steps: @[FlowStepRow],
+    uses: @[StorageUseRow],
+    edges: @[FlowEdgeRow],
+    governed: @[GovernedPath],
+    segments: @[PathSeg],
+    candidates: @mutable [u64],
+    candidate_count: u64,
+    exposed: @mutable [bool],
+    pending: @mutable [u64],
+    work: ExposureWork,
+    index: u64
+) -> u64
+    requires index <= steps.length && candidate_count <= candidates.length && work.count <= pending.length
+    terminates by steps.length - index
+{
+    match {
+        !work.valid -> 0u64,
+        index == steps.length ->
+            match {
+                candidate_count == 0u64 -> 0u64,
+                !propagate_exposure(steps, edges, exposed, pending, work, steps.length) -> 0u64,
+                _ -> filter_exposed_candidates(candidates, candidate_count, exposed, 0u64, 0u64)
+            },
+        _ -> {
+            let step: FlowStepRow = steps[index];
+            match {
+                step.is_abstract_candidate && candidate_count == candidates.length -> 0u64,
+                step.uses_start > uses.length -> 0u64,
+                step.uses_len > uses.length - step.uses_start -> 0u64,
+                _ -> {
+                    let count: u64 = match step.is_abstract_candidate {
+                        true -> {
+                            candidates[candidate_count] = index;
+                            candidate_count + 1u64
+                        },
+                        false -> candidate_count
+                    };
+                    let entry: ExposureWork = expose_step(index, step.is_block_entry_governed, exposed, pending, work);
+                    let end: u64 = step.uses_start + step.uses_len;
+                    let may_expose: bool = step.introduces_rules || (!step.is_abstract_candidate && (step.has_other_call || touches_governed(
+                        @uses[step.uses_start..end],
+                        governed,
+                        segments,
+                        0u64
+                    )));
+                    let next: ExposureWork = expose_successors(step, edges, may_expose, exposed, pending, entry);
+                    scan_steps(steps, uses, edges, governed, segments, candidates, count, exposed, pending, next, index + 1u64)
+                }
             }
         }
     }
@@ -612,18 +605,15 @@ public machine compute_isolated_requirement_sites(
     pending: @mutable [u64],
     exposed: @mutable [bool]
 ) -> u64 {
-    let counts: ScanCounts = scan_steps_loop(steps, uses, edges, governed, segs, candidates, 0u64, pending, 0u64, 0u64);
-    match counts.cand_len == 0u64 {
+    // A partial traversal cannot establish that any candidate is isolated.
+    match exposed.length < steps.length {
         true -> 0u64,
-        false ->
-            match counts.pending_len <= pending.length && pending.length <= 1000000u64 && steps.length <= 1000000u64 {
-                false -> 0u64,
-                true -> {
-                    clear_bools_loop(exposed, 0u64);
-                    propagate_exposure_dfs(steps, edges, exposed, pending, counts.pending_len, steps.length);
-                    filter_exposed_candidates(candidates, counts.cand_len, exposed, 0u64, 0u64)
-                }
-            }
+        false -> {
+            let flags: @mutable [bool] = @mutable exposed[..steps.length];
+            clear_bools_loop(flags, 0u64);
+            let empty: ExposureWork = ExposureWork { valid: true, count: 0u64 };
+            scan_steps(steps, uses, edges, governed, segs, candidates, 0u64, flags, pending, empty, 0u64)
+        }
     }
 }
 

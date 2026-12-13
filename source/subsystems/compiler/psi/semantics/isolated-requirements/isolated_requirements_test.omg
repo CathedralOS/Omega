@@ -182,6 +182,60 @@ public machine test_repeated_inline_fields_share_a_sparse_type_but_keep_their_st
     require_true(!|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
 }
 
+public machine test_duplicate_successors_cannot_hide_an_exposed_call()
+    satisfies IsolatedRequirementsTests::run
+    crashes? Trap
+{
+    mutable steps: [|ir|::FlowStepRow; 4];
+    steps[0].introduces_rules = true;
+    steps[0].edges_len = 5;
+    steps[1].edges_start = 5;
+    steps[1].edges_len = 1;
+    steps[2].is_abstract_candidate = true;
+    steps[3].is_abstract_candidate = true;
+    mutable edges: [|ir|::FlowEdgeRow; 6];
+    edges[0].target_step = 1;
+    edges[1].target_step = 1;
+    edges[2].target_step = 1;
+    edges[3].target_step = 1;
+    edges[4].target_step = 2;
+    edges[5].target_step = 0;
+    mutable candidates: [u64; 2];
+    mutable pending: [u64; 4];
+    mutable exposed: [bool; 4];
+    // Position 2 follows the duplicates. Only its sibling stays private.
+    let kept: u64 = scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]);
+    require_true(kept == 1 && candidates[0] == 3 && exposed[0] && exposed[1] && exposed[2]);
+    steps[0].introduces_rules = false;
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]) == 2);
+    // Seed from one effectful edge, then follow every edge through the cycle.
+    edges[0].has_effects = true;
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..1], @mutable exposed[..]) == 1);
+    require_true(candidates[0] == 3);
+    steps[0].introduces_rules = true;
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..1], @mutable exposed[..]) == 0);
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..2]) == 0);
+    require_true(scan(@steps[..], @edges[..5], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]) == 0);
+    edges[4].target_step = 4;
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]) == 0);
+    edges[4].target_step = 2;
+    steps[0].edges_start = 18446744073709551615u64;
+    require_true(scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]) == 0);
+
+    machine scan(
+        steps: @[|ir|::FlowStepRow],
+        edges: @[|ir|::FlowEdgeRow],
+        candidates: @mutable [u64],
+        pending: @mutable [u64],
+        exposed: @mutable [bool]
+    ) -> u64 {
+        mutable uses: [|ir|::StorageUseRow; 1];
+        mutable governed: [|ir|::GovernedPath; 1];
+        mutable segments: [|ir|::PathSeg; 1];
+        |ir|::compute_isolated_requirement_sites(steps, @uses[..0], edges, @governed[..0], @segments[..0], candidates, pending, exposed)
+    }
+}
+
 public machine test_exposure_cfg_and_inline_data()
     satisfies IsolatedRequirementsTests::run
     crashes? Trap

@@ -232,6 +232,33 @@ public machine test_policy_requirement_matching_and_entry_routing()
     assert_true(|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
 }
 
+public machine test_repeated_seeds_cannot_hide_exposure()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    mutable seeds: [u64; 65];
+    seeds[64] = 2;
+    mutable edges: [|iet|::FlowEdge; 66];
+    mutable candidates: [|iet|::CandidateRow; 2];
+    candidates[0].position = 2;
+    candidates[1].position = 9;
+    candidates[1].payload = 90;
+    let kept: u64 = |iet|::propagate_exposure_and_filter_candidates(@seeds[..], @edges[..0], @mutable candidates[..], 2);
+    assert_true(kept == 1 && candidates[0].position == 9 && candidates[0].payload == 90);
+    // Repeated self edges leave room for a late successor and its backedge.
+    edges[64].target = 2;
+    edges[65].from = 2;
+    edges[65].target = 0;
+    candidates[0].position = 2;
+    assert_true(|iet|::propagate_exposure_and_filter_candidates(@seeds[..1], @edges[..], @mutable candidates[..], 2) == 1);
+    assert_true(candidates[0].position == 9 && candidates[0].payload == 90);
+    mutable positions: [u64; 2];
+    assert_true(|iet|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 1, @mutable positions[..1]) == 0);
+    assert_true(|iet|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 1, @mutable positions[..]) == 1);
+    seeds[64] = 9;
+    assert_true(|iet|::filter_isolated_with_scratch(@seeds[..], @edges[..0], @mutable candidates[..], 1, @mutable positions[..]) == 0);
+}
+
 public machine test_isolated_exposure_visit_table_and_private_helpers()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
