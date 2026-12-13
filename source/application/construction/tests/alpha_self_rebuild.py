@@ -271,7 +271,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
-    for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals", "byte_arguments", "scalar_constants"):
+    for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals", "byte_arguments", "scalar_constants", "cast_operands"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
@@ -302,6 +302,20 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
             assert (result.returncode, result.stdout, result.stderr) == (246, b"", b""), (name, compiler)
+
+    # A Boolean identity cast can constrain a forward call. A later
+    # integer cast of the same call must preserve that constraint.
+    source = b"""
+machine main() -> u8 {
+    let ready: bool = flag(true) as bool;
+    transition ready as bool { true -> flag(true) as u8, _ -> 0 }
+}
+machine flag(value: bool) -> bool { value as bool }
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    for compiler in (binary, gen2):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30, check=True)
+        assert not result.stderr and run_alpha_native(result.stdout) == (1, b"")
 
     # A named reference can still be projected and forwarded after binding.
     source = b"""

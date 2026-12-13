@@ -44,10 +44,10 @@ public const EXPR_POSITIVE_BYTE: u64 = 8;
 public const EXPR_NEGATIVE_BYTE: u64 = 9;
 public const EXPR_LARGE_INTEGER: u64 = 10;
 
-// Named scalar slots all occupy eight bytes. Keep the declared byte
-// distinction in the kind alongside the existing reference and array kinds.
+// Named scalar slots occupy eight bytes. Retain their type for byte uses and Boolean casts.
 public const BYTE_SLOT: u64 = 5;
 public const NONBYTE_SLOT: u64 = 6;
+public const BOOL_SLOT: u64 = 7;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -186,7 +186,7 @@ public data CompilerState {
     m_addr: [u64; 512];
     m_nparams: [u8; 512];
     m_defined: [u8; 512];
-    m_byte_result: [u8; 512];
+    m_result: [u8; 512];
     // 512 machines * 48 parameters. The low two bits store the access
     // constraint. The remaining bits store a one-based parameter tag.
     m_param: [u8; 24576];
@@ -1671,7 +1671,7 @@ machine add_machine_ok(
     // No declaration or call has established the arity yet. Zero is valid.
     st.m_nparams[idx] = (MAX_VARS + 1) as u8;
     st.m_defined[idx] = 0;
-    st.m_byte_result[idx] = 0;
+    st.m_result[idx] = 0;
     st.m_parent[idx] = parent;
     st.m_count = idx + 1;
     idx
@@ -2171,7 +2171,8 @@ machine parse_named_type(
     st: @mutable CompilerState
 ) -> u64 {
     let is_byte: bool = tok_is2(st, 117, 56);
-    let is_scalar: bool = is_byte || tok_is3(st, 117, 51, 50) || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52) || tok_is4(st, 98, 111, 111, 108);
+    let boolean: bool = tok_is4(st, 98, 111, 111, 108);
+    let is_scalar: bool = is_byte || boolean || tok_is3(st, 117, 51, 50) || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52);
     mutable res: u64 = 8;
     match is_scalar {
         true -> {
@@ -2180,7 +2181,11 @@ machine parse_named_type(
                     res = BYTE_SLOT * 1000000 + 8;
                 },
                 _ -> {
-                    res = NONBYTE_SLOT * 1000000 + 8;
+                    let slot: u64 = match boolean {
+                        true -> BOOL_SLOT,
+                        _ -> NONBYTE_SLOT
+                    };
+                    res = slot * 1000000 + 8;
                 }
             };
             next_tok(st);
@@ -2681,6 +2686,35 @@ public machine reduce_ops(
     }
 }
 
+// A use can precede the signature. A cast needs a value, while a
+// byte context or a Boolean identity cast needs a particular type.
+// Never let a less specific use erase an earlier constraint.
+public const BYTE_RESULT: u8 = 1;
+public const BOOL_RESULT: u8 = 2;
+public const OTHER_RESULT: u8 = 3;
+public const UNIT_RESULT: u8 = 4;
+const VALUE_RESULT: u8 = 5;
+
+public machine constrain_result(
+    st: @mutable CompilerState,
+    index: u64,
+    required: u8
+) {
+    transition index < MAX_MACHINES {
+        true -> {
+            let prior: u8 = st.m_result[index];
+            transition {
+                prior == 0 || (prior == VALUE_RESULT && required != UNIT_RESULT) -> {
+                    st.m_result[index] = required;
+                },
+                prior == required || (required == VALUE_RESULT && prior != UNIT_RESULT) -> {},
+                _ -> set_err(st, ERR_TYPING)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
 public machine compile_cast_tail(
     st: @mutable CompilerState
 ) {
@@ -2740,6 +2774,23 @@ machine compile_cast_step(
         },
         _ -> {
             let is_u8: bool = tok_is2(st, 117, 56);
+            let boolean: bool = tok_is4(st, 98, 111, 111, 108);
+            match st.last_expr_kind == EXPR_CALL {
+                true -> {
+                    let callee: u64 = st.last_callee;
+                    let required: u8 = match boolean {
+                        true -> BOOL_RESULT,
+                        _ -> VALUE_RESULT
+                    };
+                    constrain_result(st, callee, required);
+                },
+                _ -> {
+                    match boolean && st.last_expr_kind != EXPR_BOOL {
+                        true -> set_err(st, ERR_TYPING),
+                        _ -> {}
+                    };
+                }
+            };
             next_tok(st);
             match is_u8 {
                 true -> {
@@ -2757,7 +2808,11 @@ machine compile_cast_step(
                     };
                 },
                 _ -> {
-                    st.last_expr_kind = EXPR_NONBYTE;
+                    let result: u64 = match boolean {
+                        true -> EXPR_BOOL,
+                        _ -> EXPR_NONBYTE
+                    };
+                    st.last_expr_kind = result;
                 }
             };
         }
