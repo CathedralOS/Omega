@@ -138,7 +138,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine call_ceiling(callee: i32) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             ((self.result_bound_flags[callee] & 4) != 0) &&
             (omega_word_at_most(self.result_word_max_low[callee], self.result_word_max_high[callee], maximum, cap_high) == 1) {
             true -> return 1
@@ -146,7 +146,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine call_param_upper(callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) &&
             (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
             true -> call_param_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])

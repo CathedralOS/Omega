@@ -55,7 +55,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     let kind: i32 = self.state_types[state_index];
     transition ((kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
             ((kind >= 100000) && (kind < 104096))) &&
-        (state_index >= 0) && (state_index < 16384) {
+        (state_index >= 0) && (state_index < self.program_state_count()) {
         true -> authored(kind)
         _ -> return
     }
@@ -727,7 +727,7 @@ machine OmegaScalarCompiler::resolve_result_field_path(
 }
 
 machine OmegaScalarCompiler::result_bound_satisfies(@mutable self, callee: i32, minimum: i32, maximum: i32) -> i32 {
-    return (callee >= 0) && (callee < 16384) &&
+    return (callee >= 0) && (callee < self.program_state_count()) &&
         (self.result_bound_min[callee] >= 0) &&
         (self.result_bound_min[callee] >= minimum) &&
         ((maximum < 0) || ((self.result_bound_max[callee] >= 0) && (self.result_bound_max[callee] <= maximum)));
@@ -736,7 +736,7 @@ machine OmegaScalarCompiler::result_bound_satisfies(@mutable self, callee: i32, 
 machine OmegaScalarCompiler::result_signed_bound_satisfies(
     @mutable self, callee: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32
 ) -> i32 {
-    transition (callee >= 0) && (callee < 16384) && (omega_signed_width(self.state_types[callee]) > 0) {
+    transition (callee >= 0) && (callee < self.program_state_count()) && (omega_signed_width(self.state_types[callee]) > 0) {
         true -> check(self.result_bound_flags[callee])
         _ -> return 0
     }
@@ -1882,7 +1882,7 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_kind(callee, row)
             _ -> return 0
         }
@@ -2175,7 +2175,7 @@ machine OmegaScalarCompiler::prove_result_param_lower(
               (self.prove_result_param_lower(source, state_index, before, row.right, param, 0, guard, truth, depth - 1) == 1)));
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_lower[callee] >= 0) &&
             (self.result_param_lower[callee] < row.argument_count) {
             true -> return self.prove_result_param_lower(source, state_index, before,
@@ -2319,7 +2319,7 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
              (self.entry_place_floor(state_index, before, param, is_slice_len * 8, -1, 1) == 1));
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, row, 0)
             _ -> return 0
         }
@@ -2500,7 +2500,7 @@ machine OmegaScalarCompiler::prove_result_nested_field_param_upper(
              (self.entry_place_floor(state_index, before, param, is_slice_len * 8, -1, 1) == 1));
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, row, 0)
             _ -> return 0
         }
@@ -2668,7 +2668,7 @@ machine OmegaScalarCompiler::prove_result_field_const_upper(
         }
     }
     machine call(callee: i32) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, 0)
             _ -> return 0
         }
@@ -2900,7 +2900,7 @@ machine OmegaScalarCompiler::prove_result_field_param_lower(
         }
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, row, 0)
             _ -> return 0
         }
@@ -3084,7 +3084,7 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
         }
     }
     machine call(callee: i32) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, 0)
             _ -> return 0
         }
@@ -3236,7 +3236,7 @@ machine OmegaScalarCompiler::call_matches_result_sum_eq(
     callee: i32, first_arg: i32, arg_count: i32,
     a_slot: i32, a_is_slice: i32, b_slot: i32, b_is_slice: i32
 ) -> i32 {
-    transition (callee >= 0) && (callee < 16384) &&
+    transition (callee >= 0) && (callee < self.program_state_count()) &&
         (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) &&
         (self.preserve_entry_place(state_index, before, b_slot, b_is_slice * 8) == 1) {
         true -> scan(0)

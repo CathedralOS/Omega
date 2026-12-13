@@ -78,7 +78,7 @@ data OmegaConstructionDirectory {
     prefix_members: [OmegaRelativeSpan; 32768];
     prefix_import_count: i32;
     prefix_member_count: i32;
-    states: [OmegaConstructionState; 16384];
+    states: [OmegaConstructionState; 32768];
     state_first: i32;
     // Root parameters have permanent argument homes across files. For larger
     // packages the remaining parameter slots describe only the loaded file.
@@ -92,6 +92,7 @@ data OmegaConstructionDirectory {
     // The last 4096 rows intern plain scalar arrays used as elements.
     arrays: [OmegaConstructionArray; 77824];
     element_shape_count: i32;
+    result_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 16384];
     // A positive tag names an ordinary trait, a negative tag names a
     // boundary operation signature. Both count from one, zero means free.
@@ -310,7 +311,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
             (self.parser.data_member_count <= 16384 - self.construction.total.field_count - self.construction.total.case_count) &&
             (self.parser.data_payload_field_count <= 16384 - self.construction.total.payload_count) &&
             (self.parser.machine_count <= 16384 - self.construction.total.machine_count) &&
-            (self.parser.machine_state_count <= 16384 - self.construction.total.state_count) &&
+            (self.parser.machine_state_count <= 32768 - self.construction.total.state_count) &&
             (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) &&
             (self.parser.ordinary_trait_count <= 4096 - self.construction.total.trait_count) &&
             (self.parser.domain_count <= 4096 - self.construction.total.domain_count) &&

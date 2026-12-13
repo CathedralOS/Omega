@@ -769,7 +769,7 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         }
     }
     machine call_slice_callee(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_slice_scan(callee, crow, next_strength, 0)
             _ -> return 0
         }
