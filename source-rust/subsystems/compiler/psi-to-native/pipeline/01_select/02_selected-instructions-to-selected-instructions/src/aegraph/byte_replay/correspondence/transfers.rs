@@ -353,8 +353,20 @@ pub(crate) fn verify(
                 || (row.kind.starts_with("MaterializeI64{value:Unsigned(")
                     && row.kind != "MaterializeI64{value:Unsigned(0)}")
         });
-    // The first placed row carries the set of references for the whole
-    // rewrite. Each later output must retain its own original list.
+    // Saving a live raw input in a fresh temporary is not itself a
+    // computation or a result. Such a copy has no references. The first
+    // computation or result carries the union, even if it is a scratch
+    // computation. All subsequent outputs carry their own original lists.
+    let carrier = retained
+        .iter()
+        .position(|row| {
+            !mixed
+                || row.kind != "CopyI64"
+                || original
+                    .iter()
+                    .any(|prior| prior.destination == row.destination)
+        })
+        .ok_or(Invalid("missing transfer reference carrier"))?;
     let mut references = incoming
         .split_terminator(';')
         .flat_map(|row| row.split('~').next_back().unwrap().split_terminator(','))
@@ -363,7 +375,19 @@ pub(crate) fn verify(
     references.dedup();
     for (index, record) in emitted.split_terminator(';').enumerate() {
         let found = record.split('~').next_back().unwrap();
-        if index == 0 {
+        if index < carrier {
+            let [source] = retained[index].reads.as_slice() else {
+                return Err(Invalid("malformed saved input"));
+            };
+            if !found.is_empty()
+                || !original.iter().any(|row| row.reads.contains(source))
+                || original.iter().any(|row| {
+                    row.destination == *source || row.reads.contains(&retained[index].destination)
+                })
+            {
+                return Err(Invalid("invalid saved input"));
+            }
+        } else if index == carrier {
             let mut actual = found.split_terminator(',').collect::<Vec<_>>();
             actual.sort_unstable();
             if actual != references {
