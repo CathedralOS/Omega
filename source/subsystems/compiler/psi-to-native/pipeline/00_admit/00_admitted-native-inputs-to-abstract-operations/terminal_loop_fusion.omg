@@ -1096,6 +1096,12 @@ machine value_escapes(
     }
 }
 
+machine has_call_arguments(
+    op: u8
+) -> bool {
+    op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT
+}
+
 machine instruction_uses_escaping_value(
     ir: @|psi|::TerminalMachine,
     sc: @LoopFusionScratch,
@@ -1103,7 +1109,8 @@ machine instruction_uses_escaping_value(
     user: u64,
     ins: |psi|::Inst
 ) -> bool {
-    // Packed operands and call arguments stay visible unless we can actually rewrite them.
+    // Only the exit gets the surviving counter. Other users must still
+    // reject fusion even if they share the same argument span.
     let planned: |psi|::Inst = match user == scope.second_exit {
         true -> |lfo|::remap_inst_vals(ins, @sc.val_remap),
         _ -> ins
@@ -1115,7 +1122,16 @@ machine instruction_uses_escaping_value(
         operands.val_count >= 2 && value_escapes(sc, scope, user, operands.vals[1] as u64) -> true,
         operands.val_count >= 3 && value_escapes(sc, scope, user, operands.vals[2] as u64) -> true,
         operands.val_count >= 4 && value_escapes(sc, scope, user, operands.vals[3] as u64) -> true,
-        _ -> call_args_escape(ir, sc, scope, user, operands.call_args_first as u64, operands.call_args_count as u64)
+        _ ->
+            call_args_escape(
+                ir,
+                sc,
+                scope,
+                user,
+                operands.call_args_first as u64,
+                operands.call_args_count as u64,
+                user == scope.second_exit && has_call_arguments(ins.op)
+            )
     }
 
     machine call_args_escape(
@@ -1124,16 +1140,21 @@ machine instruction_uses_escaping_value(
         scope: ValueScope,
         user: u64,
         first: u64,
-        count: u64
+        count: u64,
+        remap: bool
     ) -> bool
         terminates by count
     {
         transition {
             count == 0 -> false,
-            first < |psi|::MAX_CALL_ARGS -> {
-                transition value_escapes(sc, scope, user, ir.call_args[first]) {
+            first > 0 && first <= ir.call_arg_count && first < |psi|::MAX_CALL_ARGS -> {
+                let value: u64 = match remap {
+                    true -> |lfo|::remap_val_id(ir.call_args[first], @sc.val_remap),
+                    _ -> ir.call_args[first]
+                };
+                transition value_escapes(sc, scope, user, value) {
                     true -> true,
-                    _ -> call_args_escape(ir, sc, scope, user, first + 1, count - 1)
+                    _ -> call_args_escape(ir, sc, scope, user, first + 1, count - 1, remap)
                 }
             },
             _ -> true
@@ -2328,8 +2349,32 @@ machine apply_fusion(
         {
             transition i <= last && i < |psi|::MAX_INSTS {
                 true -> {
-                    ir.insts[i] = |lfo|::remap_inst_vals(ir.insts[i], @sc.val_remap);
+                    let ins: |psi|::Inst = |lfo|::remap_inst_vals(ir.insts[i], @sc.val_remap);
+                    ir.insts[i] = ins;
+                    match has_call_arguments(ins.op) && (ir.inst_flags[i] & |psi|::INST_ERASED) == 0 {
+                        true -> {
+                            let operands: |intr|::InstOperands = |intr|::extract_operands(ins);
+                            rewrite_call_args(ir, sc, operands.call_args_first as u64, operands.call_args_count as u64);
+                        },
+                        _ -> {}
+                    };
                     rewrite(ir, sc, i + 1, last)
+                },
+                _ -> {}
+            }
+        }
+        machine rewrite_call_args(
+            ir: @mutable |psi|::TerminalMachine,
+            sc: @LoopFusionScratch,
+            first: u64,
+            count: u64
+        )
+            terminates by count
+        {
+            transition count > 0 && first > 0 && first <= ir.call_arg_count && first < |psi|::MAX_CALL_ARGS {
+                true -> {
+                    ir.call_args[first] = |lfo|::remap_val_id(ir.call_args[first], @sc.val_remap);
+                    rewrite_call_args(ir, sc, first + 1, count - 1)
                 },
                 _ -> {}
             }

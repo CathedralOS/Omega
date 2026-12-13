@@ -332,6 +332,8 @@ const EXIT_DIVIDE_INVARIANT: u8 = 14u8;
 const CONSUMER_USE_PRODUCER_CONDITION: u8 = 15u8;
 const CONSUMER_USE_NEGATED_CONDITION: u8 = 16u8;
 const CONSUMER_USE_INVARIANT_PREDICATE: u8 = 17u8;
+const EXIT_CALL_COUNTER: u8 = 18u8;
+const EXIT_CALL_HEADER: u8 = 19u8;
 
 data BuiltTwoLoops [copy] {
     p_tmp: u64;
@@ -464,8 +466,36 @@ machine build_two_loop_cfg(
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 6, f6);
 
-    // Exit arithmetic consumes values from a loop header.
+    // Exit operations consume values from a loop header.
     let f7: u64 = next_inst(ir);
+    match mode == EXIT_CALL_COUNTER || mode == EXIT_CALL_HEADER {
+        true -> {
+            let first: u64 = |psi|::push_call_arg(ir, iv2, 0);
+            _ = |psi|::push_call_arg(ir, vn1, 0);
+            let last: u64 = match mode == EXIT_CALL_HEADER {
+                true -> vn2,
+                _ -> iv2
+            };
+            _ = |psi|::push_call_arg(ir, last, 0);
+            _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: first, imm: 3, src_tok: 0 });
+            // The indirect call uses a separate span and packs its alias above the arity.
+            let selector: u64 = emit_val(ir, |psi|::OP_SELECT_MACHINE, |psi|::TY_CALLABLE_BASE + 2u16, 3, 0, 2);
+            let indirect: u64 = |psi|::push_call_arg(ir, iv2, 0);
+            _ = emit_raw(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_CALL_INDIRECT,
+                    type_id: |psi|::TY_UNIT,
+                    dst: 0,
+                    arg0: selector,
+                    arg1: indirect,
+                    imm: (2u64 << 8) | 1u64,
+                    src_tok: 0
+                }
+            );
+        },
+        _ -> {}
+    };
     let result: u64 = match {
         mode == EXIT_DIVIDE_HEADER -> emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, vn2, vn1, |psi|::ARITH_TRAP),
         mode == EXIT_REMAINDER_HEADER -> emit_val(ir, |psi|::OP_MOD_TRAP, |psi|::TY_U64, vn1, vn2, |psi|::ARITH_TRAP),
@@ -828,6 +858,64 @@ machine test_exit_arithmetic_keeps_live_header_values(
     _ = build_two_loop_cfg(ir, EXIT_DIVIDE_INVARIANT);
     let invariant: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
     require_true(invariant.fused_pairs == 1u32);
+}
+
+machine test_exit_call_preserves_argument_order(
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    cs.ok = true;
+    _ = build_two_loop_cfg(ir, EXIT_CALL_COUNTER);
+    let invariant: u64 = ir.call_args[2];
+    let fused: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_true(fused.fused_pairs == 1u32 && ir.call_arg_count == 4);
+    let producer: u64 = ir.blocks[2].first_inst;
+    let remapped: bool = match producer > 0 && producer < |psi|::MAX_INSTS {
+        true -> ir.call_args[1] == ir.insts[producer].dst && ir.call_args[3] == ir.insts[producer].dst && ir.call_args[4] == ir.insts[producer].dst,
+        _ -> false
+    };
+    require_true(remapped && ir.call_args[2] == invariant);
+}
+
+machine test_exit_call_refuses_live_header_value(
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    cs.ok = true;
+    _ = build_two_loop_cfg(ir, EXIT_CALL_HEADER);
+    let counter: u64 = ir.call_args[1];
+    let blocked: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_unfused(ir, blocked);
+    require_true(ir.call_args[1] == counter);
+}
+
+machine test_exit_call_refuses_truncated_span(
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    cs.ok = true;
+    _ = build_two_loop_cfg(ir, EXIT_CALL_COUNTER);
+    ir.call_arg_count = 2;
+    let truncated: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_unfused(ir, truncated);
 }
 
 machine test_consumer_observes_producer_exit_predicate(
