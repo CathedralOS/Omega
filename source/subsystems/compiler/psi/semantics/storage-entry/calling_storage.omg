@@ -20,8 +20,15 @@ public const CB_HAS_SLOTS: u8 = 1u8;
 public const CB_ERR_CYCLE: u8 = 2u8;
 public const CB_ERR_MISSING_DECL: u8 = 3u8;
 
-const VISIT_ACTIVE: u8 = 1u8;
-const VISIT_COMPLETE: u8 = 2u8;
+data StorageQuery [copy] {
+    case Extents;
+    case Callbacks;
+}
+
+data StorageVisits [copy] {
+    entered: u64;
+    complete: u64;
+}
 
 public data CallingTypeRow [copy] {
     type_id: u32;
@@ -48,14 +55,26 @@ public data ExtentDepsResult [copy] {
     count: u64;
 }
 
-data ExtentFrame [copy] {
+data StorageCursor [copy] {
     slot: u64;
     next_field: u64;
 }
 
-data ExtentScratch {
-    visits: [u8; 64];
-    frames: [ExtentFrame; 64];
+data StorageScratch {
+    visits: StorageVisits;
+    frames: [StorageCursor; 64];
+}
+
+machine push_cursor(
+    scratch: @mutable StorageScratch,
+    depth: u64,
+    slot: u64
+)
+    requires depth < 64u64
+    requires slot < 64u64
+{
+    scratch.frames[depth] = StorageCursor { slot: slot, .. };
+    scratch.visits.entered = scratch.visits.entered | (1u64 << slot);
 }
 
 machine find_type_slot(
@@ -77,64 +96,90 @@ machine find_type_slot(
 
 // A zero continuation means the parent has no more unvisited children.
 // Slot zero is a valid catalog row.
-data ExtentChild [copy] {
+data StorageChild [copy] {
     status: u8;
     slot: u64;
     next_field: u64;
 }
 
-machine extent_child(
+machine storage_child(
     types: @[CallingTypeRow],
-    visits: @[u8],
+    visits: StorageVisits,
     identity: u32,
     next_field: u64
-) -> ExtentChild
-    requires types.length <= visits.length
+) -> StorageChild
+    requires types.length <= 64u64
 {
     let slot: u64 = find_type_slot(types, 0u64, types.length, identity);
     transition {
-        slot >= types.length -> ExtentChild { status: CS_ERR_MISSING_DECL, .. },
-        visits[slot] == VISIT_ACTIVE -> ExtentChild { status: CS_ERR_CYCLE, .. },
-        visits[slot] == VISIT_COMPLETE -> ExtentChild { .. },
-        _ -> ExtentChild { slot: slot, next_field: next_field, .. }
+        slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
+        (visits.complete & (1u64 << slot)) != 0u64 -> StorageChild { .. },
+        (visits.entered & (1u64 << slot)) != 0u64 -> StorageChild { status: CS_ERR_CYCLE, .. },
+        _ -> StorageChild { slot: slot, next_field: next_field, .. }
     }
 }
 
 machine next_record_child(
     types: @[CallingTypeRow],
-    visits: @[u8],
+    visits: StorageVisits,
     fields: @[CallingFieldRow],
-    position: u64
-) -> ExtentChild
-    requires types.length <= visits.length
+    position: u64,
+    query: StorageQuery
+) -> StorageChild
+    requires types.length <= 64u64
     requires position <= fields.length
     terminates by fields.length - position
 {
     transition position == fields.length {
-        true -> ExtentChild { .. },
+        true -> StorageChild { .. },
         false -> {
             let field: CallingFieldRow = fields[position];
             let next: u64 = position + 1u64;
-            let child: ExtentChild = match field.is_erased || field.has_stored_scalar || !field.is_structural {
-                true -> ExtentChild { .. },
-                false -> extent_child(types, visits, field.child_type_id, next)
+            let callbacks: bool = match query {
+                StorageQuery::Callbacks -> true,
+                StorageQuery::Extents -> false
             };
-            transition child.status != CS_OK || child.next_field != 0u64 {
-                true -> child,
-                false -> next_record_child(types, visits, fields, next)
+            let child: StorageChild = match field.is_erased || !field.is_structural || (!callbacks && field.has_stored_scalar) {
+                true -> StorageChild { .. },
+                false -> storage_child(types, visits, field.child_type_id, next)
+            };
+            transition {
+                child.status != CS_OK -> child,
+                child.next_field == 0u64 -> next_record_child(types, visits, fields, next, query),
+                child.slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
+                callbacks && types[child.slot].shape != CS_SHAPE_RECORD -> next_record_child(types, visits, fields, next, query),
+                _ -> child
             }
         }
     }
 }
 
+machine record_child(
+    types: @[CallingTypeRow],
+    visits: StorageVisits,
+    fields: @[CallingFieldRow],
+    row: CallingTypeRow,
+    position: u64,
+    query: StorageQuery
+) -> StorageChild
+    requires types.length <= 64u64
+{
+    let start: u64 = row.fields_start;
+    let length: u64 = row.fields_len;
+    transition start <= fields.length && length <= fields.length - start && position <= length {
+        true -> next_record_child(types, visits, @fields[start..start + length], position, query),
+        false -> StorageChild { status: CS_ERR_CAPACITY, .. }
+    }
+}
+
 machine next_extent_child(
     types: @[CallingTypeRow],
-    visits: @[u8],
+    visits: StorageVisits,
     fields: @[CallingFieldRow],
     row: CallingTypeRow,
     position: u64
-) -> ExtentChild
-    requires types.length <= visits.length
+) -> StorageChild
+    requires types.length <= 64u64
 {
     transition {
         row.has_opaque_carrier || row.shape == CS_SHAPE_FIXED_ARRAY -> {
@@ -143,23 +188,16 @@ machine next_extent_child(
                 false -> row.element_type_id
             };
             transition position == 0u64 {
-                true -> extent_child(types, visits, identity, 1u64),
-                false -> ExtentChild { .. }
+                true -> storage_child(types, visits, identity, 1u64),
+                false -> StorageChild { .. }
             }
         },
-        row.shape == CS_SHAPE_RECORD -> {
-            let start: u64 = row.fields_start;
-            let length: u64 = row.fields_len;
-            transition start <= fields.length && length <= fields.length - start && position <= length {
-                true -> next_record_child(types, visits, @fields[start..start + length], position),
-                false -> ExtentChild { status: CS_ERR_CAPACITY, .. }
-            }
-        },
-        row.shape == CS_SHAPE_SCALAR_OR_REF -> ExtentChild { .. },
-        row.shape == CS_SHAPE_TYPE_PARAM -> ExtentChild { status: CS_ERR_TYPE_PARAM, .. },
-        row.shape == CS_SHAPE_OPAQUE -> ExtentChild { status: CS_ERR_OPAQUE, .. },
-        row.shape == CS_SHAPE_SUM -> ExtentChild { status: CS_ERR_SUM, .. },
-        _ -> ExtentChild { status: CS_ERR_MISSING_DECL, .. }
+        row.shape == CS_SHAPE_RECORD -> record_child(types, visits, fields, row, position, StorageQuery::Extents),
+        row.shape == CS_SHAPE_SCALAR_OR_REF -> StorageChild { .. },
+        row.shape == CS_SHAPE_TYPE_PARAM -> StorageChild { status: CS_ERR_TYPE_PARAM, .. },
+        row.shape == CS_SHAPE_OPAQUE -> StorageChild { status: CS_ERR_OPAQUE, .. },
+        row.shape == CS_SHAPE_SUM -> StorageChild { status: CS_ERR_SUM, .. },
+        _ -> StorageChild { status: CS_ERR_MISSING_DECL, .. }
     }
 }
 
@@ -168,7 +206,7 @@ machine next_extent_child(
 machine walk_extents(
     types: @[CallingTypeRow],
     fields: @[CallingFieldRow],
-    scratch: @mutable ExtentScratch,
+    scratch: @mutable StorageScratch,
     depth: u64,
     applications: @mutable [u32],
     count: u64,
@@ -185,13 +223,13 @@ machine walk_extents(
         remaining == 0u64 -> capacity,
         _ -> {
             let top: u64 = depth - 1u64;
-            let frame: ExtentFrame = scratch.frames[top];
+            let frame: StorageCursor = scratch.frames[top];
             let slot: u64 = frame.slot;
             transition slot < types.length {
                 false -> capacity,
                 true -> {
                     let row: CallingTypeRow = types[slot];
-                    let child: ExtentChild = next_extent_child(types, @scratch.visits[..], fields, row, frame.next_field);
+                    let child: StorageChild = next_extent_child(types, scratch.visits, fields, row, frame.next_field);
                     let emit: bool = frame.next_field == 0u64 && !row.has_opaque_carrier && row.shape == CS_SHAPE_FIXED_ARRAY && row.has_extent_app;
                     transition {
                         child.status != CS_OK -> ExtentDepsResult { status: child.status, count: count },
@@ -206,14 +244,13 @@ machine walk_extents(
                             };
                             transition {
                                 child.next_field == 0u64 -> {
-                                    scratch.visits[slot] = VISIT_COMPLETE;
+                                    scratch.visits.complete = scratch.visits.complete | (1u64 << slot);
                                     walk_extents(types, fields, scratch, top, applications, next_count, remaining - 1u64)
                                 },
                                 depth == 64u64 || child.slot >= types.length -> capacity,
                                 _ -> {
                                     scratch.frames[top].next_field = child.next_field;
-                                    scratch.frames[depth] = ExtentFrame { slot: child.slot, .. };
-                                    scratch.visits[child.slot] = VISIT_ACTIVE;
+                                    push_cursor(scratch, depth, child.slot);
                                     walk_extents(types, fields, scratch, depth + 1u64, applications, next_count, remaining - 1u64)
                                 }
                             }
@@ -230,7 +267,7 @@ machine walk_roots(
     fields: @[CallingFieldRow],
     roots: @[u32],
     position: u64,
-    scratch: @mutable ExtentScratch,
+    scratch: @mutable StorageScratch,
     applications: @mutable [u32],
     count: u64
 ) -> ExtentDepsResult
@@ -245,10 +282,9 @@ machine walk_roots(
             let slot: u64 = find_type_slot(types, 0u64, types.length, roots[position]);
             transition {
                 slot >= types.length -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: count },
-                scratch.visits[slot] == VISIT_COMPLETE -> walk_roots(types, fields, roots, position + 1u64, scratch, applications, count),
+                (scratch.visits.complete & (1u64 << slot)) != 0u64 -> walk_roots(types, fields, roots, position + 1u64, scratch, applications, count),
                 _ -> {
-                    scratch.frames[0u64] = ExtentFrame { slot: slot, .. };
-                    scratch.visits[slot] = VISIT_ACTIVE;
+                    push_cursor(scratch, 0u64, slot);
                     let result: ExtentDepsResult = walk_extents(types, fields, scratch, 1u64, applications, count, 2u64 * types.length);
                     transition {
                         result.status != CS_OK -> result,
@@ -356,7 +392,7 @@ public machine collect_foreign_extent_dependencies(
         roots_len == 0u64 -> ExtentDepsResult { .. },
         types_len > 64u64 -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
         _ -> {
-            mutable scratch: ExtentScratch = ExtentScratch { .. };
+            mutable scratch: StorageScratch = StorageScratch { .. };
             let result: ExtentDepsResult = walk_roots(@types[..types_len], fields, @roots[..roots_len], 0u64, @mutable scratch, out_apps, 0u64);
             let count: u64 = result.count;
             transition {
@@ -372,170 +408,45 @@ public machine collect_foreign_extent_dependencies(
     }
 }
 
-data CbFrame [copy] {
-    type_idx: u64;
-    next_field: u64;
-    end_field: u64;
-}
-
-machine cb_active_contains_step(
-    frames: @[CbFrame],
-    idx: u64,
-    sp: u64,
-    tidx: u64
-) -> bool
-    requires idx <= sp
-    requires sp <= frames.length
-    terminates by sp - idx
-{
-    transition idx == sp {
-        true -> false,
-        false -> {
-            transition frames[idx].type_idx == tidx {
-                true -> true,
-                false -> cb_active_contains_step(frames, idx + 1u64, sp, tidx)
-            }
-        }
-    }
-}
-
-machine count_calling_fields_step(
+// As with extents, a step enters a fresh row or finishes one. A shared
+// field range contributes work only when a reachable record scans it.
+machine walk_callbacks(
     types: @[CallingTypeRow],
-    idx: u64,
-    types_len: u64,
-    acc: u64
-) -> u64
-    requires idx <= types_len
-    requires types_len <= types.length
-    terminates by types_len - idx
-{
-    transition idx == types_len {
-        true -> acc,
-        false -> count_calling_fields_step(types, idx + 1u64, types_len, acc +% types[idx].fields_len)
-    }
-}
-
-machine cb_slots_dfs_step(
-    types: @[CallingTypeRow],
-    types_len: u64,
     fields: @[CallingFieldRow],
-    clear: @mutable [bool],
-    frames: @mutable [CbFrame],
-    sp: u64,
-    rem_unvisited: u64,
-    rem_fields: u64
+    scratch: @mutable StorageScratch,
+    depth: u64,
+    remaining: u64
 ) -> u8
-    requires types_len <= types.length
-    requires types_len <= clear.length
-    requires sp <= frames.length
-    requires frames.length <= 64u64
-    requires rem_unvisited <= 64u64
-    requires rem_fields <= 1000000u64
-    terminates by 2u64 * rem_unvisited + rem_fields + sp
+    requires types.length <= 64u64
+    requires depth <= 64u64
+    terminates by remaining
 {
-    transition sp == 0u64 {
-        true -> CB_NO_SLOTS,
-        false -> {
-            let top_idx: u64 = sp - 1u64;
-            let top: CbFrame = frames[top_idx];
-            transition top.next_field >= top.end_field {
+    transition {
+        depth == 0u64 -> CB_NO_SLOTS,
+        remaining == 0u64 -> CB_ERR_CYCLE,
+        _ -> {
+            let top: u64 = depth - 1u64;
+            let frame: StorageCursor = scratch.frames[top];
+            let slot: u64 = frame.slot;
+            transition slot < types.length {
+                false -> CB_ERR_MISSING_DECL,
                 true -> {
-                    transition top.type_idx < types_len {
-                        true -> {
-                            clear[top.type_idx] = true;
-                            cb_slots_dfs_step(types, types_len, fields, clear, frames, top_idx, rem_unvisited, rem_fields)
+                    let row: CallingTypeRow = types[slot];
+                    let child: StorageChild = record_child(types, scratch.visits, fields, row, frame.next_field, StorageQuery::Callbacks);
+                    transition {
+                        child.status == CS_ERR_CYCLE -> CB_ERR_CYCLE,
+                        child.status != CS_OK -> CB_ERR_MISSING_DECL,
+                        child.next_field == 0u64 -> {
+                            scratch.visits.complete = scratch.visits.complete | (1u64 << slot);
+                            walk_callbacks(types, fields, scratch, top, remaining - 1u64)
                         },
-                        false -> CB_ERR_MISSING_DECL
-                    }
-                },
-                false -> {
-                    transition rem_fields == 0u64 {
-                        true -> CB_ERR_CYCLE,
-                        false -> {
-                            let next_fields: u64 = rem_fields - 1u64;
-                            transition top.next_field < fields.length {
-                                false -> CB_ERR_MISSING_DECL,
-                                true -> {
-                                    let f: CallingFieldRow = fields[top.next_field];
-                                    frames[top_idx] = CbFrame {
-                                        type_idx: top.type_idx,
-                                        next_field: top.next_field + 1u64,
-                                        end_field: top.end_field
-                                    };
-                                    transition f.is_erased || !f.is_structural {
-                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, rem_unvisited, next_fields),
-                                        false -> {
-                                            let cidx: u64 = find_type_slot(types, 0u64, types_len, f.child_type_id);
-                                            transition cidx < types_len {
-                                                false -> CB_ERR_MISSING_DECL,
-                                                true -> {
-                                                    let child: CallingTypeRow = types[cidx];
-                                                    transition child.shape != CS_SHAPE_RECORD {
-                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, rem_unvisited, next_fields),
-                                                        false -> {
-                                                            transition cb_active_contains_step(frames, 0u64, sp, cidx) {
-                                                                true -> CB_ERR_CYCLE,
-                                                                false -> {
-                                                                    transition clear[cidx] {
-                                                                        true ->
-                                                                            cb_slots_dfs_step(
-                                                                                types,
-                                                                                types_len,
-                                                                                fields,
-                                                                                clear,
-                                                                                frames,
-                                                                                sp,
-                                                                                rem_unvisited,
-                                                                                next_fields
-                                                                            ),
-                                                                        false -> {
-                                                                            transition child.has_private_cb_demands {
-                                                                                true -> CB_HAS_SLOTS,
-                                                                                false -> {
-                                                                                    transition sp < frames.length && rem_unvisited > 0u64 {
-                                                                                        false -> CB_ERR_CYCLE,
-                                                                                        true -> {
-                                                                                            transition child.fields_start <= fields.length {
-                                                                                                false -> CB_ERR_MISSING_DECL,
-                                                                                                true -> {
-                                                                                                    transition child.fields_len <= fields.length - child.fields_start {
-                                                                                                        false -> CB_ERR_MISSING_DECL,
-                                                                                                        true -> {
-                                                                                                            frames[sp] = CbFrame {
-                                                                                                                type_idx: cidx,
-                                                                                                                next_field: child.fields_start,
-                                                                                                                end_field: child.fields_start + child.fields_len
-                                                                                                            };
-                                                                                                            cb_slots_dfs_step(
-                                                                                                                types,
-                                                                                                                types_len,
-                                                                                                                fields,
-                                                                                                                clear,
-                                                                                                                frames,
-                                                                                                                sp + 1u64,
-                                                                                                                rem_unvisited - 1u64,
-                                                                                                                next_fields
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        child.slot >= types.length -> CB_ERR_MISSING_DECL,
+                        types[child.slot].has_private_cb_demands -> CB_HAS_SLOTS,
+                        depth == 64u64 -> CB_ERR_CYCLE,
+                        _ -> {
+                            scratch.frames[top].next_field = child.next_field;
+                            push_cursor(scratch, depth, child.slot);
+                            walk_callbacks(types, fields, scratch, depth + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -553,59 +464,16 @@ public machine callback_storage_has_slots(
 ) -> u8
     requires types_len <= types.length
 {
-    let ridx: u64 = find_type_slot(types, 0u64, types_len, root_type_id);
-    transition ridx < types_len {
-        false -> CB_ERR_MISSING_DECL,
-        true -> {
-            let root: CallingTypeRow = types[ridx];
-            transition root.shape != CS_SHAPE_RECORD {
-                true -> CB_NO_SLOTS,
-                false -> {
-                    transition root.has_private_cb_demands {
-                        true -> CB_HAS_SLOTS,
-                        false -> {
-                            transition types_len <= 64u64 {
-                                false -> CB_ERR_MISSING_DECL,
-                                true -> {
-                                    transition root.fields_start <= fields.length {
-                                        false -> CB_ERR_MISSING_DECL,
-                                        true -> {
-                                            transition root.fields_len <= fields.length - root.fields_start {
-                                                false -> CB_ERR_MISSING_DECL,
-                                                true -> {
-                                                    let total_fields: u64 = count_calling_fields_step(types, 0u64, types_len, 0u64);
-                                                    transition total_fields <= 1000000u64 {
-                                                        false -> CB_ERR_CYCLE,
-                                                        true -> {
-                                                            mutable clear: [bool; 64];
-                                                            mutable frames: [CbFrame; 64];
-                                                            frames[0u64] = CbFrame {
-                                                                type_idx: ridx,
-                                                                next_field: root.fields_start,
-                                                                end_field: root.fields_start + root.fields_len
-                                                            };
-                                                            cb_slots_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                @mutable clear[..],
-                                                                @mutable frames[..],
-                                                                1u64,
-                                                                types_len,
-                                                                total_fields
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let slot: u64 = find_type_slot(types, 0u64, types_len, root_type_id);
+    transition {
+        slot >= types_len -> CB_ERR_MISSING_DECL,
+        types[slot].shape != CS_SHAPE_RECORD -> CB_NO_SLOTS,
+        types[slot].has_private_cb_demands -> CB_HAS_SLOTS,
+        types_len > 64u64 -> CB_ERR_MISSING_DECL,
+        _ -> {
+            mutable scratch: StorageScratch = StorageScratch { .. };
+            push_cursor(@mutable scratch, 0u64, slot);
+            walk_callbacks(@types[..types_len], fields, @mutable scratch, 1u64, 2u64 * types_len)
         }
     }
 }

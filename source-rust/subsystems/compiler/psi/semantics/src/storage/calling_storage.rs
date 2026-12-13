@@ -20,7 +20,7 @@ struct StorageVisits {
 enum Visit {
     New,
     Active,
-    Complete,
+    Complete { has_slots: bool },
 }
 
 impl StorageVisits {
@@ -46,13 +46,24 @@ impl StorageVisits {
         let bit = 1u64 << (slot % 64);
         let block = self.block(slot);
         if block.complete & bit != 0 {
-            Visit::Complete
+            Visit::Complete {
+                has_slots: block.entered & bit == 0,
+            }
         } else if block.entered & bit != 0 {
             Visit::Active
         } else {
             block.entered |= bit;
             Visit::New
         }
+    }
+
+    // Completed rows no longer need an active mark. Clearing it records
+    // a positive callback result without a third mask per block.
+    fn finish_with_slots(&mut self, slot: usize) {
+        let bit = 1u64 << (slot % 64);
+        let block = self.block(slot);
+        block.entered &= !bit;
+        block.complete |= bit;
     }
 
     fn finish(&mut self, slot: usize) {
@@ -169,7 +180,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
                     let slot = terminal_psi::types::structural_type_position(catalog, subject)
                         .ok_or("boundary value has no canonical storage declaration")?;
                     match visits.enter(slot) {
-                        Visit::Complete => continue,
+                        Visit::Complete { .. } => continue,
                         Visit::Active => {
                             return Err(
                                 "recursive by-value Terminal data has no finite boundary shape"
@@ -255,20 +266,54 @@ pub fn calling_abi_extent_dependencies(
     if storage.result.is_none() && storage.parameters.is_empty() {
         return Ok(Vec::new());
     }
-    let mut roots =
-        Vec::with_capacity(usize::from(storage.result.is_some()) + storage.parameters.len());
-    roots.extend(storage.result);
-    for parameter in &storage.parameters {
-        if parameter.access == StructuralAccess::Owned {
-            roots.push(parameter.structural_type);
+    // Validate callback storage before following any extent roots. Keep just
+    // the decisions for backing parameters, in their original order.
+    let mut callbacks = StorageVisits::new(module.types.structural_types.len());
+    let mut parents = CallbackCursorStack::default();
+    let mut first_word = 0u64;
+    let mut remaining_words = Vec::new();
+    for (position, parameter) in storage.parameters.iter().enumerate() {
+        let Some(backing) = parameter.callback_backing else {
+            continue;
+        };
+        if !callback_slots(module, target, backing, &mut callbacks, &mut parents)? {
+            continue;
         }
-        if let Some(backing) = parameter.callback_backing
-            && callback_storage_has_slots(module, target, backing)?
-        {
-            roots.push(backing);
+        let bit = 1u64 << (position % 64);
+        if position < 64 {
+            first_word |= bit;
+        } else {
+            if remaining_words.is_empty() {
+                remaining_words = vec![0u64; storage.parameters.len().div_ceil(64) - 1];
+            }
+            remaining_words[position / 64 - 1] |= bit;
         }
     }
-    foreign_storage_extent_dependencies(module, roots, target)
+    let parameters = storage
+        .parameters
+        .iter()
+        .enumerate()
+        .flat_map(|(position, parameter)| {
+            let owned =
+                (parameter.access == StructuralAccess::Owned).then_some(parameter.structural_type);
+            let backing = parameter.callback_backing.filter(|_| {
+                let word = if position < 64 {
+                    first_word
+                } else {
+                    remaining_words
+                        .get(position / 64 - 1)
+                        .copied()
+                        .unwrap_or_default()
+                };
+                word & (1u64 << (position % 64)) != 0
+            });
+            owned.into_iter().chain(backing)
+        });
+    foreign_storage_extent_dependencies(
+        module,
+        storage.result.into_iter().chain(parameters),
+        target,
+    )
 }
 
 // Keep short paths inline. Only active parents need a cursor, regardless of
@@ -310,15 +355,32 @@ pub fn callback_storage_has_slots(
     target: &str,
     record: StructuralTypeId,
 ) -> Result<bool, String> {
+    let mut visits = StorageVisits::new(module.types.structural_types.len());
+    callback_slots(
+        module,
+        target,
+        record,
+        &mut visits,
+        &mut CallbackCursorStack::default(),
+    )
+}
+
+fn callback_slots(
+    module: &TerminalModule,
+    target: &str,
+    record: StructuralTypeId,
+    visits: &mut StorageVisits,
+    parents: &mut CallbackCursorStack,
+) -> Result<bool, String> {
     let catalog = &module.types.structural_types;
     let root = terminal_psi::types::structural_type_position(catalog, record)
         .ok_or("callback backing root has no retained storage declaration")?;
     if !matches!(catalog[root].shape, StructuralTypeShape::Record { .. }) {
         return Ok(false);
     }
-    let mut visits = StorageVisits::new(catalog.len());
-    visits.enter(root);
-    let mut parents = CallbackCursorStack::default();
+    if let Visit::Complete { has_slots } = visits.enter(root) {
+        return Ok(has_slots);
+    }
     let mut cursor = CallbackCursor {
         slot: root,
         next_field: 0,
@@ -341,7 +403,7 @@ pub fn callback_storage_has_slots(
                 .for_target(native, target)?
                 .is_some_and(|row| !row.report.private_callback_demands.is_empty())
             {
-                return Ok(true);
+                break 'walk;
             }
         }
         for (position, field) in fields.iter().enumerate().skip(next_field) {
@@ -365,7 +427,8 @@ pub fn callback_storage_has_slots(
                         "canonical callback storage has a recursive inline record path".into(),
                     );
                 }
-                Visit::Complete => continue,
+                Visit::Complete { has_slots: false } => continue,
+                Visit::Complete { has_slots: true } => break 'walk,
                 Visit::New => {}
             }
             parents.push(CallbackCursor {
@@ -384,6 +447,13 @@ pub fn callback_storage_has_slots(
         };
         cursor = parent;
     }
+    // A demand is reachable from every active ancestor. Completed siblings
+    // keep their own negative answer for later parameters.
+    visits.finish_with_slots(cursor.slot);
+    while let Some(parent) = parents.pop() {
+        visits.finish_with_slots(parent.slot);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
