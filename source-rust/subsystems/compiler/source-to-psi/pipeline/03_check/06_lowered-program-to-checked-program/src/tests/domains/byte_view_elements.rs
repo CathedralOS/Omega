@@ -529,6 +529,95 @@ fn a_subslice_keeps_the_selected_bytes_and_exact_extent() {
 }
 
 #[test]
+fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
+    let source = r#"
+        data Row { bytes: [u8; 4]; length: u64; }
+        data Table { rows: [Row; 2]; }
+        machine prefix(row: @Row) -> @[u8] {
+            transition row.length <= 4 {
+                true -> @row.bytes[0..row.length],
+                false -> @row.bytes[0..0]
+            }
+        }
+        machine consume(bytes: @[u8]) {}
+        machine build_entry(table: @Table, index: u64) requires index < 2 {
+            let bytes: @[u8] = prefix(@table.rows[index]);
+            match bytes.length > 1 {
+                true -> consume(@bytes[1..bytes.length]),
+                false -> {}
+            };
+        }
+    "#;
+    assert_eq!(
+        verdict(&source.replace("rows[index]", "rows[1]")),
+        "accepted"
+    );
+    assert_eq!(verdict(source), "accepted");
+    assert_eq!(verdict(&source.replace("u8", "u16")), "accepted");
+
+    // Moving the selector into a helper erases its coordinate at
+    // the call boundary, but the inline field still backs the window.
+    let returned = source
+        .replace("prefix(@table.rows[index])", "selected(table, index)")
+        .replace(
+            "machine consume",
+            "machine selected(table: @Table, index: u64) -> @[u8] requires index < 2 {
+                prefix(@table.rows[index])
+            }
+            machine consume",
+        );
+    assert_eq!(verdict(&returned), "accepted");
+    assert_eq!(verdict(&returned.replace("u8", "u16")), "accepted");
+
+    // The row has four bytes, but its returned prefix can be shorter.
+    for program in [source, returned.as_str()] {
+        let past_end = program.replace("1..bytes.length", "1..4");
+        let refusal = verdict(&past_end);
+        assert!(
+            refusal.starts_with("rejected") && !refusal.contains("without authenticated backing"),
+            "{refusal}"
+        );
+
+        // Request mutable access without changing the consumer. This
+        // isolates the permission on the subslice itself.
+        let upgrade = program.replace("consume(@bytes", "consume(@mutable bytes");
+        let refusal = verdict(&upgrade);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access"),
+            "{refusal}"
+        );
+
+        // An actual write through a local also requires that permission.
+        let write = program.replace(
+            "consume(@bytes[1..bytes.length])",
+            "{
+                let denied: @mutable [u8] = @mutable bytes[1..bytes.length];
+                match denied.length > 0 {
+                    true -> { denied[0] = 7; },
+                    false -> {}
+                };
+            }",
+        );
+        let refusal = verdict(&write);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access"),
+            "{refusal}"
+        );
+
+        // With a mutable callee, checking the call can first require
+        // the exact storage address that the returning helper erased.
+        let call = upgrade.replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])");
+        let refusal = verdict(&call);
+        assert!(
+            refusal.contains("a subslice without authenticated backing and access")
+                || (program == returned
+                    && refusal.contains("captured storage address has an erased element selector")),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
 fn mutable_windows_reborrow_the_same_backing_without_moving_the_parent() {
     let source = r#"
         machine write(bytes: @mutable [u8]) requires bytes.length > 0 { bytes[0] = 7; }
