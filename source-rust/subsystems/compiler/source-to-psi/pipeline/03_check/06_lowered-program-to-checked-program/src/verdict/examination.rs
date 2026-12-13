@@ -162,6 +162,8 @@ pub(super) fn examine_with_retention(
         )));
     }
     let monitor = crate::reports::slow_check::ClosureMonitor::start(&elaboration);
+    #[cfg(feature = "publication-profile")]
+    crate::reports::profile::boundary("examination");
     let _phase = monitor.handle().phase("pre_checks");
     crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
     crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
@@ -216,6 +218,8 @@ pub(super) fn examine_with_retention(
             };
             let (affine_unestablished, verified) =
                 check_affine(elaboration, &analyses, further, monitor.handle())?;
+            #[cfg(feature = "publication-profile")]
+            crate::reports::profile::boundary("affine_ready");
             let finished = crate::finish_discharge(
                 crate::ElaborationView {
                     module: &elaboration.module,
@@ -233,6 +237,8 @@ pub(super) fn examine_with_retention(
                 activity,
                 monitor.handle(),
             );
+            #[cfg(feature = "publication-profile")]
+            crate::reports::profile::boundary("discharged");
             Ok((affine_unestablished, finished))
         },
     )?;

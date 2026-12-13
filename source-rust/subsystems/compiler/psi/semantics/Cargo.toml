@@ -8,6 +8,9 @@ version.workspace = true
 name = "terminal_semantics"
 path = "src/lib.rs"
 
+[features]
+publication-profile = []
+
 [dependencies]
 record-storage = { path = "../../../../foundation/record-storage" }
 closed-predicates = { path = "closed-predicates" }
