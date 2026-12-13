@@ -54,8 +54,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -522,5 +521,26 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
         @mutable bufs.sd_out_apps[..]
     );
     require_true(unscoped.status == |sd|::DEMAND_OK && unscoped.count == 6u64);
-    require_true(bufs.sd_out_apps[4u64] == 50u64 && bufs.sd_out_apps[5u64] == 60u64)
+    require_true(bufs.sd_out_apps[4u64] == 50u64 && bufs.sd_out_apps[5u64] == 60u64);
+
+    // Compact-on-full: 4 unique apps from 5 inputs fit cleanly into a 4-slot output slice;
+    // a 3-slot slice refuses with DEMAND_ERR_CAPACITY.
+    let tight_ok: |sd|::DemandCountOutcome = |sd|::collect_scalar_application_demand(
+        @bufs.emitted_machines[0u64..2u64],
+        true,
+        @bufs.sd_extents[0u64..2u64],
+        @bufs.sd_reads[0u64..3u64],
+        @bufs.sd_catalog[0u64..3u64],
+        @mutable bufs.sd_out_apps[0u64..4u64]
+    );
+    require_true(tight_ok.status == |sd|::DEMAND_OK && tight_ok.count == 4u64);
+    let tight_err: |sd|::DemandCountOutcome = |sd|::collect_scalar_application_demand(
+        @bufs.emitted_machines[0u64..2u64],
+        true,
+        @bufs.sd_extents[0u64..2u64],
+        @bufs.sd_reads[0u64..3u64],
+        @bufs.sd_catalog[0u64..3u64],
+        @mutable bufs.sd_out_apps[0u64..3u64]
+    );
+    require_true(tight_err.status == |sd|::DEMAND_ERR_CAPACITY)
 }

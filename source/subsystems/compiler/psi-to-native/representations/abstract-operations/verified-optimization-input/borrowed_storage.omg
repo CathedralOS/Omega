@@ -61,68 +61,32 @@ machine is_reading_borrow(
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
-machine shift_u64_right(
-    arr: @mutable [u64],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+machine contains_sorted_u64_loop(
+    arr: @[u64],
+    len: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires len <= arr.length && lo <= hi && hi <= len
+    terminates by rem
 {
-    transition pos > target {
+    match rem > 0u64 && lo < hi {
+        false -> false,
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_u64_right(arr, pos - 1u64, target)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine insert_sorted_unique_u64(
-    arr: @mutable [u64],
-    count: @mutable u64,
-    val: u64,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
-{
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> BS_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < arr.length {
+                false -> false,
                 true -> {
-                    let cur: u64 = arr[i];
-                    transition cur == val {
-                        true -> BS_OK,
-                        _ -> {
-                            transition val < cur {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> BS_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_u64_right(arr, n, i);
-                                            arr[i] = val;
-                                            $count = n + 1u64;
-                                            BS_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                    let cur: u64 = arr[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> contains_sorted_u64_loop(arr, len, target, mid + 1u64, hi, rem - 1u64),
+                                false -> contains_sorted_u64_loop(arr, len, target, lo, mid, rem - 1u64)
                             }
-                        }
-                    }
-                },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> BS_ERR_CAPACITY,
-                        _ -> {
-                            arr[n] = val;
-                            $count = n + 1u64;
-                            BS_OK
-                        }
                     }
                 }
             }
@@ -130,23 +94,159 @@ machine insert_sorted_unique_u64(
     }
 }
 
-machine u64_in_prefix_loop(
-    arr: @[u64],
-    len: u64,
-    val: u64,
-    i: u64
-) -> bool
-    requires len <= arr.length && i <= len
-    terminates by len - i
+machine u64_sift_down(
+    arr: @mutable [u64],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length
+    requires root_index < heap_len && root_index < arr.length
+    terminates by steps_remaining
 {
-    transition i < len {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            transition arr[i] == val {
-                true -> true,
-                _ -> u64_in_prefix_loop(arr, len, val, i + 1u64)
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < arr.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < arr.length {
+                        true ->
+                            match arr[left_child] < arr[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match arr[root_index] < arr[best_child] {
+                        true -> {
+                            let saved: u64 = arr[root_index];
+                            arr[root_index] = arr[best_child];
+                            arr[best_child] = saved;
+                            u64_sift_down(arr, heap_len, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
             }
-        },
-        _ -> false
+        }
+    }
+}
+
+machine u64_build_heap(
+    arr: @mutable [u64],
+    len: u64,
+    cursor: u64
+)
+    requires len <= arr.length && cursor <= len
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        false -> {},
+        true -> {
+            let parent_index: u64 = cursor - 1u64;
+            u64_sift_down(arr, len, parent_index, len);
+            u64_build_heap(arr, len, parent_index)
+        }
+    }
+}
+
+machine u64_drain_heap(
+    arr: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    match remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = remaining - 1u64;
+            let top_val: u64 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_val;
+            u64_sift_down(arr, last_index, 0u64, last_index);
+            u64_drain_heap(arr, last_index)
+        }
+    }
+}
+
+machine u64_compact_sorted(
+    arr: @mutable [u64],
+    len: u64,
+    read_index: u64,
+    write_len: u64
+) -> u64
+    requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition read_index < len {
+        false -> write_len,
+        true -> {
+            let current_val: u64 = arr[read_index];
+            match arr[write_len - 1u64] == current_val {
+                true -> u64_compact_sorted(arr, len, read_index + 1u64, write_len),
+                false -> {
+                    arr[write_len] = current_val;
+                    u64_compact_sorted(arr, len, read_index + 1u64, write_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_u64(
+    arr: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= arr.length
+    ensures result <= len
+{
+    match len <= 1u64 {
+        true -> len,
+        false -> {
+            u64_build_heap(arr, len, len / 2u64);
+            u64_drain_heap(arr, len);
+            u64_compact_sorted(arr, len, 1u64, 1u64)
+        }
+    }
+}
+
+machine append_u64_compacting(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> BS_ERR_CAPACITY,
+        _ ->
+            match n < arr.length {
+                true -> {
+                    arr[n] = val;
+                    $count = n + 1u64;
+                    BS_OK
+                },
+                false -> {
+                    let compacted: u64 = sort_dedup_u64(arr, n);
+                    $count = compacted;
+                    match compacted < arr.length {
+                        true -> {
+                            arr[compacted] = val;
+                            $count = compacted + 1u64;
+                            BS_OK
+                        },
+                        false ->
+                            match contains_sorted_u64_loop(arr, compacted, val, 0u64, compacted, compacted) {
+                                true -> BS_OK,
+                                false -> BS_ERR_CAPACITY
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -164,7 +264,7 @@ machine collect_boundary_results_loop(
             let b: PlanBoundaryEntry = boundaries[i];
             transition b.has_structural_result {
                 true -> {
-                    let st: u8 = insert_sorted_unique_u64(out_results, out_count, b.result_type_id, 0u64);
+                    let st: u8 = append_u64_compacting(out_results, out_count, b.result_type_id);
                     transition st != BS_OK {
                         true -> st,
                         _ -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
@@ -193,10 +293,10 @@ machine collect_result_referents_loop(
             let ty: StructuralTypeEntry = types[i];
             transition ty.shape_kind == SHAPE_REFERENCE {
                 true -> {
-                    let in_res: bool = u64_in_prefix_loop(results, result_count, ty.id, 0u64);
+                    let in_res: bool = contains_sorted_u64_loop(results, result_count, ty.id, 0u64, result_count, result_count);
                     transition in_res {
                         true -> {
-                            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, ty.referent_type_id, 0u64);
+                            let st: u8 = append_u64_compacting(out_roots, out_root_count, ty.referent_type_id);
                             transition st != BS_OK {
                                 true -> st,
                                 _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
@@ -225,7 +325,7 @@ machine insert_u64_slice_into_roots_loop(
 {
     transition i < len {
         true -> {
-            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, src[start + i], 0u64);
+            let st: u8 = append_u64_compacting(out_roots, out_root_count, src[start + i]);
             transition st != BS_OK {
                 true -> st,
                 _ -> insert_u64_slice_into_roots_loop(src, start, len, i + 1u64, out_roots, out_root_count)
@@ -252,7 +352,7 @@ machine collect_boundary_param_slice_loop(
             let p: BoundaryStructuralParam = params[start + i];
             let rb: bool = is_reading_borrow(p.access);
             $needs_backing = $needs_backing || rb;
-            let st: u8 = insert_sorted_unique_u64(out_roots, out_root_count, p.structural_type_id, 0u64);
+            let st: u8 = append_u64_compacting(out_roots, out_root_count, p.structural_type_id);
             transition st != BS_OK {
                 true -> st,
                 _ -> collect_boundary_param_slice_loop(params, start, len, i + 1u64, needs_backing, out_roots, out_root_count)
@@ -466,6 +566,7 @@ public machine admit_borrowed_storage_from_plan(
                 sealed_digest: 0u64
             },
         _ -> {
+            result_count = sort_dedup_u64(@mutable scratch.result_types[..], result_count);
             mutable root_count: u64 = 0u64;
             let st_ref: u8 = maybe_collect_result_referents_and_results(
                 types,
@@ -515,7 +616,10 @@ public machine admit_borrowed_storage_from_plan(
                                         sealed_layout_count: 0u64,
                                         sealed_digest: 0u64
                                     },
-                                _ -> resolve_borrowed_storage(types, @scratch.roots[..], root_count)
+                                _ -> {
+                                    root_count = sort_dedup_u64(@mutable scratch.roots[..], root_count);
+                                    resolve_borrowed_storage(types, @scratch.roots[..], root_count)
+                                }
                             }
                         }
                     }
