@@ -33,7 +33,7 @@ impl<'t> Program<'t> {
         let signature =
             terminal_check_tables::row(&self.signatures, id, id, Construct::Machine)?.clone();
         // A requirement has no statement to read: its formals and nothing.
-        if self.requirements.contains(&id) {
+        if self.is_requirement_machine(id) {
             return Ok(Body {
                 assembly_target_requirement: Default::default(),
                 slots: signature.parameters,

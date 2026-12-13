@@ -158,7 +158,7 @@ impl Program<'_> {
         use crate::callables::static_contracts::{
             SourceSchema, SourceSchemaRequirement, SourceServiceCeiling, StaticSourceEnvelope,
         };
-        if !self.requirements.contains(&id) {
+        if !self.is_requirement_machine(id) {
             return Err(foreign(
                 id,
                 "an abstract schema names no actual requirement",

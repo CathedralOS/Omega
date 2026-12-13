@@ -368,7 +368,7 @@ impl Program<'_> {
             self.abandon_row(id);
             return Err(refused);
         }
-        self.requirements.push(id);
+        self.record_requirement_machine(id);
         let member = self
             .static_contracts
             .record_binding_mut(receiver)

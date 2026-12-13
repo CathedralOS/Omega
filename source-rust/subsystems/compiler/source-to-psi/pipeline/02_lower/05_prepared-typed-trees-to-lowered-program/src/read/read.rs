@@ -225,6 +225,8 @@ pub(crate) struct Program<'t> {
     /// without granting service reach.
     pub(crate) boundary_parent_contracts:
         Vec<crate::source_state::trait_definition::TraitApplicationEnvironment>,
+    boundary_parent_contract_hashes: Vec<usize>,
+    boundary_parent_contract_slots: InlineOpenIndex,
     /// Operator selections recorded by this reader before source checks.
     pub(crate) completed_operators: crate::publication::selection_questions::CompletedOperators,
     pub purpose: source_provenance::DependencyScope,
@@ -232,11 +234,12 @@ pub(crate) struct Program<'t> {
     pub predicate_definitions: Vec<Option<PredicateDefinition>>,
     pub(crate) shared: crate::SharedReading,
     calling_policy_boundaries: Vec<SymbolHandle>,
+    calling_policy_boundary_slots: InlineOpenIndex,
     /// Machines whose body a calling policy publishes; never replaced by a summary.
-    calling_policy_bodies: Vec<MachineId>,
+    calling_policy_bodies: arena::IdSet<MachineId>,
     /// Machines prepared as owned-activation workers and their transitive callees;
     /// never replaced by a summary so `caller_demand` has every checked frame.
-    pub(crate) prepared_activation_bodies: Vec<MachineId>,
+    pub(crate) prepared_activation_bodies: arena::IdSet<MachineId>,
     pub(crate) reading_prepared_activation_body: bool,
     pub(crate) prepared_activation_stubbed_dependency: bool,
     pub(crate) demanded_toolchain_scope:
@@ -387,6 +390,7 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
+    requirement_ids: arena::IdSet<MachineId>,
     pub(crate) root_witness_callees: Vec<(
         MachineId,
         MachineId,
@@ -592,12 +596,15 @@ pub(crate) struct Program<'t> {
     owned_schema_requirements: Vec<SymbolHandle>,
     /// The subject's generic machines, set aside by `subject_declarations`.
     pub generic_templates: Vec<SymbolHandle>,
+    generic_template_slots: InlineOpenIndex,
     /// The operations the subject's implementations select, set aside by
     /// `subject_declarations`.
     pub conformance_witnesses: Vec<crate::ConformanceWitness>,
+    conformance_witness_slots: InlineOpenIndex,
     /// Polymorphic callbacks passed to closed specializations, checked in separate
     /// rigid proof forms so type-parameter storage stays out of closed code.
     pub callback_witnesses: Vec<crate::CallbackWitness>,
+    callback_witness_slots: InlineOpenIndex,
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
@@ -762,12 +769,143 @@ impl<'t> Program<'t> {
     }
 
     pub(crate) fn retain_prepared_activation_body(&mut self, body: MachineId) {
-        if !self.prepared_activation_bodies.contains(&body) {
-            self.prepared_activation_bodies.push(body);
-            if self.requirements.contains(&body) {
+        if !self.prepared_activation_bodies.contains(body) {
+            self.prepared_activation_bodies.insert(body);
+            if self.is_requirement_machine(body) {
                 self.prepared_activation_stubbed_dependency = true;
             }
         }
+    }
+
+    pub(in crate::read) fn is_requirement_machine(&self, machine: MachineId) -> bool {
+        self.requirement_ids.contains(machine)
+    }
+
+    pub(in crate::read) fn record_requirement_machine(&mut self, machine: MachineId) -> bool {
+        if self.requirement_ids.contains(machine) {
+            return false;
+        }
+        self.requirement_ids.insert(machine);
+        self.requirements.push(machine);
+        true
+    }
+
+    pub(in crate::read) fn contains_calling_policy_boundary(&self, boundary: SymbolHandle) -> bool {
+        self.calling_policy_boundary_slots
+            .find_position(
+                &self.calling_policy_boundaries,
+                hash_value(&boundary),
+                |existing| *existing == boundary,
+            )
+            .is_some()
+    }
+
+    pub(in crate::read) fn record_calling_policy_boundary(&mut self, boundary: SymbolHandle) {
+        if self.contains_calling_policy_boundary(boundary) {
+            return;
+        }
+        let new_index = self.calling_policy_boundaries.len();
+        self.calling_policy_boundaries.push(boundary);
+        self.calling_policy_boundary_slots.record_pushed(
+            &self.calling_policy_boundaries,
+            new_index,
+            hash_value,
+        );
+    }
+
+    pub(in crate::read) fn contains_generic_template(&self, symbol: SymbolHandle) -> bool {
+        self.generic_template_slots
+            .find_position(&self.generic_templates, hash_value(&symbol), |existing| {
+                *existing == symbol
+            })
+            .is_some()
+    }
+
+    pub(in crate::read) fn record_generic_template(&mut self, symbol: SymbolHandle) -> bool {
+        if self.contains_generic_template(symbol) {
+            return false;
+        }
+        let new_index = self.generic_templates.len();
+        self.generic_templates.push(symbol);
+        self.generic_template_slots
+            .record_pushed(&self.generic_templates, new_index, hash_value);
+        true
+    }
+
+    pub(in crate::read) fn record_conformance_witness(
+        &mut self,
+        witness: crate::ConformanceWitness,
+    ) -> bool {
+        let target_hash = conformance_witness_hash(&witness);
+        if self
+            .conformance_witness_slots
+            .find_position(&self.conformance_witnesses, target_hash, |existing| {
+                *existing == witness
+            })
+            .is_some()
+        {
+            return false;
+        }
+        let new_index = self.conformance_witnesses.len();
+        self.conformance_witnesses.push(witness);
+        self.conformance_witness_slots.record_pushed(
+            &self.conformance_witnesses,
+            new_index,
+            conformance_witness_hash,
+        );
+        true
+    }
+
+    pub(in crate::read) fn record_callback_witness(
+        &mut self,
+        witness: crate::CallbackWitness,
+    ) -> bool {
+        let target_hash = callback_witness_hash(&witness);
+        if self
+            .callback_witness_slots
+            .find_position(&self.callback_witnesses, target_hash, |existing| {
+                *existing == witness
+            })
+            .is_some()
+        {
+            return false;
+        }
+        let new_index = self.callback_witnesses.len();
+        self.callback_witnesses.push(witness);
+        self.callback_witness_slots.record_pushed(
+            &self.callback_witnesses,
+            new_index,
+            callback_witness_hash,
+        );
+        true
+    }
+
+    pub(in crate::read) fn record_boundary_parent_contract(
+        &mut self,
+        declaration: SymbolHandle,
+        argument_owner: SymbolHandle,
+        environment: crate::source_state::trait_definition::TraitApplicationEnvironment,
+    ) -> bool {
+        let target_hash = hash_value(&(declaration, argument_owner));
+        if self
+            .boundary_parent_contract_slots
+            .find_position(&self.boundary_parent_contracts, target_hash, |existing| {
+                *existing == environment
+            })
+            .is_some()
+        {
+            return false;
+        }
+        let new_index = self.boundary_parent_contracts.len();
+        self.boundary_parent_contracts.push(environment);
+        self.boundary_parent_contract_hashes.push(target_hash);
+        let hashes = &self.boundary_parent_contract_hashes;
+        self.boundary_parent_contract_slots.record_pushed_by_index(
+            self.boundary_parent_contracts.len(),
+            new_index,
+            |idx| hashes[idx],
+        );
+        true
     }
 
     pub fn with_captures(
@@ -782,8 +920,9 @@ impl<'t> Program<'t> {
             declaration_metadata: Vec::new(),
             address_type: semantic_vocabulary::IntegerType::supported_address_representation(),
             calling_policy_boundaries: Vec::new(),
-            calling_policy_bodies: Vec::new(),
-            prepared_activation_bodies: Vec::new(),
+            calling_policy_boundary_slots: InlineOpenIndex::default(),
+            calling_policy_bodies: arena::IdSet::new(),
+            prepared_activation_bodies: arena::IdSet::new(),
             reading_prepared_activation_body: false,
             prepared_activation_stubbed_dependency: false,
             demanded_toolchain_scope: None,
@@ -801,6 +940,8 @@ impl<'t> Program<'t> {
             admitted_signature_view_owners: Vec::new(),
             signature_view_owner: None,
             boundary_parent_contracts: Vec::new(),
+            boundary_parent_contract_hashes: Vec::new(),
+            boundary_parent_contract_slots: InlineOpenIndex::default(),
             completed_operators:
                 crate::publication::selection_questions::CompletedOperators::default(),
             shared,
@@ -863,6 +1004,7 @@ impl<'t> Program<'t> {
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),
+            requirement_ids: arena::IdSet::new(),
             root_witness_callees: Vec::new(),
             requirement_headers: Vec::new(),
             fixed_contracts: Vec::new(),
@@ -934,8 +1076,11 @@ impl<'t> Program<'t> {
             clause_bound_qualifications: Vec::new(),
             owned_schema_requirements: Vec::new(),
             generic_templates: Vec::new(),
+            generic_template_slots: InlineOpenIndex::default(),
             conformance_witnesses: Vec::new(),
+            conformance_witness_slots: InlineOpenIndex::default(),
             callback_witnesses: Vec::new(),
+            callback_witness_slots: InlineOpenIndex::default(),
             supplied: Vec::new(),
             selected_boundary_providers: Default::default(),
             witness_boundary_requirement: None,
@@ -1263,6 +1408,143 @@ impl<K: Eq + std::hash::Hash, V> FlatIndexMap<K, V> {
     }
 }
 
+const INLINE_OPEN_INDEX_THRESHOLD: usize = 16;
+
+pub(crate) fn hash_value<T: std::hash::Hash + ?Sized>(value: &T) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(value) as usize
+}
+
+fn conformance_witness_hash(witness: &crate::ConformanceWitness) -> usize {
+    hash_value(&(
+        witness.declaring_trait,
+        witness.requirement,
+        witness.implementation,
+        witness.value_arguments.len(),
+    ))
+}
+
+fn callback_witness_hash(witness: &crate::CallbackWitness) -> usize {
+    hash_value(&(
+        witness.parameter,
+        witness.application,
+        witness.lexical_owner,
+        witness.requirement_target,
+    ))
+}
+
+/// Companion open-addressed slot table for an append-only dense slice.
+/// Stays unallocated while the slice has at most 16 items and promotes to
+/// power-of-two linear probing past that, preserving insertion order.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct InlineOpenIndex {
+    slots: Vec<Option<usize>>,
+}
+
+impl InlineOpenIndex {
+    fn place_slot(slots: &mut [Option<usize>], key_hash: usize, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = key_hash & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    pub(crate) fn find_position<T>(
+        &self,
+        items: &[T],
+        target_hash: usize,
+        mut matches: impl FnMut(&T) -> bool,
+    ) -> Option<usize> {
+        if self.slots.is_empty() {
+            return items.iter().position(matches);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = target_hash & mask;
+        loop {
+            let entry_index = self.slots[slot_position]?;
+            if matches(&items[entry_index]) {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    pub(crate) fn record_pushed<T>(
+        &mut self,
+        items: &[T],
+        new_index: usize,
+        hash_of: impl Fn(&T) -> usize,
+    ) {
+        self.record_pushed_by_index(items.len(), new_index, |entry_index| {
+            hash_of(&items[entry_index])
+        });
+    }
+
+    pub(crate) fn record_pushed_by_index(
+        &mut self,
+        item_count: usize,
+        new_index: usize,
+        hash_at: impl Fn(usize) -> usize,
+    ) {
+        if item_count <= INLINE_OPEN_INDEX_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = item_count
+                .saturating_mul(2)
+                .max(INLINE_OPEN_INDEX_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_by_index(item_count, capacity, hash_at);
+            return;
+        }
+        if item_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_by_index(item_count, capacity, hash_at);
+            return;
+        }
+        Self::place_slot(&mut self.slots, hash_at(new_index), new_index);
+    }
+
+    fn rebuild_by_index(
+        &mut self,
+        item_count: usize,
+        capacity: usize,
+        hash_at: impl Fn(usize) -> usize,
+    ) {
+        let mut slots = vec![None; capacity];
+        for entry_index in 0..item_count {
+            Self::place_slot(&mut slots, hash_at(entry_index), entry_index);
+        }
+        self.slots = slots;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rebuild<T>(&mut self, items: &[T], hash_of: impl Fn(&T) -> usize) {
+        let item_count = items.len();
+        if item_count <= INLINE_OPEN_INDEX_THRESHOLD {
+            self.slots.clear();
+            return;
+        }
+        let capacity = item_count
+            .saturating_mul(2)
+            .max(INLINE_OPEN_INDEX_THRESHOLD * 2)
+            .next_power_of_two();
+        self.rebuild_by_index(item_count, capacity, |entry_index| {
+            hash_of(&items[entry_index])
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_open_addressed(&self) -> bool {
+        !self.slots.is_empty()
+    }
+}
+
 const APPLIED_MACHINE_INLINE_THRESHOLD: usize = 16;
 
 struct AppliedMachineEntry {
@@ -1408,3 +1690,46 @@ impl AppliedMachineTable {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod inline_open_index_tests {
+    use super::*;
+
+    #[test]
+    fn inline_open_index_promotes_and_preserves_order_and_dedup() {
+        let mut items: Vec<u64> = Vec::new();
+        let mut index = InlineOpenIndex::default();
+        for value in 0..48u64 {
+            assert_eq!(
+                index.find_position(&items, hash_value(&value), |existing| *existing == value),
+                None
+            );
+            let new_position = items.len();
+            items.push(value);
+            index.record_pushed(&items, new_position, hash_value);
+            if items.len() <= INLINE_OPEN_INDEX_THRESHOLD {
+                assert!(!index.is_open_addressed());
+            } else {
+                assert!(index.is_open_addressed());
+            }
+        }
+        for value in 0..48u64 {
+            assert_eq!(
+                index.find_position(&items, hash_value(&value), |existing| *existing == value),
+                Some(value as usize)
+            );
+        }
+        assert_eq!(
+            index.find_position(&items, hash_value(&99u64), |existing| *existing == 99),
+            None
+        );
+        index.rebuild(&items[..8], hash_value);
+        assert!(!index.is_open_addressed());
+        index.rebuild(&items, hash_value);
+        assert!(index.is_open_addressed());
+        assert_eq!(
+            index.find_position(&items, hash_value(&47u64), |existing| *existing == 47),
+            Some(47)
+        );
+    }
+}

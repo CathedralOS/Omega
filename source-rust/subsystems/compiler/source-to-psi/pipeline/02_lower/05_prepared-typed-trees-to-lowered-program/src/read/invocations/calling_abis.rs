@@ -44,9 +44,7 @@ impl Program<'_> {
     /// Keeps a selected calling policy's body so `stub_witness_callee` does
     /// not replace it with a summary before publication evaluates its plan.
     pub(crate) fn retain_calling_policy_body(&mut self, body: MachineId) {
-        if !self.calling_policy_bodies.contains(&body) {
-            self.calling_policy_bodies.push(body);
-        }
+        self.calling_policy_bodies.insert(body);
     }
 
     /// Loads selected calling-policy bodies alongside the product's other roots
@@ -67,7 +65,7 @@ impl Program<'_> {
             .map_err(|error| foreign(entry, format!("calling policy catalog: {error:?}")))?;
         let signatures = services.signatures();
         for request in signatures.calling().requests() {
-            if self.calling_policy_boundaries.contains(&request.boundary) {
+            if self.contains_calling_policy_boundary(request.boundary) {
                 continue;
             }
             let wanted = self.declaration_metadata.contains(&request.boundary)
@@ -126,7 +124,7 @@ impl Program<'_> {
                 let body = self.subject_machine(realization.symbol)?;
                 self.retain_calling_policy_body(body);
             }
-            self.calling_policy_boundaries.push(request.boundary);
+            self.record_calling_policy_boundary(request.boundary);
         }
         Ok(())
     }

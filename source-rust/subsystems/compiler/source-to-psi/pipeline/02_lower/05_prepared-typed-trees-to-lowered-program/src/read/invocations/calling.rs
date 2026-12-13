@@ -29,7 +29,9 @@ pub(crate) struct SourceCallingPolicies {
     pub(crate) signatures: Vec<SourceCallingSignature>,
     pub(crate) entries: Vec<SourceProgramEntryContract>,
     completed_applications: Vec<(SymbolHandle, SymbolHandle, String)>,
+    completed_application_slots: crate::read::InlineOpenIndex,
     headers: Vec<SourceCallingHeader>,
+    header_slots: crate::read::InlineOpenIndex,
 }
 
 struct SourceCallingHeader {
@@ -43,6 +45,58 @@ pub(crate) struct SourceCallingSignature {
 }
 
 impl SourceCallingPolicies {
+    fn contains_completed_application(
+        &self,
+        coordinate: &(SymbolHandle, SymbolHandle, String),
+    ) -> bool {
+        self.completed_application_slots
+            .find_position(
+                &self.completed_applications,
+                crate::read::hash_value(coordinate),
+                |existing| existing == coordinate,
+            )
+            .is_some()
+    }
+
+    fn record_completed_application(&mut self, coordinate: (SymbolHandle, SymbolHandle, String)) {
+        if self.contains_completed_application(&coordinate) {
+            return;
+        }
+        let new_index = self.completed_applications.len();
+        self.completed_applications.push(coordinate);
+        self.completed_application_slots.record_pushed(
+            &self.completed_applications,
+            new_index,
+            crate::read::hash_value,
+        );
+    }
+
+    fn record_header(&mut self, header: SourceCallingHeader) {
+        let target_hash = crate::read::hash_value(&header.requirement);
+        if self
+            .header_slots
+            .find_position(&self.headers, target_hash, |known| {
+                known.requirement == header.requirement && known.declaring == header.declaring
+            })
+            .is_some()
+        {
+            return;
+        }
+        let new_index = self.headers.len();
+        self.headers.push(header);
+        self.header_slots
+            .record_pushed(&self.headers, new_index, |known| {
+                crate::read::hash_value(&known.requirement)
+            });
+    }
+
+    #[cfg(test)]
+    fn set_completed_applications(&mut self, entries: Vec<(SymbolHandle, SymbolHandle, String)>) {
+        self.completed_applications = entries;
+        self.completed_application_slots
+            .rebuild(&self.completed_applications, crate::read::hash_value);
+    }
+
     pub(crate) fn signatures<'source>(
         &'source self,
         typed: &'source TypedTrees,
@@ -201,20 +255,14 @@ impl Program<'_> {
         // A template whose local operands determine its storage has its own
         // check form. Concrete calls supply the ABI storage descriptions.
         if !applied.type_parameters.is_empty() && self.checked_as_template(applied) {
-            if !self.generic_templates.contains(&declared.symbol) {
-                self.generic_templates.push(declared.symbol);
-            }
+            self.record_generic_template(declared.symbol);
             return Ok(());
         }
         let header = SourceCallingHeader {
             requirement,
             declaring: declaring.environment(),
         };
-        if !prepared.headers.iter().any(|known| {
-            known.requirement == header.requirement && known.declaring == header.declaring
-        }) {
-            prepared.headers.push(header);
-        }
+        prepared.record_header(header);
         Ok(())
     }
 
@@ -259,7 +307,7 @@ impl Program<'_> {
                     "boundary parent contract has no complete application identity",
                 )
             })?;
-            if !prepared.completed_applications.contains(&(
+            if !prepared.contains_completed_application(&(
                 scope.declaration.symbol,
                 scope.argument_owner,
                 identity,
@@ -357,7 +405,7 @@ impl Program<'_> {
                 scope.argument_owner,
                 owner.clone(),
             );
-            if prepared.completed_applications.contains(&coordinate) {
+            if prepared.contains_completed_application(&coordinate) {
                 continue;
             }
             if !scope.declaration.is_boundary {
@@ -415,7 +463,7 @@ impl Program<'_> {
                 vocabulary,
             )?;
             let Some(request) = request else {
-                prepared.completed_applications.push(coordinate);
+                prepared.record_completed_application(coordinate);
                 continue;
             };
             let instances = calling.instances(request).map_err(|diagnostics| {
@@ -614,7 +662,7 @@ impl Program<'_> {
                     instances: vec![new_instance],
                 }),
             }
-            prepared.completed_applications.push(coordinate);
+            prepared.record_completed_application(coordinate);
         }
         let mut entry_targets = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -800,7 +848,7 @@ mod inherited_contract_owner_tests {
             Some((child, other, identity.clone())),
             Some((child, scope.argument_owner, other_identity)),
         ] {
-            policies.completed_applications = wrong.into_iter().collect();
+            policies.set_completed_applications(wrong.into_iter().collect());
             let refused = program
                 .require_complete_boundary_parent_contracts(context, &policies)
                 .expect_err("another completed application cannot supply the inherited contract");
