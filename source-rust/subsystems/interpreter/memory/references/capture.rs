@@ -1585,24 +1585,67 @@ impl TerminalExecution<'_> {
                                 && result.multiplicity == StructuralMultiplicity::Linear
                         })
                 });
-        let mut frontier = self.live_affine_frontier.clone();
-        // A copied descriptor can end its own loan without an affine claim.
-        // Only its checked owner can authorize that unrestricted release.
-        if !consume_affine_projection_if_present(
-            &self.structural_types(),
-            &self.structural_values,
-            &self.array_initialization.cases(&self.structural_cases),
-            &mut frontier,
-            &argument,
-        )? && !owned_shared_field
-            && !Self::owns_unrestricted_carrier(
-                self.program.machine(self.current_machine)?,
-                source,
-                owner.structural_type,
-            )
-        {
-            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        enum FrontierUpdate {
+            NoChange,
+            RemoveExact(terminal_psi::StructuralAffineDiscard),
+            Replace(crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>),
         }
+        let structural_types = self.structural_types();
+        let cases = self.array_initialization.cases(&self.structural_cases);
+        crate::boundary::structural_inputs::case_membership::validate_case_projection(
+            &structural_types,
+            &self.structural_values,
+            &cases,
+            source,
+            path,
+        )?;
+        let containing = self
+            .live_affine_frontier
+            .range(crate::engine::custody::frontier_place_start(source)..)
+            .take_while(|entry| entry.place == source)
+            .find(|entry| path.starts_with(entry.path.as_slice()))
+            .cloned();
+        let frontier_update = match containing {
+            None => {
+                // A copied descriptor can end its own loan without an affine claim.
+                // Only its checked owner can authorize that unrestricted release.
+                if !owned_shared_field
+                    && !Self::owns_unrestricted_carrier(
+                        self.program.machine(self.current_machine)?,
+                        source,
+                        owner.structural_type,
+                    )
+                {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+                FrontierUpdate::NoChange
+            }
+            Some(entry) if entry.path == path => {
+                if entry.path.is_empty() && entry.structural_type != owner.structural_type {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+                FrontierUpdate::RemoveExact(entry)
+            }
+            Some(_) => {
+                let mut frontier = self.live_affine_frontier.clone();
+                if !consume_affine_projection_if_present(
+                    &structural_types,
+                    &self.structural_values,
+                    &cases,
+                    &mut frontier,
+                    &argument,
+                )? && !owned_shared_field
+                    && !Self::owns_unrestricted_carrier(
+                        self.program.machine(self.current_machine)?,
+                        source,
+                        owner.structural_type,
+                    )
+                {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+                FrontierUpdate::Replace(frontier)
+            }
+        };
         // Dispose the exact descriptor home, while retaining the backing
         // and any sibling descriptors in the enclosing value.
         if view {
@@ -1621,7 +1664,15 @@ impl TerminalExecution<'_> {
         if !self.retired_descriptor_homes.is_empty() {
             self.retired_storage_dirty = true;
         }
-        self.live_affine_frontier = frontier;
+        match frontier_update {
+            FrontierUpdate::NoChange => {}
+            FrontierUpdate::RemoveExact(entry) => {
+                self.live_affine_frontier.remove(&entry);
+            }
+            FrontierUpdate::Replace(frontier) => {
+                self.live_affine_frontier = frontier;
+            }
+        }
         if path.is_empty()
             && let Some(retired) = self.structural_values.remove(&source)
         {
