@@ -195,8 +195,7 @@ machine propagate_inst_origins(
                             vreg_slot[op.dst as u64] = op.slot_id;
                             vreg_offset[op.dst as u64] = op.offset;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 false -> {
@@ -216,12 +215,10 @@ machine propagate_inst_origins(
                                             };
                                             vreg_offset[op.dst as u64] = new_off;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
                         false -> {
@@ -234,12 +231,10 @@ machine propagate_inst_origins(
                                                 true -> {
                                                     next_escaped = next_escaped | bit_u32(s);
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false -> {
@@ -253,16 +248,13 @@ machine propagate_inst_origins(
                                                         true -> {
                                                             next_escaped = next_escaped | bit_u32(val_slot);
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
@@ -303,8 +295,7 @@ machine init_u32_slice(
     terminates by buf.length - idx
 {
     transition (idx < buf.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = val;
             init_u32_slice(buf, idx + 1u64, val)
@@ -321,8 +312,7 @@ machine init_u64_slice(
     terminates by buf.length - idx
 {
     transition (idx < buf.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = val;
             init_u64_slice(buf, idx + 1u64, val)
@@ -384,8 +374,7 @@ machine apply_inst_liveness_chunks(
                                         true -> {
                                             next_use = next_use | bit_u64(c_idx as u32);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false -> {
@@ -393,18 +382,15 @@ machine apply_inst_liveness_chunks(
                                         true -> {
                                             written_masks[c_idx] = written_masks[c_idx] | ov;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             apply_inst_liveness_chunks(op, chunks, c_idx + 1u64, written_masks, next_use, kill_mask)
         }
@@ -470,8 +456,7 @@ machine compute_block_summaries(
     blocks.length - b_idx
 {
     transition (b_idx < blocks.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let b: BlockSpan = blocks[b_idx];
             init_u32_slice(written_scratch, 0u64, 0u32);
@@ -495,90 +480,305 @@ machine compute_block_summaries(
                     use_masks[b_idx] = u_mask | b.edge_read_mask;
                     kill_masks[b_idx] = k_mask;
                 },
-                false -> {
-                }
+                false -> {}
             };
             compute_block_summaries(blocks, insts, chunks, b_idx + 1u64, written_scratch, use_masks, kill_masks)
         }
     }
 }
 
-machine liveness_sweep(
+machine count_predecessor_in_degrees(
     blocks: @[BlockSpan],
-    use_masks: @[u64],
-    kill_masks: @[u64],
-    live_in: @mutable [u64],
-    b_idx: u64,
-    changed: bool
-) -> bool
-    requires b_idx <=
-    blocks.length
-    terminates by
-    blocks.length - b_idx
+    block_count: u64,
+    block_index: u64,
+    pred_counts: @mutable [u64; 32]
+)
+    requires block_count <= 32u64 && block_count <=
+    blocks.length && block_index <= block_count
+    terminates by block_count - block_index
 {
-    transition (b_idx < blocks.length) {
-        false -> changed,
+    transition block_index < block_count {
+        false -> {},
         true -> {
-            let b: BlockSpan = blocks[b_idx];
-            mutable out_mask: u64 = 0u64;
-            match b.succ_count >= 1u32 && (b.succ0 as u64) < live_in.length {
+            let block: BlockSpan = blocks[block_index];
+            match block.succ_count >= 1u32 {
                 true -> {
-                    out_mask = out_mask | live_in[b.succ0 as u64];
-                },
-                false -> {
-                }
-            };
-            match b.succ_count >= 2u32 && (b.succ1 as u64) < live_in.length {
-                true -> {
-                    out_mask = out_mask | live_in[b.succ1 as u64];
-                },
-                false -> {
-                }
-            };
-            mutable next_changed: bool = changed;
-            match b_idx < use_masks.length && b_idx < kill_masks.length && b_idx < live_in.length {
-                true -> {
-                    let u: u64 = use_masks[b_idx];
-                    let k: u64 = kill_masks[b_idx];
-                    let new_in: u64 = u | (out_mask & (18446744073709551615u64 ^ k));
-                    match new_in != live_in[b_idx] {
+                    let s0: u64 = block.succ0 as u64;
+                    match s0 < block_count && pred_counts[s0] < 64u64 {
                         true -> {
-                            live_in[b_idx] = new_in;
-                            next_changed = true;
+                            pred_counts[s0] = pred_counts[s0] + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
-            liveness_sweep(blocks, use_masks, kill_masks, live_in, b_idx + 1u64, next_changed)
+            match block.succ_count >= 2u32 {
+                true -> {
+                    let s1: u64 = block.succ1 as u64;
+                    match s1 < block_count && pred_counts[s1] < 64u64 {
+                        true -> {
+                            pred_counts[s1] = pred_counts[s1] + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            count_predecessor_in_degrees(blocks, block_count, block_index + 1u64, pred_counts)
         }
     }
 }
 
-machine liveness_fixpoint(
+machine prefix_sum_pred_offsets(
+    pred_counts: @[u64; 32],
+    block_count: u64,
+    block_index: u64,
+    running_offset: u64,
+    pred_offsets: @mutable [u64; 33],
+    write_cursors: @mutable [u64; 32]
+)
+    requires block_count <= 32u64 && block_index <= block_count && running_offset <= 64u64
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {
+            pred_offsets[block_index] = running_offset;
+        },
+        true -> {
+            pred_offsets[block_index] = running_offset;
+            write_cursors[block_index] = running_offset;
+            let count: u64 = pred_counts[block_index];
+            let next_offset: u64 = match count <= 64u64 - running_offset {
+                true -> running_offset + count,
+                false -> 64u64
+            };
+            prefix_sum_pred_offsets(pred_counts, block_count, block_index + 1u64, next_offset, pred_offsets, write_cursors)
+        }
+    }
+}
+
+machine fill_predecessor_targets(
+    blocks: @[BlockSpan],
+    block_count: u64,
+    block_index: u64,
+    write_cursors: @mutable [u64; 32],
+    pred_targets: @mutable [u64; 64]
+)
+    requires block_count <= 32u64 && block_count <=
+    blocks.length && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            let block: BlockSpan = blocks[block_index];
+            match block.succ_count >= 1u32 {
+                true -> {
+                    let s0: u64 = block.succ0 as u64;
+                    match s0 < block_count {
+                        true -> {
+                            let cursor: u64 = write_cursors[s0];
+                            match cursor < 64u64 {
+                                true -> {
+                                    pred_targets[cursor] = block_index;
+                                    write_cursors[s0] = cursor + 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match block.succ_count >= 2u32 {
+                true -> {
+                    let s1: u64 = block.succ1 as u64;
+                    match s1 < block_count {
+                        true -> {
+                            let cursor: u64 = write_cursors[s1];
+                            match cursor < 64u64 {
+                                true -> {
+                                    pred_targets[cursor] = block_index;
+                                    write_cursors[s1] = cursor + 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            fill_predecessor_targets(blocks, block_count, block_index + 1u64, write_cursors, pred_targets)
+        }
+    }
+}
+
+machine seed_vec256_worklist(
+    block_count: u64,
+    block_index: u64,
+    worklist: @mutable [u64; 32],
+    in_worklist: @mutable [bool; 32]
+)
+    requires block_count <= 32u64 && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            worklist[block_index] = block_index;
+            in_worklist[block_index] = true;
+            seed_vec256_worklist(block_count, block_index + 1u64, worklist, in_worklist)
+        }
+    }
+}
+
+machine enqueue_csr_predecessors(
+    pred_targets: @[u64; 64],
+    edge_index: u64,
+    edge_end: u64,
+    block_count: u64,
+    worklist: @mutable [u64; 32],
+    in_worklist: @mutable [bool; 32],
+    worklist_len: u64
+) -> u64
+    requires block_count <= 32u64 && edge_end <= 64u64 && edge_index <= edge_end && worklist_len <= 32u64
+    ensures result <= 32u64
+    terminates by edge_end - edge_index
+{
+    transition edge_index < edge_end {
+        false -> worklist_len,
+        true -> {
+            let pred_block: u64 = pred_targets[edge_index];
+            let next_len: u64 = match pred_block < block_count && !in_worklist[pred_block] && worklist_len < 32u64 {
+                true -> {
+                    in_worklist[pred_block] = true;
+                    worklist[worklist_len] = pred_block;
+                    worklist_len + 1u64
+                },
+                false -> worklist_len
+            };
+            enqueue_csr_predecessors(pred_targets, edge_index + 1u64, edge_end, block_count, worklist, in_worklist, next_len)
+        }
+    }
+}
+
+machine drain_vec256_liveness_worklist(
     blocks: @[BlockSpan],
     use_masks: @[u64],
     kill_masks: @[u64],
-    live_in: @mutable [u64],
-    iter: u64,
-    max_iters: u64
-) -> u64
-    requires iter <= max_iters
-    terminates by max_iters - iter
+    pred_offsets: @[u64; 33],
+    pred_targets: @[u64; 64],
+    block_count: u64,
+    worklist: @mutable [u64; 32],
+    in_worklist: @mutable [bool; 32],
+    worklist_len: u64,
+    remaining_steps: u64,
+    live_in: @mutable [u64]
+)
+    requires block_count <= 32u64 && block_count <=
+    blocks.length && worklist_len <= 32u64
+    terminates by remaining_steps
 {
-    transition (iter < max_iters) {
-        false -> 0u64,
+    transition remaining_steps > 0u64 && worklist_len > 0u64 {
+        false -> {},
         true -> {
-            let changed: bool = liveness_sweep(blocks, use_masks, kill_masks, live_in, 0u64, false);
-            match changed {
-                false -> max_iters - iter,
-                true -> liveness_fixpoint(blocks, use_masks, kill_masks, live_in, iter + 1u64, max_iters)
-            }
+            let popped_len: u64 = worklist_len - 1u64;
+            let block_index: u64 = worklist[popped_len];
+            let next_len: u64 = match block_index < block_count {
+                false -> popped_len,
+                true -> {
+                    in_worklist[block_index] = false;
+                    let block: BlockSpan = blocks[block_index];
+                    mutable out_mask: u64 = 0u64;
+                    match block.succ_count >= 1u32 && (block.succ0 as u64) < live_in.length {
+                        true -> {
+                            out_mask = out_mask | live_in[block.succ0 as u64];
+                        },
+                        false -> {}
+                    };
+                    match block.succ_count >= 2u32 && (block.succ1 as u64) < live_in.length {
+                        true -> {
+                            out_mask = out_mask | live_in[block.succ1 as u64];
+                        },
+                        false -> {}
+                    };
+                    match block_index < use_masks.length && block_index < kill_masks.length && block_index < live_in.length {
+                        false -> popped_len,
+                        true -> {
+                            let use_mask: u64 = use_masks[block_index];
+                            let kill_mask: u64 = kill_masks[block_index];
+                            let new_in: u64 = use_mask | (out_mask & (18446744073709551615u64 ^ kill_mask));
+                            match new_in != live_in[block_index] {
+                                false -> popped_len,
+                                true -> {
+                                    live_in[block_index] = new_in;
+                                    let edge_start: u64 = pred_offsets[block_index];
+                                    let edge_end: u64 = pred_offsets[block_index + 1u64];
+                                    match edge_start <= edge_end && edge_end <= 64u64 {
+                                        true -> enqueue_csr_predecessors(pred_targets, edge_start, edge_end, block_count, worklist, in_worklist, popped_len),
+                                        false -> popped_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            drain_vec256_liveness_worklist(
+                blocks,
+                use_masks,
+                kill_masks,
+                pred_offsets,
+                pred_targets,
+                block_count,
+                worklist,
+                in_worklist,
+                next_len,
+                remaining_steps - 1u64,
+                live_in
+            )
         }
     }
+}
+
+// 1:1 port of `vec256_promotion.rs::solve_wide_chunk_liveness_worklist`.
+public machine solve_vec256_chunk_liveness_worklist(
+    blocks: @[BlockSpan],
+    use_masks: @[u64],
+    kill_masks: @[u64],
+    live_in: @mutable [u64]
+) {
+    let block_count: u64 = match blocks.length <= 32u64 {
+        true -> blocks.length,
+        false -> 32u64
+    };
+    mutable pred_counts: [u64; 32];
+    count_predecessor_in_degrees(blocks, block_count, 0u64, @mutable pred_counts);
+    mutable pred_offsets: [u64; 33];
+    mutable write_cursors: [u64; 32];
+    prefix_sum_pred_offsets(@pred_counts, block_count, 0u64, 0u64, @mutable pred_offsets, @mutable write_cursors);
+    mutable pred_targets: [u64; 64];
+    fill_predecessor_targets(blocks, block_count, 0u64, @mutable write_cursors, @mutable pred_targets);
+    mutable worklist: [u64; 32];
+    mutable in_worklist: [bool; 32];
+    seed_vec256_worklist(block_count, 0u64, @mutable worklist, @mutable in_worklist);
+    let step_budget: u64 = block_count * 65u64;
+    drain_vec256_liveness_worklist(
+        blocks,
+        use_masks,
+        kill_masks,
+        @pred_offsets,
+        @pred_targets,
+        block_count,
+        @mutable worklist,
+        @mutable in_worklist,
+        block_count,
+        step_budget,
+        live_in
+    );
 }
 
 public machine compute_vec256_chunk_liveness(
@@ -594,11 +794,7 @@ public machine compute_vec256_chunk_liveness(
     init_u64_slice(kill_masks, 0u64, 0u64);
     init_u64_slice(live_in, 0u64, 0u64);
     compute_block_summaries(blocks, insts, chunks, 0u64, written_scratch, use_masks, kill_masks);
-    let max_iters: u64 = match blocks.length <= 64u64 {
-        true -> blocks.length + 2u64,
-        false -> 66u64
-    };
-    _ = liveness_fixpoint(blocks, use_masks, kill_masks, live_in, 0u64, max_iters);
+    solve_vec256_chunk_liveness_worklist(blocks, use_masks, kill_masks, live_in);
 }
 
 machine find_chunk(
@@ -652,12 +848,10 @@ machine invalidate_overlapping_chunks(
                             cached_vec[c_idx] = NO_VREG;
                             qword_valid_mask[c_idx] = 0u32;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             invalidate_overlapping_chunks(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, cached_vec, qword_valid_mask, next_pending, flushes_count)
         }
@@ -689,12 +883,10 @@ machine count_overlapping_pending(
                         true -> {
                             next_acc = safe_add_u32(next_acc, 1u32);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_overlapping_pending(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, pending_flush_mask, next_acc)
         }
@@ -767,12 +959,10 @@ machine step_block_promo(
                                         flushed_before: false
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 false -> {
@@ -809,8 +999,7 @@ machine step_block_promo(
                                         }
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
                         false -> {
@@ -839,8 +1028,7 @@ machine step_block_promo(
                                                         flushed_before: true
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             cached_vec[c_idx] = NO_VREG;
                                             qword_valid_mask[c_idx] = qword_valid_mask[c_idx] | bit_u32(lane);
@@ -875,8 +1063,7 @@ machine step_block_promo(
                                                         flushed_before: true
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
@@ -913,12 +1100,10 @@ machine step_block_promo(
                                                         flushed_before: true
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
@@ -931,8 +1116,7 @@ machine step_block_promo(
                 true -> {
                     outcomes[idx] = outcome;
                 },
-                false -> {
-                }
+                false -> {}
             };
 
             step_block_promo(

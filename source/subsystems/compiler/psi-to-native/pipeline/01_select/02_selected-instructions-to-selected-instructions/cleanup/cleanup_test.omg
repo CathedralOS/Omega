@@ -445,3 +445,55 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_u64(res_reinsert.entry_count, 3u64);
     assert_eq_u32(entries[1u64].value_vreg, 88u32);
 }
+
+public machine test_dead_store_and_protected_liveness_worklists()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
+    mutable func: |dls|::StoreCleanFunction;
+    func.block_count = 4u64;
+    func.blocks[0u64].successor_mask = 2u64;
+    func.blocks[1u64].successor_mask = 12u64;
+    func.blocks[2u64].successor_mask = 2u64;
+    func.blocks[2u64].structural_edge_read_mask = 4u64;
+    func.blocks[3u64].successor_mask = 0u64;
+
+    mutable summaries: [|dls|::BlockGenKill; 8];
+    summaries[0u64] = |dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 };
+    summaries[1u64] = |dls|::BlockGenKill {
+        gen_mask: 0u64,
+        not_kill_mask: 18446744073709551615u64 ^ 2u64
+    };
+    summaries[2u64] = |dls|::BlockGenKill { gen_mask: 3u64, not_kill_mask: 18446744073709551615u64 };
+    summaries[3u64] = |dls|::BlockGenKill { gen_mask: 8u64, not_kill_mask: 18446744073709551615u64 };
+
+    mutable live_in: [u64; 8];
+    mutable live_out: [u64; 8];
+    |dls|::solve_dead_local_store_liveness_worklist(@func, @summaries, 4u64, @mutable live_in, @mutable live_out);
+    assert_eq_u64(live_out[0u64], 13u64);
+    assert_eq_u64(live_out[1u64], 15u64);
+    assert_eq_u64(live_out[2u64], 13u64);
+    assert_eq_u64(live_out[3u64], 0u64);
+    assert_eq_u64(live_in[0u64], 13u64);
+    assert_eq_u64(live_in[1u64], 13u64);
+    assert_eq_u64(live_in[2u64], 15u64);
+    assert_eq_u64(live_in[3u64], 8u64);
+
+    // Protected vreg liveness worklist with block-parameter masking on loop header 1.
+    let succ_masks: [u64; 8] = [2u64, 12u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let block_params: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let use_before_def: [u64; 8] = [0u64, 0u64, 3u64, 8u64, 0u64, 0u64, 0u64, 0u64];
+    let def_masks: [u64; 8] = [0u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable prot_in: [u64; 8];
+    mutable prot_out: [u64; 8] = [0u64, 0u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |dls|::solve_protected_vreg_liveness_worklist(@succ_masks, @block_params, @use_before_def, @def_masks, 4u64, @mutable prot_in, @mutable prot_out);
+    assert_eq_u64(prot_out[0u64], 10u64);
+    assert_eq_u64(prot_out[1u64], 15u64);
+    assert_eq_u64(prot_out[2u64], 14u64);
+    assert_eq_u64(prot_out[3u64], 0u64);
+    assert_eq_u64(prot_in[0u64], 10u64);
+    assert_eq_u64(prot_in[1u64], 11u64);
+    assert_eq_u64(prot_in[2u64], 15u64);
+    assert_eq_u64(prot_in[3u64], 8u64);
+}
