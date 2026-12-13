@@ -713,15 +713,15 @@ machine call_rows(
     {
         transition {
             remaining == 0 -> true,
-            base >= heads.length || remaining > heads.length - base -> false,
-            heads[base + remaining - 1] == 0 -> folded(graph, heads, targets, base, remaining - 1),
+            base >= heads.length -> false,
+            heads[base] == 0 -> folded(graph, heads, targets, base + 1, remaining - 1),
             _ -> {
-                let target: u64 = |scope|::machine_index(graph, heads[base + remaining - 1]);
+                let target: u64 = |scope|::machine_index(graph, heads[base]);
                 transition {
                     target >= graph.count || target >= 128 || reaches_machine(targets, target) -> false,
                     _ -> {
                         add_target(targets, target);
-                        folded(graph, heads, targets, base, remaining - 1)
+                        folded(graph, heads, targets, base + 1, remaining - 1)
                     }
                 }
             }
