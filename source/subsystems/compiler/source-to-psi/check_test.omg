@@ -2954,11 +2954,17 @@ machine test_check_evidence_binder_parity(
     let neg_fwd: [u8; 322] = "machine calc() -> u64 { outer::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } } machine inner<const R: Reading>() -> u64 { R::floor() } machine outer<const O: Loose>() -> u64 { inner::<O>() } machine main() { _ = calc(); }";
     let ok_n3: bool = !compile_and_check_mono(@neg_fwd[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_TRAIT_IMPL_MISMATCH && mono.err_pos == 285;
 
-    // Negative 4: missing evidence argument at call site rejected with `CHK_GENERIC_ARITY`.
-    let neg_arity: [u8; 169] = "machine calc() -> u64 { outer::<u64>(5u64) } trait Op<T> { machine f(x: T) -> T; } machine outer<T, const O: Op<T>>(x: T) -> T { O::f(x) } machine main() { _ = calc(); }";
-    let ok_n4: bool = !compile_and_check_mono(@neg_arity[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_ARITY;
+    // A partial call fixes T, but the argument and result cannot determine O.
+    let partial_call: [u8; 169] = "machine calc() -> u64 { outer::<u64>(5u64) } trait Op<T> { machine f(x: T) -> T; } machine outer<T, const O: Op<T>>(x: T) -> T { O::f(x) } machine main() { _ = calc(); }";
+    let ok_n4: bool = !compile_and_check_mono(@partial_call[..], ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_INFER_FAIL && mono.err_pos == 24;
 
-    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+    // A data type requires the full argument list even when no field carries the operation.
+    let full_type: @[u8] = "trait Op<T> { machine f(x: T) -> T; } Id satisfies Op<u64> { machine f(x: u64) -> u64 { x } } data Holder<T, const O: Op<T>> { value: T; } machine calc() -> u64 { size_of::<Holder<u64, Id>>() } machine main() { _ = calc(); }";
+    let ok_type: bool = compile_and_check_mono(full_type, ts, prog, mono, ir, cs);
+    let missing_type: @[u8] = "trait Op<T> { machine f(x: T) -> T; } data Holder<T, const O: Op<T>> { value: T; } machine calc() -> u64 { size_of::<Holder<u64>>() } machine main() { _ = calc(); }";
+    let ok_arity: bool = !compile_and_check_mono(missing_type, ts, prog, mono, ir, cs) && mono.err_code == |cst|::CHK_GENERIC_ARITY;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_type && ok_arity
 }
 
 machine test_check_nested_machine_unification(
