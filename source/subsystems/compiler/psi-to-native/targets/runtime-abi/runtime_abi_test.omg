@@ -54,8 +54,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -271,8 +270,7 @@ machine test_scalar_storage_codec_exhaustive(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -853,6 +851,108 @@ machine test_borrowed_storage_full_truncation_and_v2(
     );
     require_true(s_rev.error == |bs|::BS_ERR_OK && !digest32_eq(s_fwd.identity, s_rev.identity));
 
+    // Strictly-increasing multi-field & multi-case fast path, plus unsorted non-adjacent duplicate rejections.
+    let multi_paths: [|bs|::NativeStoragePathStep; 3] = [
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 1u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 2u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 3u64 }
+    ];
+    let sorted_fields: [|bs|::NativeBorrowedStorageField; 3] = [
+        |bs|::NativeBorrowedStorageField {
+            path_start: 0u64,
+            path_len: 1u64,
+            rep_start: 0u64,
+            rep_len: 0u64,
+            byte_offset: 0u32,
+            logical_scalar: |bs|::scalar_boolean(),
+            stored_scalar: |bs|::scalar_boolean()
+        },
+        |bs|::NativeBorrowedStorageField {
+            path_start: 1u64,
+            path_len: 1u64,
+            rep_start: 0u64,
+            rep_len: 0u64,
+            byte_offset: 1u32,
+            logical_scalar: |bs|::scalar_boolean(),
+            stored_scalar: |bs|::scalar_boolean()
+        },
+        |bs|::NativeBorrowedStorageField {
+            path_start: 2u64,
+            path_len: 1u64,
+            rep_start: 0u64,
+            rep_len: 0u64,
+            byte_offset: 2u32,
+            logical_scalar: |bs|::scalar_boolean(),
+            stored_scalar: |bs|::scalar_boolean()
+        }
+    ];
+    let multi_disc: [|bs|::NativeBorrowedStorageDiscriminator; 1] = [|bs|::NativeBorrowedStorageDiscriminator { present: true, path_start: 0u64, path_len: 1u64, rep_start: 0u64, rep_len: 0u64, cases_start: 0u64, cases_len: 3u64, structural_type: 20u64, byte_offset: 4u32, tag_byte_size: 4u8 }];
+    let sorted_cases: [|bs|::NativeStorageCaseTag; 3] = [
+        |bs|::NativeStorageCaseTag { present: true, case_id: 1u64, native_tag: 0u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 2u64, native_tag: 1u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 2u64 }
+    ];
+    let multi_layout: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 10u64, byte_size: 32u32, alignment: 8u16, fields_start: 0u64, fields_len: 3u64, disc_start: 0u64, disc_len: 1u64, opaque_start: 0u64, opaque_len: 0u64 }];
+    let s_sorted: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @multi_layout[..],
+        @sorted_fields[..],
+        @multi_disc[..],
+        @sorted_cases[..],
+        @empty_o[..],
+        @multi_paths[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_sorted.error == |bs|::BS_ERR_OK);
+
+    let non_adj_dup_fields: [|bs|::NativeBorrowedStorageField; 3] = [sorted_fields[2], sorted_fields[0], sorted_fields[2]];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @multi_layout[..],
+        @non_adj_dup_fields[..],
+        @multi_disc[..],
+        @sorted_cases[..],
+        @empty_o[..],
+        @multi_paths[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_DUPLICATE_STORAGE_PATH);
+
+    let non_adj_dup_cases: [|bs|::NativeStorageCaseTag; 3] = [
+        |bs|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 0u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 1u64, native_tag: 1u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 2u64 }
+    ];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @multi_layout[..],
+        @sorted_fields[..],
+        @multi_disc[..],
+        @non_adj_dup_cases[..],
+        @empty_o[..],
+        @multi_paths[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_DUPLICATE_DISCRIMINATOR_CASE);
+
+    let non_adj_dup_tags: [|bs|::NativeStorageCaseTag; 3] = [
+        |bs|::NativeStorageCaseTag { present: true, case_id: 1u64, native_tag: 9u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 2u64, native_tag: 2u64 },
+        |bs|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 9u64 }
+    ];
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @multi_layout[..],
+        @sorted_fields[..],
+        @multi_disc[..],
+        @non_adj_dup_tags[..],
+        @empty_o[..],
+        @multi_paths[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_DUPLICATE_NATIVE_TAG);
+
     machine verify_full_roundtrip_and_truncation(
         bufs: @mutable RuntimeAbiTestBufs,
         wlen: u64,
@@ -981,8 +1081,7 @@ machine test_borrowed_storage_full_truncation_and_v2(
                 require_true(d.error != |bs|::BS_ERR_OK);
                 check_all_prefixes(bufs, wlen, prefix_end + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

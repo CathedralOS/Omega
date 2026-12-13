@@ -371,3 +371,174 @@ fn explicit_discriminator_width_bounds_and_preserves_the_physical_tag() {
         sealed
     );
 }
+
+#[test]
+fn sorted_fast_paths_and_unsorted_non_adjacent_duplicates_agree() {
+    let path_a = vec![CanonicalStructuralPathSegment::Field(
+        StructuralFieldId::new(1).unwrap(),
+    )];
+    let path_b = vec![CanonicalStructuralPathSegment::Field(
+        StructuralFieldId::new(2).unwrap(),
+    )];
+    let path_c = vec![CanonicalStructuralPathSegment::Field(
+        StructuralFieldId::new(3).unwrap(),
+    )];
+    let sorted_layout = NativeBorrowedStorageLayout::new(
+        StructuralTypeId::new(10).unwrap(),
+        32,
+        8,
+        [
+            (
+                path_a.clone(),
+                Vec::new(),
+                0,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+            (
+                path_b.clone(),
+                Vec::new(),
+                1,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+            (
+                path_c.clone(),
+                Vec::new(),
+                2,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+        ],
+        [(
+            path_a.clone(),
+            Vec::new(),
+            StructuralTypeId::new(20).unwrap(),
+            4,
+            4,
+            vec![
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(1).unwrap(),
+                    native_tag: 0,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(2).unwrap(),
+                    native_tag: 1,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(3).unwrap(),
+                    native_tag: 2,
+                },
+            ],
+        )],
+        [],
+    );
+    assert!(NativeBorrowedStorageLayouts::seal(vec![sorted_layout]).is_ok());
+
+    let non_adjacent_dup_path = NativeBorrowedStorageLayout::new(
+        StructuralTypeId::new(11).unwrap(),
+        32,
+        8,
+        [
+            (
+                path_c.clone(),
+                Vec::new(),
+                0,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+            (
+                path_a.clone(),
+                Vec::new(),
+                1,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+            (
+                path_c,
+                Vec::new(),
+                2,
+                ScalarType::Boolean,
+                ScalarType::Boolean,
+            ),
+        ],
+        [],
+        [],
+    );
+    assert_eq!(
+        NativeBorrowedStorageLayouts::seal(vec![non_adjacent_dup_path])
+            .unwrap_err()
+            .reason,
+        "duplicate storage path"
+    );
+
+    let non_adjacent_dup_case = NativeBorrowedStorageLayout::new(
+        StructuralTypeId::new(12).unwrap(),
+        32,
+        8,
+        [],
+        [(
+            path_a.clone(),
+            Vec::new(),
+            StructuralTypeId::new(20).unwrap(),
+            4,
+            4,
+            vec![
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(3).unwrap(),
+                    native_tag: 0,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(1).unwrap(),
+                    native_tag: 1,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(3).unwrap(),
+                    native_tag: 2,
+                },
+            ],
+        )],
+        [],
+    );
+    assert_eq!(
+        NativeBorrowedStorageLayouts::seal(vec![non_adjacent_dup_case])
+            .unwrap_err()
+            .reason,
+        "duplicate discriminator case"
+    );
+
+    let non_adjacent_dup_tag = NativeBorrowedStorageLayout::new(
+        StructuralTypeId::new(13).unwrap(),
+        32,
+        8,
+        [],
+        [(
+            path_a,
+            Vec::new(),
+            StructuralTypeId::new(20).unwrap(),
+            4,
+            4,
+            vec![
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(1).unwrap(),
+                    native_tag: 9,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(2).unwrap(),
+                    native_tag: 2,
+                },
+                NativeStorageCaseTag {
+                    case: StructuralCaseId::new(3).unwrap(),
+                    native_tag: 9,
+                },
+            ],
+        )],
+        [],
+    );
+    assert_eq!(
+        NativeBorrowedStorageLayouts::seal(vec![non_adjacent_dup_tag])
+            .unwrap_err()
+            .reason,
+        "duplicate native discriminator tag"
+    );
+}
