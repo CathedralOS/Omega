@@ -412,17 +412,24 @@ impl<'a> Storage<'a> {
         }
         let mut pred_counts = vec![0u32; flow_count];
         let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+        let mut succ_offsets: Vec<u32> = Vec::with_capacity(flow_count + 1);
+        let mut succ_targets: Vec<usize> = Vec::new();
         let mut missing_target_predecessors: Vec<usize> = Vec::new();
         for (source_index, step) in steps.iter().enumerate() {
+            succ_offsets.push(succ_targets.len() as u32);
             for edge in &step.successors {
                 if let Ok(target_index) = positions.binary_search(&edge.target) {
                     pred_counts[target_index] += 1;
                     raw_edges.push((target_index, source_index));
-                } else if targets.binary_search(&edge.target).is_ok() {
+                    succ_targets.push(target_index);
+                } else if targets.binary_search(&edge.target).is_ok()
+                    && missing_target_predecessors.last() != Some(&source_index)
+                {
                     missing_target_predecessors.push(source_index);
                 }
             }
         }
+        succ_offsets.push(succ_targets.len() as u32);
         let mut pred_offsets = vec![0u32; flow_count + 1];
         for position_index in 0..flow_count {
             pred_offsets[position_index + 1] =
@@ -446,7 +453,7 @@ impl<'a> Storage<'a> {
                 pending_indices.push(target_index);
             }
         }
-        for source_index in missing_target_predecessors {
+        for &source_index in &missing_target_predecessors {
             if !relevant[source_index] {
                 relevant[source_index] = true;
                 pending_indices.push(source_index);
@@ -521,7 +528,7 @@ impl<'a> Storage<'a> {
             incoming.dedup();
         }
         let invocations = std::cell::OnceCell::new();
-        let mut exposed: Vec<(Lineage, Vec<usize>)> = Vec::new();
+        let mut raw_exposed: Vec<(Lineage, usize)> = Vec::new();
         for (position_index, &step) in steps.iter().enumerate() {
             if !step.may_escape || !relevant[position_index] {
                 continue;
@@ -687,20 +694,24 @@ impl<'a> Storage<'a> {
                 // Exposure only adds conservative possible effects. It grants
                 // no equality between independently selected references.
                 for region in backing.possible_regions() {
-                    match exposed.binary_search_by(|(key, _)| key.cmp(region)) {
-                        Ok(pos) => exposed[pos].1.push(position_index),
-                        Err(pos) => exposed.insert(pos, (region.clone(), vec![position_index])),
-                    }
+                    raw_exposed.push((region.clone(), position_index));
                 }
             }
         }
         // Repeated calls often expose the same backing. Propagate each exact
-        // region once, instead of rescanning predecessors for every call.
+        // region once over the pre-indexed forward CSR, instead of rescanning
+        // predecessors or binary-searching successor targets for every call.
         // An empty list separates known storage; the unknown packet's own
         // pending effects and loans remain in descriptor replay.
         let mut possible: Vec<(DescriptorPosition, Vec<Lineage>)> =
             targets.iter().map(|at| (*at, incoming.clone())).collect();
-        if !exposed.is_empty() {
+        if !raw_exposed.is_empty() {
+            if raw_exposed.len() > 1 {
+                raw_exposed.sort_unstable_by(|left, right| {
+                    left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+                });
+                raw_exposed.dedup();
+            }
             let mut target_slot = vec![u32::MAX; flow_count];
             for (slot, &target) in targets.iter().enumerate() {
                 if let Ok(position_index) = positions.binary_search(&target) {
@@ -709,12 +720,22 @@ impl<'a> Storage<'a> {
             }
             let mut visited_stamp = vec![0u32; flow_count];
             let mut stamp = 0u32;
-            for (backing, mut pending_indices) in exposed {
+            let mut group_start = 0usize;
+            while group_start < raw_exposed.len() {
+                let backing = &raw_exposed[group_start].0;
+                let mut group_end = group_start + 1;
+                while group_end < raw_exposed.len() && raw_exposed[group_end].0 == *backing {
+                    group_end += 1;
+                }
                 if stamp == u32::MAX {
                     visited_stamp.fill(0);
                     stamp = 1;
                 } else {
                     stamp += 1;
+                }
+                pending_indices.clear();
+                for &(_, seed_index) in &raw_exposed[group_start..group_end] {
+                    pending_indices.push(seed_index);
                 }
                 while let Some(position_index) = pending_indices.pop() {
                     if !relevant[position_index] || visited_stamp[position_index] == stamp {
@@ -725,19 +746,25 @@ impl<'a> Storage<'a> {
                     if slot != u32::MAX {
                         possible[slot as usize].1.push(backing.clone());
                     }
-                    for edge in &steps[position_index].successors {
-                        if let Ok(next_index) = positions.binary_search(&edge.target) {
-                            if relevant[next_index] && visited_stamp[next_index] != stamp {
-                                pending_indices.push(next_index);
-                            }
-                        } else if targets.binary_search(&edge.target).is_ok() {
-                            return Err(self.foreign(
-                                concerns,
-                                "pending payload effect has an incomplete flow position",
-                            ));
+                    if !missing_target_predecessors.is_empty()
+                        && missing_target_predecessors
+                            .binary_search(&position_index)
+                            .is_ok()
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "pending payload effect has an incomplete flow position",
+                        ));
+                    }
+                    let succ_start = succ_offsets[position_index] as usize;
+                    let succ_end = succ_offsets[position_index + 1] as usize;
+                    for &next_index in &succ_targets[succ_start..succ_end] {
+                        if relevant[next_index] && visited_stamp[next_index] != stamp {
+                            pending_indices.push(next_index);
                         }
                     }
                 }
+                group_start = group_end;
             }
         }
         for (_, backings) in &mut possible {
