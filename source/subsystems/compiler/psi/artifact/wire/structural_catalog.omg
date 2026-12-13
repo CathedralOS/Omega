@@ -134,6 +134,26 @@ machine payload(
         tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes),
         tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, tag == |types|::TAG_ELEMENT_VIEW),
         tag == |types|::TAG_PRIMITIVE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
+        tag == |types|::TAG_PRIMITIVE_RESTRICTED -> {
+            let carrier: u8 = |places|::decode_scalar_type_wire(reader, bytes).status;
+            match carrier == |codec|::CODEC_OK {
+                false -> carrier,
+                true -> {
+                    // Carrier agreement and evidence belong to semantic admission.
+                    mutable restriction: |fields|::FieldType;
+                    |fields|::decode_field_type(reader, bytes, @mutable restriction)
+                }
+            }
+        },
+        tag == |types|::TAG_ATOMIC_CELL -> {
+            mutable resident: |fields|::FieldType;
+            let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable resident);
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                supported_resident(resident) -> |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+            }
+        },
         tag == |types|::TAG_BYTE_SEQUENCE -> {
             let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(bytes, reader.offset);
             transition {
@@ -171,6 +191,32 @@ machine payload(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+// Match StructuralFieldType::atomic_cell_type. Only a plain unsigned
+// 128-bit integer qualifies for the compare-exchange-only exception.
+machine supported_resident(
+    resident: |fields|::FieldType
+) -> bool {
+    match resident {
+        |fields|::FieldType::Atomic { value } -> {
+            transition {
+                value.tag == |places|::SCALAR_BOOLEAN -> true,
+                value.tag != |places|::SCALAR_INTEGER -> false,
+                value.sub_tag == 2 && value.width_bits == 128 -> true,
+                _ -> supported_integer(value)
+            }
+        },
+        |fields|::FieldType::AtomicBoundedInteger { bounds } -> supported_integer(bounds.integer_type),
+        _ -> false
+    }
+
+    machine supported_integer(
+        scalar: |places|::ScalarTypeWire
+    ) -> bool {
+        let bits: u16 = scalar.width_bits;
+        (scalar.sub_tag == 1 || scalar.sub_tag == 2) && (bits == 8 || bits == 16 || bits == 32 || bits == 64)
     }
 }
 
