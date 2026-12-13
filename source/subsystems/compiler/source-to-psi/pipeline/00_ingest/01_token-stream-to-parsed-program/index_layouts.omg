@@ -6038,7 +6038,10 @@ public machine validate_stream_sat_sidx(
                     _ -> false
                 }
             },
-            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, prog.decls[sat_did].name_start)
+            _ -> {
+                let position: u64 = prog.decls[sat_did].name_start;
+                |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, position)
+            }
         }
     }
 
