@@ -51,12 +51,21 @@ public data AddressDefRow [copy] {
     has_missing_inc: bool;
 }
 
-public data DepEdgeRow [copy] {
-    source_val: u64;
-    result_val: u64;
-    has_other: bool;
-    other_val: u64;
+// Each reached operand owns a list of its dependent results. Edge handles
+// are one-based so a zero-initialized slot has an empty list.
+public data TraceSlot [copy] {
+    first_dependent: u64;
+    state: u8;
 }
+
+public data DepEdgeRow [copy] {
+    result: u64;
+    next: u64;
+}
+
+const UNSEEN: u8 = 0u8;
+const REACHED: u8 = 1u8;
+const OPAQUE: u8 = 2u8;
 
 public data TraceResult [copy] {
     source_count: u64;
@@ -97,394 +106,244 @@ public data CfgEdgeRow [copy] {
 // =========================================================================
 
 data WalkState [copy] {
-    work_len: u64;
-    dep_len: u64;
-    opaque_len: u64;
+    queued: u64;
+    edge_count: u64;
+    opaque_count: u64;
     source_count: u64;
     param_count: u64;
     exact: bool;
+    failed: bool;
 }
 
-machine push_incoming_loop(
-    inc_vals: @[u64],
-    start: u64,
-    len: u64,
-    off: u64,
-    target_val: u64,
-    work: @mutable [u64],
-    work_len: u64,
-    deps: @mutable [DepEdgeRow],
-    dep_len: u64
-) -> WalkState
-    requires off <= len && work_len <= work.length && dep_len <= deps.length
-    ensures result.work_len <= work.length && result.dep_len <= deps.length
-    terminates by len - off
+machine clear_trace_slots(
+    slots: @mutable [TraceSlot],
+    position: u64
+)
+    requires position <= slots.length
+    terminates by slots.length - position
 {
-    match off == len {
-        true -> WalkState {
-                work_len: work_len,
-                dep_len: dep_len,
-                opaque_len: 0u64,
-                source_count: 0u64,
-                param_count: 0u64,
-                exact: true
-            },
+    transition position == slots.length {
+        true -> {},
         false -> {
-            let idx: u64 = start +% off;
-            match idx < inc_vals.length && work_len < work.length && dep_len < deps.length {
-                false -> push_incoming_loop(inc_vals, start, len, off + 1u64, target_val, work, work_len, deps, dep_len),
+            slots[position] = TraceSlot { .. };
+            clear_trace_slots(slots, position + 1u64)
+        }
+    }
+}
+
+machine record_operand(
+    operand: u64,
+    result_value: u64,
+    queue: @mutable [u64],
+    slots: @mutable [TraceSlot],
+    edges: @mutable [DepEdgeRow],
+    state: WalkState
+) -> WalkState {
+    transition {
+        state.failed || operand >= slots.length || state.edge_count >= edges.length -> WalkState { failed: true, .. },
+        slots[operand].state == UNSEEN && state.queued >= queue.length -> WalkState { failed: true, .. },
+        _ -> {
+            mutable next: WalkState = state;
+            edges[state.edge_count] = DepEdgeRow { result: result_value, next: slots[operand].first_dependent };
+            next.edge_count = state.edge_count + 1u64;
+            slots[operand].first_dependent = next.edge_count;
+            match slots[operand].state == UNSEEN {
                 true -> {
-                    let op: u64 = inc_vals[idx];
-                    work[work_len] = op;
-                    deps[dep_len] = DepEdgeRow {
-                        source_val: op,
-                        result_val: target_val,
-                        has_other: false,
-                        other_val: 0u64
-                    };
-                    push_incoming_loop(inc_vals, start, len, off + 1u64, target_val, work, work_len + 1u64, deps, dep_len + 1u64)
+                    slots[operand].state = REACHED;
+                    queue[state.queued] = operand;
+                    next.queued = state.queued + 1u64;
+                },
+                false -> {}
+            };
+            next
+        }
+    }
+}
+
+machine record_incoming(
+    incoming: @[u64],
+    position: u64,
+    result_value: u64,
+    queue: @mutable [u64],
+    slots: @mutable [TraceSlot],
+    edges: @mutable [DepEdgeRow],
+    state: WalkState
+) -> WalkState
+    requires position <= incoming.length
+    terminates by incoming.length - position
+{
+    transition state.failed || position == incoming.length {
+        true -> state,
+        false -> {
+            let next: WalkState = record_operand(incoming[position], result_value, queue, slots, edges, state);
+            record_incoming(incoming, position + 1u64, result_value, queue, slots, edges, next)
+        }
+    }
+}
+
+// Discovery only appends to the queue. Its consumed prefix has room for
+// one opaque seed per processed value, ready for the second traversal.
+machine trace_values(
+    definitions: @[AddressDefRow],
+    incoming: @[u64],
+    queue: @mutable [u64],
+    slots: @mutable [TraceSlot],
+    edges: @mutable [DepEdgeRow],
+    position: u64,
+    state: WalkState
+) -> WalkState
+    requires position <= queue.length
+    terminates by queue.length - position
+{
+    let value: u64 = match position < queue.length {
+        true -> queue[position],
+        false -> definitions.length
+    };
+    transition {
+        state.failed || position == state.queued -> state,
+        position >= queue.length || value >= definitions.length || value >= slots.length -> WalkState { failed: true, .. },
+        state.source_count > position || state.param_count > position || state.opaque_count > position -> WalkState { failed: true, .. },
+        _ -> {
+            let definition: AddressDefRow = definitions[value];
+            let merged: bool = definition.kind == DEF_INCOMING;
+            mutable next: WalkState = state;
+            match {
+                definition.kind == DEF_STORAGE -> {
+                    next.source_count = state.source_count + 1u64;
+                },
+                definition.kind == DEF_PARAMETER -> {
+                    next.param_count = state.param_count + 1u64;
+                },
+                definition.kind == DEF_ADJUST -> {
+                    next.exact = false;
+                },
+                definition.kind == DEF_FORWARD || (merged && definition.inc_len > 0u64 && !definition.has_missing_inc) -> {},
+                _ -> {
+                    queue[state.opaque_count] = value;
+                    slots[value].state = OPAQUE;
+                    next.opaque_count = state.opaque_count + 1u64;
+                    next.exact = false;
+                }
+            };
+            let advanced: WalkState = match {
+                definition.kind == DEF_FORWARD -> record_operand(definition.left_val, value, queue, slots, edges, next),
+                definition.kind == DEF_ADJUST -> {
+                    let left: WalkState = record_operand(definition.left_val, value, queue, slots, edges, next);
+                    record_operand(definition.right_val, value, queue, slots, edges, left)
+                },
+                !merged -> next,
+                definition.inc_start > incoming.length -> WalkState { failed: true, .. },
+                definition.inc_len > incoming.length - definition.inc_start -> WalkState { failed: true, .. },
+                _ -> record_incoming(@incoming[definition.inc_start..definition.inc_start + definition.inc_len], 0u64, value, queue, slots, edges, next)
+            };
+            trace_values(definitions, incoming, queue, slots, edges, position + 1u64, advanced)
+        }
+    }
+}
+
+// An adjustment can lose its backing only when both operands are opaque.
+// A single opaque incoming edge suffices for a merge or a forward.
+machine loses_backing(
+    definition: AddressDefRow,
+    slots: @[TraceSlot]
+) -> bool {
+    match {
+        definition.kind != DEF_ADJUST -> true,
+        definition.left_val >= slots.length || definition.right_val >= slots.length -> false,
+        _ -> slots[definition.left_val].state == OPAQUE && slots[definition.right_val].state == OPAQUE
+    }
+}
+
+machine queue_dependents(
+    definitions: @[AddressDefRow],
+    edges: @[DepEdgeRow],
+    handle: u64,
+    slots: @mutable [TraceSlot],
+    queue: @mutable [u64],
+    queued: u64
+) -> u64
+    terminates by handle
+{
+    transition {
+        handle == 0u64 -> queued,
+        handle > edges.length -> 0u64,
+        _ -> {
+            let edge: DepEdgeRow = edges[handle - 1u64];
+            let value: u64 = edge.result;
+            transition {
+                edge.next >= handle || value >= slots.length || value >= definitions.length -> 0u64,
+                slots[value].state == OPAQUE || !loses_backing(definitions[value], slots) ->
+                    queue_dependents(definitions, edges, edge.next, slots, queue, queued),
+                queued >= queue.length -> 0u64,
+                _ -> {
+                    slots[value].state = OPAQUE;
+                    queue[queued] = value;
+                    queue_dependents(definitions, edges, edge.next, slots, queue, queued + 1u64)
                 }
             }
         }
     }
 }
 
-machine trace_walk_loop(
-    defs: @[AddressDefRow],
-    inc_vals: @[u64],
-    work: @mutable [u64],
-    visited: @mutable [bool],
-    deps: @mutable [DepEdgeRow],
-    opaque_stack: @mutable [u64],
-    st: WalkState,
-    unvisited: u64
-) -> WalkState
-    requires st.work_len <= work.length
-        && work.length <= 1000000u64
-        && unvisited <= 1000000u64
-        && st.dep_len <= deps.length
-        && st.opaque_len <= opaque_stack.length
-    ensures result.dep_len <= deps.length && result.opaque_len <= opaque_stack.length
-    terminates by 1000001u64 * unvisited + st.work_len
+machine propagate_opaque(
+    definitions: @[AddressDefRow],
+    edges: @[DepEdgeRow],
+    slots: @mutable [TraceSlot],
+    queue: @mutable [u64],
+    position: u64,
+    queued: u64
+) -> bool
+    requires position <= queue.length
+    terminates by queue.length - position
 {
-    match st.work_len == 0u64 {
-        true -> st,
-        false -> {
-            let top: u64 = st.work_len - 1u64;
-            let val: u64 = work[top];
-            match val < defs.length && val < visited.length {
-                false ->
-                    trace_walk_loop(
-                        defs,
-                        inc_vals,
-                        work,
-                        visited,
-                        deps,
-                        opaque_stack,
-                        WalkState {
-                            work_len: top,
-                            dep_len: st.dep_len,
-                            opaque_len: st.opaque_len,
-                            source_count: st.source_count,
-                            param_count: st.param_count,
-                            exact: st.exact
-                        },
-                        unvisited
-                    ),
-                true ->
-                    match visited[val] {
-                        true ->
-                            trace_walk_loop(
-                                defs,
-                                inc_vals,
-                                work,
-                                visited,
-                                deps,
-                                opaque_stack,
-                                WalkState {
-                                    work_len: top,
-                                    dep_len: st.dep_len,
-                                    opaque_len: st.opaque_len,
-                                    source_count: st.source_count,
-                                    param_count: st.param_count,
-                                    exact: st.exact
-                                },
-                                unvisited
-                            ),
-                        false ->
-                            match unvisited > 0u64 {
-                                false -> st,
-                                true -> {
-                                    visited[val] = true;
-                                    let next_u: u64 = unvisited - 1u64;
-                                    let d: AddressDefRow = defs[val];
-                                    let next_st: WalkState = match d.kind == DEF_STORAGE {
-                                        true ->
-                                            WalkState {
-                                                work_len: top,
-                                                dep_len: st.dep_len,
-                                                opaque_len: st.opaque_len,
-                                                source_count: st.source_count +% 1u64,
-                                                param_count: st.param_count,
-                                                exact: st.exact
-                                            },
-                                        false ->
-                                            match d.kind == DEF_PARAMETER {
-                                                true ->
-                                                    WalkState {
-                                                        work_len: top,
-                                                        dep_len: st.dep_len,
-                                                        opaque_len: st.opaque_len,
-                                                        source_count: st.source_count,
-                                                        param_count: st.param_count +% 1u64,
-                                                        exact: st.exact
-                                                    },
-                                                false ->
-                                                    match d.kind == DEF_FORWARD {
-                                                        true -> {
-                                                            let next_dep: u64 = match st.dep_len < deps.length {
-                                                                true -> {
-                                                                    deps[st.dep_len] = DepEdgeRow {
-                                                                        source_val: d.left_val,
-                                                                        result_val: val,
-                                                                        has_other: false,
-                                                                        other_val: 0u64
-                                                                    };
-                                                                    st.dep_len + 1u64
-                                                                },
-                                                                false -> st.dep_len
-                                                            };
-                                                            work[top] = d.left_val;
-                                                            WalkState {
-                                                                work_len: top + 1u64,
-                                                                dep_len: next_dep,
-                                                                opaque_len: st.opaque_len,
-                                                                source_count: st.source_count,
-                                                                param_count: st.param_count,
-                                                                exact: st.exact
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match d.kind == DEF_ADJUST {
-                                                                true -> {
-                                                                    let d1: u64 = match st.dep_len < deps.length {
-                                                                        true -> {
-                                                                            deps[st.dep_len] = DepEdgeRow {
-                                                                                source_val: d.left_val,
-                                                                                result_val: val,
-                                                                                has_other: true,
-                                                                                other_val: d.right_val
-                                                                            };
-                                                                            st.dep_len + 1u64
-                                                                        },
-                                                                        false -> st.dep_len
-                                                                    };
-                                                                    let d2: u64 = match d1 < deps.length {
-                                                                        true -> {
-                                                                            deps[d1] = DepEdgeRow {
-                                                                                source_val: d.right_val,
-                                                                                result_val: val,
-                                                                                has_other: true,
-                                                                                other_val: d.left_val
-                                                                            };
-                                                                            d1 + 1u64
-                                                                        },
-                                                                        false -> d1
-                                                                    };
-                                                                    work[top] = d.left_val;
-                                                                    let w2: u64 = match top + 1u64 < work.length {
-                                                                        true -> {
-                                                                            work[top + 1u64] = d.right_val;
-                                                                            top + 2u64
-                                                                        },
-                                                                        false -> top + 1u64
-                                                                    };
-                                                                    WalkState {
-                                                                        work_len: w2,
-                                                                        dep_len: d2,
-                                                                        opaque_len: st.opaque_len,
-                                                                        source_count: st.source_count,
-                                                                        param_count: st.param_count,
-                                                                        exact: false
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    match d.kind == DEF_INCOMING {
-                                                                        true -> {
-                                                                            let is_incomplete: bool = d.inc_len == 0u64 || d.has_missing_inc;
-                                                                            let next_op: u64 = match is_incomplete && st.opaque_len < opaque_stack.length {
-                                                                                true -> {
-                                                                                    opaque_stack[st.opaque_len] = val;
-                                                                                    st.opaque_len + 1u64
-                                                                                },
-                                                                                false -> st.opaque_len
-                                                                            };
-                                                                            let pushed: WalkState = push_incoming_loop(
-                                                                                inc_vals,
-                                                                                d.inc_start,
-                                                                                d.inc_len,
-                                                                                0u64,
-                                                                                val,
-                                                                                work,
-                                                                                top,
-                                                                                deps,
-                                                                                st.dep_len
-                                                                            );
-                                                                            WalkState {
-                                                                                work_len: pushed.work_len,
-                                                                                dep_len: pushed.dep_len,
-                                                                                opaque_len: next_op,
-                                                                                source_count: st.source_count,
-                                                                                param_count: st.param_count,
-                                                                                exact: st.exact && !is_incomplete
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            let next_op: u64 = match st.opaque_len < opaque_stack.length {
-                                                                                true -> {
-                                                                                    opaque_stack[st.opaque_len] = val;
-                                                                                    st.opaque_len + 1u64
-                                                                                },
-                                                                                false -> st.opaque_len
-                                                                            };
-                                                                            WalkState {
-                                                                                work_len: top,
-                                                                                dep_len: st.dep_len,
-                                                                                opaque_len: next_op,
-                                                                                source_count: st.source_count,
-                                                                                param_count: st.param_count,
-                                                                                exact: false
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    };
-                                    match next_st.work_len <= work.length && next_st.dep_len <= deps.length && next_st.opaque_len <= opaque_stack.length
-                                            && 1000001u64 * next_u + next_st.work_len < 1000001u64 * unvisited + st.work_len {
-                                        true -> trace_walk_loop(defs, inc_vals, work, visited, deps, opaque_stack, next_st, next_u),
-                                        false -> st
-                                    }
-                                }
-                            }
-                    }
+    let operand: u64 = match position < queue.length {
+        true -> queue[position],
+        false -> slots.length
+    };
+    transition {
+        position == queued -> true,
+        position >= queue.length || operand >= slots.length -> false,
+        _ -> {
+            let first: u64 = slots[operand].first_dependent;
+            let next: u64 = queue_dependents(definitions, edges, first, slots, queue, queued);
+            transition next == 0u64 {
+                true -> false,
+                false -> propagate_opaque(definitions, edges, slots, queue, position + 1u64, next)
             }
         }
     }
 }
 
-machine scan_opaque_dependents_loop(
-    deps: @[DepEdgeRow],
-    dep_len: u64,
-    idx: u64,
-    operand: u64,
-    independent: @[bool],
-    opaque_stack: @mutable [u64],
-    op_len: u64
-) -> u64
-    requires idx <= dep_len && dep_len <= deps.length && op_len <= opaque_stack.length
-    ensures result <= opaque_stack.length
-    terminates by dep_len - idx
-{
-    match idx == dep_len {
-        true -> op_len,
-        false -> {
-            let e: DepEdgeRow = deps[idx];
-            let fire: bool = e.source_val == operand && (!e.has_other || (e.other_val < independent.length && independent[e.other_val]));
-            match fire && op_len < opaque_stack.length {
-                true -> {
-                    opaque_stack[op_len] = e.result_val;
-                    scan_opaque_dependents_loop(deps, dep_len, idx + 1u64, operand, independent, opaque_stack, op_len + 1u64)
-                },
-                false -> scan_opaque_dependents_loop(deps, dep_len, idx + 1u64, operand, independent, opaque_stack, op_len)
-            }
-        }
-    }
-}
-
-machine propagate_opaque_loop(
-    deps: @[DepEdgeRow],
-    dep_len: u64,
-    independent: @mutable [bool],
-    opaque_stack: @mutable [u64],
-    op_len: u64,
-    unvisited: u64
-)
-    requires dep_len <= deps.length && op_len <= opaque_stack.length && opaque_stack.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + op_len
-{
-    match op_len == 0u64 {
-        true -> {},
-        false -> {
-            let top: u64 = op_len - 1u64;
-            let cur: u64 = opaque_stack[top];
-            match cur < independent.length && !independent[cur] {
-                false -> propagate_opaque_loop(deps, dep_len, independent, opaque_stack, top, unvisited),
-                true ->
-                    match unvisited > 0u64 {
-                        false -> {},
-                        true -> {
-                            independent[cur] = true;
-                            let next_len: u64 = scan_opaque_dependents_loop(deps, dep_len, 0u64, cur, independent, opaque_stack, top);
-                            let next_u: u64 = unvisited - 1u64;
-                            match 1000001u64 * next_u + next_len < 1000001u64 * unvisited + op_len {
-                                true -> propagate_opaque_loop(deps, dep_len, independent, opaque_stack, next_len, next_u),
-                                false -> {}
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
+// Supply one slot per definition, one queue entry per reachable value,
+// and one edge per reachable operand occurrence. All scratch is reusable.
 public machine trace_local_address(
-    defs: @[AddressDefRow],
-    inc_vals: @[u64],
+    definitions: @[AddressDefRow],
+    incoming: @[u64],
     root: u64,
-    work: @mutable [u64],
-    visited: @mutable [bool],
-    deps: @mutable [DepEdgeRow],
-    opaque_stack: @mutable [u64],
-    independent: @mutable [bool]
-) -> TraceResult
-    requires work.length > 0u64
-{
-    match work.length <= 1000000u64 && defs.length <= 1000000u64 && opaque_stack.length <= 1000000u64 && independent.length <= 1000000u64 {
-        false -> TraceResult {
-                source_count: 0u64,
-                param_count: 0u64,
-                opaque: true,
-                exact: false,
-                expired: false
-            },
-        true -> {
-            work[0u64] = root;
-            let init: WalkState = WalkState {
-                work_len: 1u64,
-                dep_len: 0u64,
-                opaque_len: 0u64,
-                source_count: 0u64,
-                param_count: 0u64,
-                exact: true
-            };
-            let walked: WalkState = trace_walk_loop(defs, inc_vals, work, visited, deps, opaque_stack, init, defs.length);
-            let indep_cap: u64 = independent.length;
-            match walked.opaque_len > 0u64 {
-                true -> {
-                    propagate_opaque_loop(deps, walked.dep_len, independent, opaque_stack, walked.opaque_len, indep_cap);
-                },
-                false -> {}
-            };
-            let root_indep: bool = root < independent.length && independent[root];
-            let total: u64 = walked.source_count +% walked.param_count;
-            TraceResult {
-                source_count: walked.source_count,
-                param_count: walked.param_count,
-                opaque: root_indep || (walked.source_count == 0u64 && walked.param_count == 0u64),
-                exact: walked.exact && total == 1u64,
-                expired: false
+    queue: @mutable [u64],
+    slots: @mutable [TraceSlot],
+    edges: @mutable [DepEdgeRow]
+) -> TraceResult {
+    let unknown: TraceResult = TraceResult { opaque: true, .. };
+    transition {
+        root >= definitions.length || slots.length < definitions.length || queue.length == 0u64 -> unknown,
+        _ -> {
+            clear_trace_slots(@mutable slots[..definitions.length], 0u64);
+            slots[root].state = REACHED;
+            queue[0u64] = root;
+            let initial: WalkState = WalkState { queued: 1u64, exact: true, .. };
+            let walked: WalkState = trace_values(definitions, incoming, queue, @mutable slots[..definitions.length], edges, 0u64, initial);
+            transition {
+                walked.failed || walked.edge_count > edges.length -> unknown,
+                !propagate_opaque(definitions, @edges[..walked.edge_count], slots, queue, 0u64, walked.opaque_count) -> unknown,
+                _ ->
+                    TraceResult {
+                        source_count: walked.source_count,
+                        param_count: walked.param_count,
+                        opaque: slots[root].state == OPAQUE || (walked.source_count == 0u64 && walked.param_count == 0u64),
+                        exact: walked.exact && ((walked.source_count == 1u64 && walked.param_count == 0u64) || (walked.source_count == 0u64 && walked.param_count == 1u64)),
+                        expired: false
+                    }
             }
         }
     }
