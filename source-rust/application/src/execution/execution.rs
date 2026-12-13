@@ -163,6 +163,7 @@ pub fn run_project(
         return Ok(RunOutcome {
             build_dir,
             execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {
+                synchronization_dispatch: String::new(),
                 files: Default::default(),
                 status: terminal_runtime::TerminalExecutionStatus::Complete(
                     terminal_runtime::TerminalExecutionResult::Unit,
@@ -220,6 +221,11 @@ fn retain_terminal_observation(
     )
     .map_err(RunError::ReferenceOutput)?;
     use std::fmt::Write as _;
+    std::fs::write(
+        build_dir.join("psi.dispatch"),
+        &reference.synchronization_dispatch,
+    )
+    .map_err(RunError::ReferenceOutput)?;
     let mut events = String::with_capacity(reference.effects.len().saturating_mul(32));
     for effect in &reference.effects {
         let _ = writeln!(events, "{effect:?}");

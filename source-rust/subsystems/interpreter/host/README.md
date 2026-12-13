@@ -6,6 +6,47 @@ request and validates its bindings; [execution.rs](src/execution/execution.rs)
 sets up private entry storage, installs host adapters, runs the guest, and
 collects observations. Adding more work budget resumes the same instance.
 
+## Serial admission
+
+The hosted invocation loop now requires a closed serial installation.
+This applies to source and saved Psi, streaming and retained output,
+prepared images, and sliced invocations. After installing the final
+provider, [the gate](src/execution/serial.rs) checks the interpreter's
+module against the exact canonical semantic bytes and consumes the
+instance. A later quantum can use only that instance. Files written by
+`omega run --keep` have no role in admission.
+
+For a shared test image, the host verifies the selected test belongs
+to the authorized artifact and has a free unit entry. The instance
+must start at exactly that machine. The closure check follows calls
+from that entry even when another test used the same bytes earlier.
+
+The gate checks every row against the installed provider graph. It
+accepts neutral computation, declarations of possible blocking, local
+providers, bound descriptor adapters, built-in numeric imports and
+finite timer polls and isolated process exit. A timer poll requires
+zero descriptors and a nonnegative duration representable in nanoseconds.
+It refuses a busy clock. Other clock operations have separate contracts
+and remain unsupported by the serial check. The host contract requires
+descriptor waits to be external and forbids reentry. A numeric slot must be bound to the checked arithmetic adapter
+that returns a result, traps or rejects the operation. The gate refuses
+conflicting classifications.
+An uninstalled import is permitted only in a body outside a closed set
+containing the installed entry. A shared test image may retain a host
+selection for a different test. The slot must have no current demand
+or binding, including a completion binding. Every other unknown row causes refusal,
+including in dormant bodies. Atomic access, indirect dispatch and
+component installations need further proof before they can use this
+profile. Existing authorization and progress checks still apply.
+
+The [companion proof](https://github.com/CathedralOS/omega-proofs/pull/184)
+checks the Rust decision table and the abstract installation rule. The
+correspondence between the engine and the projected instructions and
+calls remains trusted. Raw interpreter embedding and execution of native
+code are separate boundaries.
+
+## Provider and image installation
+
 An embedder can [load an exported operation record](src/owned_provider.rs)
 from a closed Psi supplier with `OwnedPsiProvider::load` or `load_staged`,
 borrow the record via `OwnedPsiProvider::get` (`PsiProviderRecord`), and retire

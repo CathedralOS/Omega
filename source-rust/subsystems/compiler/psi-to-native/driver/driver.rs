@@ -55,6 +55,7 @@ pub(crate) mod observations;
 pub(crate) mod request;
 #[path = "runtime/runtime.rs"]
 pub(crate) mod runtime;
+mod synchronization;
 
 use self::inputs::PreparedNativeCompilation;
 use self::observations::{NativePipelineObservation, NativePipelineStage, NativePipelineUnit};
@@ -208,6 +209,10 @@ fn produce_inner(
     // components, and component emission compiles native code.
     let contained = retained.authorization().is_contained();
     if engine == ExecutionEngine::Native && !contained {
+        synchronization::admit(
+            artifact.semantic_module(),
+            execution.scope().reach().machines(),
+        )?;
         request
             .policy_source
             .admit_native_emission(artifact, execution.scope().reach().machines())?;

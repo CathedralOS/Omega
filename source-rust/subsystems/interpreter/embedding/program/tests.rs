@@ -274,6 +274,109 @@ mod instance_containment_tests {
             .unwrap()
     }
 
+    #[test]
+    fn a_separate_local_entry_cannot_reach_an_unreviewed_program() {
+        use super::execution::isolated_local_entry;
+        use crate::engine::calls::frames::tests::empty_program;
+        use semantic_vocabulary::OperationId;
+        use terminal_psi::{Operation, OperationKind, OperationResult};
+
+        let mut module = (**empty_program().catalogs).clone();
+        let main = module.machines[0].id;
+        let policy = MachineId::new(2).unwrap();
+        let mut helper = module.machines[0].clone();
+        helper.id = policy;
+        module.machines.push(helper);
+        let op = |kind| {
+            Operation::unsuspended(OperationId::new(1).unwrap(), OperationResult::Unit, kind)
+        };
+        module.machines[0].blocks[0]
+            .operations
+            .push(op(OperationKind::AtomicFence {
+                ordering: language_core::atomic::FenceOrdering::ReceivePublish,
+            }));
+        assert!(isolated_local_entry(&module, policy));
+        assert!(!isolated_local_entry(&module, main));
+        assert!(!isolated_local_entry(&module, MachineId::new(3).unwrap()));
+        module.execution.suspension_call_plan_count = 1;
+        assert!(!isolated_local_entry(&module, policy));
+        module.execution.suspension_call_plan_count = 0;
+        let call = |callee| {
+            op(OperationKind::CallUnit {
+                callee,
+                arguments: vec![],
+                erased_arguments: vec![],
+                erased_proof_arguments: vec![],
+                structural_arguments: vec![],
+                claim_transfers: vec![],
+                requirement_obligations: vec![],
+                crash_continuations: vec![],
+            })
+        };
+        module.machines[1].blocks[0].operations.push(call(policy));
+        assert!(isolated_local_entry(&module, policy));
+        module.machines[1].blocks[0].operations[0] = call(main);
+        assert!(!isolated_local_entry(&module, policy));
+    }
+
+    #[test]
+    fn a_trusted_fence_cannot_start_directly_or_through_an_instance() {
+        use crate::engine::calls::frames::tests::empty_program;
+        use semantic_vocabulary::OperationId;
+        use terminal_psi::{Operation, OperationKind, OperationResult};
+
+        let mut module = (**empty_program().catalogs).clone();
+        module.machines[0].blocks[0]
+            .operations
+            .push(Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::AtomicFence {
+                    ordering: language_core::atomic::FenceOrdering::ReceivePublish,
+                },
+            ));
+        let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+        let artifact =
+            terminal_codec::CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
+        let program = TerminalProgram::borrow(artifact.view()).unwrap();
+        assert!(matches!(
+            program.start_execution(&[], Default::default(), None),
+            Err(TerminalArtifactInterpretError::Execution(
+                TerminalInterpretError::UnsupportedSemanticVariant(
+                    "unreviewed synchronization in executable Psi"
+                )
+            ))
+        ));
+        let host = psi_authorization::HostProducerTrust::accept("containment test host");
+        let authorized = psi_authorization::authorize_terminal_artifact(
+            std::sync::Arc::new(
+                terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes())
+                    .unwrap(),
+            ),
+            Some(&host),
+        )
+        .unwrap();
+        assert!(matches!(
+            crate::TerminalExecution::start_artifact(&authorized, &[], Default::default()),
+            Err(TerminalArtifactInterpretError::Execution(
+                TerminalInterpretError::UnsupportedSemanticVariant(
+                    "unreviewed synchronization in executable Psi"
+                )
+            ))
+        ));
+        let mut instance = instantiate(&authorized);
+        for _ in 0..2 {
+            assert!(matches!(
+                instance.invoke(&mut terminal_work::WorkMeter::with_budget(1)),
+                Err(TerminalInstanceError::Execution(
+                    TerminalInterpretError::UnsupportedSemanticVariant(
+                        "unreviewed synchronization in executable Psi"
+                    )
+                ))
+            ));
+        }
+    }
+
     // A work-budget pause keeps the activation and its custody: the
     // instance cannot be closed out from under it, and resuming
     // continues it rather than starting over. Once it settles, closing

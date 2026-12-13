@@ -42,6 +42,23 @@ impl TerminalExecution<'_> {
         if !event.supports_cell(cell) {
             return Err(malformed());
         }
+        // Resolve aliases first. A resident scalar can invoke host code even
+        // on a read. Check the exact cell before observing or staging a write.
+        use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
+        use crate::storage::scalar_storage::ScalarCell;
+        let backing = match &storage.endpoint {
+            PrimitiveStorageEndpoint::Scalar(home) => self.primitive_cell(home)?,
+            PrimitiveStorageEndpoint::ScalarField(field) => {
+                self.materialize_zeroed_overlay(field)?;
+                self.scalar_field_cell(field)?
+            }
+            _ => return Err(malformed()),
+        };
+        if !matches!(backing, Some(ScalarCell::Local(_))) {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "atomic access requires a local scalar cell",
+            ));
+        }
         let operand_ref = |value| {
             self.values
                 .get(&value)

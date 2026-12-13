@@ -129,6 +129,148 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         &self.program
     }
 
+    /// Visit installed rows before invocation. Only the host that actually
+    /// bound the adapters can supply winning slots. A missing entry means
+    /// this installation has no complete serial projection.
+    pub fn visit_synchronization_dispatch(
+        &self,
+        cohort: Option<semantic_vocabulary::MachineId>,
+        descriptors: &[BoundaryMachineId],
+        numeric: &[BoundaryMachineId],
+        timers: &[BoundaryMachineId],
+        mut record: impl FnMut(
+            Option<&terminal_psi::TerminalMachine>,
+            u8,
+            u8,
+            Option<semantic_vocabulary::MachineId>,
+        ),
+    ) -> Option<semantic_vocabulary::MachineId> {
+        self.visit_synchronization_bindings(
+            cohort,
+            descriptors,
+            numeric,
+            timers,
+            |owner, row, fact, provider| {
+                record(owner, row.tag(), fact, provider);
+            },
+        )
+    }
+
+    /// Preserve the exact boundary ID and whether this is a call or a completion.
+    pub fn visit_synchronization_bindings(
+        &self,
+        cohort: Option<semantic_vocabulary::MachineId>,
+        descriptors: &[BoundaryMachineId],
+        numeric: &[BoundaryMachineId],
+        timers: &[BoundaryMachineId],
+        mut record: impl FnMut(
+            Option<&terminal_psi::TerminalMachine>,
+            terminal_codec::SynchronizationRow,
+            u8,
+            Option<semantic_vocabulary::MachineId>,
+        ),
+    ) -> Option<semantic_vocabulary::MachineId> {
+        use crate::boundary::effects::AdmittedBoundarySupply as Supply;
+        use terminal_codec::SynchronizationRow as Row;
+
+        let module = self.program.module();
+        let execution = self.execution.as_ref()?;
+        let entry = cohort
+            .map(terminal_psi::TargetMachineCallable::Machine)
+            .or(module.entry);
+        if self.closed
+            || self.invoked
+            || self.components.values().next().is_some()
+            || entry != Some(terminal_psi::TargetMachineCallable::Machine(self.entry))
+            || self.unbound_imports().next().is_some()
+            || self.unbound_external_completions().next().is_some()
+        {
+            return None;
+        }
+        terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {
+            let mut provider = None;
+            let fact = match row {
+                Row::Other(0) => 0,
+                Row::Other(_) => 255,
+                Row::MayBlock => 1,
+                Row::Atomic(_) => 9,
+                Row::CatalogCall => 10,
+                Row::BoundaryCall(id) | Row::ProcessExit(id) => {
+                    let exit = matches!(row, Row::ProcessExit(_));
+                    let declaration = module.boundary_machine(id);
+                    let supply = execution.boundary_supplies.get(&id).copied();
+                    if !declaration
+                        .is_some_and(|decl| decl.published_synchronous_entries.is_empty())
+                    {
+                        254
+                    } else if let Some(Supply::CheckedProvider(machine)) = supply {
+                        provider = Some(machine);
+                        if exit { 3 } else { 2 }
+                    } else if exit {
+                        // The sealed primitive and the public requirement
+                        // can have different IDs. Follow the terminator's
+                        // own resolution and isolated-domain admission.
+                        let callee = crate::engine::calls::boundary_calls::completion_callee(
+                            &self.program.program,
+                            supply,
+                            id,
+                        );
+                        if matches!(callee, Ok(None))
+                            && declaration.is_some_and(|decl| {
+                                execution
+                                    .external_bindings
+                                    .contains_key(&decl.external_completion_requirement())
+                            })
+                        {
+                            5
+                        } else {
+                            252
+                        }
+                    } else if supply == Some(Supply::HostImport) && self.bindings.contains_key(&id)
+                    {
+                        match (
+                            descriptors.contains(&id),
+                            numeric.contains(&id),
+                            timers.contains(&id),
+                        ) {
+                            (true, false, false) => 4,
+                            (false, true, false) => 6,
+                            (false, false, true) => 8,
+                            _ => 252,
+                        }
+                    } else if matches!(supply, None | Some(Supply::HostImport))
+                        && !self.bindings.contains_key(&id)
+                        && !contains_sorted_boundary_id(&self.required_imports, id)
+                        && !descriptors.contains(&id)
+                        && !numeric.contains(&id)
+                        && !timers.contains(&id)
+                        && !execution.external_bindings.contains_key(&id)
+                    {
+                        // A cohort can retain a host selection for a different
+                        // root. A selection without a demand or any installed
+                        // adapter is still unbound. The closed graph must also
+                        // exclude every body that uses the slot.
+                        253
+                    } else {
+                        // Keep conflicting origins and non-host supplies
+                        // distinct from a bound but unreviewed host adapter.
+                        match supply {
+                            None => 247,
+                            Some(Supply::HostImport) => 248,
+                            Some(Supply::ExternalCompletion) => 249,
+                            Some(Supply::ComponentProvider { .. } | Supply::DeferredComponent) => {
+                                250
+                            }
+                            Some(Supply::CheckedProvider(_)) => 251,
+                        }
+                    }
+                }
+            };
+            record(owner, row, fact, provider);
+        });
+        Some(self.entry)
+    }
+
     pub(super) fn install_compiler_observations(
         &mut self,
         issued: Option<Box<crate::layout_target::IssuedLayoutTarget>>,

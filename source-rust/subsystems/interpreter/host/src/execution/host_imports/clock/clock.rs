@@ -192,6 +192,12 @@ pub(super) struct ClockImport {
 }
 
 impl ClockImport {
+    // A timer poll can neither wait on a descriptor nor request an
+    // indefinite delay. Other clock operations need separate review.
+    pub(super) fn is_timer_poll(&self) -> bool {
+        matches!(self.operation, ClockOperation::Poll)
+    }
+
     pub(super) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
@@ -438,21 +444,30 @@ impl TerminalEffectHandler for ClockImport {
                 else {
                     return Err(invalid());
                 };
-                if *count & u128::from(u32::MAX) != 0 || *milliseconds < 0 {
-                    return Err(TerminalEffectRejection::new(
-                        "poll requires descriptor custody or an indefinite-wait model",
-                    ));
-                }
-                let nanoseconds = u64::try_from(*milliseconds)
-                    .ok()
-                    .and_then(|milliseconds| milliseconds.checked_mul(1_000_000))
-                    .ok_or_else(|| {
-                        TerminalEffectRejection::new("poll duration exceeds modeled nanoseconds")
-                    })?;
-                wait(&self.clock, &self.signature, nanoseconds)
+                let nanoseconds = timer_duration(*count, *milliseconds)?;
+                // Never park this invocation behind another clock user.
+                let mut clock = self
+                    .clock
+                    .try_lock()
+                    .map_err(|_| TerminalEffectRejection::new("timer clock is unavailable"))?;
+                let result = status_result(&self.signature, 0)?;
+                clock.wait(nanoseconds)?;
+                Ok(result)
             }
         }
     }
+}
+
+fn timer_duration(count: u128, milliseconds: i128) -> Result<u64, TerminalEffectRejection> {
+    if count != 0 || milliseconds < 0 {
+        return Err(TerminalEffectRejection::new(
+            "poll requires descriptor custody or an indefinite-wait model",
+        ));
+    }
+    u64::try_from(milliseconds)
+        .ok()
+        .and_then(|ms| ms.checked_mul(1_000_000))
+        .ok_or_else(|| TerminalEffectRejection::new("poll duration exceeds modeled nanoseconds"))
 }
 
 #[cfg(test)]
@@ -460,6 +475,25 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
     use terminal_psi::{BoundaryCompletion, BoundaryMachineResult};
+
+    #[test]
+    fn timer_delays_are_finite_and_have_no_descriptors() {
+        let limit = i128::from(u64::MAX / 1_000_000);
+        assert_eq!(timer_duration(0, 0).unwrap(), 0);
+        assert_eq!(
+            timer_duration(0, limit).unwrap(),
+            u64::MAX / 1_000_000 * 1_000_000
+        );
+        for (count, ms) in [
+            (1, 0),
+            (1 << 32, 0),
+            (0, -1),
+            (0, limit + 1),
+            (0, i128::MAX),
+        ] {
+            assert!(timer_duration(count, ms).is_err());
+        }
+    }
 
     fn signature(integer: IntegerType) -> TerminalImportSignature {
         TerminalImportSignature {

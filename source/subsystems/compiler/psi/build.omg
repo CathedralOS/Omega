@@ -1,6 +1,8 @@
 use {omega}/build/dependency.omg;
 use layouts/geometry/geometry_test.omg as gtest;
 use layouts/geometry/materialization_records_test.omg as mrtest;
+use sync-executable/producer_test.omg as stest;
+use sync-executable/structured_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -10,4 +12,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
     _ = builder.tests.group::<|mrtest|::MaterializationRecordsTests::run, |mrtest|::with_materialization_bufs>();
+    _ = builder.tests.group::<|stest|::ProducerTests::run>();
+    _ = builder.tests.group::<|structured_test|::StructuredProducerTests::run>();
 }

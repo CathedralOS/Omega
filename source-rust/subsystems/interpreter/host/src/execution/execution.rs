@@ -20,6 +20,7 @@ mod components;
 mod entry;
 #[path = "host_imports/host_imports.rs"]
 mod host_imports;
+mod serial;
 pub use entry::{EstablishedEntry, establish as establish_host_entry, establish_private_entry_ram};
 pub use host_imports::{HostContext, bind_numeric_import_slot};
 
@@ -131,6 +132,8 @@ pub struct TerminalRuntimeRequest<'program> {
 pub type ObservedFiles = std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>;
 
 pub struct TerminalRuntimeObservation {
+    /// Pre-invocation projection and installed dispatch facts, in lockstep.
+    pub synchronization_dispatch: String,
     pub files: ObservedFiles,
     pub status: TerminalExecutionStatus,
     pub stdout: Vec<u8>,
@@ -150,6 +153,11 @@ pub enum TerminalRuntimeError {
         reason: String,
     },
     InvalidProvision(&'static str),
+    UnsupportedSynchronization {
+        machine: u64,
+        tag: u8,
+        fact: u8,
+    },
     NativeArtifactInspection(String),
     PrivateFilesystemSetup(std::io::Error),
     FileObservation(std::io::Error),
@@ -214,6 +222,10 @@ impl std::fmt::Display for TerminalRuntimeError {
                 write!(formatter, "{capability}: {reason}")
             }
             Self::InvalidProvision(reason) => formatter.write_str(reason),
+            Self::UnsupportedSynchronization { machine, tag, fact } => write!(
+                formatter,
+                "Psi synchronization admission refused machine {machine}, tag {tag}, fact {fact}"
+            ),
             Self::PrivateFilesystemSetup(error) => {
                 write!(formatter, "cannot prepare private files: {error}")
             }
@@ -266,6 +278,14 @@ pub(crate) fn execute_installed_mode(
     quantum: std::num::NonZeroU64,
     mode: ObservationMode,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    // Public embedders may pass supplies admitted for a different request.
+    // Rebuild the expected selection from this host. Only the linked code
+    // observations come from the embedder, and admission rechecks them.
+    if host.admit_runtime_supplies(installation.native_code_layouts())? != installation {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "installed Psi supplies differ from the receiving host request",
+        ));
+    }
     let cohort_entry = host.cohort_entry;
     let scalar_admission = host
         .request
@@ -468,12 +488,14 @@ fn execute_installed_with_analysis_mode<'program>(
             }
             std::borrow::Cow::Owned(filtered)
         };
-    host.bind_instance(
+    let adapters = host_imports::bind(
+        program,
         &mut instance,
         request
             .provisions
             .map(|provisions| provisions.host_provisions()),
         &imports,
+        &host,
     )?;
     for component in component_products {
         let provisions = request
@@ -502,6 +524,10 @@ fn execute_installed_with_analysis_mode<'program>(
             .bind_external_completion(demand.boundary, admission)
             .map_err(TerminalRuntimeError::Binding)?;
     }
+    // Consume the instance after the final binding. Only the checked owner
+    // can start it or resume it on a later sponsor quantum.
+    let mut invocation =
+        serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?;
     let first_quantum = request.work_budget.min(quantum.get());
     let mut remaining = request.work_budget - first_quantum;
     let mut work = terminal_work::WorkMeter::with_budget(first_quantum);
@@ -514,14 +540,15 @@ fn execute_installed_with_analysis_mode<'program>(
     let mut work_suspensions = 0u64;
     let mut component_suspensions = 0u64;
     let status = loop {
-        let status = instance
+        let status = invocation
             .invoke(&mut work)
             .map_err(TerminalRuntimeError::Execution)?;
         if !matches!(status, TerminalExecutionStatus::SponsorExhausted(_)) || remaining == 0 {
             break status;
         }
         work_suspensions += 1;
-        component_suspensions += u64::from(instance.active_component_invocation_count() != 0);
+        component_suspensions +=
+            u64::from(invocation.instance().active_component_invocation_count() != 0);
         let additional = remaining.min(quantum.get());
         remaining -= additional;
         work.replenish(additional).map_err(|_| {
@@ -529,17 +556,19 @@ fn execute_installed_with_analysis_mode<'program>(
         })?;
     };
     let (stdout, stderr) = host.take_output()?;
-    let private_entry_ram = instance
+    let private_entry_ram = invocation
+        .instance()
         .observe_private_entry_ram()
         .map_err(TerminalRuntimeError::Execution)?;
     let effects = if stream_to_host_stdio {
         Vec::new()
     } else {
-        instance.effects().to_vec()
+        invocation.instance().effects().to_vec()
     };
-    drop(instance);
+    let synchronization_dispatch = invocation.finish();
     host.finish_native_provider()?;
     Ok(TerminalRuntimeObservation {
+        synchronization_dispatch,
         files: host.declared_files()?,
         branches: work.take_branch_counts(),
         work_usage: work.into_usage(),
@@ -1025,6 +1054,22 @@ mod containment_tests {
             request.filesystem = TerminalFilesystemDelegation::HostNamespace;
         }));
         assert!(refused(|request| request.output_limits = None));
+
+        // Even an independently admitted selection of the same default
+        // machine is not a grant to override the receiving entry policy.
+        let host = HostedTerminalProgram::prepare(request(contained.artifact(), containment))
+            .expect("valid contained host");
+        let mut different = host.supplies();
+        assert!(different.entry.is_none());
+        different.entry = host.program().module().entry;
+        assert!(different.entry.is_some());
+        let alternate = host.program().admit_runtime_supplies(different).unwrap();
+        assert!(matches!(
+            execute_installed(host, alternate, std::num::NonZeroU64::MAX),
+            Err(TerminalRuntimeError::InvalidProvision(
+                "installed Psi supplies differ from the receiving host request"
+            ))
+        ));
         // A namespace of standard streams alone reaches no host descriptor.
         assert!(!refused(|request| {
             request.filesystem = TerminalFilesystemDelegation::StandardStreamsOnly;

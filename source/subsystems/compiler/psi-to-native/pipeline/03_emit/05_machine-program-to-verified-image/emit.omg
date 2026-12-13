@@ -3757,9 +3757,9 @@ public machine emit_x64_with_ready_plan(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
     // Safety gate: never emit bytes with an open synchronization obligation.
-    transition out.scoped_entry == 0 && ir.ok && |evidence|::publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && ir.place_count <= |psi|::MAX_PLACES
-            && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi))
-            && |evidence|::extend_assembly(prog, ir, cs, !out.progress_bound, @mutable out.progress) {
+    transition out.scoped_entry == 0 && ir.ok && |evidence|::target_publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root)
+            && ir.place_count <= |psi|::MAX_PLACES && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS
+            && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) && |evidence|::extend_assembly(prog, ir, cs, !out.progress_bound, @mutable out.progress) {
         true -> {
             |obuf|::bind_progress_root(out, cs.replay_root);
             record_decl(prog, ir, abi, plan, out)
@@ -3827,11 +3827,13 @@ public machine emit_x64_with_ready_plan(
             true -> {
                 out.decl_code_lengths[did] = (out.len - body_start) as u32;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         match ok && abi == |obuf|::ABI_SYSV64 && prog.access_policies.dirty != 0 {
             true -> record_issued_results(prog, ir, out, 1),
-            _ -> {}
+            _ -> {
+            }
         };
         match ok && track && start_fix <= |obuf|::OUT_MAX_FIXUPS && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS {
             true -> {
@@ -3871,14 +3873,17 @@ public machine emit_x64_with_ready_plan(
                             true -> {
                                 out.dirty_decl_max = target;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 record_issued_results(prog, ir, out, i + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -4138,7 +4143,8 @@ public machine emit_x64_with_ready_plan(
             |psi|::FIELD_INFO_IS_ERASED -> {
                 native_instruction.imm = 4;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         transition {
             erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
@@ -5168,7 +5174,8 @@ public machine patch_linux_entry_calls(
                 seen[i] = 0;
                 clear_seen(seen, i + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 

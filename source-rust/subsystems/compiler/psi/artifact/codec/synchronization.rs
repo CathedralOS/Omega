@@ -1,0 +1,426 @@
+//! The scan belongs to the immutable module, including at
+//! decode. No serialized flag or producer verdict is accepted as evidence.
+//! Tags use compiler Psi numbers, never saved PSITERM opcode numbers.
+
+use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind};
+use terminal_psi::{
+    AtomicAccessEvent, OperationKind, TargetMachineCallable, TerminalModule, Terminator,
+};
+
+/// An empty first obligation describes only the inspected rows. This is
+/// neither execution authority nor proof that lowering preserved effects.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SynchronizationReport {
+    pub rows: usize,
+    pub obligations: usize,
+    pub first: Option<(usize, u8)>,
+}
+
+impl SynchronizationReport {
+    fn observe(&mut self, tag: u8) {
+        self.rows += 1;
+        if tag != 0 {
+            self.obligations += 1;
+            self.first.get_or_insert((self.rows, tag));
+        }
+    }
+
+    pub(crate) fn inspect(module: &TerminalModule) -> Self {
+        let mut report = Self::default();
+        visit(module, |_, row| report.observe(row.tag()));
+        report
+    }
+}
+
+impl crate::ClosedTerminalModule {
+    /// Print the full projection for an independent compatibility check.
+    /// One byte per observed row, in traversal order, with no guest text.
+    pub fn synchronization_projection(&self) -> String {
+        use std::fmt::Write as _;
+        let summary = self.synchronization_report();
+        let (row, tag) = summary.first.unwrap_or_default();
+        let mut line = format!(
+            "psisync-v6.1 report rows={} obligations={} first_row={row} first_tag={tag}",
+            summary.rows, summary.obligations
+        );
+        // Keep the descriptor order, including repeated targets. The
+        // verifier compares it to the installed catalog before replay.
+        let mut map = String::new();
+        let mut computed = false;
+        let mut layout = String::new();
+        let mut slots = String::new();
+        let mut last = None;
+        visit(self.module(), |owner, row| {
+            if let Some(machine) = owner
+                && last != Some(machine.id)
+            {
+                let sep = if last.is_some() { "," } else { " layout=" };
+                write!(layout, "{sep}{}:{}", machine.id.get(), map.len() / 2).unwrap();
+                for call in machine.module_invocations() {
+                    write!(layout, ":{}", call.inputs.callee.get()).unwrap();
+                }
+                last = Some(machine.id);
+            }
+            if let Some((id, exit)) = row.boundary_slot() {
+                let sep = if slots.is_empty() { " slots=" } else { "," };
+                write!(slots, "{sep}{id}:{}", u8::from(exit)).unwrap();
+            }
+            computed |= row == SynchronizationRow::CatalogCall;
+            write!(map, "{:02x}", row.tag()).unwrap();
+        });
+        line.push_str(&layout);
+        line.push_str(&slots);
+        if !slots.is_empty() {
+            let mut sep = " offers=";
+            for row in &self.module().interfaces.provider_candidates {
+                write!(line, "{sep}{}:{}", row.boundary.get(), row.candidate.get()).unwrap();
+                sep = ",";
+            }
+        }
+        if computed {
+            let mut sep = " catalog=";
+            for d in &self.module().execution.callables.descriptors {
+                write!(line, "{sep}{}", d.machine.get()).unwrap();
+                sep = ",";
+            }
+        }
+        line.push_str(" map=");
+        line.push_str(&map);
+        line
+    }
+}
+
+/// Only a may-block declaration can be discharged by inspecting all
+/// dispatch sites. A suspension or a must-block claim is a distinct row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SynchronizationRow {
+    Other(u8),
+    MayBlock,
+    Atomic(AtomicAccessEvent),
+    CatalogCall,
+    BoundaryCall(BoundaryMachineId),
+    ProcessExit(BoundaryMachineId),
+}
+
+impl SynchronizationRow {
+    /// The executable identifies the requirement, the installer its implementation.
+    pub fn boundary_slot(self) -> Option<(u64, bool)> {
+        match self {
+            Self::BoundaryCall(id) => Some((id.get(), false)),
+            Self::ProcessExit(id) => Some((id.get(), true)),
+            _ => None,
+        }
+    }
+
+    pub fn tag(self) -> u8 {
+        match self {
+            Self::Other(code) => code,
+            Self::MayBlock => 121,
+            Self::CatalogCall => 111,
+            Self::Atomic(event) => match event {
+                AtomicAccessEvent::Load { .. } => 71,
+                AtomicAccessEvent::Store { .. } => 72,
+                AtomicAccessEvent::Swap { .. } => 73,
+                AtomicAccessEvent::CompareExchange { .. }
+                | AtomicAccessEvent::CompareExchangeOnce { .. } => 74,
+                AtomicAccessEvent::ReadModifyWrite { .. } => 75,
+            },
+            Self::BoundaryCall(_) | Self::ProcessExit(_) => 38,
+        }
+    }
+}
+
+fn reviewed(row: SynchronizationRow) -> bool {
+    match row {
+        SynchronizationRow::Other(0) => true,
+        SynchronizationRow::MayBlock => true,
+        SynchronizationRow::Atomic(_) => true,
+        SynchronizationRow::CatalogCall => true,
+        SynchronizationRow::BoundaryCall(_) => true,
+        SynchronizationRow::ProcessExit(_) => true,
+        SynchronizationRow::Other(_) => false,
+    }
+}
+
+/// Check every body before interpretation or native lowering. The caller
+/// selects the actual root. Typed boundary calls and completion sites still
+/// require separate installation and provider checks.
+pub fn first_unreviewed_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    let mut rejected = None;
+    visit_at(module, root, |machine, row| {
+        if !reviewed(row) && rejected.is_none() {
+            rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
+        }
+    });
+    rejected
+}
+
+/// Visit the same ordered rows for publication, reload and pre-invocation
+/// dispatch classification. No reachability pruning or observed effects.
+pub fn visit(
+    module: &TerminalModule,
+    record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
+) {
+    visit_at(module, module.entry, record);
+}
+
+/// A shared test image may have no default entry. Re-evaluate the entry
+/// obligation at the installed root, preserving every other global and
+/// body observation. This does not authorize the choice of entry.
+pub fn visit_at(
+    module: &TerminalModule,
+    entry: Option<TargetMachineCallable>,
+    mut record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
+) {
+    let mut emit = |row| record(None, row);
+    use SynchronizationRow::*;
+    let execution = &module.execution;
+    let interfaces = &module.interfaces;
+    match entry {
+        Some(TargetMachineCallable::Boundary(_)) => emit(Other(38)),
+        Some(TargetMachineCallable::Machine(id)) if module.machines.iter().any(|m| m.id == id) => {}
+        _ => emit(Other(255)),
+    }
+    if !execution.task_activation_demands.is_empty() {
+        emit(Other(122));
+    }
+    if execution.suspension_call_plan_count != 0
+        || !execution.suspension_call_sites.is_empty()
+        || !execution.suspension_call_plans.is_empty()
+    {
+        emit(Other(121));
+    }
+    if !interfaces.callback_applications.is_empty() {
+        emit(Other(152));
+    }
+    if !interfaces.installed_interrupt_registrations.is_empty() {
+        emit(Other(153));
+    }
+    // Compute the catalog obligation once, and only for modules with
+    // indirect calls. Every possible descriptor must select a local body.
+    let local = std::cell::LazyCell::new(|| {
+        let ids: std::collections::BTreeSet<_> = module.machines.iter().map(|m| m.id).collect();
+        let descriptors = &execution.callables.descriptors;
+        !descriptors.is_empty() && descriptors.iter().all(|d| ids.contains(&d.machine))
+    });
+    for machine in &module.machines {
+        let mut emit = |row| record(Some(machine), row);
+        if machine.blocks.is_empty() {
+            emit(Other(255));
+        }
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let row = operation(&op.kind);
+                emit(if row == CatalogCall && !*local {
+                    Other(111)
+                } else {
+                    row
+                });
+                if op.suspension_crossing.is_some() {
+                    emit(Other(121));
+                }
+            }
+            emit(match block.terminator {
+                Terminator::ExternalCompletion {
+                    boundary,
+                    kind: ExternalCompletionKind::ProcessExit,
+                    ..
+                } => ProcessExit(boundary),
+                Terminator::PrivilegeExit { .. } => Other(142),
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. } => Other(0),
+            });
+            if block.assembly_exit.is_some() {
+                emit(Other(142));
+            }
+        }
+        if machine.published_may_suspend
+            || machine.declared_must_block
+            || machine.declared_must_suspend
+        {
+            emit(Other(121));
+        } else if machine.published_may_block {
+            emit(MayBlock);
+        }
+    }
+}
+
+// Force a decision when either the operation or the atomic vocabulary
+// grows. Direct calls stay inside the full module scan. An indirect call,
+// provider or hardware boundary always needs a separate argument.
+fn operation(kind: &OperationKind) -> SynchronizationRow {
+    use OperationKind::*;
+    SynchronizationRow::Other(match kind {
+        AtomicAccess { event, .. } if event.ordering_is_legal() => {
+            return SynchronizationRow::Atomic(*event);
+        }
+        AtomicAccess { .. } => 255,
+        AtomicFence { .. } => 76,
+        EstablishActivationClaim { .. }
+        | SplitActivationClaim { .. }
+        | MergeActivationClaim { .. } => 125,
+        ReleaseActivationClaim { .. } => 126,
+        CallMachine { .. } => return SynchronizationRow::CatalogCall,
+        BoundaryCall { boundary, .. } => return SynchronizationRow::BoundaryCall(*boundary),
+        ActivateTaskRegister { .. }
+        | ReadTaskRegister { .. }
+        | ReloadSegmentDescriptors { .. }
+        | ReadSegmentSelector { .. }
+        | GlobalDescriptorTable { .. }
+        | FxState { .. }
+        | RegisterAccess { .. }
+        | PortWrite { .. } => 141,
+        BorrowAt { .. } => 77,
+        UpgradeMutability { .. } => 78,
+        CpuSupports { .. }
+        | PackedIntegerUnary { .. }
+        | PackedIntegerBinary { .. }
+        | PackedIntegerTernary { .. }
+        | PackedFloatUnary { .. }
+        | PackedFloatBinary { .. }
+        | PackedFloatTernary { .. }
+        | ReadScalarApplication { .. }
+        | EstablishNativeCodeLayout { .. }
+        | MachineAddress { .. }
+        | StorageAddress { .. }
+        | StorageAlignment { .. }
+        | FixedArrayLength { .. }
+        | EstablishAccessReference { .. }
+        | EstablishReference { .. }
+        | ReleaseReference { .. }
+        | EstablishScalarArray { .. }
+        | EstablishStructuralArray { .. }
+        | EstablishZeroedStructural { .. }
+        | EstablishStructuralLocal { .. }
+        | EstablishPrimitiveLocal { .. }
+        | PrimitiveScalarRead { .. }
+        | StructuralByteSequenceFieldLength { .. }
+        | StructuralByteSequenceFieldByteStore { .. }
+        | WriteOnlyPrimitiveStore { .. }
+        | ByteSequenceStore { .. }
+        | StructuralByteSequenceFieldStore { .. }
+        | StructuralByteViewFieldStore { .. }
+        | StructuralByteSequenceFieldRead { .. }
+        | StructuralScalarFieldStore { .. }
+        | MoveStructuralField { .. }
+        | StoreStructuralField { .. }
+        | EstablishScalarCase { .. }
+        | EstablishStructuralCase { .. }
+        | StructuralCaseMembership { .. }
+        | MoveStructuralValue { .. }
+        | DecomposeStructuralValue { .. }
+        | TransformContent { .. }
+        | StructuralLeafCopy { .. }
+        | StructuralCaseLeafCopy { .. }
+        | EstablishByteSequenceConcatenation { .. }
+        | EstablishByteSequenceLiteral { .. }
+        | ByteSequenceLength { .. }
+        | ByteSequenceRead { .. }
+        | ByteSequenceWrite { .. }
+        | ByteSequenceSubslice { .. }
+        | ByteSequencePredicate { .. }
+        | ByteSequenceEqual { .. }
+        | EstablishElementView { .. }
+        | EstablishMutableElementView { .. }
+        | ElementViewLength { .. }
+        | ElementViewRead { .. }
+        | ElementViewSubslice { .. }
+        | ElementViewFixedArray { .. }
+        | ElementViewWrite { .. }
+        | EstablishTrivialAffineLocal { .. }
+        | EstablishRecord { .. }
+        | SelectMachine { .. }
+        | Call { .. }
+        | CallUnit { .. }
+        | CallStructuralScalar { .. }
+        | CallStructural { .. }
+        | CallStructuralWithScalarArguments { .. }
+        | IntegerConstant { .. }
+        | BooleanConstant { .. }
+        | IeeeFloatConstant { .. }
+        | FloatResultPolicy { .. }
+        | IeeeFloatCompare { .. }
+        | ScalarRepresentationView { .. }
+        | NearestIeeeFloatFusedMultiplyAdd { .. }
+        | BooleanStructuralField { .. }
+        | ScalarStructuralField { .. }
+        | BooleanNot { .. }
+        | BooleanEqual { .. }
+        | IntegerEqual { .. }
+        | IntegerLessThan { .. }
+        | IntegerLessOrEqual { .. }
+        | IntegerBitwiseNot { .. }
+        | IntegerBitOp { .. }
+        | IntegerWiden { .. }
+        | IntegerExactCast { .. }
+        | IntegerBitwiseAnd { .. }
+        | IntegerBitwiseOr { .. }
+        | IntegerBitwiseXor { .. }
+        | WrappingIntegerShiftLeft { .. }
+        | WrappingIntegerShiftRight { .. }
+        | ExactIntegerShiftLeft { .. }
+        | ExactIntegerShiftRight { .. }
+        | ExactIntegerAdd { .. }
+        | ExactIntegerSubtract { .. }
+        | ExactIntegerMultiply { .. }
+        | ExactIntegerDivide { .. }
+        | ExactIntegerRemainder { .. }
+        | WrappingIntegerDivide { .. }
+        | WrappingIntegerRemainder { .. }
+        | SaturatingIntegerDivide { .. }
+        | SaturatingIntegerRemainder { .. }
+        | WrappingIntegerAdd { .. }
+        | SaturatingIntegerAdd { .. }
+        | WrappingIntegerSubtract { .. }
+        | SaturatingIntegerSubtract { .. }
+        | WrappingIntegerMultiply { .. }
+        | SaturatingIntegerMultiply { .. }
+        | TrappingInteger { .. } => 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declarations_do_not_authorize_suspension_or_unknown_tags() {
+        assert!(reviewed(SynchronizationRow::MayBlock));
+        for tag in u8::MIN..=u8::MAX {
+            assert_eq!(reviewed(SynchronizationRow::Other(tag)), tag == 0);
+        }
+    }
+
+    #[test]
+    fn report_retains_first_obligation_and_counts_later_rows() {
+        let mut report = SynchronizationReport::default();
+        for tag in [0, 71, 255, 0, 72] {
+            report.observe(tag);
+        }
+        assert_eq!(report.rows, 5);
+        assert_eq!(report.obligations, 3);
+        assert_eq!(report.first, Some((2, 71)));
+    }
+
+    #[test]
+    fn no_entry_never_means_no_obligations() {
+        let module = crate::ClosedTerminalModule::new(TerminalModule::declarations()).unwrap();
+        let decoded =
+            crate::ClosedTerminalModule::from_semantic_bytes(module.semantic_bytes()).unwrap();
+        let expected = "psisync-v6.1 report rows=1 obligations=1 first_row=1 first_tag=255 map=ff";
+        assert_eq!(module.synchronization_projection(), expected);
+        assert_eq!(decoded.synchronization_projection(), expected);
+        assert!(!module.requires_host_trust());
+        assert!(decoded.requires_host_trust());
+    }
+}

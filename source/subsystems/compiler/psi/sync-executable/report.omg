@@ -1,0 +1,179 @@
+// Shared row classifier for publication, launch and diagnostics.
+// Cached summaries never authorize code.
+// Compiler Psi and saved PSITERM have separate tag spaces. Map both to
+// compiler Psi obligations, reserving 255 for unreviewed instructions.
+use {compiler_foundation}/program_ops.omg as pops;
+use psi.omg;
+
+public machine source_tag(
+    op: u8
+) -> u8 {
+    match {
+        // A direct call can lower to a service, build request or native
+        // provider. Only dispatch can distinguish it from a local call.
+        op == 13 -> 38,
+        op == 58 -> 38,
+        op == 38 || op >= 71 && op <= 78 || op == 111 || op >= 121 && op <= 126 || op == 138 || op >= 140 && op <= 157 || op >= 170 && op <= 176 -> op,
+        op >= 132 && op <= 137 -> op,
+        op <= 70 || op >= 79 && op <= 106 || op >= 110 && op <= 120 || op >= 127 && op <= 131 || op >= 160 && op <= 169 || op >= 177 && op <= 180 -> 0,
+        _ -> 255
+    }
+}
+
+public machine saved_tag(
+    op: u8,
+    imm: u64
+) -> u8 {
+    let event: u64 = (imm >> 8) & 15;
+    let activation: u64 = (imm >> 8) & 255;
+    let control: u64 = match imm < 256 {
+        true -> imm,
+        _ -> 255
+    };
+    match {
+        op == 131 ->
+            match activation {
+                0 -> 121,
+                2 -> 124,
+                3 -> 124,
+                4 -> 124,
+                5 -> 124,
+                _ -> 255
+            },
+        op == 183 ->
+            match control {
+                1 -> 123,
+                2 -> 123,
+                _ -> 255
+            },
+        op == 93 ->
+            match event {
+                1 -> 71,
+                2 -> 72,
+                3 -> 75,
+                4 -> 73,
+                5 -> 74,
+                6 -> 74,
+                _ -> 255
+            },
+        op == 119 -> 76,
+        op == 33 || op == 34 || op == 35 || op == 185 -> 38,
+        op == 139 -> 111,
+        op == 127 || op == 129 || op == 130 -> 125,
+        op == 128 -> 126,
+        op == 36 || op == 121 || op == 126 || op >= 133 && op <= 137 -> 141,
+        op == 145 -> 77,
+        op == 146 -> 78,
+        op == 153 -> 156,
+        op == 154 -> 150,
+        op == 182 -> 122,
+        op == 188 -> 170,
+        op == 189 -> 171,
+        op == 190 -> 172,
+        op == 191 -> 173,
+        op == 1 || op == 2 || op == 3 || op == 5 || op == 9 || op >= 11 && op <= 16 || op >= 19 && op <= 28 -> 0,
+        op >= 42 && op <= 47 || op == 56 || op == 62 || op == 63 || op == 65 || op == 66 || op == 69 || op == 99 || op == 101 || op == 104 -> 0,
+        op == 115 || op == 122 || op == 123 || op == 125 || op == 138 || op >= 141 && op <= 143 || op >= 147 && op <= 152 -> 0,
+        op >= 155 && op <= 181 || op == 184 || op == 186 || op == 187 || op == 192 -> 0,
+        _ -> 255
+    }
+}
+
+// Both compiler spellings of park must describe the same saved effect.
+public machine source_effect(
+    op: u8,
+    imm: u64
+) -> u8 {
+    match {
+        op == 124 -> saved_tag(131, imm),
+        op == 123 -> saved_tag(183, imm),
+        _ -> source_tag(op)
+    }
+}
+
+// Recognition does not grant permission to execute. Keep only local
+// computation, provider obligations, atomic and activation operations
+// with existing progress checks, and the carrier growth primitive.
+// This screen cannot discharge provider or progress obligations.
+public machine executable_tag(
+    tag: u8
+) -> bool {
+    tag == 0 || tag == 38 || tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126 || tag == 135
+}
+
+// In the publication comparison only, 13 identifies the direct call
+// subset of obligation 38. Preserve it alongside the 21 synchronization
+// operations. Exits are separate terminators and streams use inline operands.
+public machine tracked(
+    tag: u8
+) -> bool {
+    tag == 13 || tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126 || tag == 147 || tag == 148 || tag >= 170 && tag <= 176
+}
+
+// PSITERM has separate operation and terminator vocabularies. Exit
+// requires a process-domain binding, even without an ordinary call.
+public machine saved_terminator(
+    tag: u8
+) -> u8 {
+    match tag {
+        2 -> 0,
+        4 -> 0,
+        13 -> 0,
+        14 -> 0,
+        15 -> 0,
+        17 -> 38,
+        _ -> 255
+    }
+}
+
+// One row per operation and one per block (4096 + 2048 storage slots).
+public machine observe(
+    prior: |pops|::SynchronizationReport,
+    tag: u8
+) -> |pops|::SynchronizationReport {
+    match {
+        prior.rows >= 6144 || prior.obligations > prior.rows -> |pops|::SynchronizationReport { rows: 6144, obligations: 6144, first_row: 1, first_tag: 255 },
+        tag == 0 ->
+            |pops|::SynchronizationReport {
+                rows: prior.rows + 1,
+                obligations: prior.obligations,
+                first_row: prior.first_row,
+                first_tag: prior.first_tag
+            },
+        prior.obligations == 0 -> |pops|::SynchronizationReport {
+                rows: prior.rows + 1,
+                obligations: 1,
+                first_row: prior.rows + 1,
+                first_tag: tag
+            },
+        _ -> |pops|::SynchronizationReport {
+                rows: prior.rows + 1,
+                obligations: prior.obligations + 1,
+                first_row: prior.first_row,
+                first_tag: prior.first_tag
+            }
+    }
+}
+
+public machine machine_report(
+    ir: @|psi|::TerminalMachine
+) -> |pops|::SynchronizationReport {
+    let empty: |pops|::SynchronizationReport;
+    transition ir.inst_count < |psi|::MAX_INSTS {
+        true -> scan(ir, empty, 1),
+        _ -> observe(empty, 255)
+    }
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        prior: |pops|::SynchronizationReport,
+        i: u64
+    ) -> |pops|::SynchronizationReport
+        requires i <= 1024
+        terminates by 1024u64 - i
+    {
+        transition i <= ir.inst_count && i < 1024 {
+            true -> scan(ir, observe(prior, source_effect(ir.insts[i].op, ir.insts[i].imm)), i + 1),
+            _ -> prior
+        }
+    }
+}

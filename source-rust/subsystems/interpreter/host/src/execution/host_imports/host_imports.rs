@@ -647,13 +647,23 @@ pub fn bind_numeric_import_slot(
     )
 }
 
+// Only the adapter that won installation can contribute a serial fact.
+// No caller or received file supplies these lists.
+#[derive(Default)]
+pub(super) struct InstalledAdapters {
+    pub(super) descriptors: Vec<BoundaryMachineId>,
+    pub(super) numeric: Vec<BoundaryMachineId>,
+    pub(super) timers: Vec<BoundaryMachineId>,
+}
+
 pub(super) fn bind<'host>(
     program: &TerminalProgram,
     instance: &mut impl HostBindingTarget<'host>,
     provisions: Option<&TerminalRuntimeHostProvisions>,
     imports: &[BoundaryMachineId],
     context: &HostContext<'host>,
-) -> Result<buffered_output::BufferedStreams, TerminalRuntimeError> {
+) -> Result<InstalledAdapters, TerminalRuntimeError> {
+    let mut installed = InstalledAdapters::default();
     let output = context.output.clone();
     let input = &context.input;
     let clock = &context.clock;
@@ -742,6 +752,7 @@ pub(super) fn bind<'host>(
                 BoundaryRealization::NearestIeeeFloatArithmetic(realization),
             ) => {
                 bind_numeric_import(program, instance, *slot, realization)?;
+                installed.numeric.push(*slot);
                 continue;
             }
             BoundarySettlementRealization::Builtin(BoundaryRealization::WasmIntrinsic) => {
@@ -908,14 +919,24 @@ pub(super) fn bind<'host>(
                     binding,
                     std::sync::Arc::clone(allocations),
                 ));
-                bind_admitted!(clock::ClockImport::admit(
+                if let Some(adapter) = clock::ClockImport::admit(
                     program,
                     declaration,
                     binding,
                     layouts,
                     clock.as_ref().cloned(),
-                ));
-                bind_admitted!(descriptor_io::DescriptorIoImport::admit(
+                )? {
+                    let timer = adapter.is_timer_poll();
+                    instance.bind_import(*slot, adapter)?;
+                    if timer {
+                        installed.timers.push(*slot);
+                    }
+                    continue;
+                }
+                // Record the actual winning adapter, after ABI checks and
+                // binding. Another adapter matching the same locator must
+                // never inherit the descriptor contract.
+                if let Some(adapter) = descriptor_io::DescriptorIoImport::admit(
                     program,
                     declaration,
                     binding,
@@ -923,7 +944,11 @@ pub(super) fn bind<'host>(
                     input.as_ref().cloned(),
                     output.clone(),
                     &context.filesystem,
-                ));
+                )? {
+                    instance.bind_import(*slot, adapter)?;
+                    installed.descriptors.push(*slot);
+                    continue;
+                }
                 bind_admitted!(affine_transform::AffineTransformImport::admit(
                     program,
                     declaration,
@@ -1054,5 +1079,5 @@ pub(super) fn bind<'host>(
             buffered_output::BufferedOutput::new(signature, kind, output.clone()),
         )?;
     }
-    Ok(output)
+    Ok(installed)
 }

@@ -15,6 +15,14 @@ Native code encodes structural domains, access plans and quotient declarations t
   stages. A producer hands over its module; an external artifact is decoded
   once and kept. Views borrow that storage without re-decoding or caching.
   The manifest is rebuilt from the sections.
+- [synchronization.rs](synchronization.rs) walks the complete module for
+  publication and installed dispatch. A test image can lack a default
+  entry. Its publication reports that missing obligation. The receiving
+  host can supply an independently authorized cohort root to the visitor.
+  The visitor checks the root exists and still emits all other global and
+  body obligations. The interpreter and native driver both call
+  `first_unreviewed_row` on that walk. A typed provider call can pass
+  this check and still fail installation or progress checks.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.
 

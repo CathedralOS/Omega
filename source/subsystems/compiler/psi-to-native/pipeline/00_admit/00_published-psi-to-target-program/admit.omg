@@ -46,7 +46,7 @@ public machine admit_target_program(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> |tp|::TargetProgramHeader {
-    transition !ir.ok || !|evidence|::publishable(prog, ir, cs) {
+    transition !ir.ok || !|evidence|::target_publishable(prog, ir, cs) {
         true -> fail_hdr(|tp|::NATIVE_ERR_UNCHECKED, target),
         _ -> check_body(target, prog, ir)
     }

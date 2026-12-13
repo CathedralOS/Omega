@@ -7,7 +7,9 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "omega_compiler_request" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |program|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |program|::entry_start);
@@ -15,9 +17,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |program|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |program|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |program|::entry_start);
-    let wire_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../foundation/wire"
-    }));
+    let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/interpreter" }));
+    let foundation: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" })
+    );
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi" }));
+    let wire_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let streams: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

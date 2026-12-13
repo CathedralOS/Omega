@@ -242,6 +242,7 @@ machine g2_layout_storage_x64_and_arm64_emit(
     // Changing the source place after checking must invalidate both a
     // fresh plan and one that was already built for the original body.
     require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    require_true(prog.private_image.headers[10].synchronization.rows == ir.inst_count && prog.private_image.headers[10].synchronization.obligations == 0);
     prog.private_image.root = 10;
     prog.private_progress_checked = true;
     cs.replay_root = 10;
@@ -329,7 +330,8 @@ machine check_hosted_targets(
                 _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
             }
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -1564,7 +1566,8 @@ machine save_code(
             b[i] = a[i];
             save_code(a, b, size, i + 1)
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -1627,7 +1630,8 @@ machine check_slice_carrier(
             require_true(out.len != size || !same_code(@expected[..], @out.bytes[..], size, 0));
             check_slice_carrier(prog, ir, cs, out, wrapped, target + 1)
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -1853,4 +1857,15 @@ machine wasm_replay_entry(
     prog.private_image.insts[2].imm = 7;
     require_true(|evidence|::publishable(prog, ir, cs));
     require_true(!|native|::wasm_admit_and_lower_body(target, prog, ir, cs, false, @mutable table, @mutable ws, @mutable out.bytes[..]) && table.func_count == 1);
+
+    // An identical progress snapshot cannot authorize general target
+    // execution of an explicit worker instruction, even on the direct path.
+    |native|::wasm_begin_program(@mutable table, target, |tp|::WASM_KIND_APP);
+    ir.insts[1].op = |psi|::OP_SIGNAL_WAIT;
+    prog.private_image.insts[2].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|evidence|::target_publishable(prog, ir, cs));
+    let empty: [u8; 1] = [0];
+    require_true(!|wasm|::lower_wasm_function(@empty[..], prog, ir, false, @mutable table, @mutable ws, @mutable out.bytes[..]));
+    require_true(!table.ok && table.err_code == |tp|::NATIVE_ERR_UNCHECKED && table.func_count == 0);
 }

@@ -16,6 +16,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use representations/target_program.omg as tp;
 use pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/wasm/cfg_relooper.omg as cfg;
@@ -148,10 +149,15 @@ public machine lower_wasm_function(
     body_bytes: @mutable [u8]
 ) -> bool {
     let fidx_rel: u32 = wprog.func_count;
-    transition !wprog.ok || fidx_rel >= 64 || !ir.ok || ir.block_count == 0 {
-        true -> {
+    transition {
+        !wprog.ok || fidx_rel >= 64 || !ir.ok || ir.block_count == 0 -> {
             wprog.ok = false;
             wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
+            false
+        },
+        !|evidence|::target_rows(ir) -> {
+            wprog.ok = false;
+            wprog.err_code = |tp|::NATIVE_ERR_UNCHECKED;
             false
         },
         _ -> do_lower(src, prog, ir, is_main, wprog, ws, body_bytes, fidx_rel)
