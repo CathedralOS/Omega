@@ -239,9 +239,18 @@ machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> 
 
 machine OmegaScalarCompiler::slice_element_stride(@mutable self, kind: i32) -> i32 {
     let element: i32 = omega_slice_element(kind);
-    transition element >= 100000 {
-        true -> return self.record_layout_size(element - 100000, -1)
-        _ -> scalar(element)
+    transition omega_row_element(element) {
+        1 -> row(self.construction.arrays[element - 200000 - 16384])
+        _ -> ordinary(element)
+    }
+    machine row(shape: OmegaConstructionArray) {
+        return omega_array_storage_size(shape.count, omega_scalar_stride(shape.element));
+    }
+    machine ordinary(element: i32) {
+        transition element >= 100000 {
+            true -> return self.record_layout_size(element - 100000, -1)
+            _ -> scalar(element)
+        }
     }
     machine scalar(element: i32) {
         transition element > 0 { true -> return omega_scalar_stride(element) _ -> return -1 }

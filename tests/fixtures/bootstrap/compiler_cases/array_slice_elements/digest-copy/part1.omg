@@ -1,0 +1,5 @@
+const WIDTH: u64 = 32;
+public machine read(rows: @[[u8; WIDTH]], index: u64) -> [u8; WIDTH]
+    requires index < rows.length {
+    rows[index]
+}

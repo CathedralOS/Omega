@@ -88,7 +88,9 @@ data OmegaConstructionDirectory {
     parameter_states: [i32; 16384];
     // Persistent array shapes by owner: 32768 field and payload rows, then
     // 16384 parameters, 4096 constants and 16384 state results.
-    arrays: [OmegaConstructionArray; 69632];
+    // The last 4096 rows intern plain scalar arrays used as elements.
+    arrays: [OmegaConstructionArray; 73728];
+    element_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
@@ -451,7 +453,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine array_shape(unit: i32, index: i32, array: OmegaTypeReferenceSyntax) {
-        transition self.construction_value_type(source, array.payload0) {
+        transition self.construction_element_supported(source, array.payload0) {
             1 -> parameter(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
@@ -934,8 +936,8 @@ machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, sour
 }
 
 // An array stored in a nominal field receives a persistent row. Local
-// arrays still use the current file's type references. Nested array headers
-// require a further retained row and continue through the pooled checker.
+// arrays still use the current file's type references. Scalar array elements
+// share their own resolved row across all outer arrays and slices.
 machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u8], index: i32) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
@@ -967,7 +969,7 @@ machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u
 machine OmegaScalarCompiler::construction_stored_type_supported(@mutable self, source: @[u8], index: i32) -> i32 {
     let array: i32 = self.construction_field_array(source, index);
     transition array >= 0 {
-        true -> return self.construction_value_type(source, self.parser.type_references[array].payload0)
+        true -> return self.construction_element_supported(source, self.parser.type_references[array].payload0)
         _ -> return self.construction_value_type(source, index)
     }
 }
@@ -1004,9 +1006,17 @@ machine OmegaScalarCompiler::construction_slice(@mutable self, source: @[u8], in
     machine referent(view: OmegaTypeReferenceSyntax) {
         let target: OmegaTypeReferenceSyntax = self.parser.type_references[view.payload0];
         transition target.kind {
-            OmegaTypeReferenceKind::Slice -> return (view.payload1 < 2) && (self.construction_value_type(source, target.payload0) == 1)
+            OmegaTypeReferenceKind::Slice -> return (view.payload1 < 2) && (self.construction_element_supported(source, target.payload0) == 1)
             _ -> return 0
         }
+    }
+}
+
+machine OmegaScalarCompiler::construction_element_supported(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::FixedArray -> return omega_plain_zero_scalar(self.primitive_type(source, row.payload0))
+        _ -> return self.construction_value_type(source, index)
     }
 }
 

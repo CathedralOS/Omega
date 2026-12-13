@@ -1,0 +1,6 @@
+use part1.omg;
+machine main() -> u8 {
+    mutable rows: [[u8; 3]; 3];
+    rows[2] = [7, 8, 42];
+    |part1|::middle(@rows[..], 1, 3)
+}

@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    mutable rows: [[u8; 3]; 3];
+    rows[2] = [7, 8, 42];
+    let saved: [u8; 3] = rows[2];
+    saved[2]
+}

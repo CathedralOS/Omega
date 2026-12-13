@@ -1,0 +1,11 @@
+public machine middle(rows: @[[u8; 3]], low: u64, high: u64) -> u8
+    requires low <= high, high <= rows.length {
+    last(@rows[low..high])
+}
+machine last(rows: @[[u8; 3]]) -> u8 {
+    transition rows.length > 1 { true -> take(rows), _ -> 2 }
+    machine take(rows: @[[u8; 3]]) -> u8 requires rows.length > 1 {
+        let row: [u8; 3] = rows[1];
+        row[2]
+    }
+}

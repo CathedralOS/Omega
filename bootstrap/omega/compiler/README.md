@@ -1121,6 +1121,13 @@ copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
 [Record slice tests](../../../tests/fixtures/bootstrap/compiler_cases/record_slices)
 
+The hosted CLI passes semantic digests as `@[[u8; 32]]`. Shared slices can
+carry fixed arrays of plain scalars. Across files the scalar and resolved
+row length must both match. The descriptor counts rows, and a subrange
+advances by the padded storage size of each row. A checked row copy has
+its own storage. Indexing the copy requires a separate column bound.
+[Array slice tests](../../../tests/fixtures/bootstrap/compiler_cases/array_slice_elements)
+
 An exclusive parameter `view: @mutable [Element]` can receive a writable array
 range or a reborrow of another exclusive descriptor. The caller holds the
 backing loan while it evaluates the other arguments. A callee can forward

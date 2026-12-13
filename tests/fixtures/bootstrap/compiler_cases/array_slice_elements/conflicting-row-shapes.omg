@@ -1,0 +1,5 @@
+machine accept(a: @[[u8; 3]], b: @[[u8; 4]]) -> u8 { 42 }
+machine main() -> u8 {
+    mutable rows: [[u8; 3]; 3];
+    accept(@rows[..], @rows[..])
+}
