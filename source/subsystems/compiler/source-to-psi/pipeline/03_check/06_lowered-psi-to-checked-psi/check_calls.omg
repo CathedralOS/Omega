@@ -1266,7 +1266,7 @@ machine release_one_call_loan(
 }
 
 // Release temporary OP_BORROW / OP_MAKE_SLICE loans passed into OP_CALL and invalidate mutable targets.
-machine release_call_loans(
+public machine release_call_loans(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     call_instruction: u64,

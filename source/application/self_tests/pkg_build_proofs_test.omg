@@ -24,6 +24,7 @@ Windows' 1 MiB stack limit.
 */
 
 use {omega_source}/lexer.omg as lex;
+use cli/build_checks.omg as bchk;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -3274,4 +3275,48 @@ machine m19_g12_psi_admission_and_struct_pred(
     terminates?
 {
     |fix|::require_true(g12_psi_admission_and_struct_pred(prog, ir, cs));
+}
+
+machine inactive_native_operations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    mutable ids: [u64; 32];
+    mutable symbols: [u8; 32];
+    mutable count: u64 = 0;
+    mutable imports: |elf64|::ElfImportBindings;
+    let build_source: @[u8] = "use main.omg as app; use {omega}/language/core/process/external_binding.omg as native; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"probe\" }; Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main); Build::bind_native::<|app|::Probe::first>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: \"/usr/lib/libSystem.B.dylib\", symbol: \"_first\", }, } ); Build::bind_native::<|app|::Probe::second>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: \"/usr/lib/libSystem.B.dylib\", symbol: \"_second\", }, } ); }";
+    let unused: @[u8] = "main.omgpublic boundary trait Probe { machine first() -> i32 reaches Probe; machine second() -> i32 reaches Probe; } machine helper() -> i32 reaches Probe { Probe::first() } machine fallback() -> i32 reaches Probe { Probe::second() } machine main() reaches Probe { }";
+    let reachable: @[u8] = "main.omgpublic boundary trait Probe { machine first() -> i32 reaches Probe; machine second() -> i32 reaches Probe; } machine helper() -> i32 reaches Probe { Probe::first() } machine main() reaches Probe { let x: i32 = helper(); }";
+    |arena|::reset_program(prog);
+    |fix|::require_true(|cli|::parse_build_file(build_source, ts, @mutable cfg, @mutable prov) && cfg.nat_bind_count == 2 && |index|::scan_file_in_pkg(
+        unused,
+        |arena|::PKG_ROOT,
+        0,
+        0,
+        8,
+        8,
+        258,
+        ts,
+        prog
+    ));
+    |arena|::reset_providers(@mutable prov, |cli|::TGT_LINUX_X86_64);
+    |bchk|::pol_resolve_all_nat(build_source, @cfg, unused, prog, @mutable prov, @mutable ids, @mutable symbols, @mutable count, @mutable imports);
+    |fix|::require_true(count == 0 && prov.count == 0 && |cli|::cli_check_loaded_prog_prov_excl(unused, ts, prog, @prov, @mutable ef, ir, cs));
+    |arena|::reset_program(prog);
+    |fix|::require_true(|index|::scan_file_in_pkg(reachable, |arena|::PKG_ROOT, 0, 0, 8, 8, 221, ts, prog));
+    |bchk|::pol_resolve_all_nat(build_source, @cfg, reachable, prog, @mutable prov, @mutable ids, @mutable symbols, @mutable count, @mutable imports);
+    |fix|::require_true(!|cli|::cli_check_loaded_prog_prov_excl(reachable, ts, prog, @prov, @mutable ef, ir, cs) && cs.err_kind == |arena|::CHK_BOUNDARY_UNBOUND);
+    |arena|::reset_providers(@mutable prov, |sa_cor|::TGT_MACOS_ARM64);
+    |bchk|::pol_resolve_all_nat(build_source, @cfg, reachable, prog, @mutable prov, @mutable ids, @mutable symbols, @mutable count, @mutable imports);
+    |fix|::require_true(prov.count == 1 && prog.sat_row_count == 2);
 }

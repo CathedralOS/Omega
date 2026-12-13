@@ -116,8 +116,7 @@ machine close_provider_images(
                 _ -> close_provider_images(session, import_index)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -206,8 +205,7 @@ machine invoke_linux(
                 true -> {
                     session.ffi_image = |loader|::open_provider_image("/usr/lib/x86_64-linux-gnu/libffi.so.8");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mutable types: NativeCallTypes;
             types.frame_types = |native_frame|::resolve_frame_types(session.ffi_image);
@@ -219,8 +217,7 @@ machine invoke_linux(
                         true -> {
                             session.provider_images[import_index] = |loader|::open_provider_image(@locator.object[..locator.object_length]);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let image: |loader|::LoadedProviderImage = session.provider_images[import_index];
                     let symbol: u64 = |loader|::provider_symbol(image, @locator.symbol[..locator.symbol_length], @locator.version[..locator.version_length]);
@@ -312,8 +309,7 @@ machine fill_integer_fields(
                 _ -> fill_integer_fields(fields, field_count, field_type, field_index + 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -343,15 +339,15 @@ public machine resume_host_calls(
     storage: @mutable |memory|::PsiMemArena,
     environment: @mutable |psi_host|::PsiHostEnv
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
+    blocks?
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
     mutable session: NativeProviderSession;
-    let finished: |psi_host|::PsiHostRunResult = resume_with_session(module, suspended, state, storage, environment, @mutable session);
+    let finished: |psi_host|::PsiHostRunResult = blocks? resume_with_session(module, suspended, state, storage, environment, @mutable session);
     match module.has_native_provider_calls {
         true -> NativeProviderExecution::finish(@mutable session),
-        _ -> {
-        }
+        _ -> {}
     };
     finished
 }
@@ -372,19 +368,16 @@ machine forward_output(
                 _ -> |console|::Console::write(@state.mem[start..start + count])
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     // A line ending follows the guest payload. A byte write has no payload.
     match environment.stdout_len > 0 && environment.stdout_len <= 2048 {
         true -> |console|::Console::write(@environment.stdout_buf[0..environment.stdout_len]),
-        _ -> {
-        }
+        _ -> {}
     };
     match environment.stderr_len > 0 && environment.stderr_len <= 1024 {
         true -> |stderr_svc|::ErrorConsole::write(@environment.stderr_buf[0..environment.stderr_len]),
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -396,15 +389,45 @@ machine resume_with_session(
     environment: @mutable |psi_host|::PsiHostEnv,
     session: @mutable NativeProviderSession
 ) -> |psi_host|::PsiHostRunResult
-    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardOutput + |process_authority|::StandardError
+    blocks?
+    reaches |authority|::ForeignCodeExecution + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
 {
     transition {
+        suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::line_pending(environment) -> {
+            let start: u64 = environment.line_start;
+            let capacity: u64 = environment.line_capacity;
+            let observed: |console|::LineReadResult = match start <= |wire|::PSI_MAX_MEM && capacity <= |wire|::PSI_MAX_MEM - start {
+                true -> blocks? |console|::Console::read_line(@mutable state.mem[start..start + capacity]),
+                _ -> |console|::LineReadResult::Invalid
+            };
+            let resumed: |psi_host|::PsiHostRunResult = match observed {
+                |console|::LineReadResult::LineComplete { count } -> |psi_host|::psi_resume_after_line(module, suspended, state, storage, environment, 1, count),
+                |console|::LineReadResult::EndOfInput { count } -> |psi_host|::psi_resume_after_line(module, suspended, state, storage, environment, 2, count),
+                |console|::LineReadResult::Full { count } -> |psi_host|::psi_resume_after_line(module, suspended, state, storage, environment, 3, count),
+                |console|::LineReadResult::Error { count } -> |psi_host|::psi_resume_after_line(module, suspended, state, storage, environment, 4, count),
+                |console|::LineReadResult::Invalid -> |psi_host|::psi_resume_after_line(module, suspended, state, storage, environment, 0, 0)
+            };
+            transition {
+                _ -> blocks? resume_with_session(module, resumed, state, storage, environment, session)
+            }
+        },
+        suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::input_pending(environment) -> {
+            let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
+            let resumed: |psi_host|::PsiHostRunResult = match observed {
+                |console|::ByteRead::Byte { value } -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 1, value as u8),
+                |console|::ByteRead::Eof -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 0, 0),
+                |console|::ByteRead::Error -> |psi_host|::psi_resume_after_byte(module, suspended, state, storage, environment, 2, 0)
+            };
+            transition {
+                _ -> blocks? resume_with_session(module, resumed, state, storage, environment, session)
+            }
+        },
         suspended.outcome == |wire|::PSI_OUTCOME_PAUSED && |psi_host|::output_pending(environment) -> {
             forward_output(state, environment);
             let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_after_output(module, suspended, state, storage, environment);
             transition {
-                _ -> resume_with_session(module, resumed, state, storage, environment, session)
+                _ -> blocks? resume_with_session(module, resumed, state, storage, environment, session)
             }
         },
         module.has_native_provider_calls && suspended.host_err == |psi_host|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
@@ -447,7 +470,7 @@ machine resume_with_session(
                         environment
                     );
                     transition resumed.steps_used > suspended.steps_used {
-                        true -> resume_with_session(module, resumed, state, storage, environment, session),
+                        true -> blocks? resume_with_session(module, resumed, state, storage, environment, session),
                         _ -> resumed
                     }
                 },
@@ -620,8 +643,7 @@ machine pack_argument(
                 _ -> pack_argument(bytes, words, byte_count, byte_index + 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -641,7 +663,6 @@ machine unpack_result(
                 _ -> unpack_result(words, bytes, byte_count, byte_index + 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }

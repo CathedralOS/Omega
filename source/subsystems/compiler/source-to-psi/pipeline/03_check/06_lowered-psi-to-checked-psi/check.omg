@@ -136,7 +136,7 @@ machine dispatch_check_inst(
             35 -> |cdom|::check_slice_len_inst(prog, ir, ins, idx, cs), // OP_SLICE_LEN
             36 -> |cdom|::check_slice_read_inst(prog, ir, ins, idx, cs), // OP_SLICE_READ
             37 -> |cdom|::check_make_slice_inst(prog, ir, ins, idx, cs), // OP_MAKE_SLICE
-            38 -> |cdom|::check_io_inst(ins, idx, cs), // OP_IO_CALL
+            38 -> |cdom|::check_io_inst(prog, ir, ins, idx, cs), // OP_IO_CALL
             39 -> |cari|::check_neg_inst(prog, ins, idx, cs), // OP_NEG_TRAP
             40 -> |cari|::check_bit_not_inst(prog, ins, idx, cs), // OP_BIT_NOT
             41 -> |cari|::check_bitwise_inst(prog, ins, idx, false, cs), // OP_BIT_XOR
@@ -310,27 +310,23 @@ machine check_and_prop_inst(
                 true -> {
                     cs.param_write_mask = |cint|::U64_MAX;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             |cmem|::update_byte_inputs(prog, ir, ins, idx, cs);
             match ins.dst > cs.cur_val_max && ins.dst < |psi|::MAX_VALS {
                 true -> {
                     cs.cur_val_max = ins.dst;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let need_prop: bool = cs.any_erased != 0 || cs.has_subterm != 0 || ins.type_id > 18 || op == 14 || (op == 2 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES
                 && (ir.place_flags[ins.arg0] & |psi|::PLACE_ERASED) != 0);
             match need_prop {
                 true -> |cdom|::propagate_val_erased(prog, ir, ins, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -760,13 +756,11 @@ machine check_linear_block(
                     true -> {
                         cs.place_linear_mask[p] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_nonlin_narrowed_sums(prog, ir, cs, p + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -782,8 +776,7 @@ machine check_linear_block(
             true -> {
                 clear_nonlin_narrowed_sums(prog, ir, cs, 1);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let b: |psi|::Block = ir.blocks[blk_id];
         transition ir.inst_count < |psi|::MAX_INSTS && b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= ir.inst_count + 1
@@ -1140,8 +1133,7 @@ machine check_one_cfg_block(
                     true -> {
                         cs.cfg.dead_branch_edges[blk_id] = cs.cfg.dead_branch_edges[blk_id] | 2;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 commit_jump_handoff(ir, blk_id, f_blk, cs)
             },
@@ -1219,8 +1211,7 @@ machine merge_block_facts(
     let ok: bool = |ccfg|::merge_into_block(ir, tgt, cs);
     match ok && old_slot > 0 && old_slot < 16 {
         true -> meet_sum_bounds(cs, old_slot, 0, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 
@@ -1318,8 +1309,7 @@ machine run_cfg_blocks(
                 cs.cfg.foldable_branch_edges[b] = 0;
                 clear_block_slots(cs, b + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1335,8 +1325,7 @@ machine run_cfg_blocks(
                 cs.cfg.slot_used[s] = 0;
                 clear_slot_used(cs, s + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1372,23 +1361,19 @@ machine run_cfg_blocks(
                                     true -> {
                                         cs.cfg.foldable_branch_edges[block_id] = excluded;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         record_incoming(ir, block_id, terminator.arg1, condition, 2, cs);
                         record_incoming(ir, block_id, terminator.imm, condition, 1, cs);
                     },
                     |psi|::OP_JUMP -> record_incoming(ir, block_id, terminator.arg0, 0, 3, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1413,12 +1398,10 @@ machine run_cfg_blocks(
                         };
                         cs.cfg.foldable_branch_edges[target] = cs.cfg.foldable_branch_edges[target] | evidence;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1535,8 +1518,7 @@ machine commit_derived_effects(
 ) {
     transition decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> do_commit(prog, decl_id, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_commit(
         prog: @mutable |pops|::ProgramArena,
@@ -1554,8 +1536,7 @@ machine commit_derived_effects(
                 prog.effects.derived_invokes[d] = cs.derived_invokes;
                 prog.effects.derived_op_flags[d] = cs.derived_op_flags;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1610,8 +1591,7 @@ machine scan_block_work(
     let base_w: u64 = ws.max_in[blk_id];
     match ok_rng {
         true -> walk_i(prog, ir, blk_id, b.first_inst, b.first_inst + b.inst_count, base_w, ws),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk_i(
@@ -1679,8 +1659,7 @@ machine scan_block_work(
             true -> {
                 ws.max_callee_wcsu = cw;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let st: u8 = prog.work.work_status[callee];
         transition {
@@ -1714,8 +1693,7 @@ machine scan_block_work(
     ) {
         match tgt > 0 && tgt < |psi|::MAX_BLOCKS {
             true -> upd_tgt(tgt, tot, ws),
-            _ -> {
-            }
+            _ -> {}
         };
         machine upd_tgt(
             tgt: u64,
@@ -1729,8 +1707,7 @@ machine scan_block_work(
                 true -> {
                     ws.max_in[tgt] = tot;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -1767,8 +1744,7 @@ machine scan_block_work(
             true -> {
                 ws.max_ret_work = tot;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1854,8 +1830,7 @@ machine compute_work_and_wcsu(
                 ws.reached[b] = 0;
                 clr_ws(ws, b + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_b(
@@ -1871,13 +1846,11 @@ machine compute_work_and_wcsu(
             true -> {
                 match ws.reached[blk] != 0 {
                     true -> scan_block_work(prog, ir, blk, ws),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_b(prog, ir, blk + 1, ws)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1931,8 +1904,7 @@ public machine check_and_retain_machine(
                 && |evidence|::capture(@mutable prog.private_image, ir, bodies.params[did], base, args);
             bodies.incomplete = !retained;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -1982,8 +1954,7 @@ public machine check_closed_progress(
                 true -> {
                     prog.private_image.root = entry;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -2033,8 +2004,7 @@ public machine sync_ret_sum_cache(
                 }
             );
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine clr(
         prog: @|pops|::ProgramArena,
@@ -2080,8 +2050,7 @@ public machine sync_ret_sum_cache(
                 };
                 clr(prog, cs, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2263,8 +2232,7 @@ machine publish_ret_sum(
 ) {
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> dispatch(prog, ir, did, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine dispatch(
         prog: @mutable |pops|::ProgramArena,
@@ -2298,8 +2266,7 @@ machine publish_ret_sum(
                     cs.ret_grp_active == 1 && par == (cs.ret_grp_owner as u64) && ir.ret_type == cs.ret_grp_ty -> pub_child(par, cs),
                     cs.ret_grp_active == 2 && par < |arena|::MAX_DECLS && par == (cs.ret_grp_owner as u64) && (cs.ret_grp_lo & 65535) == did ->
                         pub_child_borrow_delegate(prog, par, did, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             }
         }
@@ -2339,8 +2306,7 @@ machine publish_ret_sum(
                 cs.ret_lt_true_mask[owner] = mtm;
                 cs.ret_lt_false_mask[owner] = mfm;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let mapped_wm: u64 = map_child_wmask(packed, argc, cs.param_write_mask, cs.ret_grp_hi);
         prog.write_frames.dirty = 1;
@@ -2442,8 +2408,7 @@ machine publish_ret_sum(
                         cs.ret_sum_hi[did] = cs.cur_base_ret_hi;
                         cs.ret_sum_valid[did] = 1 | ((cs.cur_base_ret_lo_neg & 1) << 1) | ((cs.cur_base_ret_hi_neg & 1) << 2);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         match cs.cur_ret_lt_guard_param > 0 && cs.cur_ret_lt_guard_param <= 8 {
@@ -2472,8 +2437,7 @@ machine publish_ret_sum(
                 cs.ret_ge_param_mask[did] = cs.cur_ret_ge_mask;
                 cs.ret_le_param_mask[did] = cs.cur_ret_le_mask;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match cs.cur_ret_lt_guard_param > 0 && cs.cur_ret_lt_guard_param <= 8 {
             true -> {
@@ -2523,13 +2487,11 @@ machine publish_ret_sum(
                         cs.ret_grp_hi_neg = nhi.neg;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         match cs.ret_grp_seen == 1 && owner > 0 && owner < |arena|::MAX_DECLS {
             true -> store_owner(owner, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine store_owner(
@@ -2565,7 +2527,33 @@ machine may_reenter(
         || op == |psi|::OP_PARK || op == |psi|::OP_TASK_START || op == |psi|::OP_TASK_CONTROL || op == |psi|::OP_ACT_OP
 }
 
+// A direct call whose entire retained body is a unit return cannot
+// re-enter the reader. Use only the image bound to this product.
+machine calls_unit_return(
+    image: @|pops|::ProgressImage,
+    call: |psi|::Inst
+) -> bool {
+    let callee: u64 = call.arg0;
+    transition call.op == |psi|::OP_CALL && call.type_id == |psi|::TY_UNIT && callee > 0 && callee < |arena|::MAX_DECLS {
+        true -> {
+            let header: |pops|::ProgressHeader = image.headers[callee];
+            let start: u64 = header.first as u64;
+            transition header.count == 1 && header.blocks == 1 && header.result == |psi|::TY_UNIT && header.params as u64 == call.imm && start > 0
+                    && start <= image.count && start < 2048 {
+                true -> {
+                    let row: |pops|::ProgressInst = image.insts[start];
+                    row.owner as u64 == callee && row.op == |psi|::OP_RETURN && row.a == 0 && (row.flags & |psi|::INST_ERASED) == 0
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 machine observations(
+    image: @|pops|::ProgressImage,
+    matched: bool,
     ir: @|psi|::TerminalMachine,
     remaining: u64,
     first: u64,
@@ -2579,12 +2567,12 @@ machine observations(
             let op: u8 = ir.insts[remaining].op;
             let live: bool = (ir.inst_flags[remaining] & |psi|::INST_ERASED) == 0;
             let reads: bool = |progress|::reads_atomic(op);
-            let call: bool = may_reenter(op);
+            let call: bool = may_reenter(op) && !(matched && calls_unit_return(image, ir.insts[remaining]));
             let next: u64 = match live && reads {
                 true -> remaining,
                 _ -> first
             };
-            observations(ir, remaining - 1, next, calls || (live && call))
+            observations(image, matched, ir, remaining - 1, next, calls || (live && call))
         },
         _ -> Observations { first_read: first, calls: calls }
     }
@@ -2621,8 +2609,7 @@ machine close_progress(
         true -> {
             cs.open_sync_inst = last_acquisition(ir, ir.inst_count, 0);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let pending: u64 = cs.open_sync_inst;
     transition {
@@ -2631,17 +2618,16 @@ machine close_progress(
         !ordered && mode != CHECK_OPEN -> |cint|::reject(cs, |progress|::UNPROVED, 0, ir.err_pos),
         pending != 0 -> true,
         _ -> {
-            let found: Observations = observations(ir, ir.inst_count, 0, false);
-            let first: u64 = found.first_read;
             let replay: bool = mode != CHECK_RETAIN && prog.private_progress_checked;
             let matches: bool = replay && |evidence|::matches_body(prog, ir);
+            let found: Observations = observations(@prog.private_image, matches && mode == CHECK_CLOSED, ir, ir.inst_count, 0, false);
+            let first: u64 = found.first_read;
             match matches {
                 true -> {
                     cs.replay_root = prog.private_image.root;
                     cs.replay_decl = ir.decl_id;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             // A forward-only leaf cannot re-enter its own observation.
             // Retained bodies stay provisional until the product is checked.
@@ -2684,8 +2670,7 @@ machine check_machine_body(
                     cs.aux.nested_call_count = 0;
                     cs.aux.nested_fld_count = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             },
         _ -> {
             cs.aux.nested_owner_did = 0;
@@ -2710,8 +2695,7 @@ machine check_machine_body(
     seed_effect_ceilings(prog, ir.decl_id, cs);
     match ir.has_borrow != 0 {
         true -> |cown|::compute_nll_uses(prog, ir, @mutable cs.nll_uses),
-        _ -> {
-        }
+        _ -> {}
     };
     let ok0: bool = match !prov_ok {
         true ->
@@ -2750,8 +2734,7 @@ machine check_machine_body(
         true -> {
             match ir.has_sync_ops != 0 {
                 true -> |evidence|::bind_order(@prog.deadlock, @mutable cs.order_evidence),
-                _ -> {
-                }
+                _ -> {}
             };
             let local_progress: bool = record_ir_call_edges(prog, ir);
             commit_derived_effects(prog, ir.decl_id, cs);
@@ -2766,8 +2749,7 @@ machine check_machine_body(
                     cs.ret_grp_active = 0;
                     cs.ret_sum_valid[cs.ret_grp_owner as u64] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -2792,8 +2774,7 @@ machine commit_derived_term(
 ) {
     transition prog.term.dirty != 0 && decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> do_commit(prog, decl_id, cs, local_progress),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_commit(
         prog: @mutable |pops|::ProgramArena,
@@ -2836,13 +2817,11 @@ machine commit_derived_term(
                         };
                         prog.term.edge_status[eid] = merged;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 flush_edges(prog, cs, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2864,8 +2843,7 @@ machine kahn_enqueue(
     let qt: u64 = ks.q_tail;
     transition qt < |arena|::MAX_DECLS {
         true -> do_enq(ks, v, qt),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_enq(
         ks: @mutable KahnScratch,
@@ -2903,13 +2881,11 @@ machine kahn_relax_edges(
                 let v: u64 = prog.term.edge_to[e] as u64;
                 match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && v > 0 && v < |arena|::MAX_DECLS && prog.term.scc_id[v] == sid {
                     true -> dec_v(ks, v),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_e(prog, ks, prog.term.edge_next[e] as u64, sid, steps + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine dec_v(
@@ -2921,8 +2897,7 @@ machine kahn_relax_edges(
         let cur: u64 = ks.in_deg[v] as u64;
         transition cur > 0 && cur < |arena|::MAX_DECLS {
             true -> do_dec(ks, v, cur),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_dec(
@@ -2936,8 +2911,7 @@ machine kahn_relax_edges(
         ks.in_deg[v] = nd as u16;
         transition nd == 0 {
             true -> kahn_enqueue(ks, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2980,13 +2954,11 @@ machine kahn_check_scc(
                 match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS
                         && prog.term.scc_id[u] == sid && prog.term.scc_id[v] == sid {
                     true -> inc_deg(ks, v),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 count_walk(prog, ks, sid, e + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine inc_deg(
@@ -2998,8 +2970,7 @@ machine kahn_check_scc(
         let cur: u64 = ks.in_deg[v] as u64;
         transition cur < |arena|::MAX_DECLS - 1 {
             true -> write_deg(ks, v, cur),
-            _ -> {
-            }
+            _ -> {}
         }
         machine write_deg(
             ks: @mutable KahnScratch,
@@ -3024,13 +2995,11 @@ machine kahn_check_scc(
             true -> {
                 match prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && ks.in_deg[d] == 0 {
                     true -> kahn_enqueue(ks, d),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 seed_walk(prog, ks, sid, d + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine kahn_walk(
@@ -3053,18 +3022,15 @@ machine kahn_check_scc(
                     true -> {
                         ks.visited = vis + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match u > 0 && u < |arena|::MAX_DECLS {
                     true -> kahn_relax_edges(prog, ks, u, sid),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 kahn_walk(prog, ks, sid, steps + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -3238,8 +3204,7 @@ machine record_ir_call_edges(
                 prog.term.dirty = 1;
             },
             found == 0 && (prog.term.edge_count as u64) < |arena|::MAX_CALL_EDGES - 1 -> push_e(prog, u, v, is_prov),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine find_e(
@@ -3272,8 +3237,7 @@ machine record_ir_call_edges(
         let next_ec: u64 = (prog.term.edge_count as u64) + 1;
         transition next_ec < |arena|::MAX_CALL_EDGES {
             true -> write_e(prog, u, v, next_ec, is_prov),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine write_e(
@@ -3376,8 +3340,7 @@ machine call_graph_reaches(
                         ks.in_deg[w] = 1;
                         kahn_enqueue(ks, w);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition w == target {
                     true -> true,
@@ -3586,13 +3549,11 @@ machine dl_add_lock_edges(
                     };
                     graph.edge_adj[current] = graph.edge_adj[current] | bit;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             dl_add_lock_edges(graph, held, acquired, worker, current + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -3703,15 +3664,13 @@ machine dl_scan_block(
             true -> {
                 g.thread_unmasked_mask = g.thread_unmasked_mask | held;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match held != 0 && crossing && cs.open_sync_inst == 0 {
             true -> {
                 cs.open_sync_inst = idx;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ins.op {
             170 -> do_acquire(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
@@ -3820,20 +3779,17 @@ machine dl_scan_block(
                     true -> {
                         g.nested_holds[lid] = extra + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 set_held_rank(g, lid, cur_rank);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match lid >(g.lock_count as u64) && lid <= 15 {
             true -> {
                 g.lock_count = lid as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         record_exposure(g, irq_masked, bit);
         walk_i(ir, g, blk, idx + 1, end_i, held | bit, try_val, try_bit, try_lid, try_rank, cs)
@@ -3898,8 +3854,7 @@ machine dl_scan_block(
             true -> {
                 g.lock_count = lid as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         record_exposure(g, irq_masked, bit);
         // Only an immediate branch on this result proves which edge failed.
@@ -3911,8 +3866,7 @@ machine dl_scan_block(
             _ -> {
                 match lid >= 1 && lid <= 15 {
                     true -> set_held_rank(g, lid, cur_rank),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_i(ir, g, blk, idx + 1, end_i, held | bit, 0, 0, 0, 0, cs)
             }
@@ -3945,8 +3899,7 @@ machine dl_scan_block(
                     true -> {
                         cs.open_sync_inst = idx;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let next_held: u16 = match extra > 0 {
                     true -> {
@@ -4025,8 +3978,7 @@ machine dl_scan_block(
             true -> {
                 g.sig_count = sid as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
     }
@@ -4053,8 +4005,7 @@ machine dl_scan_block(
             true -> {
                 cs.open_sync_inst = idx;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             signal == 0 || ins.arg1 != 0 -> fail_dl(g, cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
@@ -4142,8 +4093,7 @@ machine dl_scan_block(
         };
         match is_try_br && try_lid >= 1 && try_lid <= 15 && (held & try_bit) == 0 {
             true -> set_held_rank(g, try_lid, try_rank),
-            _ -> {
-            }
+            _ -> {}
         };
         let failure_unowned: u16 = g.unowned;
         let success_unowned: u16 = match is_try_br {
@@ -4253,8 +4203,7 @@ machine analyze_deadlock_graph(
                 reach[i] = |evidence|::effective_row(g, exposed, i);
                 copy_adj(g, reach, exposed, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine fw_k(
@@ -4271,8 +4220,7 @@ machine analyze_deadlock_graph(
                 fw_i(reach, kbit, rk, 1);
                 fw_k(reach, k + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine fw_i(
@@ -4290,13 +4238,11 @@ machine analyze_deadlock_graph(
                     true -> {
                         reach[i] = reach[i] | rk;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 fw_i(reach, kbit, rk, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_diag(
@@ -4411,13 +4357,11 @@ machine check_deadlock_soundness(
                 g.blk_visited[i] = 0;
                 match i < 16 {
                     true -> clear_rk(g, i),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_cfg(g, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_rk(

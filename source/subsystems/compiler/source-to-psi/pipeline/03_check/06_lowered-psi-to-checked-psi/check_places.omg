@@ -1046,6 +1046,96 @@ machine write_record_bounds_ex(
     }
 }
 
+// A whole zero store cannot establish a reference. Follow the payload's
+// logical storage shape, independent of byte placement or padding. A zero
+// array needs a representative element only if nonempty, and a zero sum
+// constructs its first case only. A shared empty slice needs no referent.
+machine layout_zero_reference_free(
+    prog: @|pops|::ProgramArena,
+    layout: u16
+) -> bool {
+    mutable cursors: [u64; 32];
+    mutable ends: [u64; 32];
+    walk(prog, layout, @mutable cursors, @mutable ends, 0, 0)
+
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        ty: u16,
+        cursors: @mutable [u64; 32],
+        ends: @mutable [u64; 32],
+        depth: u64,
+        steps: u64
+    ) -> bool
+        requires depth <= 32, steps <= 16384
+        terminates by 16384u64 - steps
+    {
+        let base: u16 = |psi|::strip_domains(prog, ty);
+        let tid: u64 = match |psi|::is_layout_storage_type(base) {
+            true -> |psi|::layout_storage_tid(base),
+            _ -> base as u64
+        };
+        let kind: u8 = match tid >(|psi|::TY_BUILTIN_MAX as u64) && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].kind,
+            _ -> |arena|::TYK_NONE
+        };
+        let did: u64 = match (kind == |arena|::TYK_RECORD || kind == |arena|::TYK_SUM) && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].decl_id,
+            _ -> |psi|::data_decl_id(base)
+        };
+        transition {
+            steps >= 16384 -> false,
+            |psi|::is_borrow_type(base) || kind == |arena|::TYK_BORROW -> false,
+            tid < |arena|::MAX_TYPES && (kind == |arena|::TYK_LAYOUT_STORAGE || kind == |arena|::TYK_QUAL || (kind == |arena|::TYK_ARRAY && prog.types[tid].array_len != 0)) ->
+                walk(prog, prog.types[tid].elem_ty, cursors, ends, depth, steps + 1),
+            did > 0 && did < |arena|::MAX_DECLS && depth < 32 -> {
+                let head: u64 = prog.decls[did].first_member;
+                let sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
+                let first: u64 = match sum && head > 0 && head < |arena|::MAX_VARIANTS {
+                    true -> prog.variants[head].first_field,
+                    _ -> head
+                };
+                let count: u64 = match sum && head > 0 && head < |arena|::MAX_VARIANTS {
+                    true -> prog.variants[head].field_count,
+                    _ -> prog.decls[did].member_count
+                };
+                transition (!sum || (head > 0 && head < |arena|::MAX_VARIANTS)) && first < |arena|::MAX_MEMBERS && count <= |arena|::MAX_MEMBERS - first {
+                    true -> {
+                        cursors[depth] = first;
+                        ends[depth] = first + count;
+                        walk(prog, |psi|::TY_UNIT, cursors, ends, depth + 1, steps + 1)
+                    },
+                    _ -> false
+                }
+            },
+            did > 0 -> false,
+            depth > 0 -> {
+                let top: u64 = depth - 1;
+                let next: u64 = cursors[top];
+                transition next < ends[top] && next < |arena|::MAX_MEMBERS {
+                    true -> {
+                        cursors[top] = next + 1;
+                        walk(prog, prog.members[next].type_id, cursors, ends, depth, steps + 1)
+                    },
+                    _ -> walk(prog, |psi|::TY_UNIT, cursors, ends, top, steps + 1)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine is_layout_zero_store(
+    ir: @|psi|::TerminalMachine,
+    ty: u16,
+    value: u64
+) -> bool
+    requires value < |psi|::MAX_VALS
+{
+    let definition: u64 = ir.vals[value].def_inst;
+    |psi|::is_layout_storage_type(ty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].imm == 0
+        && ir.insts[definition].arg0 == 0
+}
+
 public machine check_store_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -1132,6 +1222,7 @@ public machine check_store_inst(
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.has_nonparam_loan != 0 && |cown|::has_loan_conflict(cs, pid, all_m, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.place_linear_mask[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
+            is_layout_zero_store(ir, pbty, vid) && !layout_zero_reference_free(prog, pbty) -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
             cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, idx, all_m, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
@@ -1279,9 +1370,7 @@ public machine check_store_inst(
         };
         // Layout storage reserves the payload's logical field slots too.
         // Seed every slot before the zero-initialization probes read them.
-        let definition: u64 = ir.vals[vid].def_inst;
-        let zero_layout: bool = |psi|::is_layout_storage_type(bty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT
-            && ir.insts[definition].imm == 0 && ir.insts[definition].arg0 == 0;
+        let zero_layout: bool = is_layout_zero_store(ir, bty, vid);
         let record_storage: bool = |psi|::is_data_type(bty) || zero_layout;
         let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;
@@ -2820,6 +2909,103 @@ data HullCell [copy] {
     hi: |cint|::SmInt;
 }
 
+// Packed array fields use byte offsets. A mask of 1 would mistake every
+// indexed read for field zero and miss loans of the actual array.
+machine indexed_read_conflict(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    read: |psi|::Inst,
+    idx: u64,
+    pid: u64
+) -> bool
+    requires pid < |psi|::MAX_PLACES
+{
+    let owner: u16 = |psi|::strip_domains(prog, ir.places[pid].elem_type);
+    let parent: u64 = cs.place_loan_id[pid] as u64;
+    let did: u64 = |psi|::data_decl_id(owner);
+    transition {
+        cs.has_nonparam_loan == 0 -> false,
+        read.imm == 0 || ir.places[pid].kind != |psi|::PLACE_PARAM || ir.places[pid].type_id != |psi|::TY_BORROW_MUT || !|psi|::is_data_type(owner) ->
+            |cown|::has_loan_conflict(cs, pid, 1, false),
+        !|cown|::has_loan_conflict(cs, pid, |cint|::U64_MAX, false) -> false,
+        did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 && parent > 0 && parent < 32 && cs.loan_parent[parent] == 0 && cs.loan_root[parent] as u64 == pid && cs.loan_carrier[parent] as u64 == pid && cs.loan_active[parent] == |cst|::LOAN_SUSPENDED && cs.loan_root_is_recast[parent] == 0 && cs.loan_child_cnt[parent] == 1 ->
+            !sibling(prog, ir, cs, read, idx, pid, did, parent, 1),
+        _ -> true
+    }
+    machine sibling(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        read: |psi|::Inst,
+        idx: u64,
+        pid: u64,
+        did: u64,
+        parent: u64,
+        child: u64
+    ) -> bool
+        requires child <= 32, did < |arena|::MAX_DECLS
+        terminates by 32 - child
+    {
+        transition {
+            child >= 32 || child > cs.loan_count -> false,
+            cs.loan_parent[child] as u64 != parent || cs.loan_active[child] == |cst|::LOAN_DEAD -> sibling(prog, ir, cs, read, idx, pid, did, parent, child + 1),
+            _ -> {
+                let value: u64 = cs.loan_val[child] as u64;
+                let def: u64 = |psi|::defining_inst(ir, value, idx);
+                cs.loan_kind[child] == (|psi|::ACCESS_MUT as u8) && cs.loan_active[child] == |cst|::LOAN_ACTIVE && cs.loan_carrier[child] == 0
+                    && cs.loan_root[child] as u64 == pid && cs.loan_root_is_recast[child] == 0 && cs.loan_alias_mask[child] == 0 && value > 0
+                    && value < |psi|::MAX_VALS && cs.val_loan_id[value] as u64 == child && def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_REBORROW
+                    && ir.insts[def].arg0 == pid && ir.insts[def].arg1 != |psi|::FIELD_WHOLE && (ir.insts[def].imm >> 32) == |psi|::ACCESS_MUT
+                    && ir.inst_flags[def] == 0 && ir.inst_field_valid[def] == 1 && !|cown|::has_reborrow_conflict_except(
+                    cs,
+                    parent,
+                    pid,
+                    |cint|::U64_MAX,
+                    0,
+                    0,
+                    0,
+                    false,
+                    1u64 << child
+                ) && disjoint(prog, ir, read, did, def, value)
+            }
+        }
+    }
+    machine disjoint(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        read: |psi|::Inst,
+        did: u64,
+        def: u64,
+        value: u64
+    ) -> bool
+        requires did < |arena|::MAX_DECLS, def < |psi|::MAX_INSTS, value < |psi|::MAX_VALS
+    {
+        let first: u64 = prog.decls[did].first_member;
+        let field: u64 = ir.inst_field_idx[def] as u64;
+        let at: u64 = read.imm & 16777215;
+        let stride: u64 = (read.imm >> 24) & 65535;
+        let length: u64 = read.imm >> 40;
+        let ty: u16 = |psi|::strip_domains(prog, read.type_id);
+        let size: u64 = prog.decls[did].byte_size;
+        transition first > 0 && first < |arena|::MAX_MEMBERS && field < prog.decls[did].member_count && first + field < |arena|::MAX_MEMBERS && (|psi|::is_float_type(ty)
+                || |psi|::int_bit_width(ty) > 1) && length > 0 && length <= 16777215 && stride > 0 && stride <= 65535 && stride == |psi|::scalar_byte_size(ty)
+                && at <= size && stride * length <= size - at {
+            true -> {
+                let member: u64 = first + field;
+                let tid: u64 = prog.members[member].type_id as u64;
+                let base: u64 = ir.insts[def].imm & 4294967295;
+                let carrier: u16 = |cown|::member_type_to_data_ty(prog, prog.members[member].type_id);
+                prog.members[member].kind == |arena|::MEMBER_FIELD && prog.members[member].byte_offset == base && base <= size && carrier == ir.field_borrows[def].carrier
+                    && carrier == ir.val_elem_types[value] && tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && (prog.types[tid].kind == |arena|::TYK_PRIM
+                    || prog.types[tid].kind == |arena|::TYK_RECORD) && prog.types[tid].byte_size > 0 && prog.types[tid].byte_size <= size - base
+                    && ((base <= at && prog.types[tid].byte_size <= at - base) || (at <= base && stride * length <= base - at))
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine check_index_read_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2886,7 +3072,7 @@ public machine check_index_read_inst(
             !declared && pb == |psi|::TY_BORROW_WRITE -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !field_access || !|cown|::check_rw_access_policy(prog, ir.decl_id, p.type_id, true, false) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
-            !erased && |cown|::has_loan_conflict(cs, pid, 1, false) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            !erased && indexed_read_conflict(prog, ir, cs, ins, idx, pid) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !base_ok -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             unest_blk -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
             !erased && cs.place_inv_open[pid] != 0 && !|cari|::try_close_local_inv(prog, ir, pid, idx, cs) ->

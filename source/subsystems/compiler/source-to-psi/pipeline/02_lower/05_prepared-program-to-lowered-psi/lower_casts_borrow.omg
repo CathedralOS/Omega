@@ -29,13 +29,18 @@ machine assume_one_param_dom(
     let pl: |psi|::Place = ir.places[p];
     let carrier_type: u16 = |psi|::strip_domains(prog, pl.type_id);
     let is_bor: bool = |psi|::is_borrow_type(carrier_type);
-    let dom_ty: u16 = match is_bor {
+    // For a fixed byte array the element slot describes a single byte.
+    // Read the qualified reference so a whole-array predicate observes
+    // the incoming storage, including its declared extent.
+    let whole_bytes: bool = is_bor && ir.borrowed_array_params[p] && pl.elem_type == |psi|::TY_U8;
+    let dereference: bool = is_bor && !whole_bytes;
+    let dom_ty: u16 = match dereference {
         true -> pl.elem_type,
         _ -> pl.type_id
     };
     let mask: u64 = |psi|::type_domain_mask(prog, dom_ty);
     transition pl.kind == |psi|::PLACE_PARAM && carrier_type != |psi|::TY_BORROW_WRITE && |lcon|::domain_mask_has_predicates(prog, mask, 4) {
-        true -> do_a(src, prog, err_pos, p, dom_ty, is_bor, mask, ir),
+        true -> do_a(src, prog, err_pos, p, dom_ty, dereference, mask, ir),
         _ -> true
     }
     machine do_a(
@@ -44,7 +49,7 @@ machine assume_one_param_dom(
         err_pos: u64,
         p: u64,
         ty: u16,
-        is_bor: bool,
+        dereference: bool,
         mask: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> bool
@@ -52,7 +57,7 @@ machine assume_one_param_dom(
     {
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = |psi|::INST_ERASED;
-        let op: u8 = match is_bor {
+        let op: u8 = match dereference {
             true -> |psi|::OP_DEREF_READ,
             _ -> |psi|::OP_READ
         };
@@ -2511,6 +2516,207 @@ public machine emit_elem_dispatch(
     }
 }
 
+// A field loan has a proof-only descriptor. Materialize a separate
+// address for indexing after an explicit removal of all qualifications.
+public data ByteProjection [copy] {
+    origin: u64;
+    address: u64;
+    index_tok: u64;
+}
+
+public machine projected_byte_view(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    writable: bool,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> ByteProjection
+    requires i < 4086
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    let ty: u16 = match writable {
+        true -> |psi|::TY_BORROW_MUT,
+        _ -> |psi|::TY_BORROW
+    };
+    let loan: |lcor|::ExprResult = lower_borrow_expr(src, prog, ts, i + 1, base, ty, ir);
+    let origin: u64 = |lcor|::field_loan_origin(ir, loan.val_id, |psi|::MAX_INSTS);
+    let cast: |lcor|::ExprResult = match origin > 0 && loan.type_id == ty && loan.next_tok < 4093 && |lcor|::tok_kind(ts, loan.next_tok) == |lex|::TOK_AS
+            && |lcor|::tok_kind(ts, loan.next_tok + 1) == |lex|::TOK_MINUS {
+        true -> apply_cast(src, prog, ts, loan, ty, base, ir),
+        _ -> |lcor|::ExprResult { .. }
+    };
+    let strip: u64 = |psi|::defining_inst(ir, cast.val_id, |psi|::MAX_INSTS);
+    transition origin > 0 && origin < |psi|::MAX_INSTS && strip > 0 && strip < |psi|::MAX_INSTS && cast.type_id == ty && cast.next_tok < 4091
+            && |lcor|::tok_kind(ts, cast.next_tok) == |lex|::TOK_RPAREN && |lcor|::tok_kind(ts, cast.next_tok + 1) == |lex|::TOK_LBRACKET {
+        true -> {
+            let field: |psi|::FieldBorrow = ir.field_borrows[origin];
+            let op: |psi|::Inst = ir.insts[origin];
+            let root: u64 = op.arg0;
+            let carrier: u64 = field.carrier as u64;
+            let removal: |psi|::Inst = ir.insts[strip];
+            let valid: bool = op.op == |psi|::OP_REBORROW && op.arg1 != |psi|::FIELD_WHOLE && root > 0 && root < |psi|::MAX_PLACES && ir.places[root].kind == |psi|::PLACE_PARAM
+                && (!writable || ir.places[root].type_id == |psi|::TY_BORROW_MUT) && removal.op == |psi|::OP_STRIP_DOMAIN && removal.arg0 == loan.val_id
+                && field.domains != 0 && removal.imm == field.domains && carrier > 0 && carrier < |arena|::MAX_TYPES && prog.types[carrier].kind == |arena|::TYK_ARRAY
+                && prog.types[carrier].elem_ty == |psi|::TY_U8;
+            let extent: u64 = match valid && carrier < |arena|::MAX_TYPES {
+                true -> prog.types[carrier].array_len,
+                _ -> 0
+            };
+            let address: u64 = match extent > 0 && extent <= 16777215 {
+                true ->
+                    |psi|::push_place(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            type_id: ty,
+                            elem_type: |psi|::TY_U8,
+                            mutable_flag: match writable {
+                                true -> 1,
+                                _ -> 0
+                            },
+                            copy_kind: match writable {
+                                true -> |arena|::COPY_AFFINE,
+                                _ -> |arena|::COPY_COPY
+                            },
+                            field_count: extent,
+                            ..
+                        },
+                        pos
+                    ),
+                _ -> 0
+            };
+            transition address > 0 && address < |psi|::MAX_PLACES && |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_STORE,
+                        type_id: ty,
+                        dst: address,
+                        arg0: cast.val_id,
+                        src_tok: pos,
+                        ..
+                    },
+                    pos
+                ) > 0 {
+                true -> {
+                    // The predicate and store must refer to the very same
+                    // physical address. The checker still validates the entry
+                    // premise for this particular root, byte range and domain.
+                    ir.field_borrows[origin].view_place = address as u16;
+                    let before: u64 = ir.inst_count;
+                    let ok: bool = before < |psi|::MAX_INSTS && |lcon|::emit_mask_domain_preds(src, prog, field.domains, |psi|::OP_ASSUME, loan.val_id, pos, ir)
+                        && |lcor|::mark_field_assumptions(ir, before + 1, loan.val_id) && (!writable || ascii_observations(
+                        ir,
+                        before + 1,
+                        address,
+                        field.domains,
+                        0,
+                        false
+                    ));
+                    match ok {
+                        true -> ByteProjection {
+                                origin: origin,
+                                address: address,
+                                index_tok: cast.next_tok + 2
+                            },
+                        _ -> ByteProjection { .. }
+                    }
+                },
+                _ -> ByteProjection { .. }
+            }
+        },
+        _ -> ByteProjection { .. }
+    }
+    // Restrict mutation to whole-byte observations whose preservation is
+    // established by a single ASCII replacement. Inspect the resolved
+    // predicate operations, never the spelling of a domain.
+    machine ascii_observations(
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        address: u64,
+        expected: u64,
+        seen: u64,
+        ascii: bool
+    ) -> bool
+        requires address < |psi|::MAX_PLACES
+        terminates?
+    {
+        transition {
+            i > ir.inst_count -> (ascii && seen == expected),
+            i >= |psi|::MAX_INSTS -> false,
+            ir.insts[i].op != |psi|::OP_ASSUME -> ascii_observations(ir, i + 1, address, expected, seen, ascii),
+            _ -> {
+                let assumption: |psi|::Inst = ir.insts[i];
+                let d: u64 = |psi|::defining_inst(ir, assumption.arg0, i);
+                transition d > 0 && d < |psi|::MAX_INSTS && assumption.imm >= 4 && assumption.imm < 64 {
+                    true -> {
+                        let predicate: |psi|::Inst = ir.insts[d];
+                        let parent: u64 = |psi|::defining_inst(ir, predicate.arg0, d);
+                        let bit: u64 = |arena|::bit_u64(assumption.imm as u8);
+                        transition predicate.op == |psi|::OP_BYTE_OBS && (predicate.imm == 2 || predicate.imm == 4) && parent > 0 && parent < |psi|::MAX_INSTS
+                                && ir.insts[parent].op == |psi|::OP_MAKE_SLICE && ir.insts[parent].arg0 == address && ir.insts[parent].imm == ir.places[address].field_count {
+                            true -> ascii_observations(ir, i + 1, address, expected, seen | bit, ascii || predicate.imm == 4),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+public machine shared_byte_projection(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires i < 4086
+    terminates?
+{
+    let view: ByteProjection = projected_byte_view(src, prog, ts, i, false, base, ir);
+    let address: u64 = view.address;
+    let cur: u64 = view.index_tok;
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    transition address > 0 && address < |psi|::MAX_PLACES && cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACKET {
+        true -> {
+            let extent: u64 = ir.places[address].field_count;
+            |llfp|::whole_array_view(cur + 2, address, 0, |arena|::COPY_COPY, |psi|::TY_U8, extent, pos, ir)
+        },
+        _ -> |lcor|::err_expr_d(ir, 125, pos)
+    }
+}
+
+public machine shared_byte_projection_start(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> bool
+    terminates?
+{
+    i < 4086 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_AT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT
+        && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_AS
+        && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_MINUS && full(ts, i + 7)
+    machine full(
+        ts: @|lex|::TokenStream,
+        cur: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cur >= 4092 || cur > ts.count -> false,
+            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN ->
+                |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_RBRACKET,
+            |lcor|::tok_kind(ts, cur) == |lex|::TOK_SEMI -> false,
+            _ -> full(ts, cur + 1)
+        }
+    }
+}
+
 public machine lower_borrow_expr(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2771,6 +2977,10 @@ public machine lower_borrow_expr(
                     );
                     |llfp|::lower_subslice_element_loan(prog, pid, index.val_id, index.next_tok, access, bty, elem_ty, 0, pos, ir)
                 },
+                // The dynamic dispatcher is limited to sixteen arms. A constant
+                // shared loan needs just one tracked slot of an owned byte array.
+                is_arr && access_ok && access == |psi|::ACCESS_SHARED && p.kind == |psi|::PLACE_LOCAL && p.type_id == |psi|::TY_ARRAY && elem_ty == |psi|::TY_U8 && stride == 1 && arr_len > 16 && arr_len <= 64 && is_const && cval < 16 && cval < arr_len ->
+                    |lcor|::emit_fixed_array_element_borrow(next_i, op, bty, elem_ty, pid, cval, |psi|::ACCESS_SHARED, 1, pos, ir),
                 !is_arr || !access_ok || elem_ty == |psi|::TY_NONE || arr_len == 0 || arr_len > 16 || access > 255 || stride > 65536 ->
                     |lcor|::err_expr_d(ir, 125, pos),
                 is_const && cval < arr_len && cval < 16 && access <= 255 && stride <= 65536 ->
@@ -3439,6 +3649,7 @@ public machine lower_borrow_expr(
         };
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
+            |lidx|::qualified_array_selector(src, prog, ts, fp) -> reject_array_selector(ir, pos),
             !case_ok || (indexed && (array || is_sl_full || is_sl_rng)) -> |lcor|::err_expr_d(ir, 125, pos),
             is_sl_rng && fp.next_tok < 4090 && borrowed_array_type_index > 0 && borrowed_array_type_index < |arena|::MAX_TYPES && prog.types[borrowed_array_type_index].kind == |arena|::TYK_ARRAY && access == |psi|::ACCESS_SHARED ->
                 emit_shared_borrowed_array_element(src, prog, ts, fp, pid, is_rb, fidx, borrowed_array_type_index, pos, base, ir),
@@ -4928,6 +5139,14 @@ machine observes_sum_tag(
     declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].copy_kind == |arena|::COPY_AFFINE && |lcor|::fieldless_sum(prog, declaration)
 }
 
+machine reject_array_selector(
+    ir: @mutable |psi|::TerminalMachine,
+    pos: u64
+) -> |lcor|::ExprResult {
+    _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+    |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+}
+
 // Standalone field read/move `var.field` or `move var.field` -> OP_FIELD_READ / OP_DEREF_FIELD_READ / OP_MOVE / OP_DEREF_MOVE_FIELD / OP_SLICE_LEN.
 public machine lower_field_read(
     src: @[u8],
@@ -5159,7 +5378,9 @@ machine lower_field_read_mode(
             _ -> prefix
         };
         let len_kw: [u8; 6] = "length";
-        let is_arr_len: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT
+        // A fixed extent is independent of the field's byte predicate.
+        // Keep the qualified type on every read of its contents.
+        let is_arr_len: bool = fp.ok && |psi|::strip_domains(prog, fp.type_id) == |psi|::TY_ARRAY && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT
             && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(
             src,
             |lcor|::tok_abs_start(ts, fp.next_tok + 1, base),
@@ -5216,6 +5437,7 @@ machine lower_field_read_mode(
             fp.next_tok
         ) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1)) && cur_ic < 1016;
         transition {
+            |lidx|::qualified_array_selector(src, prog, ts, fp) -> reject_array_selector(ir, pos),
             !case_ok -> |lcor|::err_expr_d(ir, 203, pos),
             lend -> read_argument_field(src, prog, ts, fp, pos, pid, rec_ty, is_deref, expected_ty, fidx, fw_k, owner_did, is_bits, ir),
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
@@ -5767,6 +5989,25 @@ machine lower_field_read_mode(
         };
         let idx_res: |lcor|::ExprResult = lower_selector_index(src, prog, ts, idx_i, base, ir);
         transition {
+            ety == |psi|::TY_ARRAY && idx_res.next_tok < 4093 && |lcor|::tok_kind(ts, idx_res.next_tok + 1) == |lex|::TOK_LBRACKET -> {
+                let cell: |lidx|::FieldElementIndex = |lidx|::nested_field_index(src, prog, ts, te, idx_res, pos, base, ir);
+                transition cell.value > 0 && cell.stride <= 65535 && cell.count <= 16777215 && cell.closing_bracket < |lex|::TOK_LAST {
+                    true ->
+                        |llfp|::emit_array_field_read(
+                            cell.closing_bracket + 1,
+                            pos,
+                            pid,
+                            cell.value,
+                            arr_off,
+                            cell.stride,
+                            cell.count,
+                            cell.element,
+                            expected_ty,
+                            ir
+                        ),
+                    _ -> |lcor|::err_expr_d(ir, 210, pos)
+                }
+            },
             te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 65535 && idx_res.val_id > 0 ->
                 finish_dar(src, prog, ts, idx_res.val_id, idx_res.next_tok, pos, pid, arr_off, stride, te.array_len, ety, expected_ty, base, ir),
             te.kind != |arena|::TYK_ARRAY -> |lcor|::err_expr_d(ir, 206, pos),
@@ -7951,7 +8192,24 @@ public machine lower_indirect_val_call(
         let is_fld: bool = !is_at && cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_DOT
             && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 2));
         let is_arr: bool = !is_at && !is_fld && cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACKET;
+        // A unit callback cannot return a reference into its arguments.
+        // A bare loan passed to a borrow parameter must survive the call.
+        let signature: |ptab|::Decl = prog.decls[cdid];
+        let slot: u64 = match cnt < signature.param_count && signature.first_param > 0 && signature.first_param < |arena|::MAX_PARAMS {
+            true -> signature.first_param + cnt,
+            _ -> 0
+        };
+        let parameter: u64 = match slot > 0 && slot < |arena|::MAX_PARAMS && prog.callables.ret_ty[cdid] == |psi|::TY_UNIT {
+            true -> prog.params[slot].type_id as u64,
+            _ -> 0
+        };
+        let loan: bool = parameter > 0 && parameter < |arena|::MAX_TYPES && prog.types[parameter].kind == |arena|::TYK_BORROW;
+        let bare: bool = cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COMMA || |lcor|::tok_kind(
+            ts,
+            cur + 1
+        ) == |lex|::TOK_RPAREN);
         let ar: |lcor|::ExprResult = match {
+            bare && loan && parameter < |arena|::MAX_TYPES -> lower_callback_loan(src, prog, ts, cur, base, parameter, pos, ir),
             is_at -> lower_borrow_expr(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
             is_fld -> lower_field_read_ex(src, prog, ts, cur, base, |psi|::TY_NONE, false, ir),
             is_arr -> |lidx|::lower_index_read(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
@@ -7963,6 +8221,33 @@ public machine lower_indirect_val_call(
         };
         transition ca > 0 {
             true -> collect_ind_args(src, prog, ts, ar.next_tok, f_vid, cdid, first_ca, cnt + 1, pos, base, expected_ty, ir),
+            _ -> |lcor|::err_expr_d(ir, 149, pos)
+        }
+    }
+    machine lower_callback_loan(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        parameter: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires parameter < |arena|::MAX_TYPES
+        terminates?
+    {
+        let wanted: u16 = |lcor|::resolve_type_entry_to_psi(prog, parameter);
+        let elem: u64 = prog.types[parameter].elem_ty as u64;
+        let referent: u16 = match elem > 0 && elem < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_psi(prog, elem),
+            _ -> |psi|::TY_NONE
+        };
+        let owner: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
+        transition owner > 0 && owner < |psi|::MAX_PLACES && referent != |psi|::TY_NONE && ir.places[owner].elem_type == referent && |psi|::is_borrow_type(wanted)
+                && |psi|::is_borrow_type(ir.places[owner].type_id) && (ir.places[owner].type_id == wanted || (ir.places[owner].type_id == |psi|::TY_BORROW_MUT
+                && wanted == |psi|::TY_BORROW)) {
+            true -> lower_borrow_arg(src, prog, ts, cur, wanted, base, ir),
             _ -> |lcor|::err_expr_d(ir, 149, pos)
         }
     }

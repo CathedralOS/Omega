@@ -549,13 +549,11 @@ public machine check_add_inst(
         // Retaining the weaker edge can evict the bound needed by later operations.
         match lim_v > 0 && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
             true -> |crel|::record_rel_le(dst, lim_v, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match lim_v > 0 && lim_strict {
             true -> |crel|::record_rel_lt(dst, lim_v, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         let a0_is_c: bool = a0 < |psi|::MAX_VALS && ir.vals[a0].def_inst > 0 && ir.vals[a0].def_inst < 1024 && ir.insts[ir.vals[a0].def_inst].op == |psi|::OP_CONST_INT;
         let a1_is_c: bool = a1 < |psi|::MAX_VALS && ir.vals[a1].def_inst > 0 && ir.vals[a1].def_inst < 1024 && ir.insts[ir.vals[a1].def_inst].op == |psi|::OP_CONST_INT;
@@ -564,18 +562,15 @@ public machine check_add_inst(
         let both_var: bool = !a0_is_c && !a1_is_c;
         match both_var && lo1.neg == 0 && lo1.mag >= 1 {
             true -> |crel|::record_rel_lt(a0, dst, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match both_var && lo0.neg == 0 && lo0.mag >= 1 {
             true -> |crel|::record_rel_lt(a1, dst, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match lo1.neg == 0 && lo1.mag == 1 && hi1.neg == 0 && hi1.mag == 1 && cs.rel_count > 0 {
             true -> propagate_add1_rel(ir, dst, a0, 0, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         transition both_var && lo1.neg == 0 {
             true -> rec_a0(dst, a0, a1, lo0, false, cs),
@@ -598,13 +593,11 @@ public machine check_add_inst(
                 let rhs: u64 = cs.rel_rhs[k];
                 match lhs > 0 && rhs > 0 && |crel|::same_val_source(ir, cs, lhs, a0) {
                     true -> |crel|::record_rel_le(dst, rhs, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 propagate_add1_rel(ir, dst, a0, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine rec_a0(
@@ -845,8 +838,7 @@ public machine check_sub_inst(
         let d1: u64 = ir.vals[a1].def_inst;
         transition d1 > 0 && d1 < 1024 {
             true -> chk_d1(ir, dst, a0, d1, cs),
-            _ -> {
-            }
+            _ -> {}
         }
         machine chk_d1(
             ir: @|psi|::TerminalMachine,
@@ -861,8 +853,7 @@ public machine check_sub_inst(
             let is_exact_sub: bool = i1.op == |psi|::OP_SUB_TRAP && i1.imm != |psi|::ARITH_WRAP && i1.imm != |psi|::ARITH_SAT;
             match is_exact_sub && i1.arg0 > 0 && i1.arg0 < 1024 && i1.arg1 > 0 && i1.arg1 < 1024 && |crel|::same_val_source(ir, cs, a0, i1.arg0) {
                 true -> |crel|::record_val_alias(dst, i1.arg1, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -875,8 +866,7 @@ public machine check_sub_inst(
         |crel|::record_rel_le(dst, a0, cs);
         match strict {
             true -> |crel|::record_rel_lt(dst, a0, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -2581,8 +2571,7 @@ public machine check_return_inst(
                     true -> {
                         cs.cur_ret_from_other_child = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             _ ->
@@ -2712,13 +2701,11 @@ public machine check_return_inst(
             true -> {
                 cs.cur_ret_from_child = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_CALL && cs.cur_ret_lt_guard_param != 255 {
             true -> try_fwd(prog, ir, di, ir.insts[di], multi_ret, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         true
         machine resolve_call_di(
@@ -2914,8 +2901,7 @@ public machine check_return_inst(
                                 _ -> 0
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             };
         }
@@ -2957,8 +2943,7 @@ public machine check_return_inst(
                     true -> {
                         cs.cur_ret_lt_guard_param = 255;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         true
@@ -2978,8 +2963,7 @@ public machine refine_shared_scalar_view(
     let dst: u64 = read.dst;
     transition pid > 0 && pid < |psi|::MAX_PLACES && dst > 0 && dst < |psi|::MAX_VALS && ir.places[pid].type_id == |psi|::TY_BORROW && ir.place_is_accessor[pid] == 0 {
         true -> view_place(prog, ir, pid, dst, read.type_id, idx, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine view_place(
         prog: @|pops|::ProgramArena,
@@ -3000,8 +2984,7 @@ public machine refine_shared_scalar_view(
         };
         transition loan > 0 && loan < 32 && |psi|::int_bit_width(target) > 0 {
             true -> follow_shared_view(prog, ir, ptr, idx, loan, dst, target, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine follow_shared_view(
@@ -3028,12 +3011,10 @@ public machine refine_shared_scalar_view(
                 transition {
                     ins.op == |psi|::OP_RECAST -> view_loan(prog, ir, ins, def, loan, dst, target, cs),
                     source > 0 -> follow_shared_view(prog, ir, source, def, loan, dst, target, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine view_loan(
@@ -3055,8 +3036,7 @@ public machine refine_shared_scalar_view(
                 || state == |cst|::LOAN_FROZEN) && (cs.loan_val[loan] as u64) == cast.arg0 && root > 0 && root <= ir.place_count && root < |psi|::MAX_PLACES
                 && source > 0 && source < |psi|::MAX_INSTS {
             true -> view_source(prog, ir, ir.insts[source], root, loan, dst, target, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine view_source(
@@ -3080,8 +3060,7 @@ public machine refine_shared_scalar_view(
             direct && base > 0 && base < |psi|::MAX_PLACES && borrow.op == |psi|::OP_BORROW && field == 65535 -> refine_interval(base, root_ty, dst, target, cs),
             direct && base > 0 && base < |psi|::MAX_PLACES && count <= 16 && field < count && base + field < |psi|::MAX_PLACES && (borrow.op == |psi|::OP_BORROW_FIELD || (borrow.op == |psi|::OP_REBORROW && root_ty == |psi|::TY_BORROW)) && borrow.arg1 == field ->
                 refine_interval(base + field, |psi|::strip_domains(prog, cs.loan_root_fty[loan]), dst, target, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine refine_interval(
@@ -3103,8 +3082,7 @@ public machine refine_shared_scalar_view(
             true -> {
                 _ = |cint|::set_val_bounds(dst, lo, hi, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -4219,8 +4197,7 @@ public machine check_divmod_inst(
             ok && is_mod && (!is_sig || nonnegative_division) -> |crel|::record_rel_lt(dst, a1, cs),
             ok && !is_mod && nonnegative_division && lo0.mag > 0 && lo1.mag >= 2 -> |crel|::record_rel_lt(dst, a0, cs),
             ok && !is_mod && nonnegative_division -> |crel|::record_rel_le(dst, a0, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         ok
     }
@@ -4465,6 +4442,10 @@ public machine check_bitwise_inst(
             true -> xor_hi1,
             _ -> cmax.mag
         };
+        // A nonnegative AND operand clears the sign bit and bounds every
+        // surviving bit. The result need not be <= the other (signed) operand.
+        let mask_left: bool = is_and && cs.val_lo_neg[a0] == 0 && cs.val_hi_neg[a0] == 0 && hi0 <= cmax.mag;
+        let mask_right: bool = is_and && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && hi1 <= cmax.mag;
         let exact_v: u64 = match {
             is_and -> lo0 & lo1,
             is_or -> lo0 | lo1,
@@ -4473,6 +4454,7 @@ public machine check_bitwise_inst(
         let rlo: |cint|::SmInt = match {
             both_const -> |cint|::SmInt { neg: 0, mag: exact_v },
             nonneg && is_and && and_lo <= and_hi -> |cint|::SmInt { neg: 0, mag: and_lo },
+            mask_left || mask_right -> |cint|::SmInt { neg: 0, mag: 0 },
             nonneg && is_or && or_lo <= or_hi -> |cint|::SmInt { neg: 0, mag: or_lo },
             nonneg && is_xor && xor_lo <= xor_hi -> |cint|::SmInt { neg: 0, mag: xor_lo },
             nonneg && is_and -> |cint|::SmInt { neg: 0, mag: 0 },
@@ -4483,6 +4465,8 @@ public machine check_bitwise_inst(
         let rhi: |cint|::SmInt = match {
             both_const -> |cint|::SmInt { neg: 0, mag: exact_v },
             nonneg && is_and -> |cint|::SmInt { neg: 0, mag: and_hi },
+            mask_left -> |cint|::SmInt { neg: 0, mag: hi0 },
+            mask_right -> |cint|::SmInt { neg: 0, mag: hi1 },
             nonneg && is_or -> |cint|::SmInt { neg: 0, mag: or_hi },
             nonneg && is_xor -> |cint|::SmInt { neg: 0, mag: xor_hi },
             _ -> cmax
@@ -4511,16 +4495,14 @@ public machine check_bitwise_inst(
                 |crel|::record_rel_le(dst, a0, cs);
                 |crel|::record_rel_le(dst, a1, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && nonneg && is_or {
             true -> {
                 |crel|::record_rel_le(a0, dst, cs);
                 |crel|::record_rel_le(a1, dst, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         ok
     }
@@ -4727,8 +4709,7 @@ public machine check_cast_inst(
             true -> {
                 cs.val_loan_id[dst] = cs.val_loan_id[a0];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             src_mask != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
@@ -4763,8 +4744,7 @@ public machine check_cast_inst(
         let stored: bool = |cint|::set_val_bounds(destination, lower, upper, state);
         match stored && !|psi|::is_float_type(source_type) && !|psi|::is_float_type(destination_type) {
             true -> |crel|::record_val_alias(destination, operand, state),
-            _ -> {
-            }
+            _ -> {}
         };
         stored
     }
@@ -5064,8 +5044,7 @@ public machine check_shift_inst(
         match {
             ok && ins.op == |psi|::OP_SHR && tight_ok && lo0.neg == 0 && lo0.mag > 0 && sh_lo > 0 -> |crel|::record_rel_lt(dst, a0, cs),
             ok && ins.op == |psi|::OP_SHR && tight_ok && lo0.neg == 0 -> |crel|::record_rel_le(dst, a0, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         ok
     }

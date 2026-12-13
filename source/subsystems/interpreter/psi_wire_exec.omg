@@ -360,16 +360,7 @@ public machine eval_simple_op(
             },
             56 -> do_slice_read(m, st, f, dst, rty, a0, v1, imm),
             63 -> do_slice_write(m, st, f, dst, rty, v0, a1, v1, imm),
-            11 ->
-                do_set(
-                    st,
-                    f,
-                    dst,
-                    match v0 == v1 {
-                        true -> 1,
-                        _ -> 0
-                    }
-                ),
+            11 -> compare_equal(st, f, dst, v0, v1, imm, false),
             12 -> compare_integer(st, f, dst, v0, v1, imm, false),
             13 -> compare_integer(st, f, dst, v0, v1, imm, true),
             14 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0 & v1)),
@@ -411,16 +402,7 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
         transition tag {
-            155 ->
-                do_set(
-                    st,
-                    f,
-                    dst,
-                    match v0 != v1 {
-                        true -> 1,
-                        _ -> 0
-                    }
-                ),
+            155 -> compare_equal(st, f, dst, v0, v1, imm, true),
             156 ->
                 do_set(
                     st,
@@ -874,6 +856,74 @@ public machine eval_simple_op(
         };
         |pw_cod|::set_vec_hi(st, f, dst, phi);
         true
+    }
+    machine compare_equal(
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        left: u64,
+        right: u64,
+        descriptor: u64,
+        negate: bool
+    ) -> bool
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+    {
+        transition {
+            descriptor != |pw_evl|::CMP_BYTE_SLICES -> save(state, frame, destination, left == right, negate),
+            left >= 64 && left <= |pw_cod|::PSI_MAX_MEM - 16 && right >= 64 && right <= |pw_cod|::PSI_MAX_MEM - 16 -> {
+                let a: u64 = |pw_cod|::mem_read_le(state, left, 8);
+                let b: u64 = |pw_cod|::mem_read_le(state, right, 8);
+                let n: u64 = |pw_cod|::mem_read_le(state, left + 8, 8);
+                let m: u64 = |pw_cod|::mem_read_le(state, right + 8, 8);
+                transition valid_window(a, n) && valid_window(b, m) {
+                    true -> {
+                        let equal: bool = n == m && same_bytes(state, a, b, n);
+                        save(state, frame, destination, equal, negate)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+        machine same_bytes(
+            state: @|pw_cod|::PsiExecState,
+            a: u64,
+            b: u64,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> true,
+                a < |pw_cod|::PSI_MAX_MEM && b < |pw_cod|::PSI_MAX_MEM && state.mem[a] == state.mem[b] -> same_bytes(state, a + 1, b + 1, remaining - 1),
+                _ -> false
+            }
+        }
+        machine valid_window(
+            start: u64,
+            length: u64
+        ) -> bool {
+            length == 0 || (start >= 64 && start <= |pw_cod|::PSI_MAX_MEM && length <= |pw_cod|::PSI_MAX_MEM - start)
+        }
+        machine save(
+            state: @mutable |pw_cod|::PsiExecState,
+            frame: u64,
+            destination: u64,
+            equal: bool,
+            negate: bool
+        ) -> bool
+            requires frame < |pw_cod|::PSI_MAX_FRAMES
+        {
+            do_set(
+                state,
+                frame,
+                destination,
+                match equal != negate {
+                    true -> 1,
+                    _ -> 0
+                }
+            )
+        }
     }
     machine compare_integer(
         state: @mutable |pw_cod|::PsiExecState,

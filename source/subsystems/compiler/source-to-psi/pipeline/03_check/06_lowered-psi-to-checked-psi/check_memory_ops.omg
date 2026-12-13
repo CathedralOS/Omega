@@ -445,8 +445,7 @@ public machine check_native_upgrade_mut_inst(
             true -> {
                 cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_loan_id[dst] = clid;
         cs.val_lo[dst] = 0;
@@ -1491,12 +1490,10 @@ public machine check_recast_inst(
                     true -> {
                         cs.loan_field_written[lid as u64] = 3;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         // Recasts keep the incoming extent. Index bounds alone do not establish a root-relative byte range.
         match lid > 0 && lid < 32 {
@@ -1504,8 +1501,7 @@ public machine check_recast_inst(
                 cs.val_recast_lo[dst] = cs.loan_byte_lo[lid as u64];
                 cs.val_recast_hi[dst] = cs.loan_byte_hi[lid as u64];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 0 }, cs)
     }
@@ -1644,8 +1640,7 @@ public machine check_byte_view_inst(
                     true -> {
                         cs.slice_len_val[hdr_pid] = dst;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: view_lo }, |cint|::SmInt { neg: 0, mag: view_hi }, cs)
             }
@@ -2034,8 +2029,7 @@ public machine check_float_bin_inst(
             true -> {
                 cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
@@ -2687,8 +2681,7 @@ public machine check_fcvt_inst(
                     true -> {
                         cs.val_alias[dst] = pv as u16;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok_b
             }
@@ -2793,6 +2786,27 @@ public machine check_fclass_inst(
     }
 }
 
+// Compare the input represented by a whole view, even when a call materialized
+// a fresh descriptor. A subrange never identifies the original byte sequence.
+machine whole_byte_input(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    before: u64
+) -> u64 {
+    let definition: u64 = |psi|::defining_inst(ir, value, before);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_MAKE_SLICE {
+        true -> {
+            let view: |psi|::Inst = ir.insts[definition];
+            let backing: u64 = observed_byte_backing(ir, view.arg0, definition);
+            match backing > 0 && backing < |psi|::MAX_PLACES && ir.borrowed_array_params[backing] && view.imm == ir.places[backing].field_count {
+                true -> backing,
+                _ -> 0
+            }
+        },
+        _ -> |cint|::val_read_place(ir, value)
+    }
+}
+
 // A preceding observation is evidence only where the CFG establishes its Boolean result. Two denotes an unknown Boolean.
 public machine known_observation(
     ir: @|psi|::TerminalMachine,
@@ -2809,7 +2823,7 @@ public machine known_observation(
             let prior: |psi|::Inst = ir.insts[i];
             let v: u64 = prior.dst;
             let proven: bool = prior.op == |psi|::OP_BYTE_OBS && prior.imm == bit && v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0
-                && cs.val_lo[v] <= 1 && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && |cint|::val_read_place(ir, prior.arg0) == place;
+                && cs.val_lo[v] <= 1 && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && whole_byte_input(ir, prior.arg0, i) == place;
             transition proven && v < |psi|::MAX_VALS {
                 true -> cs.val_lo[v],
                 _ -> known_observation(ir, cs, place, bit, i)
@@ -2892,17 +2906,13 @@ public machine update_byte_inputs(
 {
     transition {
         ins.op == |psi|::OP_ASSUME && idx > 1 && (ir.inst_flags[idx] & |psi|::INST_FIELD_ASSUMPTION) == 0 -> remember(prog, ir, ins.arg0, idx - 1, cs),
-        cs.ascii_inputs == 0 && cs.nonul_inputs == 0 -> {
-        },
+        cs.ascii_inputs == 0 && cs.nonul_inputs == 0 -> {},
         ins.op == |psi|::OP_INDEX_WRITE && ins.imm == 0 && ins.type_id == |psi|::TY_U8 && ins.dst > 0 && ins.dst < 64 && ir.borrowed_array_params[ins.dst] ->
             write_byte(ins, cs),
         // An ordinary non-asm call with only read-only arguments has no route to mutate an exclusively lent input.
-        |cint|::read_only_call(prog, ir, cs, ins) -> {
-        },
-        ins.op == |psi|::OP_STORE && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL -> {
-        },
-        ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_NOP || |psi|::observed_place_unchanged(ir, idx, idx + 1) -> {
-        },
+        |cint|::read_only_call(prog, ir, cs, ins) -> {},
+        ins.op == |psi|::OP_STORE && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL -> {},
+        ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_NOP || |psi|::observed_place_unchanged(ir, idx, idx + 1) -> {},
         _ -> {
             cs.ascii_inputs = 0;
             cs.nonul_inputs = 0;
@@ -2944,15 +2954,13 @@ public machine update_byte_inputs(
             true -> {
                 cs.ascii_inputs = cs.ascii_inputs & (~bit);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match !(known && v < |psi|::MAX_VALS && cs.val_lo[v] > 0) {
             true -> {
                 cs.nonul_inputs = cs.nonul_inputs & (~bit);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -3147,10 +3155,14 @@ public machine check_byte_obs_inst(
             true -> |cown|::bobs_lookup(cs, view_key, ins.imm),
             _ -> 2
         };
-        let place: u64 = |cint|::val_read_place(ir, a0);
+        let place: u64 = whole_byte_input(ir, a0, idx);
         // Only a shared input with a fixed binding denotes the same bytes across arbitrary control flow.
+        let input_type: u16 = match place > 0 && place < |psi|::MAX_PLACES {
+            true -> |psi|::strip_domains(prog, ir.places[place].type_id),
+            _ -> |psi|::TY_NONE
+        };
         let fixed_input: bool = place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].mutable_flag == 0
-            && |psi|::strip_domains(prog, ir.places[place].type_id) == |psi|::TY_SLICE && ir.places[place].elem_type == |psi|::TY_U8;
+            && ir.places[place].elem_type == |psi|::TY_U8 && (input_type == |psi|::TY_SLICE || (input_type == |psi|::TY_BORROW && ir.borrowed_array_params[place]));
         let raw_known: u64 = match fixed_input {
             true -> known_observation(ir, cs, place, ins.imm, idx),
             _ -> 2

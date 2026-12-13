@@ -1164,6 +1164,10 @@ public machine fresh_val_key(
     }
 }
 
+// Fresh storage keys stay below this range. An unchanged aggregate can
+// retain the identity of its defining value across a local store.
+public const VALUE_KEY_BASE: u64 = |crel|::VALUE_KEY_BASE;
+
 public machine val_key_of(
     cs: @|cst|::CheckState,
     v: u64
@@ -1172,7 +1176,7 @@ public machine val_key_of(
         true ->
             match cs.val_key[v] != 0 {
                 true -> cs.val_key[v],
-                _ -> ((32768 + v) as u16)
+                _ -> ((VALUE_KEY_BASE + v) as u16)
             },
         _ -> 0
     }
@@ -4483,9 +4487,36 @@ public machine bind_read_place(
             op == |psi|::OP_DEREF_FIELD_READ && pid > 0 && pid < |psi|::MAX_PLACES && f_idx < ir.places[pid].field_count && f_idx < 128 ->
                 resolve_slot(ir, vid, pid, f_idx, cs),
             op == |psi|::OP_SLICE_LEN && pid > 0 && pid < |psi|::MAX_PLACES -> sync_slice_len(ir, vid, pid, cs),
+            op == |psi|::OP_STRIP_DOMAIN && ir.insts[di].dst == vid && pid > 0 && pid < |psi|::MAX_VALS && |psi|::int_bit_width(ir.vals[vid].type_id) > 1 ->
+                bind_stripped_parameter(ir, vid, pid, di, cs),
             (op == |psi|::OP_CAST || op == |psi|::OP_EMBED) && pid > 0 && pid < 1024 -> unwrap_cast(ir, vid, pid, cs),
             _ -> {}
         }
+    }
+    // The strip retains the integer carrier. Restrict back-propagation to
+    // an immutable by-value parameter so a later write cannot reuse the guard.
+    machine bind_stripped_parameter(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        source: u64,
+        before: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires vid < |psi|::MAX_VALS, source < |psi|::MAX_VALS
+    {
+        let definition: u64 = |psi|::defining_inst(ir, source, before);
+        let place: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_READ {
+            true -> ir.insts[definition].arg0,
+            _ -> 0
+        };
+        match place > 0 && place <= ir.place_count && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].mutable_flag == 0
+                && ir.places[place].type_id == ir.vals[source].type_id && cs.val_known[source] == 1 && cs.val_key[vid] == val_key_of(cs, source) {
+            true -> {
+                tighten_val_pair(ir, vid, source, cs);
+                resolve_slot(ir, source, place, 0, cs);
+            },
+            _ -> {}
+        };
     }
     machine resolve_deref_read_slot(
         ir: @|psi|::TerminalMachine,

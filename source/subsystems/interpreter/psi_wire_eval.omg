@@ -11,6 +11,9 @@ use execution_layouts.omg as layouts;
 // An omitted extent must fit in the slot that alloc_places will reserve.
 const DEFAULT_PLACE_BYTES: u64 = 16;
 
+// Equality has a Boolean result, so preserve the operand kind in its immediate.
+public const CMP_BYTE_SLICES: u64 = 1;
+
 public machine r_scalar_type(
     buf: @mutable |pw_cod|::PsiBuffer
 ) -> |pw_cod|::ReadTy {
@@ -726,8 +729,8 @@ public machine append_checked_ir_to_psi(
         requires bslot < |pw_cod|::PSI_MAX_BLKS, m.op_count < |pw_cod|::PSI_MAX_OPS - 1
     {
         let oslot: u64 = m.op_count + 1;
-        let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == 24 || inst.op == 59 || inst.op == 60 || inst.op == 96 || inst.op == 97
-            || inst.op == 104;
+        let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == |psi|::OP_CMP_EQ || inst.op == |psi|::OP_CMP_NEQ || inst.op == 24 || inst.op == 59
+            || inst.op == 60 || inst.op == 96 || inst.op == 97 || inst.op == 104;
         let a0_ty: u16 = match a0_is_val {
             true -> operand_type(prog, ir, inst.arg0),
             _ -> |psi|::TY_NONE
@@ -746,7 +749,14 @@ public machine append_checked_ir_to_psi(
             _ -> 0u64
         };
         let eff_rty: u16 = resolve_eff_rty(prog, ir, inst);
-        let raw_imm: u64 = compute_raw_imm(prog, ir, cs, inst, a0_ty, a0_is_bor_ptr, eff_rty);
+        let raw_imm: u64 = match inst.op == |psi|::OP_CMP_EQ || inst.op == |psi|::OP_CMP_NEQ {
+            true ->
+                match a0_ty == |psi|::TY_SLICE && operand_type(prog, ir, inst.arg1) == |psi|::TY_SLICE {
+                    true -> CMP_BYTE_SLICES,
+                    _ -> 0
+                },
+            _ -> compute_raw_imm(prog, ir, cs, inst, a0_ty, a0_is_bor_ptr, eff_rty)
+        };
         let is_move_field: bool = inst.op == |psi|::OP_MOVE && inst.arg1 != |psi|::FIELD_WHOLE;
         let is_agg_field_op: bool = (inst.op == 14 || inst.op == 15 || inst.op == 31 || inst.op == 32 || is_move_field) && |pw_cod|::is_agg_ir_type_id(eff_rty)
             && !|psi|::is_data_type(eff_rty) && (raw_imm & 9223372036854775808u64) == 0;
@@ -2288,8 +2298,36 @@ public machine reserve_frame(
     };
     transition pb <= |pw_cod|::PSI_MAX_SLOTS && shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb && vb <= |pw_cod|::PSI_MAX_SLOTS && shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb
             && mem_base <= |pw_cod|::PSI_MAX_MEM {
-        true -> alloc_places(m, st, mid, f, pb, vb, shape, 0, mem_base),
+        true -> {
+            let allocated: bool = alloc_places(m, st, mid, f, pb, vb, shape, 0, mem_base);
+            match allocated {
+                true -> {
+                    // Reused frame storage can contain a previous activation's
+                    // fields anywhere in the allocation, including array tails.
+                    let end: u64 = st.frame_mem_end[f] as u64;
+                    clear_frame_bytes(st, mem_base, end);
+                },
+                _ -> {}
+            };
+            allocated
+        },
         _ -> false
+    }
+    machine clear_frame_bytes(
+        st: @mutable |pw_cod|::PsiExecState,
+        pos: u64,
+        end: u64
+    )
+        requires pos <= |pw_cod|::PSI_MAX_MEM
+        terminates by |pw_cod|::PSI_MAX_MEM - pos
+    {
+        transition pos < end && pos < |pw_cod|::PSI_MAX_MEM {
+            true -> {
+                st.mem[pos] = 0;
+                clear_frame_bytes(st, pos + 1, end)
+            },
+            _ -> {}
+        }
     }
     machine alloc_places(
         m: @|pw_cod|::PsiModule,
@@ -2345,7 +2383,6 @@ public machine reserve_frame(
         let slot_p: u64 = pb + pid;
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS && alloc_sz <= |pw_cod|::PSI_MAX_MEM - cur_mem {
             true -> {
-                |pw_cod|::mem_write_le(st, cur_mem, 8, 0);
                 write_place_slot(st, slot_p, cur_mem as u32, psz as u32);
                 alloc_places(m, st, mid, f, pb, vb, shape, pid + 1, cur_mem + alloc_sz)
             },
@@ -2373,6 +2410,7 @@ public machine reserve_frame(
             st.place_offs[s] = off;
             st.place_sizes[s] = sz;
             st.place_is_ptr[s] = 0;
+            st.places_hi[s] = 0;
         }
     }
     machine end_of(

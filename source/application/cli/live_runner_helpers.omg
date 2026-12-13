@@ -883,11 +883,11 @@ public machine report_project_failure(
 {
     let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
     let site: |diag|::SourceSite = project_site(pool, failure.position);
-    let src: @[u8] = match pool.len <= |pl_pool|::POOL_CAP {
-        true -> @pool.buf[0..pool.len],
-        _ -> ""
+    // Keep the project borrow inside the arm that proves its bounds.
+    match pool.len <= |pl_pool|::POOL_CAP {
+        true -> report_err_compiler_fail(cmd_name, path, @pool.buf[0..pool.len], fallback_stage, failure.code, site.offset, ts, prog, ir, cs),
+        _ -> report_err_compiler_fail(cmd_name, path, "", fallback_stage, failure.code, site.offset, ts, prog, ir, cs)
     };
-    report_err_compiler_fail(cmd_name, path, src, fallback_stage, failure.code, site.offset, ts, prog, ir, cs);
     match site.found {
         true -> {
             write_project_site(pool, site.file, failure.position);

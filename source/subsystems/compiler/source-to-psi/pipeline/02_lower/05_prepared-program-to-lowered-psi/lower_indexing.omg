@@ -1490,7 +1490,25 @@ machine lower_contract_plain_leaf(
         terminates?
     {
         transition subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DATA {
-            true -> try_data_field(src, prog, i, pos, len, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir),
+            true -> {
+                // Only a bare name can refer to an index parameter. Explicit
+                // self.field projections go directly to try_data_field.
+                let owner: |ptab|::Decl = prog.decls[subst_did];
+                let template: u64 = match owner.mono_origin_decl > 0 {
+                    true -> owner.mono_origin_decl,
+                    _ -> subst_did
+                };
+                transition (owner.flags & |arena|::FLAG_IS_SUM) != 0 && template > 0 && template < |arena|::MAX_DECLS && const_param_slot(
+                        src,
+                        prog,
+                        template,
+                        pos,
+                        len
+                    ) > 0 {
+                    true -> try_const(src, prog, i, pos, len, exp_ty, owner.file_id, subst_did, rval_sub, ir),
+                    _ -> try_data_field(src, prog, i, pos, len, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
+                }
+            },
             _ -> try_param_arg(src, prog, i, pos, len, exp_ty, subst_did, subst_ca, rval_sub, ir)
         }
     }
@@ -1589,6 +1607,39 @@ machine lower_contract_plain_leaf(
         }
     }
 
+    // bind_sum_value begins an arm with CASE_PAYLOAD / STORE pairs. A
+    // requirement about the matched field also constrains that binder, but
+    // never an unrelated place that happens to have the field's name.
+    machine bound_payload_place(
+        ir: @|psi|::TerminalMachine,
+        subject: u64,
+        tag: u64,
+        offset: u64,
+        field_type: u16,
+        index: u64
+    ) -> u64
+        terminates by index
+    {
+        transition ir.cur_blk > 0 && ir.cur_blk_start > 0 && index > ir.cur_blk_start && index > 1 && index < |psi|::MAX_INSTS {
+            true -> {
+                let inst: |psi|::Inst = ir.insts[index];
+                let payload: |psi|::Inst = ir.insts[index - 1];
+                let place: u64 = inst.dst;
+                let binding: bool = inst.op == |psi|::OP_STORE && place > 0 && place != subject && place <= ir.place_count && place < |psi|::MAX_PLACES
+                    && ir.places[place].kind == |psi|::PLACE_LOCAL && ir.places[place].name_start == inst.src_tok && inst.src_tok == payload.src_tok
+                    && payload.op == |psi|::OP_CASE_PAYLOAD && payload.arg0 == subject && payload.arg1 == tag && payload.dst > 0 && payload.dst == inst.arg0
+                    && payload.type_id == inst.type_id && inst.type_id == ir.places[place].type_id;
+                transition {
+                    binding && payload.imm == offset && payload.type_id == field_type -> place,
+                    binding -> bound_payload_place(ir, subject, tag, offset, field_type, index - 2),
+                    inst.op != |psi|::OP_STORE && (inst.op == |psi|::OP_GET_TAG || inst.op == |psi|::OP_CASE_PAYLOAD || |psi|::observed_place_unchanged(ir, index, index + 1)) ->
+                        bound_payload_place(ir, subject, tag, offset, field_type, index - 1),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
     machine try_data_field(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -1606,12 +1657,9 @@ machine lower_contract_plain_leaf(
         terminates?
     {
         let is_sum: bool = data_did > 0 && data_did < |arena|::MAX_DECLS && (prog.decls[data_did].flags & |arena|::FLAG_IS_SUM) != 0;
-        let lp: u64 = match is_sum {
-            true -> |lcor|::lookup_place(src, ir, pos, len),
-            _ -> 0
-        };
+        // A caller local with the same spelling cannot witness a payload
+        // invariant. The selected variant and the subject own that field.
         transition {
-            lp > 0 && lp < 128 -> emit_local_rd(prog, i + 1, lp, exp_ty, pos, ir),
             is_sum && data_did > 0 && data_did < |arena|::MAX_DECLS && pid > 0 && pid < |psi|::MAX_PLACES ->
                 try_sum_df(src, prog, i, pos, len, exp_ty, data_did, pid, ir),
             !is_sum -> try_rec_df(src, prog, i, pos, len, exp_ty, data_did, pid, res_vid, rval_sub, ir),
@@ -1707,12 +1755,17 @@ machine lower_contract_plain_leaf(
                     true -> m.type_id,
                     _ -> |llfp|::resolve_type_in_file(src, prog, 0, m.type_start, m.type_len)
                 };
-                let pvid: u64 = match eq && pty != |psi|::TY_NONE {
+                let binder: u64 = match eq && pty != |psi|::TY_NONE && ir.contract_leaf_base == 0 && ir.contract_off_base == 0 {
+                    true -> bound_payload_place(ir, pid, v.tag as u64, m.byte_offset, pty, ir.inst_count),
+                    _ -> 0
+                };
+                let pvid: u64 = match eq && pty != |psi|::TY_NONE && binder == 0 {
                     true -> |lcor|::emit_val_inst_local(|psi|::OP_CASE_PAYLOAD, pty, pid, v.tag as u64, m.byte_offset, pos, ir),
                     _ -> 0
                 };
-                transition eq && pvid > 0 && pvid < |psi|::MAX_VALS {
-                    true -> ret_res(prog, i + 1, pvid, exp_ty, pos, ir),
+                transition {
+                    binder > 0 && binder < |psi|::MAX_PLACES -> emit_local_rd(prog, i + 1, binder, exp_ty, pos, ir),
+                    eq && pvid > 0 && pvid < |psi|::MAX_VALS -> ret_res(prog, i + 1, pvid, exp_ty, pos, ir),
                     _ -> walk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, v, pk + 1)
                 }
             }
@@ -4235,7 +4288,13 @@ public machine lower_slice_arg(
         terminates?
     {
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
-        transition pid > 0 && pid < 128 && (ir.places[pid].type_id == |psi|::TY_SLICE || ir.places[pid].type_id == |psi|::TY_ARRAY) {
+        // A range on a readable fixed-array parameter forms the same shared
+        // view as an explicit borrow. Keep the original backing place for
+        // range and loan checks. A qualified array needs explicit removal.
+        let borrowed_array: bool = !want_mut && pid > 0 && pid < |psi|::MAX_PLACES && ir.borrowed_array_params[pid] && ir.places[pid].kind == |psi|::PLACE_PARAM
+            && (ir.places[pid].type_id == |psi|::TY_BORROW || ir.places[pid].type_id == |psi|::TY_BORROW_MUT);
+        transition pid > 0 && pid < |psi|::MAX_PLACES && (ir.places[pid].type_id == |psi|::TY_SLICE || ir.places[pid].type_id == |psi|::TY_ARRAY
+                || borrowed_array) {
             true -> dispatch_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
             _ -> pass_through_slice(src, prog, ts, i, want_mut, pos, base, ir)
         }
@@ -4960,16 +5019,26 @@ public machine resolve_field_path(
         let carrier_type: u16 = |psi|::strip_domains(prog, cur_ty);
         let is_rec: bool = |psi|::is_data_type(carrier_type) || |psi|::is_layout_storage_type(carrier_type);
         let is_dot: bool = cur < 4093 && is_rec && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 1));
-        let is_arr_k: bool = cur < 4092 && carrier_type == |psi|::TY_ARRAY && array_type_entry > 0 && array_type_entry < |arena|::MAX_TYPES && |lcor|::tok_kind(
+        let indexing: bool = cur < 4092 && carrier_type == |psi|::TY_ARRAY && array_type_entry > 0 && array_type_entry < |arena|::MAX_TYPES && |lcor|::tok_kind(
             ts,
             cur
-        ) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_INT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_RBRACKET;
+        ) == |lex|::TOK_LBRACKET;
+        let blocked: bool = indexing && (qualified_array_member(src, prog, last_mslot) || qualified_row(src, prog, last_mslot, array_type_entry));
+        // Keep every leading literal together with a computed selector.
+        // Consuming only the literals loses the member's outer extents.
+        let computed_column: bool = indexing && cur < 4092 && has_computed_selector(ts, cur + 3);
+        let is_arr_k: bool = indexing && !blocked && !computed_column && cur < 4092 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_INT && |lcor|::tok_kind(
+            ts,
+            cur + 2
+        ) == |lex|::TOK_RBRACKET;
         transition {
             is_dot -> step(src, prog, ts, start_i, cur, carrier_type, |lcor|::resolve_ls_or_data_did(prog, carrier_type), leaf_acc, off_acc, in_arr, base),
+            // Leave the selector visible until the collection's qualification
+            // has been checked, even for an index known at compile time.
             is_arr_k -> step_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, last_mslot, array_type_entry, base),
             _ ->
                 |lcor|::FieldPathResult {
-                    ok: cur > start_i && cur_ty != |psi|::TY_NONE,
+                    ok: !blocked && cur > start_i && cur_ty != |psi|::TY_NONE,
                     next_tok: cur,
                     leaf_slot: leaf_acc,
                     byte_off: off_acc,
@@ -5033,6 +5102,53 @@ public machine resolve_field_path(
                     member_slot: 0,
                     ..
                 }
+        }
+    }
+    machine has_computed_selector(
+        ts: @|lex|::TokenStream,
+        cur: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cur >= 4093 || |lcor|::tok_kind(ts, cur) != |lex|::TOK_LBRACKET -> false,
+            |lcor|::tok_kind(ts, cur + 1) != |lex|::TOK_INT || |lcor|::tok_kind(ts, cur + 2) != |lex|::TOK_RBRACKET -> true,
+            _ -> has_computed_selector(ts, cur + 3)
+        }
+    }
+    // A subarray's domain may be absent from its interned layout. Check
+    // each collection's own 'in' while preserving scalar element policies.
+    machine qualified_row(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        array_type: u64
+    ) -> bool
+        terminates?
+    {
+        transition slot > 0 && slot < |arena|::MAX_MEMBERS && array_type > 0 && array_type < |arena|::MAX_TYPES {
+            true -> {
+                let member: |ptab|::Member = prog.members[slot];
+                inspect_child(src, prog, prog.types[array_type].elem_ty as u64, member.type_start, member.type_len)
+            },
+            _ -> false
+        }
+    }
+    machine inspect_child(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        inner: u64,
+        start: u64,
+        len: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            inner == 0 || inner >= |arena|::MAX_TYPES || prog.types[inner].kind != |arena|::TYK_ARRAY -> false,
+            len < 2 || start >= src.length -> true,
+            |ptab|::canon_is_ws_b(src[start]) -> inspect_child(src, prog, inner, start + 1, len - 1),
+            src[start] != 91 || |psi|::find_in_kw_offset(src, start + 1, len - 1) != 0 -> true,
+            _ -> inspect_child(src, prog, prog.types[inner].elem_ty as u64, start + 1, len - 1)
         }
     }
     machine step_arr(
@@ -5134,6 +5250,111 @@ public machine resolve_field_path(
     }
 }
 
+public data FieldElementIndex [copy] {
+    value: u64;
+    closing_bracket: u64;
+    element: u16;
+    stride: u64;
+    count: u64;
+}
+
+// Keep the field's byte offset in its enclosing record. Validate each
+// selector before folding it into a flat index. A check against only
+// the final count would let a bad column alias the next row.
+public machine nested_field_index(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    outer: |ptab|::TypeEntry,
+    row: |lcor|::ExprResult,
+    position: u64,
+    base: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> FieldElementIndex
+    terminates?
+{
+    transition outer.kind == |arena|::TYK_ARRAY && outer.array_len > 0 && outer.array_len <= 16777215 && row.val_id > 0 && row.type_id == |psi|::TY_U64
+            && |lcor|::prove_array_column(row.val_id, outer.array_len, position, body) {
+        true -> advance(source, program, tokens, outer, row.val_id, outer.array_len, row.next_tok, base, body),
+        _ -> FieldElementIndex { .. }
+    }
+    machine advance(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        parent: |ptab|::TypeEntry,
+        prefix: u64,
+        extent: u64,
+        bracket: u64,
+        base: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> FieldElementIndex
+        terminates?
+    {
+        let inner_slot: u64 = parent.elem_ty as u64;
+        transition inner_slot > 0 && inner_slot < |arena|::MAX_TYPES && prefix > 0 && extent > 0 && extent <= 16777215 && bracket < 4092 && |lcor|::tok_kind(
+                tokens,
+                bracket
+            ) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(tokens, bracket + 1) == |lex|::TOK_LBRACKET {
+            true -> {
+                let inner: |ptab|::TypeEntry = program.types[inner_slot];
+                let count: u64 = match inner.kind == |arena|::TYK_ARRAY && inner.array_len > 0 && inner.array_len <= 16777215 && parent.array_len > 0
+                        && parent.array_len <= 16777215 && inner.byte_size > 0 && inner.byte_size <= 134217720 && parent.byte_size == inner.byte_size * parent.array_len {
+                    true -> extent * inner.array_len,
+                    _ -> 0
+                };
+                let index: |lcor|::ExprResult = match count > 0 && count <= 16777215 {
+                    true -> lower_idx_expr(source, program, tokens, bracket + 2, base, body),
+                    _ -> |lcor|::ExprResult { .. }
+                };
+                let pos: u64 = |lcor|::tok_abs_start(tokens, bracket + 2, base);
+                let flat: u64 = match index.val_id > 0 && index.type_id == |psi|::TY_U64 && index.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+                        tokens,
+                        index.next_tok
+                    ) == |lex|::TOK_RBRACKET && |lcor|::prove_array_column(index.val_id, inner.array_len, pos, body) {
+                    true -> |lcor|::emit_flat_2d_idx(prefix, index.val_id, inner.array_len, 1, pos, body),
+                    _ -> 0
+                };
+                let slot: u64 = inner.elem_ty as u64;
+                transition {
+                    flat == 0 || slot == 0 || slot >= |arena|::MAX_TYPES -> FieldElementIndex { .. },
+                    program.types[slot].kind == |arena|::TYK_ARRAY -> advance(source, program, tokens, inner, flat, count, index.next_tok, base, body),
+                    _ -> scalar(program, inner, slot, flat, count, index.next_tok)
+                }
+            },
+            _ -> FieldElementIndex { .. }
+        }
+    }
+    machine scalar(
+        program: @|pops|::ProgramArena,
+        inner: |ptab|::TypeEntry,
+        slot: u64,
+        flat: u64,
+        count: u64,
+        closing_bracket: u64
+    ) -> FieldElementIndex
+        requires slot < |arena|::MAX_TYPES
+        terminates?
+    {
+        let element: u16 = |lcor|::resolve_type_entry_to_psi(program, slot);
+        let carrier: u16 = |psi|::strip_domains(program, element);
+        let stride: u64 = |psi|::scalar_byte_size(carrier);
+        transition (|psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier) || carrier == |psi|::TY_BOOL) && (|psi|::type_domain_mask(
+                program,
+                element
+            ) & (~7u64)) == 0 && stride > 0 && stride <= 8 && inner.array_len <= 16777215 && inner.byte_size == stride * inner.array_len {
+            true -> FieldElementIndex {
+                    value: flat,
+                    closing_bracket: closing_bracket,
+                    element: element,
+                    stride: stride,
+                    count: count
+                },
+            _ -> FieldElementIndex { .. }
+        }
+    }
+}
+
 // Standalone array index read `arr[idx_expr]` -> OP_INDEX_READ.
 // Index expression lowerer shared by `arr[idx]` and `rec.arr[idx]`:
 // accepts leaf or `rec.field` atoms on either side of any u64 arithmetic/bitwise binop.
@@ -5163,19 +5384,12 @@ public machine lower_idx_expr(
         terminates?
     {
         let is_paren: bool = j < 4092 && |lcor|::tok_kind(ts, j) == |lex|::TOK_LPAREN;
-        let is_fld: bool = j < 4093 && |lcor|::tok_kind(ts, j) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(
-            ts,
-            j + 2
-        ) == |lex|::TOK_IDENT;
-        let is_int_lit: bool = |lcor|::tok_kind(ts, j) == |lex|::TOK_INT;
-        let expected: u16 = match is_int_lit {
-            true -> |psi|::TY_U64,
-            _ -> |psi|::TY_NONE
-        };
-        let raw: |lcor|::ExprResult = match {
-            is_paren -> lower_idx_paren(src, prog, ts, j + 1, base, ir),
-            is_fld -> lower_idx_field(src, prog, ts, j, base, ir),
-            _ -> lower_runtime_index_leaf(src, prog, ts, j, base, expected, ir)
+        let raw: |lcor|::ExprResult = match is_paren {
+            true -> {
+                let grouped: |lcor|::ExprResult = lower_idx_paren(src, prog, ts, j + 1, base, ir);
+                remove_index_policy(src, prog, ts, grouped, base, ir)
+            },
+            _ -> index_operand(src, prog, ts, j, base, |psi|::TY_NONE, ir)
         };
         let cast_ok: bool = raw.val_id > 0 && raw.next_tok < 4093 && |lcor|::tok_kind(ts, raw.next_tok) == |lex|::TOK_AS && |lcor|::tok_kind(
             ts,
@@ -5183,10 +5397,55 @@ public machine lower_idx_expr(
         ) == |lex|::TOK_IDENT;
         let need_widen: bool = raw.val_id > 0 && !cast_ok && raw.type_id != |psi|::TY_U64 && raw.type_id != |psi|::TY_BOOL && |psi|::int_bit_width(raw.type_id) > 0;
         transition {
+            raw.val_id > 0 && |psi|::type_domain_mask(prog, raw.type_id) != 0 -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, |lcor|::tok_abs_start(ts, j, base));
+                |lcor|::ExprResult { .. }
+            },
             cast_ok -> cast_idx_u64(src, ts, raw, base, ir),
             need_widen -> widen_idx_u64(ts, raw, base, ir),
             raw.val_id > 0 && raw.type_id == |psi|::TY_U64 -> raw,
             _ -> |lcor|::err_expr_d(ir, 160, |lcor|::tok_abs_start(ts, j, base))
+        }
+    }
+    machine index_operand(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        j: u64,
+        base: u64,
+        expected: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let kind: u16 = |lcor|::tok_kind(ts, j);
+        let is_fld: bool = j < 4093 && kind == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, j + 2) == |lex|::TOK_IDENT;
+        // Infer only a literal's integer width. Named operands retain their
+        // declared policy until the operator checks both sides.
+        let leaf_ty: u16 = match kind == |lex|::TOK_INT {
+            true -> |llfp|::integer_literal_carrier(src, prog, ts, j, base, expected, ir),
+            _ -> |psi|::TY_NONE
+        };
+        let raw: |lcor|::ExprResult = match is_fld {
+            true -> lower_idx_field(src, prog, ts, j, base, ir),
+            _ -> lower_runtime_index_leaf(src, prog, ts, j, base, leaf_ty, ir)
+        };
+        remove_index_policy(src, prog, ts, raw, base, ir)
+    }
+    machine remove_index_policy(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        raw: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let i: u64 = raw.next_tok;
+        transition raw.val_id > 0 && raw.val_id < |psi|::MAX_VALS && i < 4089 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AS && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_MINUS {
+            true -> |llfp|::remove_integer_policy(src, prog, @ts.tokens[..], ts.count, raw.val_id, i + 2, |psi|::TY_NONE, ir.decl_id, base, ir),
+            _ -> raw
         }
     }
     machine lower_idx_paren(
@@ -5200,97 +5459,130 @@ public machine lower_idx_expr(
         requires j < 4093
         terminates?
     {
-        let is_fld: bool = |lcor|::tok_kind(ts, j) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, j + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, j + 2) == |lex|::TOK_IDENT;
-        let lhs: |lcor|::ExprResult = match is_fld {
-            true -> lower_idx_field(src, prog, ts, j, base, ir),
-            _ ->
-                lower_runtime_index_leaf(
-                    src,
-                    prog,
-                    ts,
-                    j,
-                    base,
-                    match |lcor|::tok_kind(ts, j) == |lex|::TOK_INT {
-                        true -> |psi|::TY_U64,
-                        _ -> |psi|::TY_NONE
-                    },
-                    ir
-                )
-        };
-        let op_k: u16 = match lhs.val_id > 0 && lhs.next_tok < 4094 {
-            true -> |lcor|::tok_kind(ts, lhs.next_tok),
-            _ -> |lex|::TOK_EOF
-        };
-        let op: u8 = match op_k {
-            52 -> |psi|::OP_ADD_TRAP,
-            53 -> |psi|::OP_SUB_TRAP,
-            54 -> |psi|::OP_MUL_TRAP,
-            _ -> 0
-        };
-        transition {
-            lhs.val_id == 0 -> |lcor|::err_expr_d(ir, 160, |lcor|::tok_abs_start(ts, j, base)),
-            op_k == |lex|::TOK_RPAREN && lhs.next_tok < |lex|::TOK_LAST ->
-                |lcor|::ExprResult {
-                    val_id: lhs.val_id,
-                    type_id: lhs.type_id,
-                    next_tok: lhs.next_tok + 1
-                },
-            op_k == |lex|::TOK_AS && lhs.next_tok < 4092 && |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, lhs.next_tok + 2) == |lex|::TOK_RPAREN ->
-                step_paren_cast(src, ts, lhs, base, ir),
-            op > 0 && lhs.next_tok < 4092 -> step_paren_bin(src, prog, ts, lhs, op, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 160, |lcor|::tok_abs_start(ts, j, base))
-        }
+        mutable pending: |lcor|::ExprStack;
+        pending.sp = 0;
+        grouped_operand(src, prog, ts, j, base, |psi|::TY_NONE, @mutable pending, ir)
     }
-    machine step_paren_cast(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        lhs: |lcor|::ExprResult,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires lhs.next_tok < 4092
-        terminates?
-    {
-        let cr: |lcor|::ExprResult = cast_idx_u64(src, ts, lhs, base, ir);
-        transition cr.val_id > 0 && cr.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, cr.next_tok) == |lex|::TOK_RPAREN {
-            true -> |lcor|::ExprResult {
-                    val_id: cr.val_id,
-                    type_id: cr.type_id,
-                    next_tok: cr.next_tok + 1
-                },
-            _ -> |lcor|::err_expr_d(ir, 160, |lcor|::tok_abs_start(ts, lhs.next_tok, base))
-        }
-    }
-    machine step_paren_bin(
+    // Parentheses delimit the same operator stack as the surrounding
+    // expression. Keep the policy on intermediate values until an explicit
+    // removal, even when a product or remainder follows a closing group.
+    machine grouped_operand(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
-        lhs: |lcor|::ExprResult,
-        op: u8,
+        token: u64,
+        base: u64,
+        expected: u16,
+        pending: @mutable |lcor|::ExprStack,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let position: u64 = |lcor|::tok_abs_start(ts, token, base);
+        transition {
+            token >= |lex|::TOK_LAST -> |lcor|::err_expr_d(ir, 160, position),
+            |lcor|::tok_kind(ts, token) == |lex|::TOK_LPAREN && token < |lex|::TOK_LAST -> {
+                transition |llfp|::push_frame(pending, |lcor|::ExprFrame { kind: |lcor|::FRM_PAREN, ty: expected, pos: position,.. }) {
+                    true -> grouped_operand(src, prog, ts, token + 1, base, expected, pending, ir),
+                    _ -> |lcor|::err_expr_d(ir, 160, position)
+                }
+            },
+            _ -> {
+                let value: |lcor|::ExprResult = index_operand(src, prog, ts, token, base, expected, ir);
+                transition value.val_id > 0 && value.next_tok > token {
+                    true -> grouped_arithmetic(src, prog, ts, value, base, pending, ir),
+                    _ -> |lcor|::err_expr_d(ir, 160, position)
+                }
+            }
+        }
+    }
+    machine grouped_arithmetic(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        value: |lcor|::ExprResult,
+        base: u64,
+        pending: @mutable |lcor|::ExprStack,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let token: u64 = value.next_tok;
+        let position: u64 = |lcor|::tok_abs_start(ts, token, base);
+        let kind: u16 = |lcor|::tok_kind(ts, token);
+        let arithmetic: bool = kind == |lex|::TOK_STAR || kind == |lex|::TOK_SLASH || kind == |lex|::TOK_PERCENT || kind == |lex|::TOK_PLUS || kind == |lex|::TOK_MINUS;
+        let depth: u64 = pending.sp;
+        let top: |lcor|::ExprFrame = match depth > 0 && depth <= 32 {
+            true -> pending.frames[depth - 1],
+            _ -> |lcor|::ExprFrame { .. }
+        };
+        let power: u8 = |lcor|::infix_bp(kind);
+        transition {
+            value.val_id == 0 -> value,
+            kind == |lex|::TOK_AS && top.kind != |lcor|::FRM_BINOP && value.next_tok < 4092 && |psi|::type_domain_mask(prog, value.type_id) == 0 && |lcor|::tok_kind(ts, value.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, value.next_tok + 2) == |lex|::TOK_RPAREN -> {
+                let converted: |lcor|::ExprResult = cast_idx_u64(src, ts, value, base, ir);
+                grouped_arithmetic(src, prog, ts, converted, base, pending, ir)
+            },
+            depth > 0 && top.kind == |lcor|::FRM_BINOP && (kind == |lex|::TOK_RPAREN || (arithmetic && top.bp >= power)) -> {
+                pending.sp = depth - 1;
+                let left: |lcor|::ExprResult = |lcor|::ExprResult { val_id: top.val_id, type_id: top.ty, next_tok: top.extra };
+                let reduced: |lcor|::ExprResult = reduce_index_operator(prog, ts, left, value, base, ir);
+                grouped_arithmetic(src, prog, ts, reduced, base, pending, ir)
+            },
+            kind == |lex|::TOK_RPAREN && token < |lex|::TOK_LAST -> {
+                let closed: |lcor|::ExprResult = |lcor|::ExprResult {
+                    val_id: value.val_id,
+                    type_id: value.type_id,
+                    next_tok: token + 1
+                };
+                transition {
+                    depth == 0 -> closed,
+                    depth > 0 && top.kind == |lcor|::FRM_PAREN -> {
+                        pending.sp = depth - 1;
+                        let operand: |lcor|::ExprResult = remove_index_policy(src, prog, ts, closed, base, ir);
+                        grouped_arithmetic(src, prog, ts, operand, base, pending, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 160, position)
+                }
+            },
+            arithmetic && token < 4092 && |llfp|::push_frame(pending, |lcor|::ExprFrame { kind: |lcor|::FRM_BINOP, op: idx_bin_op(kind), bp: power, ty: value.type_id, val_id: value.val_id, extra: token, pos: position }) ->
+                grouped_operand(src, prog, ts, token + 1, base, |psi|::strip_domains(prog, value.type_id), pending, ir),
+            _ -> |lcor|::err_expr_d(ir, 160, position)
+        }
+    }
+    machine reduce_index_operator(
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        left: |lcor|::ExprResult,
+        right: |lcor|::ExprResult,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires lhs.next_tok < 4092
         terminates?
     {
-        let r_i: u64 = lhs.next_tok + 1;
-        let is_rfld: bool = |lcor|::tok_kind(ts, r_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, r_i + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, r_i + 2) == |lex|::TOK_IDENT;
-        let rhs: |lcor|::ExprResult = match is_rfld {
-            true -> lower_idx_field(src, prog, ts, r_i, base, ir),
-            _ -> lower_runtime_index_leaf(src, prog, ts, r_i, base, lhs.type_id, ir)
-        };
-        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
-        let vid: u64 = match rhs.val_id > 0 && rhs.type_id == lhs.type_id && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_RPAREN {
-            true -> |lcor|::emit_val_inst_local(op, lhs.type_id, lhs.val_id, rhs.val_id, |psi|::ARITH_EXACT, pos, ir),
+        let position: u64 = |lcor|::tok_abs_start(ts, left.next_tok, base);
+        let operation: u8 = idx_bin_op(|lcor|::tok_kind(ts, left.next_tok));
+        let carrier: u16 = |psi|::strip_domains(prog, left.type_id);
+        let mask: u64 = |psi|::type_domain_mask(prog, left.type_id) | |psi|::type_domain_mask(prog, right.type_id);
+        let result_type: u16 = |psi|::lookup_qual_type(prog, carrier, mask);
+        let value: u64 = match operation != 0 && carrier != |psi|::TY_BOOL && |psi|::int_bit_width(carrier) > 0 && carrier == |psi|::strip_domains(
+                prog,
+                right.type_id
+            ) && (mask & (~|arena|::DOM_MASK_NUMERIC_POLICY)) == 0 && !|arena|::has_policy_conflict(mask) && result_type != |psi|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(operation, result_type, left.val_id, right.val_id, |psi|::policy_mode_from_mask(mask), position, ir),
             _ -> 0
         };
-        transition vid > 0 && rhs.next_tok < |lex|::TOK_LAST {
-            true -> |lcor|::ExprResult {
-                    val_id: vid,
-                    type_id: lhs.type_id,
-                    next_tok: rhs.next_tok + 1
+        transition {
+            value > 0 -> |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: result_type,
+                    next_tok: right.next_tok
                 },
-            _ -> |lcor|::err_expr_d(ir, 160, pos)
+            |arena|::has_policy_conflict(mask) -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_CONFLICT, position);
+                |lcor|::ExprResult { .. }
+            },
+            _ -> |lcor|::err_expr_d(ir, 160, position)
         }
     }
     machine widen_idx_u64(
@@ -5428,7 +5720,8 @@ public machine lower_idx_expr(
             true -> |psi|::OP_DEREF_FIELD_READ,
             _ -> |psi|::OP_FIELD_READ
         };
-        let is_int_f: bool = fp.type_id != |psi|::TY_BOOL && |psi|::int_bit_width(fp.type_id) > 0;
+        let carrier: u16 = |psi|::strip_domains(prog, fp.type_id);
+        let is_int_f: bool = carrier != |psi|::TY_BOOL && |psi|::int_bit_width(carrier) > 0;
         let is_sub_idx: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4092
             && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
         transition {
@@ -6696,6 +6989,11 @@ public machine lower_index_read(
                 |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
             },
             is_2d -> eval_2d_ir(src, prog, ts, after_rb + 1, pos, pid, idx_res, in_len, p.field_count, in_ety, expected_ty, base, ir),
+            rb_ok && op == |psi|::OP_INDEX_READ && p.elem_type == |psi|::TY_ARRAY ->
+                match (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) && after_rb < |lex|::TOK_LAST && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_RBRACE {
+                    true -> snapshot_row(prog, pid, idx_res, after_rb, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 162, pos)
+                },
             is_sl_len && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, true, expected_ty, base, ir),
             is_sl_idx && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, false, expected_ty, base, ir),
             has_dot && cur_ic < 1023 ->
@@ -6705,6 +7003,127 @@ public machine lower_index_read(
             _ -> |lcor|::err_expr_d(ir, 162, pos)
         }
     }
+    // A fixed row is a value. Copy each scalar into fresh storage before the
+    // source loan ends. No index operation may carry a bare array type.
+    machine snapshot_row(
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        index: |lcor|::ExprResult,
+        next_i: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let columns: u64 = ir.place_inner_arr_len[pid];
+        let rows: u64 = ir.places[pid].field_count;
+        let elem: u16 = ir.place_inner_elem_ty[pid];
+        let size: u64 = |psi|::scalar_byte_size(elem);
+        let did: u64 = ir.decl_id;
+        let scalar: bool = (|psi|::int_bit_width(elem) > 0 || |psi|::is_float_type(elem)) && |psi|::type_domain_mask(prog, elem) == 0;
+        let row: |lcor|::ExprResult = |llfp|::widen_index_to_u64(index, pos, ir);
+        let elements: u64 = match columns <= 128 && rows <= 4194303 {
+            true -> rows * columns,
+            _ -> 0
+        };
+        transition scalar && columns > 0 && columns <= 128 && rows > 0 && rows <= 4194303 && elements > 0 && elements <= 4194303 && size > 0 && size <= 8
+                && ir.ret_type == |psi|::TY_ARRAY && ir.ret_elem_type == elem && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].align == size * columns
+                && row.val_id > 0 && |lcor|::prove_array_column(row.val_id, rows, pos, ir) {
+            true -> {
+                let destination: u64 = |psi|::push_place_sized_anon(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: 1,
+                        copy_kind: |arena|::COPY_COPY,
+                        lifetime_origin: 0,
+                        type_id: |psi|::TY_ARRAY,
+                        elem_type: elem,
+                        name_start: 0,
+                        name_len: 0,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: columns
+                    },
+                    columns * size,
+                    size,
+                    pos
+                );
+                let packed: u64 = (size << 24) | (elements << 40);
+                let complete: bool = destination > 0 && destination < |psi|::MAX_PLACES && copy_row(
+                    pid,
+                    row.val_id,
+                    destination,
+                    columns,
+                    elem,
+                    packed,
+                    0,
+                    pos,
+                    ir
+                );
+                let value: u64 = match complete {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_ARRAY, destination, 0, 0, pos, ir),
+                    _ -> 0
+                };
+                transition value > 0 && value < |psi|::MAX_VALS {
+                    true -> {
+                        ir.vals[value].kind = |psi|::VAL_READ_PLACE;
+                        ir.val_elem_types[value] = elem;
+                        |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_ARRAY, next_tok: next_i }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 162, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 162, pos)
+        }
+    }
+    machine copy_row(
+        source: u64,
+        row: u64,
+        destination: u64,
+        columns: u64,
+        elem: u16,
+        packed: u64,
+        column: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires column <= columns
+        terminates?
+    {
+        transition column < columns {
+            true -> {
+                let slot: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, column, pos, ir);
+                let flat: u64 = match slot > 0 {
+                    true -> |lcor|::emit_flat_2d_idx(row, slot, columns, 1, pos, ir),
+                    _ -> 0
+                };
+                let value: u64 = match flat > 0 {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_INDEX_READ, elem, source, flat, packed, pos, ir),
+                    _ -> 0
+                };
+                transition value > 0 && |psi|::push_inst(
+                        ir,
+                        |psi|::Inst {
+                            op: |psi|::OP_INDEX_WRITE,
+                            type_id: elem,
+                            dst: destination,
+                            arg0: slot,
+                            arg1: value,
+                            imm: 0,
+                            src_tok: pos
+                        },
+                        pos
+                    ) > 0 {
+                    true -> copy_row(source, row, destination, columns, elem, packed, column + 1, pos, ir),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
     machine eval_sl_elem(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -7902,6 +8321,60 @@ public machine is_core_float_operations(
     terminates?
 {
     is_bundled_core_import(src, program, owner_file, alias_start, alias_length, "language/core/float/float_operations.omg", "float/float_operations.omg")
+}
+
+public machine float_integer_source(
+    src: @[u8],
+    operation_start: u64,
+    operation_length: u64
+) -> u16
+    terminates?
+{
+    match {
+        |lcor|::span_eq(src, operation_start, operation_length, "from_i8") -> |psi|::TY_I8,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_i16") -> |psi|::TY_I16,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_i32") -> |psi|::TY_I32,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_i64") -> |psi|::TY_I64,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_u8") -> |psi|::TY_U8,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_u16") -> |psi|::TY_U16,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_u32") -> |psi|::TY_U32,
+        |lcor|::span_eq(src, operation_start, operation_length, "from_u64") -> |psi|::TY_U64,
+        _ -> |psi|::TY_NONE
+    }
+}
+
+public machine emit_integer_to_f64(
+    source_type: u16,
+    value: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    // Native conversions take a signed 64-bit input. Both halves of a
+    // u64 are exactly representable in binary64. Scaling by 2^32 is also
+    // exact, so only the final addition rounds, including at u64::MAX.
+    transition {
+        value == 0 -> 0,
+        source_type != |psi|::TY_U64 -> |lcor|::emit_val_inst_local(|psi|::OP_FCVT, |psi|::TY_F64, value, 0, |psi|::FCVT_I2F << 4, pos, ir),
+        // Reserve the whole sequence before emitting either half. The body
+        // becomes ok only once lowering has closed the final block.
+        ir.val_count >= |psi|::MAX_VALS - 9 || ir.inst_count >= |psi|::MAX_INSTS - 9 -> 0,
+        _ -> {
+            let count: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 32, pos, ir);
+            let mask: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4294967295, pos, ir);
+            let high: u64 = |lcor|::emit_val_inst_local(|psi|::OP_SHR, |psi|::TY_U64, value, count, 0, pos, ir);
+            let low: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BIT_AND, |psi|::TY_U64, value, mask, 0, pos, ir);
+            let upper: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCVT, |psi|::TY_F64, high, 0, |psi|::FCVT_I2F << 4, pos, ir);
+            let lower: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FCVT, |psi|::TY_F64, low, 0, |psi|::FCVT_I2F << 4, pos, ir);
+            let scale: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_FLOAT, |psi|::TY_F64, 0, 0, 0x41F0000000000000, pos, ir);
+            let scaled: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FMUL, |psi|::TY_F64, upper, scale, 0, pos, ir);
+            transition count > 0 && mask > 0 && high > 0 && low > 0 && upper > 0 && lower > 0 && scale > 0 && scaled > 0 {
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_FADD, |psi|::TY_F64, scaled, lower, 0, pos, ir),
+                _ -> 0
+            }
+        }
+    }
 }
 
 public const NO_FLOAT_EXTREMUM: u64 = 6;
@@ -9593,5 +10066,37 @@ machine lower_content_identity(
             |lcor|::span_eq(src, cursor, needle.length, needle) -> true,
             _ -> span_contains_lit(src, cursor + 1, limit, needle)
         }
+    }
+}
+
+public machine qualified_array_selector(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    fp: |lcor|::FieldPathResult
+) -> bool {
+    // A left bracket is punctuation and has no contextual interpretation.
+    fp.next_tok > 0 && fp.next_tok <= ts.count && fp.next_tok < |lex|::TOK_CAP && ts.tokens[fp.next_tok].kind == |lex|::TOK_LBRACKET && qualified_array_member(
+        src,
+        prog,
+        fp.member_slot
+    )
+}
+
+machine qualified_array_member(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    slot: u64
+) -> bool {
+    transition slot > 0 && slot < |arena|::MAX_MEMBERS {
+        true -> {
+            let member: |ptab|::Member = prog.members[slot];
+            let carrier: u64 = |psi|::strip_domains(prog, member.type_id) as u64;
+            // Only an outer 'in' qualifies the collection. An element
+            // policy inside the brackets belongs to the individual element.
+            carrier > 0 && carrier < |arena|::MAX_TYPES && prog.types[carrier].kind == |arena|::TYK_ARRAY && (|psi|::type_domain_mask(prog, member.type_id) != 0
+                || |psi|::find_in_kw_offset(src, member.type_start, member.type_len) != 0)
+        },
+        _ -> false
     }
 }

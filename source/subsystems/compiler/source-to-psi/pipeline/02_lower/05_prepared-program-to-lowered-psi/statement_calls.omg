@@ -181,7 +181,8 @@ public machine lower(
             transition {
                 result.val_id == 0 -> LoweredCall { .. },
                 result.next_tok != statement.semicolon || result.next_tok >= |lex|::TOK_LAST -> reject(body, 142, position),
-                !statement.discards_result && result.type_id != |psi|::TY_UNIT && result.type_id != |psi|::TY_NEVER -> reject(body, 241, position),
+                !statement.discards_result && result.type_id != |psi|::TY_UNIT && result.type_id != |psi|::TY_NEVER && !statement_operation(body, result.val_id) ->
+                    reject(body, 241, position),
                 _ -> {
                     |lcor|::stamp_call_ack(body, result.val_id, prefix.ack_flags);
                     LoweredCall {
@@ -190,6 +191,22 @@ public machine lower(
                     }
                 }
             }
+        }
+    }
+    // A layout request selects a machine for metadata. A proof citation
+    // establishes its contract. Ordinary calls returning those same types
+    // still require an explicit discard.
+    machine statement_operation(
+        body: @|psi|::TerminalMachine,
+        value: u64
+    ) -> bool {
+        let index: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+        transition index > 0 && index <= body.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let op: |psi|::Inst = body.insts[index];
+                (op.op == |psi|::OP_CODE_LAYOUT && op.type_id == |psi|::TY_CODE_LAYOUT) || (op.op == |psi|::OP_LEMMA_CALL && (body.inst_flags[index] & |psi|::INST_ERASED) != 0)
+            },
+            _ -> false
         }
     }
     machine reject(

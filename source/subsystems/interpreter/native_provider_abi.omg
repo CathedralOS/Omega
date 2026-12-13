@@ -18,6 +18,12 @@ public data NativeValueAbi [copy] {
     alignment: u64;
 }
 
+machine integer_component(
+    kind: u8
+) -> bool {
+    kind == ABI_INTEGER_RECORD || kind == ABI_SIGNED || kind == ABI_UNSIGNED
+}
+
 // A qualification leaves the underlying calling geometry unchanged.
 public machine representation_type(
     checked_program: @|program|::ProgramArena,
@@ -42,7 +48,7 @@ public machine checked_parameter_abi(
         true -> {
             let referent: u16 = representation_type(checked_program, checked_program.types[index].elem_ty);
             let shape: NativeValueAbi = checked_native_value_abi(checked_program, referent);
-            match shape.kind == ABI_INTEGER_RECORD || shape.kind == ABI_SIGNED || shape.kind == ABI_UNSIGNED {
+            match integer_component(shape.kind) {
                 true -> NativeValueAbi {
                         kind: ABI_BORROW,
                         byte_count: shape.byte_count,
@@ -67,7 +73,9 @@ public machine checked_native_value_abi(
         true -> {
             mutable pending_types: [u16; 128];
             pending_types[0] = type_id;
-            transition validate_types(checked_program, @mutable pending_types, 1, 512) {
+            // Empty arrays can affect a containing record's alignment. A
+            // standalone aggregate still needs storage for transport.
+            transition shape.byte_count > 0 && validate_types(checked_program, @mutable pending_types, 1, 512) {
                 true -> shape,
                 _ -> unsupported_value()
             }
@@ -94,9 +102,9 @@ machine value_geometry(
                 entry.kind == |tables|::TYK_PRIM -> integer_scalar(type_id),
                 entry.kind == |tables|::TYK_RECORD && entry.decl_id > 0 && entry.decl_id < |arena|::MAX_DECLS -> {
                     let declaration: |tables|::Decl = checked_program.decls[entry.decl_id];
-                    aggregate_geometry(declaration.byte_size, declaration.align)
+                    aggregate_geometry(declaration.byte_size, declaration.align, false)
                 },
-                entry.kind == |tables|::TYK_ARRAY -> aggregate_geometry(entry.byte_size, entry.align),
+                entry.kind == |tables|::TYK_ARRAY -> aggregate_geometry(entry.byte_size, entry.align, true),
                 _ -> unsupported_value()
             }
         },
@@ -123,9 +131,10 @@ machine integer_scalar(
 
 machine aggregate_geometry(
     byte_count: u64,
-    alignment: u64
+    alignment: u64,
+    is_array: bool
 ) -> NativeValueAbi {
-    transition byte_count > 0 && byte_count <= MAX_TRANSPORT_BYTES && (alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8) {
+    transition (byte_count > 0 || is_array) && byte_count <= MAX_TRANSPORT_BYTES && (alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8) {
         true -> NativeValueAbi {
                 kind: ABI_INTEGER_RECORD,
                 byte_count: byte_count,
@@ -195,8 +204,16 @@ machine valid_array(
     entry: |tables|::TypeEntry
 ) -> bool {
     let element: NativeValueAbi = value_geometry(checked_program, entry.elem_ty);
-    element.byte_count > 0 && element.byte_count <= MAX_TRANSPORT_BYTES && entry.array_len > 0 && entry.array_len <= MAX_TRANSPORT_BYTES && entry.array_len <= MAX_TRANSPORT_BYTES / element.byte_count
-        && entry.align == element.alignment && entry.byte_size == entry.array_len * element.byte_count
+    // Validate one element type even for a zero stride. The work list then
+    // follows that type down to its leaves, including for an empty array.
+    transition {
+        entry.align != element.alignment || !integer_component(element.kind) -> false,
+        entry.byte_size == 0 -> (entry.array_len == 0 || element.byte_count == 0),
+        _ -> {
+            element.byte_count > 0 && element.byte_count <= MAX_TRANSPORT_BYTES && entry.array_len > 0 && entry.array_len <= MAX_TRANSPORT_BYTES
+                && entry.array_len <= MAX_TRANSPORT_BYTES / element.byte_count && entry.byte_size == entry.array_len * element.byte_count
+        }
+    }
 }
 
 machine validate_record_fields(
@@ -221,8 +238,8 @@ machine validate_record_fields(
             let field_offset: u64 = field.byte_offset;
             let field_size: u64 = shape.byte_count;
             let aligned_end: u64 = |arena|::align_up(field_end, shape.alignment);
-            transition field.kind == |tables|::MEMBER_FIELD && shape.kind != ABI_UNSUPPORTED && field_size > 0 && shape.alignment > 0 && shape.alignment <= 8
-                    && field_offset == aligned_end && field_offset <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES - field_offset {
+            transition field.kind == |tables|::MEMBER_FIELD && integer_component(shape.kind) && shape.alignment > 0 && shape.alignment <= 8 && field_offset == aligned_end
+                    && field_offset <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES - field_offset {
                 true -> {
                     let next_end: u64 = field_offset + field_size;
                     pending_types[pending_start + field_index] = field.type_id;

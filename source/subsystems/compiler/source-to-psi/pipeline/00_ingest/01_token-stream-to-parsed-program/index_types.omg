@@ -1213,6 +1213,12 @@ public machine scan_rank_in_bounds(
     }
 }
 
+data ConstStackStep [copy] {
+    ok: bool;
+    vn: u64;
+    on: u64;
+}
+
 public machine scan_const(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -1239,9 +1245,38 @@ public machine scan_const(
     };
     transition {
         col_i >= 4092 || |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_zero(prog, n_s),
+        find_prior_const(src, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, n_s),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> scan_const_expr(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, 0, 0, prog),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, prog),
         _ -> |icor|::fail_zero(prog, n_s)
+    }
+    // Declarations scanned in the current file have file_id zero until
+    // the file is indexed. Names in imported files remain independent.
+    machine find_prior_const(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ns: u64,
+        nl: u64,
+        k: u64
+    ) -> u64
+        terminates by k
+    {
+        transition k > 0 && k < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[k];
+                transition d.kind == |arena|::DECL_CONST && (d.file_id == 0 || d.file_id == prog.file_count) && |icor|::spans_eq(
+                        src,
+                        d.name_start,
+                        d.name_len,
+                        ns,
+                        nl
+                    ) {
+                    true -> k,
+                    _ -> find_prior_const(src, prog, ns, nl, k - 1)
+                }
+            },
+            _ -> 0
+        }
     }
     machine scan_cty(
         src: @[u8],
@@ -1412,6 +1447,8 @@ public machine scan_const(
                 };
                 transition {
                     !literal.ok -> |icor|::fail_zero(prog, |icor|::tok_start(ts, first)),
+                    (|icor|::span_eq_lit(src, t_s, t_l, "i32") || (t_l == 0 && |icor|::span_eq_lit(src, literal.type_start, literal.type_length, "i32"))) && (literal.magnitude > 2147483648 || (!literal.negative && literal.magnitude == 2147483648)) ->
+                        |icor|::fail_zero(prog, |icor|::tok_start(ts, first)),
                     annotation_ok -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, value, prog),
                     t_l == 0 && literal.type_length > 0 ->
                         push_c(semi_i + 1, declaration_flags, n_s, n_l, literal.type_start, literal.type_length, 0, 0, value, prog),
@@ -1552,18 +1589,356 @@ public machine scan_const(
     {
         let es: u64 = |icor|::tok_start(ts, start_i);
         let ee: u64 = |icor|::tok_end(ts, semi_i - 1);
-        mutable state: |integers|::Evaluation = |integers|::begin(src, t_s, t_l);
-        let prior: u64 = prog.decl_count;
-        let ev: |icor|::ConstTokRes = |integers|::evaluate(src, ts, prog, prior, start_i, semi_i, true, @mutable state, 0, 0);
-        let cv: u64 = match ev.ok {
-            true -> ev.val,
-            _ -> 0
+        let mode: u8 = integer_mode(src, t_s, t_l);
+        let checked: |icor|::ConstTokRes = match mode != 0 {
+            true -> eval_const_tokens(src, ts, prog, start_i, semi_i, mode),
+            _ -> |icor|::ConstTokRes { .. }
+        };
+        // A checked signed expression has the same representation as a
+        // signed literal, including the explicit sign used by streamed Psi.
+        let declaration_flags: u8 = match checked.val >= 0xFFFFFFFF80000000u64 {
+            true -> flags | |ptab|::FLAG_CONST_NEGATIVE,
+            _ -> flags
         };
         transition {
-            ev.ok && state.exact && state.type_length > 0 -> push_c(semi_i + 1, flags, n_s, n_l, state.type_start, state.type_length, 0, 0, cv, prog),
-            t_l == 0 -> |icor|::fail_zero(prog, es),
-            ee >= es -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog),
-            _ -> |icor|::fail_zero(prog, n_s)
+            mode == |lex|::INT_SUF_I32 && !checked.ok -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, es),
+            mode == |lex|::INT_SUF_I32 -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, checked.val, prog),
+            _ -> {
+                mutable state: |integers|::Evaluation = |integers|::begin(src, t_s, t_l);
+                let prior: u64 = prog.decl_count;
+                let ev: |icor|::ConstTokRes = |integers|::evaluate(src, ts, prog, prior, start_i, semi_i, true, @mutable state, 0, 0);
+                let cv: u64 = match ev.ok {
+                    true -> ev.val,
+                    _ -> 0
+                };
+                transition {
+                    ev.ok && state.exact && state.type_length > 0 -> push_c(semi_i + 1, flags, n_s, n_l, state.type_start, state.type_length, 0, 0, cv, prog),
+                    t_l == 0 -> |icor|::fail_zero(prog, es),
+                    ee >= es -> {
+                        let result: u64 = push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog);
+                        let did: u64 = prog.decl_count;
+                        match result > 0 && checked.ok && ev.ok && checked.val == cv && did > 0 && did < |arena|::MAX_DECLS {
+                            true -> {
+                                prog.const_eval.dirty = 1;
+                                prog.const_eval.eval_flags[did] = |arena|::CONSTF_EVALUATED | |arena|::CONSTF_MATERIALIZABLE;
+                            },
+                            _ -> {}
+                        };
+                        result
+                    },
+                    _ -> |icor|::fail_zero(prog, n_s)
+                }
+            }
+        }
+    }
+    machine integer_mode(
+        src: @[u8],
+        start: u64,
+        len: u64
+    ) -> u8 {
+        transition {
+            |icor|::span_eq_lit(src, start, len, "i32") -> |lex|::INT_SUF_I32,
+            |icor|::span_eq_lit(src, start, len, "u16") -> |lex|::INT_SUF_U16,
+            |icor|::span_eq_lit(src, start, len, "u32") -> |lex|::INT_SUF_U32,
+            |icor|::span_eq_lit(src, start, len, "i") -> |lex|::INT_SUF_I,
+            _ -> 0
+        }
+    }
+    // Checked arithmetic for i32 initializers and their explicit, exact
+    // conversion inputs. Other integer carriers retain the ordinary evaluator.
+    machine eval_const_tokens(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        start_i: u64,
+        end_i: u64,
+        mode: u8
+    ) -> |icor|::ConstTokRes
+        requires start_i <= end_i, end_i <= |lex|::TOK_LAST
+    {
+        mutable vs: [u64; 32];
+        mutable os: [u8; 32];
+        walk(src, ts, prog, start_i, end_i, true, @mutable vs, 0, @mutable os, 0, mode)
+        machine op_code(
+            k: u16
+        ) -> u8 {
+            match k {
+                |lex|::TOK_PLUS -> 7,
+                |lex|::TOK_MINUS -> 8,
+                |lex|::TOK_STAR -> 9,
+                |lex|::TOK_SLASH -> 10,
+                _ -> 0
+            }
+        }
+        machine op_prec(
+            op: u8
+        ) -> u8 {
+            match op >= 9 {
+                true -> 2,
+                _ -> 1
+            }
+        }
+        // A checked initializer never inherits an unevaluated declaration's zero.
+        // Narrow operands are admitted only through an explicit, exact cast.
+        machine checked_atom(
+            src: @[u8],
+            ts: @|lex|::TokenStream,
+            prog: @|pops|::ProgramArena,
+            i: u64,
+            end_i: u64,
+            mode: u8
+        ) -> |icor|::ConstTokRes
+            requires i < end_i, end_i <= |lex|::TOK_LAST
+        {
+            let neg: bool = |icor|::tok_kind(ts, i) == |lex|::TOK_MINUS;
+            let j: u64 = match neg {
+                true -> i + 1,
+                _ -> i
+            };
+            transition {
+                j >= end_i || j >= |lex|::TOK_LAST || (neg && !signed_mode(mode)) -> |icor|::ConstTokRes { .. },
+                |icor|::tok_kind(ts, j) == |lex|::TOK_INT -> {
+                    let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, j), ts.tokens[j].len);
+                    let value: u64 = match neg {
+                        true -> 0u64 -% pi.val,
+                        _ -> pi.val
+                    };
+                    let literal_ok: bool = match neg {
+                        true -> pi.val <= 2147483648,
+                        _ -> pi.val <= 4294967295
+                    };
+                    let ok: bool = pi.ok && literal_ok && (pi.suf_kind == |lex|::INT_SUF_NONE || pi.suf_kind == mode) && fits(mode, value);
+                    |icor|::ConstTokRes { ok: ok, val: value, next_i: j + 1 }
+                },
+                |icor|::tok_kind(ts, j) == |lex|::TOK_IDENT -> {
+                    let cid: u64 = find_prior_const(src, prog, |icor|::tok_start(ts, j), ts.tokens[j].len, prog.decl_count);
+                    checked_name(src, ts, prog, cid, j + 1, end_i, mode, neg)
+                },
+                j + 4 < end_i && j + 4 < |lex|::TOK_LAST && |icor|::tok_kind(ts, j) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, j + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, j + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, j + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, j + 4) == |lex|::TOK_IDENT -> {
+                    let qualifier: |lex|::Token = ts.tokens[j + 1];
+                    let name: |lex|::Token = ts.tokens[j + 4];
+                    let cid: u64 = |arena|::lookup_qualified_decl_in_file(
+                        src,
+                        prog,
+                        prog.file_count,
+                        qualifier.start,
+                        qualifier.len,
+                        name.start,
+                        name.len,
+                        |arena|::DECL_CONST
+                    );
+                    checked_name(src, ts, prog, cid, j + 5, end_i, mode, neg)
+                },
+                _ -> |icor|::ConstTokRes { .. }
+            }
+        }
+        machine checked_name(
+            src: @[u8],
+            ts: @|lex|::TokenStream,
+            prog: @|pops|::ProgramArena,
+            cid: u64,
+            next: u64,
+            end_i: u64,
+            mode: u8,
+            neg: bool
+        ) -> |icor|::ConstTokRes
+            requires next <= |lex|::TOK_LAST
+        {
+            transition cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS {
+                true -> {
+                    let d: |ptab|::Decl = prog.decls[cid];
+                    let source_ty: u8 = integer_mode(src, d.ret_type_start, d.ret_type_len);
+                    // Check the original sign before narrowing. A large negative
+                    // magnitude can leave a small positive residue in the word.
+                    let literal_fits: bool = match (d.flags & |ptab|::FLAG_CONST_NEGATIVE) != 0 {
+                        true -> d.const_val >= 0xFFFFFFFF80000000u64,
+                        _ -> d.const_val <= 4294967295
+                    };
+                    let evaluated: bool = (d.alias_type_len == 0 && literal_fits) || (prog.const_eval.eval_flags[cid] & |arena|::CONSTF_EVALUATED) != 0;
+                    let cast: bool = next + 1 < end_i && next + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, next) == |lex|::TOK_AS && |icor|::tok_kind(
+                        ts,
+                        next + 1
+                    ) == |lex|::TOK_IDENT && integer_mode(src, |icor|::tok_start(ts, next + 1), ts.tokens[next + 1].len) == mode;
+                    let value: u64 = match neg {
+                        true -> 0u64 -% d.const_val,
+                        _ -> d.const_val
+                    };
+                    let after: u64 = match cast {
+                        true -> next + 2,
+                        _ -> next
+                    };
+                    let sign_ok: bool = !neg || (source_ty == mode && !cast);
+                    let valid: bool = evaluated && sign_ok && (source_ty == mode || cast) && fits(source_ty, d.const_val) && fits(mode, value);
+                    |icor|::ConstTokRes { ok: valid, val: value, next_i: after }
+                },
+                _ -> |icor|::ConstTokRes { .. }
+            }
+        }
+        machine signed_mode(
+            mode: u8
+        ) -> bool {
+            mode == |lex|::INT_SUF_I32 || mode == |lex|::INT_SUF_I
+        }
+        machine fits(
+            mode: u8,
+            value: u64
+        ) -> bool {
+            transition {
+                signed_mode(mode) -> (value <= 2147483647 || value >= 0xFFFFFFFF80000000u64),
+                mode == |lex|::INT_SUF_U16 -> (value <= 65535),
+                mode == |lex|::INT_SUF_U32 -> (value <= 4294967295),
+                _ -> false
+            }
+        }
+        // Each operand is at most 32 bits. The exact product fits the
+        // corresponding 64-bit carrier. Check each result before continuing.
+        machine checked_binary(
+            mode: u8,
+            op: u8,
+            a: u64,
+            b: u64
+        ) -> |icor|::ConstTokRes {
+            let value: u64 = match {
+                op == 7 -> a +% b,
+                op == 8 -> a -% b,
+                op == 9 -> a *% b,
+                op == 10 && b > 0 -> a / b,
+                _ -> 0
+            };
+            let division: bool = op == 10 && b > 0 && a <= 4294967295 && b <= 4294967295;
+            let ok: bool = ((op >= 7 && op <= 9) || division) && fits(mode, value);
+            |icor|::ConstTokRes { ok: ok, val: value, next_i: 0 }
+        }
+        machine apply_top(
+            vs: @mutable [u64; 32],
+            vn: u64,
+            op: u8,
+            mode: u8
+        ) -> bool
+            requires vn >= 2, vn <= 32
+        {
+            let a: u64 = vs[vn - 2];
+            let b: u64 = vs[vn - 1];
+            let result: |icor|::ConstTokRes = checked_binary(mode, op, a, b);
+            vs[vn - 2] = result.val;
+            result.ok
+        }
+        machine pop_rparen_loop(
+            vs: @mutable [u64; 32],
+            vn: u64,
+            os: @mutable [u8; 32],
+            on: u64,
+            mode: u8
+        ) -> ConstStackStep
+            requires vn <= 32, on <= 32
+            terminates by on
+        {
+            transition on > 0 {
+                true -> {
+                    let top: u8 = os[on - 1];
+                    transition {
+                        top == 1 -> ConstStackStep { ok: true, vn: vn, on: on - 1 },
+                        vn >= 2 && apply_top(vs, vn, top, mode) -> pop_rparen_loop(vs, vn - 1, os, on - 1, mode),
+                        _ -> ConstStackStep { ok: false, vn: vn, on: on }
+                    }
+                },
+                _ -> ConstStackStep { ok: false, vn: vn, on: on }
+            }
+        }
+        machine push_op_loop(
+            oc: u8,
+            vs: @mutable [u64; 32],
+            vn: u64,
+            os: @mutable [u8; 32],
+            on: u64,
+            mode: u8
+        ) -> ConstStackStep
+            requires vn <= 32, on <= 32
+            terminates by on
+        {
+            let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
+            transition {
+                can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1], mode) -> push_op_loop(oc, vs, vn - 1, os, on - 1, mode),
+                !can_pop && on < 32 -> {
+                    os[on] = oc;
+                    ConstStackStep { ok: true, vn: vn, on: on + 1 }
+                },
+                _ -> ConstStackStep { ok: false, vn: vn, on: on }
+            }
+        }
+        machine walk(
+            src: @[u8],
+            ts: @|lex|::TokenStream,
+            prog: @|pops|::ProgramArena,
+            i: u64,
+            end_i: u64,
+            want_val: bool,
+            vs: @mutable [u64; 32],
+            vn: u64,
+            os: @mutable [u8; 32],
+            on: u64,
+            mode: u8
+        ) -> |icor|::ConstTokRes
+            requires i <= end_i, end_i <= |lex|::TOK_LAST, vn <= 32, on <= 32
+            terminates by end_i - i
+        {
+            transition i < end_i && i < |lex|::TOK_LAST {
+                true -> {
+                    let k: u16 = |icor|::tok_kind(ts, i);
+                    let oc: u8 = op_code(k);
+                    transition {
+                        want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
+                            os[on] = 1;
+                            walk(src, ts, prog, i + 1, end_i, true, vs, vn, os, on + 1, mode)
+                        },
+                        want_val -> {
+                            let atom: |icor|::ConstTokRes = checked_atom(src, ts, prog, i, end_i, mode);
+                            let next: u64 = atom.next_i;
+                            transition atom.ok && vn < 32 && next > i && next <= end_i && (end_i - next) < (end_i - i) {
+                                true -> {
+                                    vs[vn] = atom.val;
+                                    walk(src, ts, prog, next, end_i, false, vs, vn + 1, os, on, mode)
+                                },
+                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                            }
+                        },
+                        !want_val && k == |lex|::TOK_RPAREN -> {
+                            let r: ConstStackStep = pop_rparen_loop(vs, vn, os, on, mode);
+                            transition r.ok && r.vn <= 32 && r.on <= 32 {
+                                true -> walk(src, ts, prog, i + 1, end_i, false, vs, r.vn, os, r.on, mode),
+                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                            }
+                        },
+                        !want_val && oc > 0 -> {
+                            let r: ConstStackStep = push_op_loop(oc, vs, vn, os, on, mode);
+                            transition r.ok && r.vn <= 32 && r.on <= 32 {
+                                true -> walk(src, ts, prog, i + 1, end_i, true, vs, r.vn, os, r.on, mode),
+                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                            }
+                        },
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                    }
+                },
+                _ -> drain(want_val, vs, vn, os, on, mode)
+            }
+        }
+        machine drain(
+            want_val: bool,
+            vs: @mutable [u64; 32],
+            vn: u64,
+            os: @mutable [u8; 32],
+            on: u64,
+            mode: u8
+        ) -> |icor|::ConstTokRes
+            requires vn <= 32, on <= 32
+            terminates by on
+        {
+            transition {
+                want_val -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 },
+                on == 0 && vn == 1 -> |icor|::ConstTokRes { ok: true, val: vs[0], next_i: 0 },
+                on > 0 && os[on - 1] != 1 && vn >= 2 && apply_top(vs, vn, os[on - 1], mode) -> drain(false, vs, vn - 1, os, on - 1, mode),
+                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }
+            }
         }
     }
     machine push_c(
@@ -4917,7 +5292,8 @@ public machine resolve_stream_const_expr(
         let d: |ptab|::Decl = prog.decls[did];
         let es: u64 = d.alias_type_start;
         let el: u64 = d.alias_type_len;
-        transition d.kind == |arena|::DECL_CONST && d.const_val == 0 && el > 0 && es <= src.length && el <= src.length - es {
+        transition d.kind == |arena|::DECL_CONST && (prog.const_eval.eval_flags[did] & |arena|::CONSTF_EVALUATED) == 0 && d.const_val == 0 && el > 0
+                && es <= src.length && el <= src.length - es {
             true -> eval_it(src, ts, prog, sidx, did, es, es + el),
             _ -> {}
         }

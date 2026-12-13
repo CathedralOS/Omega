@@ -4361,42 +4361,24 @@ public machine parse_explicit_gargs(
 // The equality table spells a finite domain only when every alternative
 // binds the same single unrestricted type parameter. Other binders and
 // intersections still need their own admission proofs.
-public machine queue_finite_types(
+public machine finite_type_family(
     source: @[u8],
-    program: @mutable |pops|::ProgramArena,
-    table: @mutable |mcor|::MonoTable,
+    program: @|pops|::ProgramArena,
     template: u64
 ) -> bool
-    requires template < |arena|::MAX_DECLS
     terminates?
 {
-    let declaration: |ptab|::Decl = program.decls[template];
-    let parameter: u64 = declaration.first_gparam;
-    let first: u64 = declaration.first_req;
-    let count: u64 = declaration.req_count;
-    transition {
-        declaration.gparam_count != 1 || declaration.parent_decl != 0 || count == 0 -> true,
-        parameter == 0 || parameter >= |arena|::MAX_GPARAMS || first >= |arena|::MAX_REQS || count > |arena|::MAX_REQS - first ->
-            |mcor|::fail_mono(table, |arena|::CHK_GENERIC_ARITY, declaration.name_start),
-        program.gparams[parameter].kind != |arena|::GPARAM_TYPE || program.gparams[parameter].prop_bound != 0 || program.gparams[parameter].trait_decl_id != 0 ->
-            true,
-        _ -> {
-            let end: u64 = first + count;
-            let group: u64 = equality_group(source, program, template, first, end, 0);
-            transition {
-                group == 0 -> true,
-                _ -> {
-                    let saved: u64 = program.mods.active_fid;
-                    program.mods.active_fid = match declaration.file_id > 0 {
-                        true -> declaration.file_id,
-                        _ -> saved
-                    };
-                    let checked: bool = queue(source, program, table, template, first, end);
-                    program.mods.active_fid = saved;
-                    checked
-                }
-            }
-        }
+    transition template > 0 && template < |arena|::MAX_DECLS {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[template];
+            let parameter: u64 = declaration.first_gparam;
+            let first: u64 = declaration.first_req;
+            let count: u64 = declaration.req_count;
+            declaration.gparam_count == 1 && declaration.parent_decl == 0 && parameter > 0 && parameter < |arena|::MAX_GPARAMS && program.gparams[parameter].kind == |arena|::GPARAM_TYPE
+                && program.gparams[parameter].prop_bound == 0 && program.gparams[parameter].trait_decl_id == 0 && count > 0 && first > 0 && first < |arena|::MAX_REQS
+                && count <= |arena|::MAX_REQS - first && equality_group(source, program, template, first, first + count, 0) != 0
+        },
+        _ -> false
     }
 
     machine equality_group(
@@ -4423,6 +4405,37 @@ public machine queue_finite_types(
                 }
             },
             _ -> key
+        }
+    }
+}
+
+public machine queue_finite_types(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    table: @mutable |mcor|::MonoTable,
+    template: u64
+) -> bool
+    requires template < |arena|::MAX_DECLS
+    terminates?
+{
+    let declaration: |ptab|::Decl = program.decls[template];
+    let parameter: u64 = declaration.first_gparam;
+    let first: u64 = declaration.first_req;
+    let count: u64 = declaration.req_count;
+    transition {
+        declaration.gparam_count != 1 || declaration.parent_decl != 0 || count == 0 -> true,
+        parameter == 0 || parameter >= |arena|::MAX_GPARAMS || first >= |arena|::MAX_REQS || count > |arena|::MAX_REQS - first ->
+            |mcor|::fail_mono(table, |arena|::CHK_GENERIC_ARITY, declaration.name_start),
+        !finite_type_family(source, program, template) -> true,
+        _ -> {
+            let saved: u64 = program.mods.active_fid;
+            program.mods.active_fid = match declaration.file_id > 0 {
+                true -> declaration.file_id,
+                _ -> saved
+            };
+            let checked: bool = queue(source, program, table, template, first, first + count);
+            program.mods.active_fid = saved;
+            checked
         }
     }
 
@@ -5860,9 +5873,11 @@ public machine instantiate_decl(
             _ -> {}
         };
         let ok_pr: bool = clone_machine_params_and_reqs(src, prog, mono, template_id, new_did, subst, depth);
-        prog.mods.active_fid = saved_fid;
+        // Nested signatures share the template's lexical scope. Resolve them
+        // before returning to the file that requested this specialization.
         let lim: u64 = prog.decl_count;
         let ok_ch: bool = ok_pr && clone_nested(src, prog, mono, template_id, new_did, subst, depth, 1, lim);
+        prog.mods.active_fid = saved_fid;
         match ok_ch {
             true -> new_did,
             _ -> 0

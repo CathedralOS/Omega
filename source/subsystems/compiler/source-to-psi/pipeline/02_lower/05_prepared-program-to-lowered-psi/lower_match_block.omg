@@ -4549,7 +4549,7 @@ machine finish_match_arm_body(
                             bty == |psi|::TY_SLICE || bty == |psi|::TY_ARRAY -> alloc_match_result(src, prog, ir, eff_ty, v_elem, vid, pos),
                             d_did > 0 && d_did < |arena|::MAX_DECLS -> alloc_data_res(src, prog, eff_ty, d_did, pos, ir),
                             _ ->
-                                |psi|::push_place(
+                                |psi|::push_place_for_carrier(
                                     ir,
                                     |psi|::Place {
                                         kind: |psi|::PLACE_LOCAL,
@@ -4564,6 +4564,7 @@ machine finish_match_arm_body(
                                         check_slot: 0,
                                         field_count: 1
                                     },
+                                    bty,
                                     pos
                                 )
                         },
@@ -4720,8 +4721,8 @@ public machine lower_one_match_arm(
             && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_ARROW;
         let is_q_rec_pat: bool = rec_did > 0 && cur < 4086 && |ldin|::is_qual_ident_prefix(ts, cur) && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE;
         let is_rec_pat: bool = is_q_rec_pat || (rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE);
-        let is_q_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type(subj.type_id) && |cpat|::is_qualified_const_pat(ts, cur);
-        let is_local_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type(subj.type_id) && !is_wild && !is_wild_if && |cpat|::is_local_const_pat(
+        let is_q_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type_p(prog, subj.type_id) && |cpat|::is_qualified_const_pat(ts, cur);
+        let is_local_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type_p(prog, subj.type_id) && !is_wild && !is_wild_if && |cpat|::is_local_const_pat(
             src,
             prog,
             ts,
@@ -4748,7 +4749,7 @@ public machine lower_one_match_arm(
             is_bare_bind -> lower_bind_arm(src, prog, mono, prov, ts, cur, subj, res_p, res_ty, pos, base, ir),
             subj.type_id == |psi|::TY_BOOL && (k == |lex|::TOK_TRUE || k == |lex|::TOK_FALSE) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW ->
                 branch_arm(src, prog, mono, prov, ts, subj.val_id, k == |lex|::TOK_TRUE, cur + 2, res_p, res_ty, pos, base, ir),
-            |lcor|::is_int_type(subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS || is_q_const_pat || is_local_const_pat) ->
+            |lcor|::is_int_type_p(prog, subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS || is_q_const_pat || is_local_const_pat) ->
                 lower_int_or_range_arm(src, prog, mono, prov, ts, cur, subj, res_p, res_ty, pos, base, ir),
             _ -> |lcor|::MatchArmStep {
                     ok: false,
@@ -5315,23 +5316,86 @@ public machine lower_one_match_arm(
     {
         let saved_pc: u64 = ir.place_count;
         let k: u16 = |lcor|::tok_kind(ts, after_v);
-        let after_pat: u64 = match k == |lex|::TOK_LPAREN && after_v < 4093 {
-            true -> |lidx|::bind_sum_paren_pat(src, prog, ts, after_v + 1, subj_pid, vi, base, ir),
-            _ ->
-                match k == |lex|::TOK_LBRACE && after_v < 4093 {
-                    true -> |lidx|::bind_sum_brace_pat(src, prog, ts, after_v + 1, subj_pid, vi, base, ir),
-                    _ ->
-                        match can_match_tag_only(prog, ir, subj_pid, vi) {
-                            true -> after_v,
-                            _ -> 0
-                        }
-                }
+        // A literal in a named payload is a second test. Only the tag's
+        // successful edge may read the payload. Both failures must reach
+        // the next arm, including when that arm tests this same variant.
+        let has_literal: bool = k == |lex|::TOK_LBRACE && after_v < 4088 && |lcor|::tok_kind(ts, after_v + 2) == |lex|::TOK_COLON && (|lcor|::tok_kind(
+            ts,
+            after_v + 3
+        ) == |lex|::TOK_INT || |lcor|::tok_kind(ts, after_v + 3) == |lex|::TOK_MINUS);
+        let test: |lcor|::ExprResult = match has_literal && after_v < 4088 {
+            true -> compare_payload_literal(src, prog, ts, after_v + 1, subj_pid, sum_did, vi, base, ir),
+            _ -> |lcor|::ExprResult { .. }
+        };
+        let payload_branch: u64 = match test.val_id > 0 {
+            true -> |lcor|::open_match_arm(ir, test.val_id, true, pos),
+            _ -> 0
+        };
+        let after_pat: u64 = match {
+            has_literal && payload_branch > 0 -> test.next_tok,
+            has_literal -> 0,
+            k == |lex|::TOK_LPAREN && after_v < 4093 -> |lidx|::bind_sum_paren_pat(src, prog, ts, after_v + 1, subj_pid, vi, base, ir),
+            k == |lex|::TOK_LBRACE && after_v < 4093 -> |lidx|::bind_sum_brace_pat(src, prog, ts, after_v + 1, subj_pid, vi, base, ir),
+            can_match_tag_only(prog, ir, subj_pid, vi) -> after_v,
+            _ -> 0
         };
         let sum_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, sum_did);
         let rec_ty: u16 = |mfld|::recovered_case_type_eq(src, prog, sum_did, @sum_sub, v_s, v_l, res_ty);
-        transition after_pat > 0 && after_pat < 4094 && |lcor|::tok_kind(ts, after_pat) == |lex|::TOK_ARROW {
+        let arm: |lcor|::MatchArmStep = match after_pat > 0 && after_pat < 4094 && |lcor|::tok_kind(ts, after_pat) == |lex|::TOK_ARROW {
             true -> assume_and_finish_sum(src, prog, mono, prov, ts, br_id, after_pat + 1, subj_pid, res_p, res_ty, rec_ty, saved_pc, pos, base, ir),
             _ -> err_arm()
+        };
+        let continuation: u64 = ir.cur_blk;
+        transition !has_literal || (arm.ok && |lcor|::patch_remaining_edge(ir, payload_branch, continuation)) {
+            true -> arm,
+            _ -> err_arm()
+        }
+    }
+
+    machine compare_payload_literal(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        field: u64,
+        place: u64,
+        owner: u64,
+        variant: |lcor|::VariantInfo,
+        base: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires field < 4089
+        terminates?
+    {
+        let position: u64 = |lcor|::tok_abs_start(tokens, field, base);
+        let slot: u64 = |lcor|::find_variant_field(source, program, variant, position, |lcor|::tok_len(tokens, field));
+        transition variant.field_count == 1 && |lcor|::tok_kind(tokens, field) == |lex|::TOK_IDENT && place > 0 && place < |psi|::MAX_PLACES && slot > 0
+                && slot < |arena|::MAX_MEMBERS && owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> {
+                let member: |ptab|::Member = program.members[slot];
+                let field_type: u16 = |llfp|::resolve_variant_member_ty(source, program, program.decls[owner].file_id, member);
+                let payload: u64 = match |psi|::int_bit_width(field_type) > 0 && |psi|::type_domain_mask(program, field_type) == 0 {
+                    true -> |lcor|::emit_val_inst(|psi|::OP_CASE_PAYLOAD, field_type, place, variant.tag as u64, member.byte_offset, position, body),
+                    _ -> 0
+                };
+                let literal: |lcor|::ExprResult = match payload > 0 {
+                    true -> |lcor|::lower_pat_int(source, program, tokens, field + 2, field_type, base, body),
+                    _ -> |lcor|::ExprResult { .. }
+                };
+                let close: u64 = match literal.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, literal.next_tok) == |lex|::TOK_COMMA {
+                    true -> literal.next_tok + 1,
+                    _ -> literal.next_tok
+                };
+                transition literal.val_id > 0 && literal.type_id == field_type && close < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, close) == |lex|::TOK_RBRACE {
+                    true ->
+                        |lcor|::ExprResult {
+                            val_id: |lcor|::emit_val_inst(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, payload, literal.val_id, 0, position, body),
+                            type_id: |psi|::TY_BOOL,
+                            next_tok: close + 1
+                        },
+                    _ -> |lcor|::ExprResult { .. }
+                }
+            },
+            _ -> |lcor|::ExprResult { .. }
         }
     }
 
@@ -5423,7 +5487,7 @@ public machine lower_one_match_arm(
                 let rp: u64 = match is_ret || res_p != 0 {
                     true -> res_p,
                     _ ->
-                        |psi|::push_place(
+                        |psi|::push_place_for_carrier(
                             ir,
                             |psi|::Place {
                                 kind: |psi|::PLACE_LOCAL,
@@ -5438,6 +5502,7 @@ public machine lower_one_match_arm(
                                 check_slot: 0,
                                 field_count: 1
                             },
+                            |psi|::strip_domains(prog, res_ty),
                             pos
                         )
                 };
@@ -5556,14 +5621,29 @@ public machine lower_one_match_arm(
     ) -> |lcor|::MatchArmStep
         terminates?
     {
-        let lo: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, cur, subj.type_id, base, ir);
+        // Compare on the integer carrier only for numeric policies. Leave
+        // the original subject intact for a later binding or wildcard.
+        let carrier: u16 = |psi|::strip_domains(prog, subj.type_id);
+        let mask: u64 = |psi|::type_domain_mask(prog, subj.type_id);
+        let compare_value: u64 = match {
+            carrier == subj.type_id -> subj.val_id,
+            mask != 0 && (mask & (~7u64)) == 0 && |psi|::int_bit_width(carrier) > 0 ->
+                |lcor|::emit_val_inst_local(|psi|::OP_STRIP_DOMAIN, carrier, subj.val_id, 0, mask, pos, ir),
+            _ -> 0
+        };
+        let pattern_subject: |lcor|::ExprResult = |lcor|::ExprResult {
+            val_id: compare_value,
+            type_id: carrier,
+            next_tok: subj.next_tok
+        };
+        let lo: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, cur, pattern_subject.type_id, base, ir);
         let sep_k: u16 = |lcor|::tok_kind(ts, lo.next_tok);
         transition {
-            lo.val_id == 0 -> err_arm(),
+            pattern_subject.val_id == 0 || lo.val_id == 0 -> err_arm(),
             sep_k == |lex|::TOK_ARROW && lo.next_tok < 4094 ->
-                do_eq_pat(src, prog, mono, prov, ts, subj.val_id, lo.val_id, lo.next_tok + 1, res_p, res_ty, pos, base, ir),
+                do_eq_pat(src, prog, mono, prov, ts, pattern_subject.val_id, lo.val_id, lo.next_tok + 1, res_p, res_ty, pos, base, ir),
             (sep_k == |lex|::TOK_DOT2 || sep_k == |lex|::TOK_DOT2EQ) && lo.next_tok < 4092 ->
-                do_range_pat(src, prog, mono, prov, ts, subj, lo.val_id, lo.next_tok + 1, sep_k == |lex|::TOK_DOT2EQ, res_p, res_ty, pos, base, ir),
+                do_range_pat(src, prog, mono, prov, ts, pattern_subject, lo.val_id, lo.next_tok + 1, sep_k == |lex|::TOK_DOT2EQ, res_p, res_ty, pos, base, ir),
             _ -> err_arm()
         }
     }

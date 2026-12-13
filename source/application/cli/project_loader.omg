@@ -174,8 +174,7 @@ machine pl_find_copy_src_for_rel(
                     out_src[k] = s[k];
                     cp(s, out_src, k + 1, n)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -472,9 +471,65 @@ machine load_and_index_queued_files(
             && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l);
         let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
         transition {
+            is_bund_sys && !pool.streaming_mode && |pl_pool|::buf_span_eq_lit(@pool.buf[..], rel_s, rel_l, "console.omg") && src_s <= |pl_pool|::POOL_CAP && avail_l <= |pl_pool|::POOL_CAP - src_s -> {
+                // Keep the library's result declarations and their invariants without
+                // pulling every target-specific implementation into the project.
+                let end: u64 = src_s + avail_l;
+                let start: u64 = console_result_start(@pool.buf[0..end], src_s);
+                let stop: u64 = match start < end {
+                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], start, end),
+                    _ -> 0
+                };
+                let line: u64 = match stop > start && stop < end {
+                    true -> |index|::skip_stream_ws_and_comments(@pool.buf[0..end], stop, end, false).next,
+                    _ -> end
+                };
+                let last: u64 = match line < end && |pl_pool|::buf_span_eq_lit(@pool.buf[0..end], line, 26, "public data LineReadResult") {
+                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], line, end),
+                    _ -> stop
+                };
+                transition last > start && last <= end {
+                    true -> {
+                        match end == pool.len && avail_l == total_l && src_s >= META_CAP {
+                            true -> {
+                                pool.len = last;
+                            },
+                            _ -> {}
+                        };
+                        pool.file_src_start[cur] = start;
+                        pool.file_src_len[cur] = last - start;
+                        pool.file_scanned[cur] = 3;
+                        transition {
+                            _ -> blocks? read_loop(pool, cur + 1, ts, prog)
+                        }
+                    },
+                    _ -> blocks? mark_bund_index_and_next(pool, cur, ts, prog)
+                }
+            },
             is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
             is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
             _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, ts, prog)
+        }
+    }
+
+    machine console_result_start(
+        source: @[u8],
+        offset: u64
+    ) -> u64
+        terminates?
+    {
+        let item: u64 = |index|::skip_stream_ws_and_comments(source, offset, source.length, false).next;
+        transition {
+            item >= source.length -> source.length,
+            |pl_pool|::buf_span_eq_lit(source, item, 20, "public data ByteRead") -> item,
+            |pl_pool|::buf_span_eq_lit(source, item, 4, "use ") -> {
+                let next: u64 = |index|::find_top_item_end_exact(source, item, source.length);
+                transition next > item && next < source.length {
+                    true -> console_result_start(source, next),
+                    _ -> source.length
+                }
+            },
+            _ -> source.length
         }
     }
 
@@ -541,13 +596,11 @@ machine load_and_index_queued_files(
                         |pl_pool|::shift_toks(ts, src_s);
                         |pl_pool|::extract_uses_from_tokens(@pool.buf[..], ts, @mutable uses);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |lex|::reset_tokens(ts);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let enq_ok: bool = enqueue_uses(pool, cur, pkg_id, @uses, 0, prog);
         transition enq_ok {
@@ -656,8 +709,7 @@ machine load_and_index_queued_files(
     {
         match cidx != cur {
             true -> |pl_pool|::file_deps_set(pool, cur, cidx),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> enqueue_uses(pool, cur, pkg_id, uses, i + 1, prog)
@@ -853,8 +905,7 @@ machine load_and_index_queued_files(
         {
             transition i < pool.file_count && i < |pl_pool|::MAX_LOADED_FILES {
                 true -> step_rsf(pool, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_rsf(
@@ -869,8 +920,7 @@ machine load_and_index_queued_files(
                     pool.file_scanned[i] = 3;
                     pool.file_prog_fid[i] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> reset_scanned_flags(pool, i + 1)
@@ -902,6 +952,19 @@ machine load_and_index_queued_files(
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
         let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
+        // Streaming reopens the complete file. A contiguous retry must
+        // retain the bundled index role instead of lowering provider bodies.
+        match pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0 && |pl_pool|::buf_span_eq_lit(
+                @pool.buf[..],
+                rel_s,
+                rel_l,
+                "console.omg"
+            ) {
+            true -> {
+                pool.file_scanned[fidx] = 4;
+            },
+            _ -> {}
+        };
         let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::Product { bundled_index: pool.file_scanned[fidx] == 4 };
         mutable scan: |pl_pool|::SourceScan;
         scan.package = pkg_id;
@@ -951,6 +1014,30 @@ machine load_and_index_queued_files(
         transition {
             _ -> blocks? topo_scan_loop(pool, rounds + 1, |pl_pool|::done_mask_set(done_mask, fidx), ts, prog, sidx)
         }
+    }
+}
+
+// The entry pass identifies build and BuildPlan before resolving imports.
+// A constant cannot supply either declaration. Its initializer belongs to
+// the subsequent load, which has the declarations of imported files.
+public machine defer_entry_constant(
+    output: |pl_pool|::ScanOutput,
+    item: @[u8],
+    ts: @mutable |lex|::TokenStream
+) -> bool {
+    let discovery: bool = match output {
+        |pl_pool|::ScanOutput::BuildEntry { scope } -> true,
+        _ -> false
+    };
+    transition discovery && item.length > 0 && item[item.length - 1] == 59 && (item[0] == 99 || item[0] == 112) {
+        true -> {
+            let parsed: bool = |lex|::lex_slice(item, ts);
+            let bare: bool = ts.count >= 2 && ts.tokens[1].kind == |lex|::TOK_CONST && ts.tokens[2].kind == |lex|::TOK_IDENT;
+            let exported: bool = ts.count >= 3 && ts.tokens[1].kind == |lex|::TOK_PUBLIC && ts.tokens[2].kind == |lex|::TOK_CONST && ts.tokens[3].kind == |lex|::TOK_IDENT;
+            |lex|::reset_tokens(ts);
+            parsed && (bare || exported)
+        },
+        _ -> false
     }
 }
 
@@ -1088,8 +1175,7 @@ machine do_stream_scan(
                                     true -> {
                                         pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 true
                             },
@@ -1217,8 +1303,7 @@ machine do_stream_scan(
                     true -> {
                         pool.stream_indexed_files = pool.stream_indexed_files + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -1365,7 +1450,15 @@ machine do_stream_scan(
             true -> |pl_pool|::begin_file_batch(pool, scan.package, scan.path_start, scan.path_len, win_len, prog),
             _ -> fid
         };
-        let scan_ok: bool = fl_ok && cur_fid > 0 && |pl_stm|::scan_file_item(pool, win_len, item_s, item_e, ts, prog, sidx);
+        let scan_ok: bool = fl_ok && cur_fid > 0 && (defer_entry_constant(scan.output, @pool.buf[item_s..item_e], ts) || |pl_stm|::scan_file_item(
+            pool,
+            win_len,
+            item_s,
+            item_e,
+            ts,
+            prog,
+            sidx
+        ));
         let is_bund_idx: bool = match scan.output {
             |pl_pool|::ScanOutput::Product { bundled_index } -> bundled_index,
             _ -> false
@@ -1419,8 +1512,7 @@ public machine build_provider_table(
     {
         transition i < pool.select_provider_count && i < 32 {
             true -> step(pool, target, prov, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1473,36 +1565,31 @@ public machine build_provider_table(
             true -> {
                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_split {
             true -> {
                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 2;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_issuer {
             true -> {
                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 4;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_life_fixed {
             true -> {
                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_life_split {
             true -> {
                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(pool, target, prov, i + 1)
@@ -1592,8 +1679,7 @@ public machine load_project_from_disk(
             let identity: |capture|::PublicationOwner = blocks? publication_owner(pool);
             pool.root_owner = identity;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     loaded
 
@@ -1768,8 +1854,7 @@ public machine load_project_from_disk(
                 |lex|::reset_tokens(ts);
                 |arena|::reset_program_keep_deps(prog);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             !ok -> false,
@@ -1804,14 +1889,12 @@ public machine load_project_from_disk(
         };
         match is_main && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, "build.omg", 0, pool, ts, prog),
-            _ -> {
-            }
+            _ -> {}
         };
         let has_sys: bool = |arena|::resolve_pkg_dep("system", prog, |arena|::PKG_ROOT, 0, 6) != |arena|::PKG_INVALID;
         match !has_sys && pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start {
             true -> prereg_system_standalone(pool, prog),
-            _ -> {
-            }
+            _ -> {}
         };
         let load_ok: bool = pool.err_stage == 0 && fid_idx > 0 && fid_idx <= |pl_pool|::MAX_LOADED_FILES && blocks? load_and_index_queued_files(
             pool,
@@ -1846,8 +1929,7 @@ public machine load_project_from_disk(
     {
         transition depth < 4 {
             true -> blocks? do_sib(dir_s, dir_l, bfile, depth, pool, ts, prog),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_sib(
             dir_s: u64,
@@ -1887,8 +1969,7 @@ public machine load_project_from_disk(
             let l0: u64 = bsrc_l;
             transition ok_r && blen <= |pl_pool|::PATH_BUF_CAP && l0 == total && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 {
                 true -> blocks? parse_sib(|pl_pool|::BuildPath { bytes: bpath, len: blen }, s0, l0, dir_s, dir_l, depth, pool, ts, prog),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine parse_sib(
@@ -1927,8 +2008,7 @@ public machine load_project_from_disk(
                     let parsed: bool = |pl_deps|::read_build_dependencies(pool, path, s0, ts, @mutable uses, @mutable info, @mutable deps);
                     match parsed {
                         true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     parsed
                 },
@@ -1937,8 +2017,7 @@ public machine load_project_from_disk(
             |lex|::reset_tokens(ts);
             match dep_ok && depth > 0 {
                 true -> discard_root_package_edges(prog, 1, 1),
-                _ -> {
-                }
+                _ -> {}
             };
             let first_new_pkg: u64 = match depth > 0 {
                 true -> pool.pkg_count,
@@ -1965,12 +2044,10 @@ public machine load_project_from_disk(
                                 true -> {
                                     _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             }
@@ -2001,16 +2078,13 @@ public machine load_project_from_disk(
                             true -> {
                                 _ = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, pid, ns, 6, 0);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -2034,8 +2108,7 @@ public machine load_project_from_disk(
             true -> {
                 pool.build_chain_count = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             chain_depth >= |pl_pool|::MAX_BUILD_CHAIN_DEPTH -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
@@ -2155,8 +2228,7 @@ public machine load_project_from_disk(
         let dep_ok: bool = dependencies_parsed && (registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED || registration_status == |dep_guards|::REGISTRATION_PROVED);
         match dep_ok && registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
-            _ -> {
-            }
+            _ -> {}
         };
         |lex|::reset_tokens(ts);
 
@@ -2169,8 +2241,7 @@ public machine load_project_from_disk(
         let incoming_ok: bool = chain_depth == 0 || !dep_ok || resolve_build_uses(pool, @mutable uses, prog);
         match dep_ok && incoming_ok && chain_depth > 0 {
             true -> discard_root_package_edges(prog, 1, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         let first_new_pkg: u64 = match chain_depth > 0 {
             true -> pool.pkg_count,
@@ -2229,8 +2300,7 @@ public machine load_project_from_disk(
         {
             transition i < info.sp_count && i < 32 && pool.select_provider_count < 32 {
                 true -> step_sp(pool, info, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_sp(
@@ -2254,8 +2324,7 @@ public machine load_project_from_disk(
                     pool.select_mode[idx] = info.sp_mode[i];
                     pool.select_provider_count = idx + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk(pool, info, i + 1)
@@ -2362,8 +2431,7 @@ public machine load_project_from_disk(
                 pool.pkg_name_start[0] = start;
                 pool.pkg_name_len[0] = info.app_name_l;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         pool.bound_targets = info.bound_targets;
         record_select_providers(pool, info);
@@ -2390,8 +2458,8 @@ public machine load_project_from_disk(
             info.has_bind && sel_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog, sidx),
             uses.imports.count > 0 -> blocks? load_all_build_uses(uses, 0, pool, ts, prog, sidx),
             info.is_package || info.is_non_app_product -> blocks? load_package_dir_files(dir_s, dir_l, pool, ts, prog, sidx),
-            info.is_application && !info.has_bind -> blocks? load_default_app_main(info, pool, ts, prog, sidx, 0, 0),
-            info.is_application && info.has_bind && sel_fn_l > 0 -> blocks? load_default_app_main(info, pool, ts, prog, sidx, sel_fn_s, sel_fn_l),
+            info.is_application && !info.has_bind -> blocks? load_default_app_main(info, pool, ts, prog, sidx, dir_s, dir_l, 0, 0),
+            info.is_application && info.has_bind && sel_fn_l > 0 -> blocks? load_default_app_main(info, pool, ts, prog, sidx, dir_s, dir_l, sel_fn_s, sel_fn_l),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
         }
     }
@@ -2420,8 +2488,7 @@ public machine load_project_from_disk(
         q.used = 0;
         match abs_len > 0 && abs_len <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? bfs_dirs(@abs_buf[0..abs_len], 0, @mutable q, pool),
-            _ -> {
-            }
+            _ -> {}
         };
         transition pool.file_count > 0 {
             true -> {
@@ -2479,8 +2546,7 @@ public machine load_project_from_disk(
         {
             transition head < q.cnt && head < 32 {
                 true -> blocks? bfs_step(root_abs, head, q, pool),
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -2509,8 +2575,7 @@ public machine load_project_from_disk(
             };
             match ca_len > 0 && ca_len <= |pl_pool|::PATH_BUF_CAP && rc_len <= |pl_pool|::PATH_BUF_CAP {
                 true -> blocks? scan_one_dir(@cur_abs[0..ca_len], @rel_copy[0..rc_len], head == 0, q, pool),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> blocks? bfs_dirs(root_abs, head + 1, q, pool)
@@ -2530,8 +2595,7 @@ public machine load_project_from_disk(
         {
             transition |bytes|::no_nul(abs_dir) {
                 true -> blocks? open_one(abs_dir, rel_pfx, is_root, q, pool),
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -2554,8 +2618,7 @@ public machine load_project_from_disk(
                     blocks? drain(@mutable d, rel_pfx, is_root, 0, q, pool);
                     let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(d);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
 
@@ -2573,8 +2636,7 @@ public machine load_project_from_disk(
         {
             transition steps < 128 {
                 true -> blocks? next_entry(d, rel_pfx, is_root, steps, q, pool),
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -2597,13 +2659,11 @@ public machine load_project_from_disk(
                     let nl: u64 = entry.name_len;
                     match nl > 0 && nl <= 765 {
                         true -> handle_entry(@entry.name[0..nl], entry.is_dir, entry.is_file, rel_pfx, is_root, q, pool),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     blocks? drain(d, rel_pfx, is_root, steps + 1, q, pool)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -2634,13 +2694,11 @@ public machine load_project_from_disk(
                 true -> {
                     let _f: u64 = |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @rbuf[0..rlen]);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match want_dir && rlen > 0 && rlen <= |pl_pool|::PATH_BUF_CAP && q.cnt < 32 {
                 true -> push_q_dir(@rbuf[0..rlen], q),
-                _ -> {
-                }
+                _ -> {}
             };
         }
 
@@ -2661,8 +2719,7 @@ public machine load_project_from_disk(
                     q.used = base + rel_dir.length;
                     q.cnt = idx + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             machine copy_bytes(
                 src_b: @[u8],
@@ -2675,8 +2732,7 @@ public machine load_project_from_disk(
             {
                 transition i < src_b.length {
                     true -> wr(src_b, q, off, i),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
                 machine wr(
                     src_b: @[u8],
@@ -2696,21 +2752,113 @@ public machine load_project_from_disk(
         }
     }
 
+    // An application without imports or explicit bindings may consist of a
+    // single source beside build.omg. Do not infer an entry from a partial
+    // listing, a nested package or the order returned by the directory.
+    machine default_app_source(
+        dir: @[u8],
+        pool: @mutable |pl_pool|::ProjectPool
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable path: [u8; 512];
+        let size: u64 = |pl_stm|::join_paths(dir, "main.omg", @mutable path[..]);
+        let exists: bool = size > 0 && size <= 512 && blocks? |pl_pool|::probe_file_exists(@path[0..size]);
+        transition {
+            exists -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, "main.omg"),
+            size > 0 && size <= 512 && |bytes|::no_nul(dir) -> blocks? discover(dir, pool),
+            _ -> 0
+        }
+        machine discover(
+            dir: @[u8],
+            pool: @mutable |pl_pool|::ProjectPool
+        ) -> u64
+            requires |bytes|::no_nul(dir)
+            blocks?
+            reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(dir as + |fshost|::Path);
+            transition opened {
+                |fs|::OpenDirResult::Ok { directory } -> {
+                    mutable handle: |fs|::ReadDir = directory;
+                    mutable source: [u8; 512];
+                    let len: u64 = blocks? unique_name(@mutable handle, @mutable source[..], 0, 0);
+                    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(handle);
+                    match closed in |fs|::UnitResult::Ok && len > 0 && len <= 512 {
+                        true -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @source[0..len]),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+        machine unique_name(
+            handle: @mutable |fs|::ReadDir,
+            source: @mutable [u8],
+            found: u64,
+            steps: u64
+        ) -> u64
+            blocks?
+            reaches |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let result: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(handle);
+            transition result {
+                |fs|::DirEntryResult::End -> found,
+                |fs|::DirEntryResult::Ok { entry } -> {
+                    let n: u64 = entry.name_len;
+                    let candidate: bool = entry.is_file && n > 4 && n <= 765 && |sa_cor|::span_eq(@entry.name[..], n - 4, 4, ".omg") && !|sa_cor|::span_eq(
+                        @entry.name[..],
+                        0,
+                        n,
+                        "build.omg"
+                    );
+                    transition {
+                        steps >= 128 || n == 0 || n > 765 || (candidate && (found != 0 || n > source.length)) -> 0,
+                        candidate && n <= 765 && steps < 128 -> {
+                            let len: u64 = |pl_pool|::pathbuf_append(source, 0, @entry.name[0..n]);
+                            blocks? unique_name(handle, source, len, steps + 1)
+                        },
+                        steps < 128 -> blocks? unique_name(handle, source, found, steps + 1),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+
     machine load_default_app_main(
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         sidx: @mutable |pops|::StreamDeclIndex,
+        dir_s: u64,
+        dir_l: u64,
         fn_s: u64,
         fn_l: u64
     ) -> bool
         blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
         terminates?
     {
-        let def_rel: [u8; 8] = "main.omg";
-        let fidx1: u64 = |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @def_rel[..]);
+        let fidx1: u64 = match {
+            info.has_bind -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, "main.omg"),
+            dir_l == 0 -> blocks? default_app_source(".", pool),
+            dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s -> {
+                mutable dir: [u8; 512];
+                let n: u64 = |pl_pool|::pathbuf_append(@mutable dir[..], 0, @pool.buf[dir_s..dir_s + dir_l]);
+                match n > 0 && n <= 512 {
+                    true -> blocks? default_app_source(@dir[0..n], pool),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
         let cpy_s: u64 = match fn_l > 0 && fn_s <= |pl_pool|::POOL_CAP && fn_l <= |pl_pool|::POOL_CAP - fn_s {
             true -> |pl_stm|::pool_copy_span_to_meta(pool, fn_s, fn_l),
             _ -> 0
@@ -2726,8 +2874,7 @@ public machine load_project_from_disk(
                         pool.entry_name_start = cpy_s;
                         pool.entry_name_len = fn_l;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 pop_bare_tgts(pool, fidx1 - 1, 1);
                 pool.ok = true;
@@ -2752,17 +2899,14 @@ public machine load_project_from_disk(
                                     pool.target_entry_name_start[t] = ts_copy;
                                     pool.target_entry_name_len[t] = info.tgt_fn_l[t];
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     pre_copy_bare_tgts(info, pool, t + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine pop_bare_tgts(
@@ -2780,13 +2924,11 @@ public machine load_project_from_disk(
                             pool.target_entry_fid[t] = pool.file_prog_fid[pfidx];
                             pool.target_entry_pool_fidx[t] = pfidx;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     pop_bare_tgts(pool, pfidx, t + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2936,8 +3078,7 @@ public machine load_project_from_disk(
                     pre_one(uses, info, pool, t);
                     pre_populate_tgt_entries(uses, info, pool, t + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
             machine pre_one(
                 uses: @|pl_pool|::BuildUseMap,
@@ -2950,8 +3091,7 @@ public machine load_project_from_disk(
             {
                 transition info.tgt_bound[t] && info.tgt_alias_l[t] > 0 && info.tgt_fn_l[t] > 0 {
                     true -> pre_use(uses, info, pool, t),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
             machine pre_use(
@@ -2966,8 +3106,7 @@ public machine load_project_from_disk(
                 let tu: u64 = |build_imports|::find(@pool.buf[..], @uses.imports, info.tgt_alias_s[t], info.tgt_alias_l[t]);
                 transition tu < uses.imports.count && tu < |arena|::MAX_IMPORTS {
                     true -> pre_file(uses, info, pool, t, tu),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
             machine pre_file(
@@ -2994,12 +3133,10 @@ public machine load_project_from_disk(
                                 pool.target_entry_name_start[t] = tfn_s;
                                 pool.target_entry_name_len[t] = info.tgt_fn_l[t];
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -3016,13 +3153,11 @@ public machine load_project_from_disk(
                         true -> {
                             pool.target_entry_fid[t] = pool.file_prog_fid[tfi];
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     finalize_tgt_entries(pool, t + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -3089,8 +3224,7 @@ public machine load_project_from_disk(
                         pool.entry_fid = pool.file_prog_fid[0];
                         pool.entry_pool_fidx = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 pool.ok = true;
                 true

@@ -1138,6 +1138,199 @@ machine lower_array_return(
     }
 }
 
+// A transition evaluates scalar arguments before handing the next machine
+// its mutable parameter. A final ordinary statement may have exactly the
+// same call/return shape, so only lower_transition_arm_expr can request this
+// schedule. Restrict it to one direct reborrow and a pure scalar sequence.
+machine schedule_transition_arguments(
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine,
+    block: u64,
+    previous: u64,
+    result: u64
+) {
+    let call: u64 = |psi|::defining_inst(ir, result, |psi|::MAX_INSTS);
+    match block > 0 && block == ir.cur_blk && block < |psi|::MAX_BLOCKS && ir.cur_blk_start > 0 && previous < |psi|::MAX_INSTS - 1 && previous + 1 >= ir.cur_blk_start
+            && previous + 1 < call && call <= ir.inst_count && call < |psi|::MAX_INSTS && ir.insts[call].op == |psi|::OP_CALL && ir.inst_flags[call] == 0 {
+        true -> {
+            let invoke: |psi|::Inst = ir.insts[call];
+            let first: u64 = invoke.arg1;
+            let loan: |psi|::Inst = ir.insts[previous + 1];
+            let pid: u64 = loan.arg0;
+            let field: u64 = ir.field_borrows[previous + 1].carrier as u64;
+            let array_field: bool = ir.inst_field_valid[previous + 1] == 1 && field > 0 && field <= prog.type_count && field < |arena|::MAX_TYPES
+                && prog.types[field].kind == |arena|::TYK_ARRAY && ir.field_borrows[previous + 1].view_place == 0 && ir.field_borrows[previous + 1].domains == 0;
+            match loan.op == |psi|::OP_REBORROW && loan.type_id == |psi|::TY_BORROW_MUT && (loan.imm >> 32) == |psi|::ACCESS_MUT && (loan.arg1 == |psi|::FIELD_WHOLE
+                    || array_field) && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == |psi|::TY_BORROW_MUT
+                    && |psi|::is_data_type(|psi|::strip_domains(prog, ir.places[pid].elem_type)) && first > 0 && first < |psi|::MAX_CALL_ARGS
+                    && invoke.imm > 1 && invoke.imm <= 32 && first + invoke.imm <= |psi|::MAX_CALL_ARGS && ir.call_args[first] == loan.dst && movable(
+                    ir,
+                    previous + 1
+                ) && pure_arguments(prog, ts, base, ir, previous + 2, call, pid, loan.dst, 0, 0) {
+                true -> delay(ir, previous + 1, call),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    machine movable(
+        ir: @|psi|::TerminalMachine,
+        index: u64
+    ) -> bool
+        requires index < |psi|::MAX_INSTS
+    {
+        let value: u64 = ir.insts[index].dst;
+        value > 0 && value < |psi|::MAX_VALS && ir.vals[value].def_inst == index && ir.inst_flags[index] == 0 && ir.inst_contract[index] == 0
+            && ir.inst_invoke_bit[index] == 0 && ir.call_ret_expected_elem[index] == |psi|::TY_NONE
+    }
+    // Only a source cast can turn a direct indexed place into an argument
+    // value. step_cast stamps OP_CAST with the absolute start of its "as".
+    machine authored_index_cast(
+        ts: @|lex|::TokenStream,
+        base: u64,
+        position: u64,
+        token: u64
+    ) -> bool
+        requires token >= 2, token <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - token
+    {
+        transition {
+            token >= ts.count || token >= |lex|::TOK_LAST || position <= base -> false,
+            ts.tokens[token].start < position - base -> authored_index_cast(ts, base, position, token + 1),
+            _ ->
+                (ts.tokens[token].start == position - base && ts.tokens[token].kind == |lex|::TOK_AS && ts.tokens[token - 1].kind == |lex|::TOK_RBRACKET
+                    && ts.tokens[token + 1].kind == |lex|::TOK_IDENT)
+        }
+    }
+    machine pure_arguments(
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        ir: @|psi|::TerminalMachine,
+        index: u64,
+        call: u64,
+        pid: u64,
+        loan: u64,
+        raw: u64,
+        computed: u64
+    ) -> bool
+        requires index <= |psi|::MAX_INSTS, call < |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition {
+            index == call && raw != 0 && computed != raw -> {
+                let first: u64 = ir.insts[call].arg1;
+                let count: u64 = ir.insts[call].imm;
+                first < |psi|::MAX_CALL_ARGS && count > 1 && count <= 32 && first + count <= |psi|::MAX_CALL_ARGS && supplied(
+                    prog,
+                    ir,
+                    first + 1,
+                    first + count,
+                    raw,
+                    computed,
+                    false
+                )
+            },
+            index < call && index < |psi|::MAX_INSTS && movable(ir, index) -> {
+                let op: |psi|::Inst = ir.insts[index];
+                let code: u8 = op.op;
+                let ty: u16 = |psi|::strip_domains(prog, op.type_id);
+                let unary: bool = code == |psi|::OP_CAST || code == |psi|::OP_ADMIT_DOMAIN || code == |psi|::OP_STRIP_DOMAIN;
+                let binary: bool = code == |psi|::OP_ADD_WRAP || code == |psi|::OP_SUB_WRAP || code == |psi|::OP_ADD_TRAP || code == |psi|::OP_SUB_TRAP
+                    || code == |psi|::OP_MUL_TRAP || code == |psi|::OP_MOD_TRAP || code == |psi|::OP_FADD || code == |psi|::OP_FSUB || code == |psi|::OP_FMUL;
+                transition {
+                    !|psi|::is_float_type(ty) && |psi|::int_bit_width(ty) == 0 -> false,
+                    code == |psi|::OP_INDEX_READ && raw == 0 && op.arg0 == pid && op.arg1 != loan && (op.imm >> 40) != 0 ->
+                        pure_arguments(prog, ts, base, ir, index + 1, call, pid, loan, op.dst, op.dst),
+                    ((unary || binary) && op.arg0 == loan) || (binary && op.arg1 == loan) -> false,
+                    computed != raw && (((unary || binary) && op.arg0 == raw) || (binary && op.arg1 == raw)) -> false,
+                    raw != 0 && code == |psi|::OP_CAST && op.arg0 == raw && !authored_index_cast(ts, base, op.src_tok, 2) -> false,
+                    computed != 0 && (((code == |psi|::OP_CAST || binary || (computed != raw && unary)) && op.arg0 == computed) || (binary && op.arg1 == computed)) ->
+                        pure_arguments(prog, ts, base, ir, index + 1, call, pid, loan, raw, op.dst),
+                    unary || binary || (code == |psi|::OP_READ && op.arg0 != pid) || code == |psi|::OP_CONST_INT || code == |psi|::OP_CONST_FLOAT ->
+                        pure_arguments(prog, ts, base, ir, index + 1, call, pid, loan, raw, computed),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine supplied(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        slot: u64,
+        end: u64,
+        raw: u64,
+        computed: u64,
+        found: bool
+    ) -> bool
+        requires slot <= end, end <= |psi|::MAX_CALL_ARGS
+        terminates by end - slot
+    {
+        transition slot < end {
+            true -> {
+                let value: u64 = ir.call_args[slot];
+                transition value > 0 && value < |psi|::MAX_VALS && value != raw {
+                    true -> {
+                        let ty: u16 = |psi|::strip_domains(prog, ir.vals[value].type_id);
+                        transition |psi|::is_float_type(ty) || |psi|::int_bit_width(ty) > 0 {
+                            true -> supplied(prog, ir, slot + 1, end, raw, computed, found || value == computed),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> found
+        }
+    }
+    // Value IDs and the call stay fixed. Move the instruction, its field
+    // data and both definition indices together. All other per-instruction
+    // tables in this interval have their default values (see movable).
+    machine delay(
+        ir: @mutable |psi|::TerminalMachine,
+        index: u64,
+        call: u64
+    )
+        requires index < |psi|::MAX_INSTS, call < |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition index + 1 < call && index + 1 < |psi|::MAX_INSTS {
+            true -> {
+                let held: |psi|::Inst = ir.insts[index];
+                let next: |psi|::Inst = ir.insts[index + 1];
+                let field: |psi|::FieldBorrow = ir.field_borrows[index];
+                let member: u16 = ir.inst_field_idx[index];
+                let valid: u8 = ir.inst_field_valid[index];
+                let access: u8 = ir.inst_acc_op[index];
+                let moved_value: u64 = next.dst;
+                let loan_value: u64 = held.dst;
+                transition loan_value < |psi|::MAX_VALS && moved_value < |psi|::MAX_VALS {
+                    true -> {
+                        ir.insts[index] = next;
+                        ir.field_borrows[index] = ir.field_borrows[index + 1];
+                        ir.inst_field_idx[index] = ir.inst_field_idx[index + 1];
+                        ir.inst_field_valid[index] = ir.inst_field_valid[index + 1];
+                        ir.inst_acc_op[index] = ir.inst_acc_op[index + 1];
+                        ir.vals[moved_value].def_inst = index;
+                        ir.insts[index + 1] = held;
+                        ir.field_borrows[index + 1] = field;
+                        ir.inst_field_idx[index + 1] = member;
+                        ir.inst_field_valid[index + 1] = valid;
+                        ir.inst_acc_op[index + 1] = access;
+                        ir.vals[loan_value].def_inst = index + 1;
+                        delay(ir, index + 1, call)
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
 // Tail-position transition arm evaluator: allows a nested `transition` arm via lower_nested_match
 // while keeping `transition` disallowed in non-tail expression positions.
 machine lower_transition_arm_expr(
@@ -1155,7 +1348,16 @@ machine lower_transition_arm_expr(
 {
     transition arm_i < 4088 && |lcor|::tok_kind(ts, arm_i) == |lex|::TOK_TRANSITION {
         true -> |lmat|::lower_nested_match(src, prog, mono, prov, ts, arm_i, base, exp_ty, ir),
-        _ -> lower_expr_top(src, prog, mono, prov, ts, arm_i, base, exp_ty, ir)
+        _ -> {
+            let block: u64 = ir.cur_blk;
+            let previous: u64 = ir.inst_count;
+            let result: |lcor|::ExprResult = lower_expr_top(src, prog, mono, prov, ts, arm_i, base, exp_ty, ir);
+            match result.val_id != 0 && arm_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arm_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arm_i + 1) == |lex|::TOK_LPAREN {
+                true -> schedule_transition_arguments(prog, ts, base, ir, block, previous, result.val_id),
+                _ -> {}
+            };
+            result
+        }
     }
 }
 
@@ -6295,6 +6497,10 @@ machine lower_field_assignment_at_place(
         let is_br_ch: bool = fp.ok && (fp.type_id == |psi|::TY_BORROW_MUT || fp.type_id == |psi|::TY_BORROW_WRITE) && dep < 8 && fp.next_tok < 4093
             && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1));
         transition {
+            |lidx|::qualified_array_selector(src, prog, ts, fp) -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
+                0
+            },
             is_br_ch && dep < 8 -> {
                 let tp: |ldin|::TempFieldPlace = |ldin|::emit_field_to_temp_place(src, prog, pid, is_deref, fp, n_pos, ir);
                 let nrec: u16 = |psi|::strip_domains(prog, tp.elem_ty);
@@ -6520,9 +6726,36 @@ machine lower_field_assignment_at_place(
         };
         let raw_idx: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, idx_i, base, |psi|::TY_NONE, ir);
         let idx_r: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw_idx, n_pos, ir);
-        transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 65535
-                && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET {
-            true -> check_daa_after_rb(src, prog, mono, prov, ts, idx_r.next_tok + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, n_pos, base, ir),
+        transition {
+            ety == |psi|::TY_ARRAY && idx_r.next_tok < 4093 && |lcor|::tok_kind(ts, idx_r.next_tok + 1) == |lex|::TOK_LBRACKET -> {
+                let cell: |lidx|::FieldElementIndex = match |psi|::type_domain_mask(prog, raw_idx.type_id) == 0 {
+                    true -> |lidx|::nested_field_index(src, prog, ts, te, idx_r, n_pos, base, ir),
+                    _ -> |lidx|::FieldElementIndex { .. }
+                };
+                transition cell.value > 0 && cell.stride <= 65535 && cell.count <= 16777215 && cell.closing_bracket < 4093 {
+                    true ->
+                        check_daa_after_rb(
+                            src,
+                            prog,
+                            mono,
+                            prov,
+                            ts,
+                            cell.closing_bracket + 1,
+                            pid,
+                            cell.value,
+                            arr_off,
+                            cell.stride,
+                            cell.count,
+                            cell.element,
+                            n_pos,
+                            base,
+                            ir
+                        ),
+                    _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
+                }
+            },
+            te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 65535 && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET ->
+                check_daa_after_rb(src, prog, mono, prov, ts, idx_r.next_tok + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, n_pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
     }

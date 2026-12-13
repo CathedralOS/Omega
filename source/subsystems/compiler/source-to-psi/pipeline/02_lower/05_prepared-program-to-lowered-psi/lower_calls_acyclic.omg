@@ -406,11 +406,8 @@ machine lower_tiny_leaf_call(
         };
         let k0: u16 = |lcor|::tok_kind(ts, cur);
         let k1: u16 = |lcor|::tok_kind(ts, cur + 1);
-        let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA) && cur < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
-            ts,
-            cur + 2
-        ));
-        let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA) && cur < 4093 && k1 == |lex|::TOK_LBRACKET;
+        let is_fld: bool = k0 == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 2));
+        let is_idx: bool = k0 == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_LBRACKET;
         let is_at_fp: bool = cur < 4090 && k0 == |lex|::TOK_AT && (k1 == |lex|::TOK_LPAREN || (k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_DOT)
             || (k1 == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT));
         let ar_inf: |lcor|::ExprResult = match bpty == |psi|::TY_SLICE {
@@ -1299,6 +1296,78 @@ public machine resolve_overload_by_args(
     }
 }
 
+// A nested path such as |fp|::F64::from_i32 is a bundled operation
+// only when the qualifier resolves to the core float module.
+public machine is_nested_f64_operation(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    ir: @|psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let owner: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
+        true -> prog.decls[ir.decl_id].file_id,
+        _ -> prog.mods.active_fid
+    };
+    i < 4086 && |ldin|::is_qual_ident_prefix(ts, i) && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_IDENT
+        && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), "F64")
+        && |lidx|::is_core_float_operations(src, prog, owner, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1))
+}
+
+public machine lower_nested_f64_operation(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires i < 4086
+    terminates?
+{
+    let start: u64 = |lcor|::tok_abs_start(ts, i + 6, base);
+    let length: u64 = |lcor|::tok_len(ts, i + 6);
+    let root: bool = |lcor|::span_eq(src, start, length, "square_root");
+    let source: u16 = match root {
+        true -> |psi|::TY_F64,
+        _ -> |lidx|::float_integer_source(src, start, length)
+    };
+    let arg: u64 = i + 8;
+    let field: bool = |lcor|::tok_kind(ts, arg) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arg + 1) == |lex|::TOK_DOT;
+    // Let an explicit conversion see the declared operand before checking
+    // the floating operation's input. A missing removal must still fail.
+    let expected: u16 = match field || |lcor|::tok_kind(ts, arg + 1) == |lex|::TOK_AS {
+        true -> |psi|::TY_NONE,
+        _ -> source
+    };
+    let operand: |lcor|::ExprResult = match {
+        source == |psi|::TY_NONE -> |lcor|::err_expr_d(ir, 156, pos),
+        field && arg < 4093 -> |lcst|::lower_field_read(src, prog, ts, arg, base, expected, ir),
+        _ -> |llfp|::lower_leaf(src, ts, arg, base, expected, ir)
+    };
+    let value: |lcor|::ExprResult = match operand.val_id > 0 && operand.next_tok < 4093 && |lcor|::tok_kind(ts, operand.next_tok) == |lex|::TOK_AS {
+        true -> |lcst|::apply_cast(src, prog, ts, operand, source, base, ir),
+        _ -> operand
+    };
+    let result: u64 = match {
+        value.val_id == 0 || value.type_id != source || value.next_tok >= |lex|::TOK_LAST || |lcor|::tok_kind(ts, value.next_tok) != |lex|::TOK_RPAREN -> 0,
+        root -> |lcor|::emit_val_inst_local(|psi|::OP_FSQRT, |psi|::TY_F64, value.val_id, 0, 0, pos, ir),
+        _ -> |lidx|::emit_integer_to_f64(source, value.val_id, pos, ir)
+    };
+    transition result > 0 && value.next_tok < |lex|::TOK_LAST {
+        true -> |lcor|::ExprResult {
+                val_id: result,
+                type_id: |psi|::TY_F64,
+                next_tok: value.next_tok + 1
+            },
+        _ -> |lcor|::err_expr_d(ir, 156, pos)
+    }
+}
+
 public machine lower_acyclic_val_expr(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1371,23 +1440,26 @@ machine argument_atom(
         true -> |lcor|::tok_kind(ts, i + 1),
         _ -> |lex|::TOK_EOF
     };
-    let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+    let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
         ts,
         i + 2
     ));
-    let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_LBRACKET;
+    let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_LBRACKET;
     let is_qual_const: bool = k0 == |lex|::TOK_PIPE && i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT;
     let is_cast: bool = (i < 4093 && k1 == |lex|::TOK_AS) || (k0 == |lex|::TOK_MOVE && i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS)
         || (is_qual_const && i < 4089 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_AS);
     let is_neg_cast: bool = i < 4092 && k0 == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS;
+    let integer_leaf: bool = k0 == |lex|::TOK_INT || (k0 == |lex|::TOK_MINUS && k1 == |lex|::TOK_INT);
     let ty: u16 = match {
+        integer_leaf -> |llfp|::integer_literal_carrier(src, prog, ts, i, base, expected, ir),
         is_cast || is_neg_cast -> |psi|::TY_NONE,
-        k0 == |lex|::TOK_INT -> |llfp|::integer_literal_carrier(src, prog, ts, i, base, expected, ir),
         _ -> expected
     };
     let call: bool = (k0 == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN) || (is_qual_const && i < 4089 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN);
     transition {
+        is_qual_const && i < 4086 && is_nested_f64_operation(src, prog, ts, i, base, ir) ->
+            lower_nested_f64_operation(src, prog, ts, i, base, |lcor|::tok_abs_start(ts, i, base), ir),
         call && i < 4092 -> lower_tiny_leaf_call(src, prog, ts, i, base, ty, ir),
         is_fld -> |lcst|::lower_field_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
         is_idx -> |lidx|::lower_index_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
@@ -1606,6 +1678,11 @@ data PendingRecordField [copy] {
     field: |lcor|::FieldInfo;
     field_position: u64;
     field_token: u64;
+    // A nonzero count resumes a fixed-array field after one element.
+    element_type: u16;
+    element_count: u64;
+    element_index: u64;
+    stride: u64;
 }
 
 // Inline record literals evaluate their fields left to right, including
@@ -1846,7 +1923,8 @@ public machine lower_nested_inline_rec_by_did(
             record_position: pos,
             field: fi,
             field_position: f_pos,
-            field_token: cur
+            field_token: cur,
+            ..
         };
         let local_literal: bool = vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_LBRACE;
         let qualified_literal: bool = vi < 4089 && |ldin|::is_qual_ident_prefix(ts, vi) && |lcor|::tok_kind(ts, vi + 5) == |lex|::TOK_LBRACE;
@@ -1858,6 +1936,8 @@ public machine lower_nested_inline_rec_by_did(
             _ -> NestedRecordHeader { declaration: 0, first_field_token: 0 }
         };
         transition {
+            fi.found && fi.type_id == |psi|::TY_ARRAY && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) != |lex|::TOK_RBRACKET && record_elements(prog, fi.member_slot) ->
+                begin_record_array(src, prog, mono, ts, vi + 1, field, fi.member_slot, base, fields, depth, ir),
             fi.found && fi.type_id == |psi|::TY_ARRAY && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) != |lex|::TOK_RBRACKET -> {
                 let end: u64 = store_array_elements(src, prog, ts, vi + 1, field, base, ir);
                 let next: u64 = match end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA {
@@ -1986,6 +2066,124 @@ public machine lower_nested_inline_rec_by_did(
                 }
             },
             _ -> 0
+        }
+    }
+    // Dispatch by the array's element type. An identifier can begin
+    // either an integer expression or a record value.
+    machine record_elements(
+        program: @|pops|::ProgramArena,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        let array: u64 = match slot > 0 && slot < |arena|::MAX_MEMBERS {
+            true -> program.members[slot].type_id as u64,
+            _ -> 0
+        };
+        transition array > 0 && array < |arena|::MAX_TYPES {
+            true -> {
+                let element: u64 = program.types[array].elem_ty as u64;
+                element > 0 && element < |arena|::MAX_TYPES && program.types[element].kind == |arena|::TYK_RECORD
+            },
+            _ -> false
+        }
+    }
+    machine begin_record_array(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        pending: PendingRecordField,
+        slot: u64,
+        base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
+        let member: |ptab|::Member = prog.members[slot];
+        let tid: u64 = member.type_id as u64;
+        transition tid > 0 && tid < |arena|::MAX_TYPES && |psi|::find_in_kw_offset(src, member.type_start, member.type_len) == 0 {
+            true -> {
+                let array: |ptab|::TypeEntry = prog.types[tid];
+                let et: u64 = array.elem_ty as u64;
+                let length: u64 = array.array_len;
+                transition et > 0 && et < |arena|::MAX_TYPES {
+                    true -> {
+                        let elem: |ptab|::TypeEntry = prog.types[et];
+                        let ty: u16 = |lcor|::resolve_type_entry_to_psi(prog, et);
+                        let stride: u64 = elem.byte_size;
+                        transition array.kind == |arena|::TYK_ARRAY && elem.kind == |arena|::TYK_RECORD && elem.copy_kind == |arena|::COPY_COPY
+                                && |psi|::is_data_type(ty) && length > 0 && length <= 128 && stride > 0 && stride <= 65536 && stride * length == array.byte_size {
+                            true -> {
+                                mutable field: PendingRecordField = pending;
+                                field.element_type = ty;
+                                field.element_count = length;
+                                field.stride = stride;
+                                record_array_element(src, prog, mono, ts, cur, field, base, fields, depth, ir)
+                            },
+                            _ -> |lcor|::err_expr_d(ir, 130, pending.field_position)
+                        }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 130, pending.field_position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 130, pending.field_position)
+        }
+    }
+    // Reuse the pending field stack so nested elements run the same constructor
+    // and data requirements as any other inline record, in source order.
+    machine record_array_element(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        pending: PendingRecordField,
+        base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let token: u16 = |lcor|::tok_kind(ts, cur);
+        let literal: bool = (cur < 4092 && token == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE) || (cur < 4089 && |ldin|::is_qual_ident_prefix(
+            ts,
+            cur
+        ) && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE);
+        transition {
+            literal && cur < 4092 && depth < 32 -> {
+                let header: NestedRecordHeader = resolve_nested_record_header(src, prog, ts, cur, base, pending.element_type, ir.decl_id);
+                transition header.declaration > 0 && header.declaration < |arena|::MAX_DECLS && header.declaration == |psi|::data_decl_id(pending.element_type) {
+                    true -> {
+                        fields[depth] = pending;
+                        alloc_nf(
+                            src,
+                            prog,
+                            mono,
+                            ts,
+                            header.first_field_token,
+                            header.declaration,
+                            pending.element_type,
+                            |lcor|::tok_abs_start(ts, cur, base),
+                            base,
+                            fields,
+                            depth + 1,
+                            ir
+                        )
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 130, pending.field_position)
+                }
+            },
+            !literal && token == |lex|::TOK_IDENT -> {
+                let value: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, cur, base, pending.element_type, ir);
+                store_nf(src, prog, mono, ts, pending, value, base, fields, depth, ir)
+            },
+            _ -> |lcor|::err_expr_d(ir, 130, pending.field_position)
         }
     }
     machine lower_field_value(
@@ -2185,30 +2383,58 @@ public machine lower_nested_inline_rec_by_did(
         terminates?
     {
         let field: |lcor|::FieldInfo = pending.field;
-        let domains_match: bool = value.val_id > 0 && |psi|::type_domain_mask(prog, value.type_id) == |psi|::type_domain_mask(prog, field.type_id);
-        let instruction: u64 = match domains_match {
+        let count: u64 = pending.element_count;
+        let element: u64 = pending.element_index;
+        let stride: u64 = pending.stride;
+        let start: u64 = field.byte_off;
+        let array: bool = count > 0;
+        let value_ty: u16 = match array {
+            true -> pending.element_type,
+            _ -> field.type_id
+        };
+        let domains_match: bool = value.val_id > 0 && |psi|::type_domain_mask(prog, value.type_id) == |psi|::type_domain_mask(prog, value_ty);
+        let separator: u16 = |lcor|::tok_kind(ts, value.next_tok);
+        let more: bool = array && element < 128 && element + 1 < count;
+        let shape_ok: bool = !array || (value.type_id == value_ty && element < count && count <= 128 && stride <= 65536 && start <= 4194304 && value.next_tok < |lex|::TOK_LAST
+            && ((more && separator == |lex|::TOK_COMMA) || (!more && separator == |lex|::TOK_RBRACKET)));
+        let offset: u64 = match array && element < 128 && stride <= 65536 && start <= 4194304 {
+            true -> start + element * stride,
+            _ -> start
+        };
+        let instruction: u64 = match domains_match && shape_ok {
             true ->
                 |psi|::push_inst(
                     ir,
                     |psi|::Inst {
                         op: |psi|::OP_FIELD_WRITE,
-                        type_id: field.type_id,
+                        type_id: value_ty,
                         dst: pending.place,
                         arg0: value.val_id,
                         arg1: field.leaf_slot,
-                        imm: field.byte_off,
+                        imm: offset,
                         src_tok: pending.field_position
                     },
                     pending.field_position
                 ),
             _ -> 0
         };
-        let next_token: u64 = match value.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, value.next_tok) == |lex|::TOK_COMMA {
+        let end_token: u64 = match array && value.next_tok < |lex|::TOK_LAST {
             true -> value.next_tok + 1,
             _ -> value.next_tok
         };
-        transition instruction > 0 && next_token > pending.field_token {
-            true ->
+        let next_token: u64 = match end_token < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end_token) == |lex|::TOK_COMMA {
+            true -> end_token + 1,
+            _ -> end_token
+        };
+        transition {
+            instruction > 0 && instruction < |psi|::MAX_INSTS && more && element < 128 -> {
+                // One field slot covers the whole array. Publish it only on the final write.
+                ir.inst_flags[instruction] = ir.inst_flags[instruction] | |psi|::INST_ARR_FIELD_INIT;
+                mutable next: PendingRecordField = pending;
+                next.element_index = element + 1;
+                record_array_element(src, prog, mono, ts, end_token, next, base, fields, depth, ir)
+            },
+            instruction > 0 && !more && next_token > pending.field_token && (!array || next_token > end_token || |lcor|::tok_kind(ts, end_token) == |lex|::TOK_RBRACE) ->
                 walk_nf(
                     src,
                     prog,
