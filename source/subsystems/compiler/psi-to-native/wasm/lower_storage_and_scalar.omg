@@ -26,11 +26,11 @@ public const WASM_MEM_OP_F64_STORE: u8 = 0x39u8;
 public const WASM_MEM_OP_I32_STORE8: u8 = 0x3Au8;
 public const WASM_MEM_OP_I32_STORE16: u8 = 0x3Bu8;
 
-public const OP_DROP_TAG: u8 = 0x1Au8;
-public const OP_I32_ADD_TAG: u8 = 0x6Au8;
-public const OP_I32_SUB_TAG: u8 = 0x6Bu8;
-public const OP_I64_LT_S_TAG: u8 = 0x53u8;
-public const OP_I64_LT_U_TAG: u8 = 0x54u8;
+public const OP_DROP_TAG: u8 = |am|::OP_DROP;
+public const OP_I32_ADD_TAG: u8 = |am|::OP_I32_ADD;
+public const OP_I32_SUB_TAG: u8 = |am|::OP_I32_SUB;
+public const OP_I64_LT_S_TAG: u8 = |am|::OP_I64_LT_S;
+public const OP_I64_LT_U_TAG: u8 = |am|::OP_I64_LT_U;
 
 public data PlaceSlot [copy] {
     place_id: u32;
@@ -47,25 +47,31 @@ public data FrameAllocPlaceResult [copy] {
 }
 
 public data FrameAllocScratchResult [copy] {
+    ok: bool;
     offset: u64;
     next_cursor: u64;
+}
+
+data AlignUpResult [copy] {
+    ok: bool;
+    value: u64;
 }
 
 machine align_up_checked(
     value: u64,
     align: u64
-) -> u64 {
+) -> AlignUpResult {
     match align <= 1u64 {
-        true -> value,
+        true -> AlignUpResult { ok: true, value: value },
         _ -> {
             let rem: u64 = value % align;
             match rem == 0u64 {
-                true -> value,
+                true -> AlignUpResult { ok: true, value: value },
                 _ -> {
                     let addend: u64 = align - rem;
                     match value <= 0xFFFFFFFFFFFFFFFFu64 - addend {
-                        true -> value + addend,
-                        _ -> value
+                        true -> AlignUpResult { ok: true, value: value + addend },
+                        _ -> AlignUpResult { ok: false, value: value }
                     }
                 }
             }
@@ -78,7 +84,13 @@ public machine frame_total_size(
 ) -> u64 {
     match cursor == 0u64 {
         true -> 0u64,
-        _ -> align_up_checked(cursor, SHADOW_STACK_ALIGN)
+        _ -> {
+            let aligned: AlignUpResult = align_up_checked(cursor, SHADOW_STACK_ALIGN);
+            match aligned.ok {
+                true -> aligned.value,
+                _ -> 0xFFFFFFFFFFFFFFFFu64
+            }
+        }
     }
 }
 
@@ -124,8 +136,9 @@ public machine frame_alloc_place(
                                 true -> 1u64,
                                 _ -> raw_size
                             };
-                            let offset: u64 = align_up_checked(cursor, eff_align);
-                            match offset > 0xFFFFFFFFFFFFFFFFu64 - eff_size {
+                            let aligned: AlignUpResult = align_up_checked(cursor, eff_align);
+                            let offset: u64 = aligned.value;
+                            match !aligned.ok || offset > 0xFFFFFFFFFFFFFFFFu64 - eff_size {
                                 true -> FrameAllocPlaceResult {
                                         ok: false,
                                         slot: empty_slot,
@@ -190,12 +203,12 @@ public machine frame_alloc_scratch(
         true -> 1u64,
         _ -> raw_size
     };
-    let offset: u64 = align_up_checked(cursor, eff_align);
-    let next_cursor: u64 = match offset <= 0xFFFFFFFFFFFFFFFFu64 - eff_size {
-        true -> offset + eff_size,
-        _ -> offset
-    };
-    FrameAllocScratchResult { offset: offset, next_cursor: next_cursor }
+    let aligned: AlignUpResult = align_up_checked(cursor, eff_align);
+    let offset: u64 = aligned.value;
+    match aligned.ok && offset <= 0xFFFFFFFFFFFFFFFFu64 - eff_size {
+        true -> FrameAllocScratchResult { ok: true, offset: offset, next_cursor: offset + eff_size },
+        _ -> FrameAllocScratchResult { ok: false, offset: cursor, next_cursor: cursor }
+    }
 }
 
 public machine scalar_to_val_type(

@@ -49,6 +49,8 @@ public const CONST_OP_GLOBAL_GET: u8 = 0x23u8;
 public const CONST_OP_REF_NULL: u8 = 0xD0u8;
 public const CONST_OP_REF_FUNC: u8 = 0xD2u8;
 
+public const CODEC_ERR_INVALID_ENCODING: u8 = 7u8;
+
 const SIMPLE_OP_NONE: u16 = 0xFFFFu16;
 
 public data WasmLimits [copy] {
@@ -233,43 +235,54 @@ public machine encode_wasm_limits(
     start_cursor: u64,
     limits: WasmLimits
 ) -> |leb|::EncodeResult {
-    let max_flag: u8 = match limits.has_max {
-        true -> 0x01u8,
-        _ -> 0x00u8
-    };
-    let shared_flag: u8 = match limits.is_shared {
-        true -> 0x02u8,
-        _ -> 0x00u8
-    };
-    let mem64_flag: u8 = match limits.is_memory64 {
-        true -> 0x04u8,
-        _ -> 0x00u8
-    };
-    let flags: u8 = max_flag | shared_flag | mem64_flag;
-    let flag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, flags);
-    match flag_res.status != |leb|::CODEC_OK {
-        true -> flag_res,
-        _ ->
-            match limits.is_memory64 {
-                true -> {
-                    let min_res: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, flag_res.next_cursor, limits.min);
-                    match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
-                        true -> min_res,
-                        _ -> |leb|::encode_u64(out_bytes, min_res.next_cursor, limits.max)
-                    }
-                },
-                _ -> {
-                    let min_u32: u32 = (limits.min & 0xFFFFFFFFu64) as u32;
-                    let min_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, flag_res.next_cursor, min_u32);
-                    match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
-                        true -> min_res,
+    let invalid_shared: bool = limits.is_shared && !limits.has_max;
+    let invalid_order: bool = limits.has_max && (limits.min > limits.max);
+    let invalid_u32_range: bool = !limits.is_memory64 && ((limits.min > 0xFFFFFFFFu64) || (limits.has_max && (limits.max > 0xFFFFFFFFu64)));
+    match invalid_shared || invalid_order || invalid_u32_range {
+        true -> |leb|::EncodeResult {
+                status: CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let max_flag: u8 = match limits.has_max {
+                true -> 0x01u8,
+                _ -> 0x00u8
+            };
+            let shared_flag: u8 = match limits.is_shared {
+                true -> 0x02u8,
+                _ -> 0x00u8
+            };
+            let mem64_flag: u8 = match limits.is_memory64 {
+                true -> 0x04u8,
+                _ -> 0x00u8
+            };
+            let flags: u8 = max_flag | shared_flag | mem64_flag;
+            let flag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, flags);
+            match flag_res.status != |leb|::CODEC_OK {
+                true -> flag_res,
+                _ ->
+                    match limits.is_memory64 {
+                        true -> {
+                            let min_res: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, flag_res.next_cursor, limits.min);
+                            match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
+                                true -> min_res,
+                                _ -> |leb|::encode_u64(out_bytes, min_res.next_cursor, limits.max)
+                            }
+                        },
                         _ -> {
-                            let max_u32: u32 = (limits.max & 0xFFFFFFFFu64) as u32;
-                            |leb|::encode_u32(out_bytes, min_res.next_cursor, max_u32)
+                            let min_u32: u32 = (limits.min & 0xFFFFFFFFu64) as u32;
+                            let min_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, flag_res.next_cursor, min_u32);
+                            match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
+                                true -> min_res,
+                                _ -> {
+                                    let max_u32: u32 = (limits.max & 0xFFFFFFFFu64) as u32;
+                                    |leb|::encode_u32(out_bytes, min_res.next_cursor, max_u32)
+                                }
+                            }
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -350,22 +363,32 @@ machine encode_single_const_op(
     start_cursor: u64,
     op: WasmConstOp
 ) -> |leb|::EncodeResult {
-    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.opcode);
-    match tag_res.status != |leb|::CODEC_OK {
-        true -> tag_res,
-        _ ->
-            match op.opcode == CONST_OP_I32_CONST {
-                true -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32),
+    let known: bool = (op.opcode == CONST_OP_I32_CONST) || (op.opcode == CONST_OP_I64_CONST) || (op.opcode == CONST_OP_REF_NULL) || (op.opcode == CONST_OP_GLOBAL_GET)
+        || (op.opcode == CONST_OP_REF_FUNC);
+    match !known {
+        true -> |leb|::EncodeResult {
+                status: CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.opcode);
+            match tag_res.status != |leb|::CODEC_OK {
+                true -> tag_res,
                 _ ->
-                    match op.opcode == CONST_OP_I64_CONST {
-                        true -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64),
+                    match op.opcode == CONST_OP_I32_CONST {
+                        true -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32),
                         _ ->
-                            match op.opcode == CONST_OP_REF_NULL {
-                                true -> push_byte(out_bytes, tag_res.next_cursor, op.ref_type),
-                                _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
+                            match op.opcode == CONST_OP_I64_CONST {
+                                true -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64),
+                                _ ->
+                                    match op.opcode == CONST_OP_REF_NULL {
+                                        true -> push_byte(out_bytes, tag_res.next_cursor, op.ref_type),
+                                        _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
+                                    }
                             }
                     }
             }
+        }
     }
 }
 
@@ -396,7 +419,11 @@ machine simple_op_opcode(
                         _ ->
                             match kind == |am|::OP_RETURN {
                                 true -> 0x0Fu16,
-                                _ -> simple_op_opcode_cmp_and_alu(kind)
+                                _ ->
+                                    match kind == |am|::OP_DROP {
+                                        true -> 0x1Au16,
+                                        _ -> simple_op_opcode_cmp_and_alu(kind)
+                                    }
                             }
                     }
             }
@@ -445,21 +472,45 @@ machine simple_op_opcode_i64_and_conv(
             match kind == |am|::OP_I64_NE {
                 true -> 0x52u16,
                 _ ->
-                    match kind == |am|::OP_I64_GT_U {
-                        true -> 0x56u16,
+                    match kind == |am|::OP_I64_LT_S {
+                        true -> 0x53u16,
                         _ ->
-                            match kind == |am|::OP_I64_GE_S {
-                                true -> 0x59u16,
+                            match kind == |am|::OP_I64_LT_U {
+                                true -> 0x54u16,
                                 _ ->
-                                    match kind == |am|::OP_I32_AND {
-                                        true -> 0x71u16,
+                                    match kind == |am|::OP_I64_GT_U {
+                                        true -> 0x56u16,
                                         _ ->
-                                            match kind == |am|::OP_I64_ADD {
-                                                true -> 0x7Cu16,
+                                            match kind == |am|::OP_I64_GE_S {
+                                                true -> 0x59u16,
                                                 _ ->
-                                                    match kind == |am|::OP_I64_SUB {
-                                                        true -> 0x7Du16,
-                                                        _ -> simple_op_opcode_tail(kind)
+                                                    match kind == |am|::OP_I32_ADD {
+                                                        true -> 0x6Au16,
+                                                        _ ->
+                                                            match kind == |am|::OP_I32_SUB {
+                                                                true -> 0x6Bu16,
+                                                                _ ->
+                                                                    match kind == |am|::OP_I32_MUL {
+                                                                        true -> 0x6Cu16,
+                                                                        _ ->
+                                                                            match kind == |am|::OP_I32_AND {
+                                                                                true -> 0x71u16,
+                                                                                _ ->
+                                                                                    match kind == |am|::OP_I64_ADD {
+                                                                                        true -> 0x7Cu16,
+                                                                                        _ ->
+                                                                                            match kind == |am|::OP_I64_SUB {
+                                                                                                true -> 0x7Du16,
+                                                                                                _ ->
+                                                                                                    match kind == |am|::OP_I64_MUL {
+                                                                                                        true -> 0x7Eu16,
+                                                                                                        _ -> simple_op_opcode_tail(kind)
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
                                                     }
                                             }
                                     }
@@ -496,6 +547,27 @@ machine simple_op_opcode_tail(
                                                     }
                                             }
                                     }
+                            }
+                    }
+            }
+    }
+}
+
+machine store_op_opcode(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_I32_STORE {
+        true -> 0x36u16,
+        _ ->
+            match kind == |am|::OP_I64_STORE {
+                true -> 0x37u16,
+                _ ->
+                    match kind == |am|::OP_I32_STORE8 {
+                        true -> 0x3Au16,
+                        _ ->
+                            match kind == |am|::OP_I32_STORE16 {
+                                true -> 0x3Bu16,
+                                _ -> SIMPLE_OP_NONE
                             }
                     }
             }
@@ -544,11 +616,13 @@ machine encode_prefixed_imm_bytes(
     start_cursor: u64,
     op: |am|::WasmOp
 ) -> |leb|::EncodeResult {
-    let clamped_len: u8 = match op.imm_len <= 6u8 {
-        true -> op.imm_len,
-        _ -> 6u8
-    };
-    step(out_bytes, start_cursor, op, 0u8, clamped_len)
+    match op.imm_len > 6u8 {
+        true -> |leb|::EncodeResult {
+                status: CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> step(out_bytes, start_cursor, op, 0u8, op.imm_len)
+    }
 
     machine step(
         buf: @mutable [u8],
@@ -595,72 +669,100 @@ public machine encode_wasm_op(
     match simple_code != SIMPLE_OP_NONE {
         true -> push_byte(out_bytes, start_cursor, (simple_code & 0xFFu16) as u8),
         _ -> {
-            let u32_code: u16 = u32_imm_op_opcode(op.kind);
-            match u32_code != SIMPLE_OP_NONE {
+            let store_code: u16 = store_op_opcode(op.kind);
+            match store_code != SIMPLE_OP_NONE {
                 true -> {
-                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, (u32_code & 0xFFu16) as u8);
+                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, (store_code & 0xFFu16) as u8);
                     match tag_res.status != |leb|::CODEC_OK {
                         true -> tag_res,
-                        _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
+                        _ -> encode_wasm_memarg(out_bytes, tag_res.next_cursor, op.mem_align, op.mem_offset)
                     }
                 },
-                _ ->
-                    match (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
+                _ -> {
+                    let u32_code: u16 = u32_imm_op_opcode(op.kind);
+                    match u32_code != SIMPLE_OP_NONE {
                         true -> {
-                            let tag_byte: u8 = match op.kind == |am|::OP_IF {
-                                true -> 0x04u8,
-                                _ -> 0x03u8
-                            };
-                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
+                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, (u32_code & 0xFFu16) as u8);
                             match tag_res.status != |leb|::CODEC_OK {
                                 true -> tag_res,
-                                _ -> push_byte(out_bytes, tag_res.next_cursor, op.block_type)
+                                _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
                             }
                         },
                         _ ->
-                            match op.kind == |am|::OP_I32_CONST {
+                            match (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
                                 true -> {
-                                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x41u8);
+                                    let tag_byte: u8 = match op.kind == |am|::OP_IF {
+                                        true -> 0x04u8,
+                                        _ -> 0x03u8
+                                    };
+                                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
                                     match tag_res.status != |leb|::CODEC_OK {
                                         true -> tag_res,
-                                        _ -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32)
+                                        _ -> push_byte(out_bytes, tag_res.next_cursor, op.block_type)
                                     }
                                 },
                                 _ ->
-                                    match op.kind == |am|::OP_I64_CONST {
+                                    match op.kind == |am|::OP_I32_CONST {
                                         true -> {
-                                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x42u8);
+                                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x41u8);
                                             match tag_res.status != |leb|::CODEC_OK {
                                                 true -> tag_res,
-                                                _ -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64)
+                                                _ -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32)
                                             }
                                         },
-                                        _ -> {
-                                            // OP_PREFIXED and OP_MEMORY_COPY both carry prefix, subopcode, optional memarg, and imm0..imm5.
-                                            let pre_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.prefix);
-                                            match pre_res.status != |leb|::CODEC_OK {
-                                                true -> pre_res,
-                                                _ -> {
-                                                    let sub_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, pre_res.next_cursor, op.subopcode);
-                                                    match sub_res.status != |leb|::CODEC_OK {
-                                                        true -> sub_res,
-                                                        _ -> {
-                                                            let mem_res: |leb|::EncodeResult = match op.has_memarg {
-                                                                true -> encode_wasm_memarg(out_bytes, sub_res.next_cursor, op.mem_align, op.mem_offset),
-                                                                _ -> sub_res
-                                                            };
-                                                            match mem_res.status != |leb|::CODEC_OK {
-                                                                true -> mem_res,
-                                                                _ -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, op)
-                                                            }
-                                                        }
+                                        _ ->
+                                            match op.kind == |am|::OP_I64_CONST {
+                                                true -> {
+                                                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x42u8);
+                                                    match tag_res.status != |leb|::CODEC_OK {
+                                                        true -> tag_res,
+                                                        _ -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64)
                                                     }
-                                                }
+                                                },
+                                                _ ->
+                                                    match (op.kind == |am|::OP_PREFIXED) || (op.kind == |am|::OP_MEMORY_COPY) {
+                                                        true -> {
+                                                            let pre_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.prefix);
+                                                            match pre_res.status != |leb|::CODEC_OK {
+                                                                true -> pre_res,
+                                                                _ -> {
+                                                                    let sub_res: |leb|::EncodeResult = |leb|::encode_u32(
+                                                                        out_bytes,
+                                                                        pre_res.next_cursor,
+                                                                        op.subopcode
+                                                                    );
+                                                                    match sub_res.status != |leb|::CODEC_OK {
+                                                                        true -> sub_res,
+                                                                        _ -> {
+                                                                            let mem_res: |leb|::EncodeResult = match op.has_memarg {
+                                                                                true ->
+                                                                                    encode_wasm_memarg(
+                                                                                        out_bytes,
+                                                                                        sub_res.next_cursor,
+                                                                                        op.mem_align,
+                                                                                        op.mem_offset
+                                                                                    ),
+                                                                                _ -> sub_res
+                                                                            };
+                                                                            match mem_res.status != |leb|::CODEC_OK {
+                                                                                true -> mem_res,
+                                                                                _ -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, op)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> |leb|::EncodeResult {
+                                                                status: CODEC_ERR_INVALID_ENCODING,
+                                                                next_cursor: start_cursor
+                                                            }
+                                                    }
                                             }
-                                        }
                                     }
                             }
                     }
+                }
             }
         }
     }

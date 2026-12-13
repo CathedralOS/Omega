@@ -139,6 +139,17 @@ public const OP_I32_LT_U: u8 = 35u8;
 public const OP_I64_XOR: u8 = 36u8;
 public const OP_I64_SHR_U: u8 = 37u8;
 public const OP_MEMORY_COPY: u8 = 38u8;
+public const OP_I32_ADD: u8 = 39u8;
+public const OP_I32_MUL: u8 = 40u8;
+public const OP_I64_MUL: u8 = 41u8;
+public const OP_I32_SUB: u8 = 42u8;
+public const OP_I32_STORE: u8 = 43u8;
+public const OP_I32_STORE16: u8 = 44u8;
+public const OP_I32_STORE8: u8 = 45u8;
+public const OP_I64_STORE: u8 = 46u8;
+public const OP_DROP: u8 = 47u8;
+public const OP_I64_LT_S: u8 = 48u8;
+public const OP_I64_LT_U: u8 = 49u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;

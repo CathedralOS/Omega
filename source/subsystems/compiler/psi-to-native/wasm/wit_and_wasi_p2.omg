@@ -139,7 +139,10 @@ machine record_cabi_loop(
 {
     transition i < field_kinds.length {
         false -> {
-            let final_size: u32 = align_up_u32(off, max_align);
+            let final_size: u32 = match field_kinds.length == 0u64 {
+                true -> 1u32,
+                _ -> align_up_u32(off, max_align)
+            };
             CabiLayout {
                 byte_size: final_size,
                 alignment: max_align,

@@ -28,6 +28,7 @@ public const VALIDATE_ERR_BAD_BRANCH_DEPTH: u8 = 15u8;
 public const VALIDATE_ERR_STACK_OVERFLOW: u8 = 16u8;
 public const VALIDATE_ERR_MEMARG_ALIGN: u8 = 17u8;
 public const VALIDATE_ERR_MEMARG_OFFSET32: u8 = 18u8;
+public const VALIDATE_ERR_BAD_CUSTOM_NAME: u8 = 19u8;
 
 public const STACK_VAL_UNKNOWN: u8 = 0x00u8;
 
@@ -179,7 +180,7 @@ public machine scan_wasm_sections(
                         type_section_offset: 0u64,
                         code_section_offset: 0u64
                     },
-                _ -> step(bytes, byte_length, 8u64, byte_length - 8u64, 0u8, 0u16, 0u64, 0u64, 0u64)
+                _ -> step(@bytes[0u64..byte_length], byte_length, 8u64, byte_length - 8u64, 0u8, 0u16, 0u64, 0u64, 0u64)
             }
         }
     }
@@ -195,6 +196,7 @@ public machine scan_wasm_sections(
         type_off: u64,
         code_off: u64
     ) -> SectionScanResult
+        requires end_limit == buf.length
         terminates by budget
     {
         transition (cursor >= end_limit) || (budget == 0u64) {
@@ -219,11 +221,12 @@ public machine scan_wasm_sections(
                             code_section_offset: code_off
                         }
                 },
-            _ ->
-                match cursor < buf.length {
-                    false ->
+            _ -> {
+                let sec_id: u8 = buf[cursor];
+                match sec_id > 12u8 {
+                    true ->
                         SectionScanResult {
-                            status: VALIDATE_ERR_SECTION_TRUNCATED,
+                            status: VALIDATE_ERR_BAD_SECTION_ID,
                             error_offset: cursor,
                             section_count: section_count,
                             seen_mask: seen_mask,
@@ -231,11 +234,11 @@ public machine scan_wasm_sections(
                             code_section_offset: code_off
                         },
                     _ -> {
-                        let sec_id: u8 = buf[cursor];
-                        match sec_id > 12u8 {
+                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf, cursor + 1u64);
+                        match len_dec.status != |leb|::CODEC_OK {
                             true ->
                                 SectionScanResult {
-                                    status: VALIDATE_ERR_BAD_SECTION_ID,
+                                    status: VALIDATE_ERR_BAD_LEB128,
                                     error_offset: cursor,
                                     section_count: section_count,
                                     seen_mask: seen_mask,
@@ -243,11 +246,12 @@ public machine scan_wasm_sections(
                                     code_section_offset: code_off
                                 },
                             _ -> {
-                                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf, cursor + 1u64);
-                                match len_dec.status != |leb|::CODEC_OK {
+                                let payload_start: u64 = len_dec.next_cursor;
+                                let payload_len: u64 = len_dec.value as u64;
+                                match (payload_start > end_limit) || (payload_len > end_limit - payload_start) {
                                     true ->
                                         SectionScanResult {
-                                            status: VALIDATE_ERR_BAD_LEB128,
+                                            status: VALIDATE_ERR_SECTION_TRUNCATED,
                                             error_offset: cursor,
                                             section_count: section_count,
                                             seen_mask: seen_mask,
@@ -255,35 +259,34 @@ public machine scan_wasm_sections(
                                             code_section_offset: code_off
                                         },
                                     _ -> {
-                                        let payload_start: u64 = len_dec.next_cursor;
-                                        let payload_len: u64 = len_dec.value as u64;
-                                        match (payload_start > end_limit) || (payload_len > end_limit - payload_start) {
-                                            true ->
-                                                SectionScanResult {
-                                                    status: VALIDATE_ERR_SECTION_TRUNCATED,
-                                                    error_offset: cursor,
-                                                    section_count: section_count,
-                                                    seen_mask: seen_mask,
-                                                    type_section_offset: type_off,
-                                                    code_section_offset: code_off
-                                                },
-                                            _ -> {
-                                                let slack: u64 = (end_limit - payload_start) - payload_len;
-                                                let next_cursor: u64 = end_limit - slack;
-                                                let next_section_count: u64 = match section_count < 0xFFFFFFFFFFFFFFFFu64 {
-                                                    true -> section_count + 1u64,
-                                                    _ -> section_count
-                                                };
-                                                let next_type_off: u64 = match sec_id == |mc|::SECTION_ID_TYPE {
-                                                    true -> cursor,
-                                                    _ -> type_off
-                                                };
-                                                let next_code_off: u64 = match sec_id == |mc|::SECTION_ID_CODE {
-                                                    true -> cursor,
-                                                    _ -> code_off
-                                                };
-                                                match sec_id == |mc|::SECTION_ID_CUSTOM {
+                                        let slack: u64 = (end_limit - payload_start) - payload_len;
+                                        let next_cursor: u64 = end_limit - slack;
+                                        let next_section_count: u64 = match section_count < 0xFFFFFFFFFFFFFFFFu64 {
+                                            true -> section_count + 1u64,
+                                            _ -> section_count
+                                        };
+                                        let next_type_off: u64 = match sec_id == |mc|::SECTION_ID_TYPE {
+                                            true -> cursor,
+                                            _ -> type_off
+                                        };
+                                        let next_code_off: u64 = match sec_id == |mc|::SECTION_ID_CODE {
+                                            true -> cursor,
+                                            _ -> code_off
+                                        };
+                                        match sec_id == |mc|::SECTION_ID_CUSTOM {
+                                            true -> {
+                                                let name_dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buf[0u64..next_cursor], payload_start);
+                                                match name_dec.status != |leb|::CODEC_OK {
                                                     true ->
+                                                        SectionScanResult {
+                                                            status: VALIDATE_ERR_BAD_CUSTOM_NAME,
+                                                            error_offset: payload_start,
+                                                            section_count: section_count,
+                                                            seen_mask: seen_mask,
+                                                            type_section_offset: type_off,
+                                                            code_section_offset: code_off
+                                                        },
+                                                    _ ->
                                                         step(
                                                             buf,
                                                             end_limit,
@@ -294,14 +297,27 @@ public machine scan_wasm_sections(
                                                             next_section_count,
                                                             next_type_off,
                                                             next_code_off
-                                                        ),
-                                                    _ -> {
-                                                        let rank: u8 = canonical_section_order_rank(sec_id);
-                                                        let bit: u16 = section_bit_mask(sec_id);
-                                                        match (seen_mask & bit) != 0u16 {
+                                                        )
+                                                }
+                                            },
+                                            _ -> {
+                                                let rank: u8 = canonical_section_order_rank(sec_id);
+                                                let bit: u16 = section_bit_mask(sec_id);
+                                                match (seen_mask & bit) != 0u16 {
+                                                    true ->
+                                                        SectionScanResult {
+                                                            status: VALIDATE_ERR_DUPLICATE_SECTION,
+                                                            error_offset: cursor,
+                                                            section_count: section_count,
+                                                            seen_mask: seen_mask,
+                                                            type_section_offset: type_off,
+                                                            code_section_offset: code_off
+                                                        },
+                                                    _ ->
+                                                        match rank <= last_order {
                                                             true ->
                                                                 SectionScanResult {
-                                                                    status: VALIDATE_ERR_DUPLICATE_SECTION,
+                                                                    status: VALIDATE_ERR_SECTION_ORDER,
                                                                     error_offset: cursor,
                                                                     section_count: section_count,
                                                                     seen_mask: seen_mask,
@@ -309,31 +325,18 @@ public machine scan_wasm_sections(
                                                                     code_section_offset: code_off
                                                                 },
                                                             _ ->
-                                                                match rank <= last_order {
-                                                                    true ->
-                                                                        SectionScanResult {
-                                                                            status: VALIDATE_ERR_SECTION_ORDER,
-                                                                            error_offset: cursor,
-                                                                            section_count: section_count,
-                                                                            seen_mask: seen_mask,
-                                                                            type_section_offset: type_off,
-                                                                            code_section_offset: code_off
-                                                                        },
-                                                                    _ ->
-                                                                        step(
-                                                                            buf,
-                                                                            end_limit,
-                                                                            next_cursor,
-                                                                            budget - 1u64,
-                                                                            rank,
-                                                                            seen_mask | bit,
-                                                                            next_section_count,
-                                                                            next_type_off,
-                                                                            next_code_off
-                                                                        )
-                                                                }
+                                                                step(
+                                                                    buf,
+                                                                    end_limit,
+                                                                    next_cursor,
+                                                                    budget - 1u64,
+                                                                    rank,
+                                                                    seen_mask | bit,
+                                                                    next_section_count,
+                                                                    next_type_off,
+                                                                    next_code_off
+                                                                )
                                                         }
-                                                    }
                                                 }
                                             }
                                         }
@@ -343,6 +346,7 @@ public machine scan_wasm_sections(
                         }
                     }
                 }
+            }
         }
     }
 }
@@ -424,7 +428,7 @@ public machine stack_pop_val(
                     },
                 _ -> {
                     let top_frame: ControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
-                    match state.val_depth == top_frame.height {
+                    match state.val_depth <= top_frame.height {
                         true ->
                             match top_frame.is_unreachable {
                                 true -> PopValResult {
