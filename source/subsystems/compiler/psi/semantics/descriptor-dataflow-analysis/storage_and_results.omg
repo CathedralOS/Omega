@@ -375,3 +375,249 @@ public machine install_prepared_flow(
         }
     }
 }
+
+// 1:1 mirror of `analysis.rs::PreparedFlowTable` and `StorageQueries`:
+// inline-16-to-open-addressed per-machine table with zero raw-ID-maximum allocation.
+public const FLOW_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const FLOW_TABLE_MAX_ROWS: u64 = 64u64;
+public const FLOW_TABLE_SLOT_COUNT: u64 = 128u64;
+const FLOW_TABLE_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data PreparedFlowRow [copy] {
+    machine_id: u64;
+    flow_handle: u64;
+}
+
+public data PreparedFlowLookup [copy] {
+    found: bool;
+    flow_handle: u64;
+}
+
+public data PreparedFlowTable {
+    row_count: u64;
+    using_open_slots: bool;
+    rows: [PreparedFlowRow; 64];
+    slots: [u64; 128];
+}
+
+public machine prepared_flow_table_init(
+    table: @mutable PreparedFlowTable
+) {
+    table.row_count = 0u64;
+    table.using_open_slots = false;
+}
+
+public machine prepared_flow_table_clear(
+    table: @mutable PreparedFlowTable
+) {
+    table.row_count = 0u64;
+    table.using_open_slots = false;
+}
+
+machine prepared_flow_machine_hash(
+    machine_id: u64
+) -> u64 {
+    let step_one: u64 = machine_id ^ (machine_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine flow_table_clear_slots_step(
+    table: @mutable PreparedFlowTable,
+    slot_index: u64
+)
+    requires slot_index <= FLOW_TABLE_SLOT_COUNT
+    terminates by FLOW_TABLE_SLOT_COUNT - slot_index
+{
+    transition slot_index == FLOW_TABLE_SLOT_COUNT {
+        true -> {},
+        false -> {
+            table.slots[slot_index] = FLOW_TABLE_EMPTY_SLOT;
+            flow_table_clear_slots_step(table, slot_index + 1u64)
+        }
+    }
+}
+
+machine flow_table_place_slot_step(
+    table: @mutable PreparedFlowTable,
+    probe_step: u64,
+    slot_index: u64,
+    row_position: u64
+)
+    requires slot_index < FLOW_TABLE_SLOT_COUNT
+    requires probe_step <= FLOW_TABLE_SLOT_COUNT
+    terminates by FLOW_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step == FLOW_TABLE_SLOT_COUNT {
+        true -> {},
+        false ->
+            match table.slots[slot_index] == FLOW_TABLE_EMPTY_SLOT {
+                true -> {
+                    table.slots[slot_index] = row_position;
+                },
+                false -> {
+                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
+                    flow_table_place_slot_step(table, probe_step + 1u64, next_slot, row_position)
+                }
+            }
+    }
+}
+
+machine flow_table_rebuild_slots_step(
+    table: @mutable PreparedFlowTable,
+    row_position: u64,
+    row_count: u64
+)
+    requires row_count <= FLOW_TABLE_MAX_ROWS
+    requires row_position <= row_count
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = prepared_flow_machine_hash(table.rows[row_position].machine_id) & 127u64;
+            flow_table_place_slot_step(table, 0u64, start_slot, row_position);
+            flow_table_rebuild_slots_step(table, row_position + 1u64, row_count)
+        }
+    }
+}
+
+machine flow_table_rebuild_slots(
+    table: @mutable PreparedFlowTable,
+    row_count: u64
+)
+    requires row_count <= FLOW_TABLE_MAX_ROWS
+{
+    flow_table_clear_slots_step(table, 0u64);
+    flow_table_rebuild_slots_step(table, 0u64, row_count);
+    table.using_open_slots = true;
+}
+
+machine flow_table_find_linear_step(
+    table: @PreparedFlowTable,
+    row_position: u64,
+    row_count: u64,
+    machine_id: u64
+) -> u64
+    requires row_count <= FLOW_TABLE_MAX_ROWS
+    requires row_position <= row_count
+    ensures result <= FLOW_TABLE_MAX_ROWS
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> FLOW_TABLE_MAX_ROWS,
+        false ->
+            match table.rows[row_position].machine_id == machine_id {
+                true -> row_position,
+                false -> flow_table_find_linear_step(table, row_position + 1u64, row_count, machine_id)
+            }
+    }
+}
+
+machine flow_table_find_open_step(
+    table: @PreparedFlowTable,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    machine_id: u64
+) -> u64
+    requires row_count <= FLOW_TABLE_MAX_ROWS
+    requires slot_index < FLOW_TABLE_SLOT_COUNT
+    requires probe_step <= FLOW_TABLE_SLOT_COUNT
+    ensures result <= FLOW_TABLE_MAX_ROWS
+    terminates by FLOW_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step == FLOW_TABLE_SLOT_COUNT {
+        true -> FLOW_TABLE_MAX_ROWS,
+        false -> {
+            let candidate_row: u64 = table.slots[slot_index];
+            match candidate_row == FLOW_TABLE_EMPTY_SLOT {
+                true -> FLOW_TABLE_MAX_ROWS,
+                false ->
+                    match candidate_row < row_count && table.rows[candidate_row].machine_id == machine_id {
+                        true -> candidate_row,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
+                            flow_table_find_open_step(table, probe_step + 1u64, next_slot, row_count, machine_id)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine flow_table_find_row(
+    table: @PreparedFlowTable,
+    row_count: u64,
+    machine_id: u64
+) -> u64
+    requires row_count <= FLOW_TABLE_MAX_ROWS
+    ensures result <= FLOW_TABLE_MAX_ROWS
+{
+    match table.using_open_slots {
+        true -> {
+            let start_slot: u64 = prepared_flow_machine_hash(machine_id) & 127u64;
+            flow_table_find_open_step(table, 0u64, start_slot, row_count, machine_id)
+        },
+        false -> flow_table_find_linear_step(table, 0u64, row_count, machine_id)
+    }
+}
+
+public machine prepared_flow_table_get(
+    table: @PreparedFlowTable,
+    machine_id: u64
+) -> PreparedFlowLookup {
+    let row_count: u64 = match table.row_count <= FLOW_TABLE_MAX_ROWS {
+        true -> table.row_count,
+        false -> FLOW_TABLE_MAX_ROWS
+    };
+    let row_position: u64 = flow_table_find_row(table, row_count, machine_id);
+    match row_position < row_count {
+        true -> PreparedFlowLookup {
+                found: true,
+                flow_handle: table.rows[row_position].flow_handle
+            },
+        false -> PreparedFlowLookup { found: false, flow_handle: 0u64 }
+    }
+}
+
+public machine prepared_flow_table_install(
+    table: @mutable PreparedFlowTable,
+    machine_id: u64,
+    flow_handle: u64
+) -> bool {
+    let row_count: u64 = table.row_count;
+    match row_count <= FLOW_TABLE_MAX_ROWS {
+        false -> false,
+        true -> {
+            let existing_position: u64 = flow_table_find_row(table, row_count, machine_id);
+            match existing_position < row_count {
+                true -> {
+                    table.rows[existing_position].flow_handle = flow_handle;
+                    true
+                },
+                false ->
+                    match row_count < FLOW_TABLE_MAX_ROWS {
+                        false -> false,
+                        true -> {
+                            table.rows[row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                            let next_count: u64 = row_count + 1u64;
+                            table.row_count = next_count;
+                            match table.using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = prepared_flow_machine_hash(machine_id) & 127u64;
+                                    flow_table_place_slot_step(table, 0u64, start_slot, row_count);
+                                },
+                                false ->
+                                    match next_count > FLOW_TABLE_INLINE_LIMIT {
+                                        true -> flow_table_rebuild_slots(table, next_count),
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
