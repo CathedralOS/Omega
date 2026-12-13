@@ -2155,7 +2155,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             transition imp_pkg == tgt_pkg && imp_fh == tgt_fhash {
-                true -> ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l),
+                true -> |arena|::ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l),
                 _ -> ensure_from_imp(src, prog, cur_pkg, tgt_pkg, tgt_fhash, i + 1)
             }
         }
@@ -2193,7 +2193,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             transition pkg_i == tgt_pkg && pfh != 0 && pfh == tgt_fhash {
-                true -> ensure_stub_file(src, prog, tgt_pkg, ps, pl),
+                true -> |arena|::ensure_stub_file(src, prog, tgt_pkg, ps, pl),
                 _ -> ensure_from_pool(pool, src, prog, tgt_pkg, tgt_fhash, i + 1)
             }
         }
@@ -2985,7 +2985,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             let first_parameter: u64 = |arena|::restore_stream_parameters(prog, sidx, e.first_sub as u64, parameter_count, ns);
-            let first_contract: u64 = |arena|::restore_stream_contracts(prog, sidx, e, ns);
+            let first_contract: u64 = |arena|::restore_stream_contracts(prog, sidx, e.first_contract, e.contract_count, ns);
             let deferred_sub: u64 = match !with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0 {
                 true -> ((e.first_sub as u64) << 16) | (e.sub_count as u64),
                 _ -> 0
@@ -3059,43 +3059,6 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> {}
             };
-        }
-    }
-
-    machine ensure_stub_file(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        pkg_id: u16,
-        rel_s: u64,
-        rel_l: u64
-    ) -> u64
-        terminates?
-    {
-        let existing: u64 = |arena|::lookup_file_in_pkg(src, prog, pkg_id, rel_s, rel_l);
-        transition {
-            existing > 0 -> existing,
-            prog.file_count < |arena|::MAX_FILES - 1 -> add_f(prog, pkg_id, rel_s, rel_l),
-            _ -> 0
-        }
-        machine add_f(
-            prog: @mutable |pops|::ProgramArena,
-            pkg_id: u16,
-            rel_s: u64,
-            rel_l: u64
-        ) -> u64
-            requires prog.file_count < |arena|::MAX_FILES - 1
-            terminates?
-        {
-            let fid: u64 = |arena|::push_file(prog, |ptab|::SourceFile { path_start: rel_s, path_len: rel_l, src_start: 0, src_len: 0 }, rel_s);
-            match fid > 0 && fid < |arena|::MAX_FILES {
-                true -> {
-                    prog.mods.dirty = 1;
-                    prog.mods.file_pkg_id[fid] = pkg_id;
-                    prog.mods.file_is_gen[fid] = 0;
-                    fid
-                },
-                _ -> 0
-            }
         }
     }
 
@@ -3203,7 +3166,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> {
-                    let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
+                    let tfid: u64 = |arena|::ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
                     match tfid > 0 && tfid < |arena|::MAX_FILES {
                         true -> push_stub_decl(src, prog, sidx, tfid, ns, nl, sidx.entries[slot], with_fields),
                         _ -> {
@@ -3342,7 +3305,7 @@ public machine materialize_stream_stubs_for_file_ex(
         )
             terminates?
         {
-            let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
+            let tfid: u64 = |arena|::ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
             let cdid: u64 = match e.ret_ty == 100 && e.ret_dom_hash != 0 {
                 true -> find_decl_by_hash(src, prog, e.ret_dom_hash, 1),
                 _ -> 0
@@ -3567,36 +3530,10 @@ public machine materialize_stream_stubs_for_file_ex(
             requires bnd_did < |arena|::MAX_DECLS
             terminates?
         {
-            let fs: u64 = e.first_sub as u64;
-            let lim: u64 = fs + (e.sub_count as u64);
-            let op_nh: u64 = |arena|::fnv1a_span(src, op_s, op_l);
-            let op_slot1: u64 = match e.kind == |arena|::DECL_BOUNDARY && fs <= lim && lim <= sidx.operation_count && lim <= |ptab|::MAX_STREAM_OPERATIONS {
-                true -> walk_ops(sidx, fs, lim, op_nh),
-                _ -> 0
-            };
-            transition op_slot1 > 0 && op_slot1 <= |ptab|::MAX_STREAM_OPERATIONS {
+            let op_slot1: u64 = |arena|::stream_operation_slot(sidx, e, |arena|::fnv1a_span(src, op_s, op_l));
+            transition op_slot1 > 0 && op_slot1 <= |ptab|::MAX_STREAM_OPERATIONS && sidx.operations[op_slot1 - 1].is_boundary {
                 true -> commit_bnd_op(src, prog, sidx, bnd_did, sidx.operations[op_slot1 - 1], bnd_s, bnd_l, op_s, op_l),
                 _ -> {}
-            }
-        }
-        machine walk_ops(
-            sidx: @|pops|::StreamDeclIndex,
-            cur: u64,
-            lim: u64,
-            op_nh: u64
-        ) -> u64
-            requires cur <= lim, lim <= |ptab|::MAX_STREAM_OPERATIONS
-            terminates by lim - cur
-        {
-            transition {
-                cur < lim && cur < |ptab|::MAX_STREAM_OPERATIONS -> {
-                    let op: |ptab|::StreamOperation = sidx.operations[cur];
-                    transition op.is_boundary && op.name_hash == op_nh {
-                        true -> cur + 1,
-                        _ -> walk_ops(sidx, cur + 1, lim, op_nh)
-                    }
-                },
-                _ -> 0
             }
         }
         machine commit_bnd_op(
@@ -4332,12 +4269,12 @@ public machine materialize_stream_stubs_for_file_ex(
             true -> step_b(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did, bloom, covered, seen_local, seen_qual),
             _ -> {
                 mutable opened: [u8; 256];
-                scan_imported(pool, src, prog, sidx, ts, cur_fid, cur_fhash, did, bloom, @mutable opened)
+                scan_imported(pool, src, prog, sidx, ts, cur_fid, cur_fhash, lim, 1, bloom, @mutable opened)
             }
         }
-        // Newly referenced declarations extend the same worklist. Only
-        // signatures survive a window change, so visit their clauses
-        // in the declaring file without trying to read a body.
+        // Conformance binding may have restored foreign signatures before
+        // the first body scan. Visit these and newly appended dependencies
+        // with the imports of their own file.
         machine scan_imported(
             pool: @|pl_pool|::ProjectPool,
             src: @[u8],
@@ -4346,6 +4283,7 @@ public machine materialize_stream_stubs_for_file_ex(
             ts: @mutable |lex|::TokenStream,
             current: u64,
             current_hash: u32,
+            original: u64,
             did: u64,
             bloom: @mutable |pl_pool|::DotBloom,
             opened: @mutable [u8; 256]
@@ -4356,7 +4294,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> {
                     let d: |ptab|::Decl = prog.decls[did];
                     let owner: u64 = d.file_id;
-                    match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 && owner > 0 && owner < |arena|::MAX_FILES {
+                    match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 && owner > 0 && owner < |arena|::MAX_FILES
+                            && (did > original || owner != current) {
                         true -> {
                             let file: |ptab|::SourceFile = prog.files[owner];
                             let pkg: u16 = prog.mods.file_pkg_id[owner];
@@ -4395,7 +4334,7 @@ public machine materialize_stream_stubs_for_file_ex(
                         },
                         _ -> {}
                     };
-                    scan_imported(pool, src, prog, sidx, ts, current, current_hash, did + 1, bloom, opened)
+                    scan_imported(pool, src, prog, sidx, ts, current, current_hash, original, did + 1, bloom, opened)
                 },
                 _ -> {}
             }
@@ -4436,7 +4375,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> {}
             };
-            match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 {
+            match d.kind == |arena|::DECL_MACHINE && d.file_id == cur_fid && d.contract_count > 0 && d.first_contract > 0 {
                 true ->
                     scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, d.first_contract, d.contract_count, 0, bloom, seen_local, seen_qual),
                 _ -> {}

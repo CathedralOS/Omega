@@ -1805,6 +1805,40 @@ machine canon_emit_decl_param_types(
 
 // Restore the whole range before exposing the first parameter to the caller.
 // Stream rows are zero based. Program parameters reserve row zero.
+public machine ensure_stub_file(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    pkg_id: u16,
+    rel_s: u64,
+    rel_l: u64
+) -> u64 {
+    let existing: u64 = lookup_file_in_pkg(src, prog, pkg_id, rel_s, rel_l);
+    transition {
+        existing > 0 -> existing,
+        prog.file_count < |ptab|::MAX_FILES - 1 -> add_f(prog, pkg_id, rel_s, rel_l),
+        _ -> 0
+    }
+    machine add_f(
+        prog: @mutable |pops|::ProgramArena,
+        pkg_id: u16,
+        rel_s: u64,
+        rel_l: u64
+    ) -> u64
+        requires prog.file_count < |ptab|::MAX_FILES - 1
+    {
+        let fid: u64 = push_file(prog, |ptab|::SourceFile { path_start: rel_s, path_len: rel_l, src_start: 0, src_len: 0 }, rel_s);
+        match fid > 0 && fid < |ptab|::MAX_FILES {
+            true -> {
+                prog.mods.dirty = 1;
+                prog.mods.file_pkg_id[fid] = pkg_id;
+                prog.mods.file_is_gen[fid] = 0;
+                fid
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine restore_stream_parameters(
     program: @mutable |pops|::ProgramArena,
     declarations: @|pops|::StreamDeclIndex,
@@ -1857,11 +1891,12 @@ public machine restore_stream_parameters(
 public machine restore_stream_contracts(
     program: @mutable |pops|::ProgramArena,
     declarations: @|pops|::StreamDeclIndex,
-    entry: |ptab|::StreamDeclSummary,
+    first: u16,
+    length: u16,
     position: u64
 ) -> u64 {
-    let start: u64 = entry.first_contract as u64;
-    let count: u64 = entry.contract_count as u64;
+    let start: u64 = first as u64;
+    let count: u64 = length as u64;
     let base: u64 = program.contract_count;
     transition {
         count == 0 -> 0,
@@ -1887,6 +1922,121 @@ public machine restore_stream_contracts(
             start < |ptab|::MAX_STREAM_CONTRACTS && remaining > 0 && push_contract(program, declarations.contracts[start], position) ->
                 restore(program, declarations, start + 1, remaining - 1, position),
             _ -> false
+        }
+    }
+}
+
+// Return a one-based slot, reserving zero for a missing operation.
+public machine stream_operation_slot(
+    sidx: @|pops|::StreamDeclIndex,
+    entry: |ptab|::StreamDeclSummary,
+    hash: u64
+) -> u64 {
+    let first: u64 = entry.first_sub as u64;
+    let limit: u64 = first + (entry.sub_count as u64);
+    transition (entry.kind == |ptab|::DECL_TRAIT || entry.kind == |ptab|::DECL_BOUNDARY) && first <= limit && limit <= sidx.operation_count && limit <= |ptab|::MAX_STREAM_OPERATIONS {
+        true -> walk(sidx, first, limit, hash),
+        _ -> 0
+    }
+    machine walk(
+        sidx: @|pops|::StreamDeclIndex,
+        slot: u64,
+        limit: u64,
+        hash: u64
+    ) -> u64
+        requires slot <= limit, limit <= |ptab|::MAX_STREAM_OPERATIONS
+        terminates by limit - slot
+    {
+        transition {
+            slot >= limit -> 0,
+            slot < limit && slot < |ptab|::MAX_STREAM_OPERATIONS && sidx.operations[slot].name_hash == hash -> slot + 1,
+            slot < limit -> walk(sidx, slot + 1, limit, hash),
+            _ -> 0
+        }
+    }
+}
+
+// Reconstitute the same parent/member identity used by direct declarations.
+// Each importing file reuses a single signature across all its conformers.
+public machine restore_stream_operation(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    owner: u64,
+    op: |ptab|::StreamOperation,
+    name_start: u64,
+    name_len: u64
+) -> u64 {
+    transition owner > 0 && owner <= prog.decl_count && owner < |ptab|::MAX_DECLS && name_len > 0 {
+        true -> {
+            let existing: u64 = |pops|::lookup_decl_scoped(src, prog, owner, 0, |ptab|::DECL_MACHINE, false, name_start, name_len);
+            transition existing > 0 {
+                true -> existing,
+                _ -> add_member(src, prog, sidx, owner, op, name_start, name_len)
+            }
+        },
+        _ -> 0
+    }
+
+    machine add_member(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        owner: u64,
+        op: |ptab|::StreamOperation,
+        name_start: u64,
+        name_len: u64
+    ) -> u64
+        requires owner < |ptab|::MAX_DECLS
+    {
+        mutable member: |ptab|::Decl;
+        member.kind = |ptab|::DECL_MACHINE;
+        member.file_id = prog.decls[owner].file_id;
+        member.parent_decl = owner;
+        member.name_start = name_start;
+        member.name_len = name_len;
+        member.first_param = restore_stream_parameters(prog, sidx, op.first_param, op.param_count, name_start);
+        member.param_count = op.param_count;
+        member.first_contract = restore_stream_contracts(prog, sidx, op.first_contract, op.contract_count, name_start);
+        member.contract_count = op.contract_count as u64;
+        let base: u64 = prog.req_count;
+        member.first_req = match base < |ptab|::MAX_REQS {
+            true -> base + 1,
+            _ -> 0
+        };
+        member.req_count = op.req_count as u64;
+        member.byte_size = op.return_type as u64;
+        transition prog.ok && restore_bounds(prog, sidx, op.first_req as u64, op.req_count as u64, name_start) && push_decl(prog, member, name_start) {
+            true -> {
+                let did: u64 = prog.decl_count;
+                transition did < |ptab|::MAX_DECLS && index_decl(src, prog, did) {
+                    true -> {
+                        prog.effects.dirty = 1;
+                        prog.effects.decl_op_flags[did] = op.flags;
+                        prog.effects.decl_crashes[did] = op.crashes_mask;
+                        did
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine restore_bounds(
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        first: u64,
+        remaining: u64,
+        position: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > 0 && first < sidx.requirement_count && first < |ptab|::MAX_STREAM_REQUIREMENTS && push_req(prog, sidx.requirements[first], position) ->
+                restore_bounds(prog, sidx, first + 1, remaining - 1, position),
+            _ -> |pops|::fail_program(prog, position)
         }
     }
 }
@@ -2538,6 +2688,8 @@ public machine stream_decl_record_batch(
     ) -> u16 {
         let start: u64 = sidx.operation_count;
         let parameters: u64 = sidx.param_ty_count;
+        let contracts: u64 = sidx.contract_count;
+        let requirements: u64 = sidx.requirement_count;
         let templates: u64 = sidx.trait_sig_len;
         let failures: u64 = sidx.overflow_count;
         transition first > 0 && first < |ptab|::MAX_TRAIT_OPS && count <= |ptab|::MAX_TRAIT_OPS - first && start <= |ptab|::MAX_STREAM_OPERATIONS
@@ -2548,6 +2700,8 @@ public machine stream_decl_record_batch(
             },
             _ -> {
                 sidx.param_ty_count = parameters;
+                sidx.contract_count = contracts;
+                sidx.requirement_count = requirements;
                 sidx.trait_sig_len = templates;
                 match sidx.overflow_count == failures {
                     true -> note_overflow(sidx),
@@ -2646,30 +2800,35 @@ public machine stream_decl_record_batch(
             };
             let boundary_op: bool = operation.is_boundary != 0;
             let start: u64 = sidx.param_ty_count;
-            let recorded: u64 = match boundary_op && sd.param_count > 0 {
-                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, false) as u64,
+            let recorded: u64 = match sd.param_count > 0 {
+                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, sd.contract_count > 0) as u64,
                 _ -> sd.param_count
             };
-            let clauses: u64 = |pops|::count_decl_contracts(prog, sd, |ptab|::CONTRACT_REQUIRES);
-            transition ret_ok && par_ok && recorded == sd.param_count && sd.req_count <= 18446744073709551615u64 - clauses {
+            let first_contract: u64 = sidx.contract_count;
+            let contracts: u16 = record_contracts(prog, sd, sidx);
+            let first_req: u64 = sidx.requirement_count;
+            transition ret_ok && par_ok && recorded == sd.param_count && first_contract <= |ptab|::MAX_STREAM_CONTRACTS && contracts as u64 == sd.contract_count
+                    && first_req <= |ptab|::MAX_STREAM_REQUIREMENTS && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(
+                    prog,
+                    sd.first_req,
+                    sd.req_count,
+                    sidx
+                ) {
                 true -> {
                     sidx.operations[slot] = |ptab|::StreamOperation {
                         name_hash: |ptab|::fnv1a_span(src, sd.name_start, sd.name_len),
                         return_type: |ptab|::resolve_stream_scalar_ty(src, sd.ret_type_start, sd.ret_type_len),
                         return_hash: rth,
                         parameter_hash: pth,
-                        requires_hash: |pops|::hash_decl_contracts(src, prog, sd, |ptab|::CONTRACT_REQUIRES),
-                        ensures_hash: |pops|::hash_decl_contracts(src, prog, sd, |ptab|::CONTRACT_ENSURES),
-                        requires_count: sd.req_count + clauses,
-                        ensures_count: |pops|::count_decl_contracts(prog, sd, |ptab|::CONTRACT_ENSURES),
+                        first_contract: first_contract as u16,
+                        contract_count: contracts,
+                        first_req: first_req as u16,
+                        req_count: sd.req_count as u16,
                         return_start: ret_off,
                         return_length: ret_len,
                         parameter_start: par_off,
                         parameter_length: par_len,
-                        first_param: match boundary_op {
-                            true -> start,
-                            _ -> 0
-                        },
+                        first_param: start,
                         param_count: sd.param_count,
                         generic_count: op_gcnt,
                         signature_valid: t_gcnt <= 16 && op_gcnt <= 16,
@@ -2690,6 +2849,31 @@ public machine stream_decl_record_batch(
                 },
                 _ -> false
             }
+        }
+    }
+    // Type equations use file-local generic parameter and span identities.
+    // Only normalized scalar bounds participate in operation refinement.
+    machine record_requirements(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        remaining: u64,
+        sidx: @mutable |pops|::StreamDeclIndex
+    ) -> bool
+        terminates by remaining
+    {
+        let next: u64 = sidx.requirement_count;
+        transition {
+            remaining == 0 -> true,
+            remaining > 0 && first > 0 && first <= prog.req_count && first < |ptab|::MAX_REQS && next < |ptab|::MAX_STREAM_REQUIREMENTS -> {
+                let bound: |ptab|::ReqClause = prog.reqs[first];
+                sidx.requirements[next] = match bound.op == |ptab|::REQ_TYPE_EQ {
+                    true -> |ptab|::ReqClause { op: |ptab|::REQ_NONE, param_index: 0, imm: 0 },
+                    _ -> bound
+                };
+                sidx.requirement_count = next + 1;
+                record_requirements(prog, first + 1, remaining - 1, sidx)
+            },
+            _ -> false
         }
     }
     machine record_contracts(
@@ -3613,15 +3797,6 @@ public machine fnv1a_mix_u64(
     |ptab|::fnv1a_mix_u64(h, v)
 }
 
-public machine fnv1a_nowhite_extend(
-    src: @[u8],
-    start: u64,
-    len: u64,
-    init_h: u64
-) -> u64 {
-    |ptab|::fnv1a_nowhite_extend(src, start, len, init_h)
-}
-
 public machine fnv1a_span(
     src: @[u8],
     start: u64,
@@ -3666,15 +3841,6 @@ public machine has_policy_conflict(
     mask: u64
 ) -> bool {
     |ptab|::has_policy_conflict(mask)
-}
-
-public machine hash_decl_contracts(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    d: |ptab|::Decl,
-    want_kind: u8
-) -> u64 {
-    |pops|::hash_decl_contracts(src, prog, d, want_kind)
 }
 
 public machine intern_invoke_bit(

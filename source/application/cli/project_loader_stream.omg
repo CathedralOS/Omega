@@ -159,8 +159,10 @@ public machine retain_stream_declarations(
         let literal_start: u64 = entry.alias_type_start;
         let literal_length: u64 = entry.alias_type_len;
         let destination: u64 = pool.retained_end;
+        let parent: u64 = entry.parent_decl;
+        let exported_signature: bool = parent == 0 || (parent < |arena|::MAX_DECLS && (prog.decls[parent].kind == |arena|::DECL_TRAIT || prog.decls[parent].kind == |arena|::DECL_BOUNDARY));
         transition {
-            entry.kind == |arena|::DECL_MACHINE && entry.parent_decl == 0 && entry.contract_count > 0 -> {
+            entry.kind == |arena|::DECL_MACHINE && exported_signature && entry.contract_count > 0 -> {
                 transition retain_signature(pool, prog, window_end, entry.first_param, entry.param_count, entry.first_contract, entry.contract_count) {
                     true -> retain_stream_declarations(pool, prog, window_end, declaration_count, declaration + 1),
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
