@@ -1,18 +1,5 @@
+use super::transport::{DenseIndexSet, ReplacementTable};
 use super::*;
-
-fn mark_visited(visited: &mut Vec<u64>, index: u32) -> bool {
-    let slot = index as usize;
-    let word = slot >> 6;
-    let mask = 1u64 << (slot & 63);
-    if word >= visited.len() {
-        visited.resize(word + 1, 0);
-    }
-    if visited[word] & mask != 0 {
-        return false;
-    }
-    visited[word] |= mask;
-    true
-}
 
 impl Denotation {
     pub(super) fn normalize_transport_term(
@@ -21,13 +8,16 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        let mut visited = Vec::new();
+        let mut visited = DenseIndexSet::for_arena(&self.arena);
+        let mut memo = ReplacementTable::default();
         loop {
-            visited.fill(0);
+            visited.clear();
             let Some(eq) = self.find_transport_rewrite(stmt, rem, &mut visited)? else {
                 break;
             };
-            let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
+            memo.clear();
+            let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, &mut memo)?
+            else {
                 return Ok(None);
             };
             if next == stmt {
@@ -46,28 +36,33 @@ impl Denotation {
         &mut self,
         term: TermHandle,
         rem: &mut u64,
-        visited: &mut Vec<u64>,
+        visited: &mut DenseIndexSet,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
-        if !mark_visited(visited, term.arena_index()) {
+        if !visited.insert(term.arena_index()) {
             return Ok(None);
         }
         let Some(r) = rem.checked_sub(1) else {
             return Ok(None);
         };
         *rem = r;
-        let orig = self.arena.get(term);
-        if let Some((cs, len, _)) = Self::term_children(&orig) {
+        let orig_ref = self.arena.get_ref(term);
+        let children_info = Self::term_children(orig_ref);
+        let apply_parts = match *orig_ref {
+            Term::Apply { function, argument } => Some((function, argument)),
+            _ => None,
+        };
+        if let Some((cs, len, _)) = children_info {
             for &child in &cs[..len] {
                 if let Some(eq) = self.find_transport_rewrite(child, rem, visited)? {
                     return Ok(Some(eq));
                 }
             }
         }
-        let Term::Apply { function, argument } = orig else {
+        let Some((function, argument)) = apply_parts else {
             return Ok(None);
         };
         // Unary exact/widening cast identity: `cast(x) = x`, and closed `int_pow2(k) = 2^k`.
-        if let Term::Constant { declaration, .. } = self.arena.get(function) {
+        if let Term::Constant { declaration, .. } = *self.arena.get_ref(function) {
             if let Some(
                 &op @ IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
             ) = self.tables.integer_operation_by_decl.get(&declaration)
@@ -86,9 +81,10 @@ impl Denotation {
                 .integer_theory
                 .pow2_laws()
                 .is_some_and(|p| p.int_pow2 == declaration)
-                && let Some(k) = self.closed_math_value(argument)
-                && !k.is_negative()
-                && let Some(exp) = k.to_u64()
+                && let Some(exp) = self
+                    .closed_math_value_ref(argument)
+                    .filter(|k| !k.is_negative())
+                    .and_then(BigInt::to_u64)
                 && exp <= 128
                 && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
             {
@@ -124,12 +120,12 @@ impl Denotation {
         if let Term::Apply {
             function: f1,
             argument: a1,
-        } = self.arena.get(function)
+        } = *self.arena.get_ref(function)
             && let Term::Apply {
                 function: head3,
                 argument: a0,
-            } = self.arena.get(f1)
-            && let Term::Constant { declaration, .. } = self.arena.get(head3)
+            } = *self.arena.get_ref(f1)
+            && let Term::Constant { declaration, .. } = *self.arena.get_ref(head3)
         {
             if self
                 .tables
@@ -199,11 +195,11 @@ impl Denotation {
         let Term::Apply {
             function: head,
             argument: left,
-        } = self.arena.get(function)
+        } = *self.arena.get_ref(function)
         else {
             return Ok(None);
         };
-        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+        let Term::Constant { declaration, .. } = *self.arena.get_ref(head) else {
             return Ok(None);
         };
         let right = argument;
@@ -236,17 +232,30 @@ impl Denotation {
                     })
                 })
         {
-            let left_value = self.closed_math_value(left);
-            let right_value = self.closed_math_value(right);
-            if let (Some(left_value), Some(right_value)) =
-                (left_value.as_ref(), right_value.as_ref())
-            {
-                let result_value = binary_operation.eval_big(left_value, right_value);
+            let (left_is_zero, left_is_one, right_is_some, right_is_zero, both_values) = {
+                let lv = self.closed_math_value_ref(left);
+                let rv = self.closed_math_value_ref(right);
+                let both = match (lv, rv) {
+                    (Some(l), Some(r)) => {
+                        let res = binary_operation.eval_big(l, r);
+                        Some((l.clone(), r.clone(), res))
+                    }
+                    _ => None,
+                };
+                (
+                    lv.is_some_and(BigInt::is_zero),
+                    lv.is_some_and(|v| v.to_u64() == Some(1)),
+                    rv.is_some(),
+                    rv.is_some_and(BigInt::is_zero),
+                    both,
+                )
+            };
+            if let Some((left_value, right_value, result_value)) = both_values {
                 let result_term = self.math_literal(result_value.clone())?;
                 if let Some(evidence) = self.derive_closed_binary_eq(
                     binary_operation,
-                    left_value,
-                    right_value,
+                    &left_value,
+                    &right_value,
                     &result_value,
                     left,
                     right,
@@ -261,9 +270,7 @@ impl Denotation {
                     }));
                 }
             }
-            if binary_operation == BinaryOp::Add
-                && right_value.as_ref().is_some_and(BigInt::is_zero)
-            {
+            if binary_operation == BinaryOp::Add && right_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_right);
@@ -275,8 +282,7 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if binary_operation == BinaryOp::Add && left_value.as_ref().is_some_and(BigInt::is_zero)
-            {
+            if binary_operation == BinaryOp::Add && left_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_left);
@@ -293,20 +299,20 @@ impl Denotation {
             // (and drops `+ 0` if they cancel) without falling back to an
             // unbound primitive decision assumption on `x`.
             if binary_operation == BinaryOp::Add
-                && right_value.is_some()
+                && right_is_some
                 && let Term::Apply {
                     function: inner_application,
                     argument: inner_right,
-                } = self.arena.get(left)
+                } = *self.arena.get_ref(left)
                 && let Term::Apply {
                     function: inner_head,
                     argument: inner_left,
-                } = self.arena.get(inner_application)
+                } = *self.arena.get_ref(inner_application)
                 && matches!(
-                    self.arena.get(inner_head),
+                    *self.arena.get_ref(inner_head),
                     Term::Constant { declaration: d, .. } if d == declaration
                 )
-                && self.closed_math_value(inner_right).is_some()
+                && self.has_closed_math_value(inner_right)
             {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
@@ -323,9 +329,7 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if binary_operation == BinaryOp::Sub
-                && right_value.as_ref().is_some_and(BigInt::is_zero)
-            {
+            if binary_operation == BinaryOp::Sub && right_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_sub_zero);
@@ -338,12 +342,12 @@ impl Denotation {
                 }));
             }
             if binary_operation == BinaryOp::Mul
-                && left_value.as_ref().is_some_and(|v| v.to_u64() == Some(1))
+                && left_is_one
                 && self.tables.integer_theory.pow2_laws().is_some_and(|p| {
                     matches!(
-                        self.arena.get(right),
+                        *self.arena.get_ref(right),
                         Term::Apply { function: f, .. }
-                            if matches!(self.arena.get(f), Term::Constant { declaration: d, .. } if d == p.int_pow2)
+                            if matches!(*self.arena.get_ref(f), Term::Constant { declaration: d, .. } if d == p.int_pow2)
                     )
                 })
             {
@@ -365,9 +369,11 @@ impl Denotation {
             && (declaration == div_ops.int_quot
                 || declaration == div_ops.int_rem
                 || declaration == div_ops.int_floor_div)
-            && let (Some(lv), Some(rv)) =
-                (self.closed_math_value(left), self.closed_math_value(right))
-            && !rv.is_zero()
+            && let Some((lv, rv)) = self
+                .closed_math_value_ref(left)
+                .zip(self.closed_math_value_ref(right))
+                .filter(|(_, r)| !r.is_zero())
+                .map(|(l, r)| (l.clone(), r.clone()))
         {
             let int = self.integer_constant()?;
             if declaration == div_ops.int_quot {
@@ -407,11 +413,15 @@ impl Denotation {
         // Closed nonnegative bitwise AND and OR (`int_and`, `int_or`).
         if let Some(bw_ops) = self.tables.integer_theory.bitwise_ops()
             && (declaration == bw_ops.int_and || declaration == bw_ops.int_or)
-            && let (Some(lv), Some(rv)) =
-                (self.closed_math_value(left), self.closed_math_value(right))
-            && !lv.is_negative()
-            && !rv.is_negative()
-            && let (Some(lu), Some(ru)) = (lv.to_u128(), rv.to_u128())
+            && let Some((lu, ru)) = self
+                .closed_math_value_ref(left)
+                .filter(|v| !v.is_negative())
+                .and_then(BigInt::to_u128)
+                .zip(
+                    self.closed_math_value_ref(right)
+                        .filter(|v| !v.is_negative())
+                        .and_then(BigInt::to_u128),
+                )
         {
             let is_and = declaration == bw_ops.int_and;
             let int = self.integer_constant()?;
@@ -509,23 +519,23 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if let (Some(lv), Some(rv)) =
-                (self.closed_math_value(left), self.closed_math_value(right))
+            if let Some((ord, ints)) = self
+                .closed_math_value_ref(left)
+                .zip(self.closed_math_value_ref(right))
+                .map(|(lv, rv)| (lv.cmp(rv), integer_value_of(lv).zip(integer_value_of(rv))))
             {
                 let int = self.integer_constant()?;
                 let (expected, evidence) = if declaration == ops.int_eq_bool {
-                    if lv == rv {
+                    if ord == std::cmp::Ordering::Equal {
                         let eq = self.refl(int, left);
                         let lemma = self.constant(ops.int_eq_to_eq_bool_true);
                         (
                             self.two_one,
                             self.arena.apply_arguments(lemma, &[left, right, eq]),
                         )
-                    } else if let (Some(li), Some(ri)) =
-                        (integer_value_of(&lv), integer_value_of(&rv))
-                    {
+                    } else if let Some((li, ri)) = ints {
                         let (_, _, _, cmp) = self.integer_compare_laws()?;
-                        let ne = if lv < rv {
+                        let ne = if ord == std::cmp::Ordering::Less {
                             let lt = self.literal_order(li, ri)?;
                             self.pair(self.two_zero, lt)
                         } else {
@@ -542,9 +552,8 @@ impl Denotation {
                     }
                 } else if declaration == ops.int_lt_bool {
                     let (_, _, _, cmp) = self.integer_compare_laws()?;
-                    if lv < rv {
-                        let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
-                        else {
+                    if ord == std::cmp::Ordering::Less {
+                        let Some((li, ri)) = ints else {
                             return Ok(None);
                         };
                         let lt = self.literal_order(li, ri)?;
@@ -554,12 +563,10 @@ impl Denotation {
                             self.arena.apply_arguments(lemma, &[left, right, lt]),
                         )
                     } else {
-                        let le = if lv == rv {
+                        let le = if ord == std::cmp::Ordering::Equal {
                             self.le_refl(right)?
                         } else {
-                            let (Some(li), Some(ri)) =
-                                (integer_value_of(&lv), integer_value_of(&rv))
-                            else {
+                            let Some((li, ri)) = ints else {
                                 return Ok(None);
                             };
                             let gt = self.literal_order(ri, li)?;
@@ -573,13 +580,11 @@ impl Denotation {
                     }
                 } else {
                     let (_, _, _, cmp) = self.integer_compare_laws()?;
-                    if lv <= rv {
-                        let le = if lv == rv {
+                    if ord != std::cmp::Ordering::Greater {
+                        let le = if ord == std::cmp::Ordering::Equal {
                             self.le_refl(left)?
                         } else {
-                            let (Some(li), Some(ri)) =
-                                (integer_value_of(&lv), integer_value_of(&rv))
-                            else {
+                            let Some((li, ri)) = ints else {
                                 return Ok(None);
                             };
                             let lt = self.literal_order(li, ri)?;
@@ -591,8 +596,7 @@ impl Denotation {
                             self.arena.apply_arguments(lemma, &[left, right, le]),
                         )
                     } else {
-                        let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
-                        else {
+                        let Some((li, ri)) = ints else {
                             return Ok(None);
                         };
                         let gt = self.literal_order(ri, li)?;
@@ -644,18 +648,18 @@ impl Denotation {
         let Term::Apply {
             function,
             argument: right,
-        } = self.arena.get(term)
+        } = *self.arena.get_ref(term)
         else {
             return None;
         };
         let Term::Apply {
             function: head,
             argument: left,
-        } = self.arena.get(function)
+        } = *self.arena.get_ref(function)
         else {
             return None;
         };
-        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+        let Term::Constant { declaration, .. } = *self.arena.get_ref(head) else {
             return None;
         };
         (declaration == bw_ops.int_and).then_some((left, right))

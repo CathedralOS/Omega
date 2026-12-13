@@ -364,7 +364,7 @@ impl Denotation {
         let zero = self.tables.numeral_zero;
         let pow2 = self.tables.integer_theory.pow2_laws().map(|p| p.int_pow2);
         let retained = |pos: u32| {
-            values.get(pos as usize).and_then(Option::as_ref).is_some()
+            values.contains(pos)
                 || bin.contains(&Some(pos))
                 || ctors.contains(&Some(pos))
                 || lt == Some(pos)
@@ -373,7 +373,7 @@ impl Denotation {
                 || pow2 == Some(pos)
         };
         if !matches!(
-            self.arena.get(term),
+            *self.arena.get_ref(term),
             Term::Constant { .. }
                 | Term::Apply { .. }
                 | Term::Fst { .. }

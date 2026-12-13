@@ -1,34 +1,121 @@
 use super::*;
 
+/// Prefix-offset index set over `TermArena` handles: local delta handles
+/// (`index > base_len`) use a compact bitset starting at `base_len + 1`, while
+/// frozen-prefix handles (`index <= base_len`) stay in a small sparse table.
 #[derive(Default)]
 pub(super) struct DenseIndexSet {
-    words: Vec<u64>,
+    base_len: u32,
+    local_words: Vec<u64>,
+    prefix_entries: Vec<u32>,
+    prefix_buckets: Vec<u32>,
 }
 
 impl DenseIndexSet {
     #[inline]
-    fn insert(&mut self, index: u32) -> bool {
-        let slot = index as usize;
-        let word = slot >> 6;
-        if word >= self.words.len() {
-            self.words.resize(word + 1, 0);
+    pub(super) fn for_arena(arena: &TermArena) -> Self {
+        Self {
+            base_len: arena.base_len_u32(),
+            local_words: Vec::new(),
+            prefix_entries: Vec::new(),
+            prefix_buckets: Vec::new(),
         }
-        let mask = 1u64 << (slot & 63);
-        let was_unset = (self.words[word] & mask) == 0;
-        self.words[word] |= mask;
-        was_unset
     }
 
     #[inline]
-    fn contains(&self, index: u32) -> bool {
-        let slot = index as usize;
-        let word = slot >> 6;
-        word < self.words.len() && (self.words[word] & (1u64 << (slot & 63))) != 0
+    fn hash_prefix(index: u32) -> usize {
+        let mixed = (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
     }
 
     #[inline]
-    fn clear(&mut self) {
-        self.words.fill(0);
+    pub(super) fn insert(&mut self, index: u32) -> bool {
+        if index > self.base_len {
+            let slot = (index - self.base_len - 1) as usize;
+            let word = slot >> 6;
+            if word >= self.local_words.len() {
+                self.local_words.resize(word + 1, 0);
+            }
+            let mask = 1u64 << (slot & 63);
+            let was_unset = (self.local_words[word] & mask) == 0;
+            self.local_words[word] |= mask;
+            return was_unset;
+        }
+        if self.prefix_buckets.is_empty() {
+            if self.prefix_entries.contains(&index) {
+                return false;
+            }
+            if self.prefix_entries.len() < 16 {
+                self.prefix_entries.push(index);
+                return true;
+            }
+            self.grow_prefix_buckets(64);
+        }
+        if (self.prefix_entries.len() + 1) * 2 > self.prefix_buckets.len() {
+            let new_len = (self.prefix_buckets.len() * 2).max(64);
+            self.grow_prefix_buckets(new_len);
+        }
+        let mask = self.prefix_buckets.len() - 1;
+        let mut slot = Self::hash_prefix(index) & mask;
+        loop {
+            let entry = self.prefix_buckets[slot];
+            if entry == 0 {
+                self.prefix_entries.push(index);
+                self.prefix_buckets[slot] = self.prefix_entries.len() as u32;
+                return true;
+            }
+            if self.prefix_entries[(entry - 1) as usize] == index {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, index: u32) -> bool {
+        if index > self.base_len {
+            let slot = (index - self.base_len - 1) as usize;
+            let word = slot >> 6;
+            return word < self.local_words.len()
+                && (self.local_words[word] & (1u64 << (slot & 63))) != 0;
+        }
+        if self.prefix_buckets.is_empty() {
+            return self.prefix_entries.contains(&index);
+        }
+        let mask = self.prefix_buckets.len() - 1;
+        let mut slot = Self::hash_prefix(index) & mask;
+        loop {
+            let entry = self.prefix_buckets[slot];
+            if entry == 0 {
+                return false;
+            }
+            if self.prefix_entries[(entry - 1) as usize] == index {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.local_words.fill(0);
+        if !self.prefix_buckets.is_empty() {
+            self.prefix_buckets.fill(0);
+        }
+        self.prefix_entries.clear();
+    }
+
+    fn grow_prefix_buckets(&mut self, new_len: usize) {
+        self.prefix_buckets.clear();
+        self.prefix_buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (entry_index, &key) in self.prefix_entries.iter().enumerate() {
+            let mut slot = Self::hash_prefix(key) & mask;
+            while self.prefix_buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.prefix_buckets[slot] = (entry_index + 1) as u32;
+        }
     }
 }
 
@@ -120,6 +207,14 @@ impl ReplacementTable {
             }
             self.buckets[slot] = (index + 1) as u32;
         }
+    }
+
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        if !self.buckets.is_empty() {
+            self.buckets.fill(0);
+        }
+        self.entries.clear();
     }
 }
 
@@ -270,8 +365,7 @@ impl Denotation {
         if self.is_cmp_app(term) && !out.iter().any(|&t| self.arena.structurally_equal(t, term)) {
             out.push(term);
         }
-        let node = self.arena.get(term);
-        if let Some((cs, len, _)) = Self::term_children(&node) {
+        if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(term)) {
             for &c in &cs[..len] {
                 self.collect_goal_subterms(c, out, budget);
             }
@@ -1072,8 +1166,8 @@ impl Denotation {
                 continue;
             }
             let is_unk = |t| {
-                matches!(self.arena.get(t), Term::Constant { declaration: d, .. }
-                if self.tables.closed_math_values.get(d as usize).and_then(Option::as_ref).is_none()
+                matches!(*self.arena.get_ref(t), Term::Constant { declaration: d, .. }
+                if !self.tables.closed_math_values.contains(d)
                     && self.declarations.get(d as usize).is_some_and(|x| x.body.is_none()))
             };
             let (from, to, ev) = if is_unk(l) {
@@ -1240,22 +1334,36 @@ impl Denotation {
     }
 
     pub(super) fn collect_reachable_handles(&self, root: TermHandle, seen: &mut DenseIndexSet) {
-        let mut stack = vec![root];
-        while let Some(h) = stack.pop() {
+        let mut inline_stack = [TermHandle::invalid(); 32];
+        inline_stack[0] = root;
+        let mut inline_len = 1usize;
+        let mut overflow = Vec::new();
+        while let Some(h) = if let Some(top) = overflow.pop() {
+            Some(top)
+        } else if inline_len > 0 {
+            inline_len -= 1;
+            Some(inline_stack[inline_len])
+        } else {
+            None
+        } {
             if !seen.insert(h.arena_index()) {
                 continue;
             }
-            let term = self.arena.get(h);
-            if let Some((cs, len, _)) = Self::term_children(&term) {
+            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(h)) {
                 for &c in &cs[..len] {
-                    stack.push(c);
+                    if overflow.is_empty() && inline_len < inline_stack.len() {
+                        inline_stack[inline_len] = c;
+                        inline_len += 1;
+                    } else {
+                        overflow.push(c);
+                    }
                 }
             }
         }
     }
 
     pub(super) fn is_closed_literal(&self, term: TermHandle) -> bool {
-        self.closed_math_value(term).is_some()
+        self.has_closed_math_value(term)
             || self.arena.structurally_equal(term, self.two_zero)
             || self.arena.structurally_equal(term, self.two_one)
     }
@@ -1301,7 +1409,7 @@ impl Denotation {
         let key_count = from_keys.len();
 
         let mut dependency_edges: Vec<(usize, usize)> = Vec::new();
-        let mut seen_handles = DenseIndexSet::default();
+        let mut seen_handles = DenseIndexSet::for_arena(&self.arena);
         let mut traversal_stack: Vec<TermHandle> = Vec::new();
         for (equation_index, equation) in equations.iter().enumerate() {
             if is_closed[equation_index] {
@@ -1318,8 +1426,9 @@ impl Denotation {
                 if let Ok(key_node) = from_keys.binary_search(&raw_index) {
                     dependency_edges.push((key_node, equation_index));
                 }
-                let term = self.arena.get(handle);
-                if let Some((children, child_len, _)) = Self::term_children(&term) {
+                if let Some((children, child_len, _)) =
+                    Self::term_children(self.arena.get_ref(handle))
+                {
                     for &child in &children[..child_len] {
                         traversal_stack.push(child);
                     }
@@ -1407,7 +1516,8 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        let mut reachable = DenseIndexSet::default();
+        let mut reachable = DenseIndexSet::for_arena(&self.arena);
+        let mut memo = ReplacementTable::default();
         self.collect_reachable_handles(stmt, &mut reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
@@ -1415,7 +1525,10 @@ impl Denotation {
                 if !reachable.contains(eq.from.arena_index()) {
                     continue;
                 }
-                let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
+                memo.clear();
+                let Some((next, ctx)) =
+                    self.replacement_context_memo(stmt, eq, 0, rem, &mut memo)?
+                else {
                     return Ok(None);
                 };
                 if next != stmt {
@@ -1456,17 +1569,6 @@ impl Denotation {
         self.id_elim(carrier, from, to, eq, ev, body)
     }
 
-    pub(in crate::bounded_denotation) fn replacement_context(
-        &mut self,
-        orig: TermHandle,
-        eq: Equation,
-        depth: u32,
-        rem: &mut u64,
-    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let mut memo = ReplacementTable::default();
-        self.replacement_context_memo(orig, eq, depth, rem, &mut memo)
-    }
-
     pub(super) fn replacement_context_memo(
         &mut self,
         original_term: TermHandle,
@@ -1475,22 +1577,20 @@ impl Denotation {
         remaining_budget: &mut u64,
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let key = (original_term.arena_index(), depth);
-        if let Some(cached) = memo.get(key) {
-            return Ok(Some(cached));
-        }
-        let Some(next_budget) = remaining_budget.checked_sub(1) else {
-            return Ok(None);
-        };
-        *remaining_budget = next_budget;
         if original_term == equation.from {
-            let replacement = (equation.to, self.var(depth));
-            memo.insert(key, replacement);
-            return Ok(Some(replacement));
+            let Some(next_budget) = remaining_budget.checked_sub(1) else {
+                return Ok(None);
+            };
+            *remaining_budget = next_budget;
+            return Ok(Some((equation.to, self.var(depth))));
         }
-        let term = self.arena.get(original_term);
-        match term {
+        let (kind, children, child_count, binds_variable) = match *self.arena.get_ref(original_term)
+        {
             Term::Variable(variable_position) => {
+                let Some(next_budget) = remaining_budget.checked_sub(1) else {
+                    return Ok(None);
+                };
+                *remaining_budget = next_budget;
                 let shifted_position = if variable_position >= depth {
                     variable_position
                         .checked_add(1)
@@ -1506,19 +1606,33 @@ impl Denotation {
                         self.var(shifted_position)
                     },
                 );
-                memo.insert(key, replacement);
                 return Ok(Some(replacement));
             }
             Term::Constant { .. } | Term::Sort(_) | Term::Two | Term::TwoZero | Term::TwoOne => {
-                let replacement = (original_term, original_term);
-                memo.insert(key, replacement);
-                return Ok(Some(replacement));
+                let Some(next_budget) = remaining_budget.checked_sub(1) else {
+                    return Ok(None);
+                };
+                *remaining_budget = next_budget;
+                return Ok(Some((original_term, original_term)));
             }
-            _ => {}
-        }
-        let Some((children, child_count, binds_variable)) = Self::term_children(&term) else {
-            return Ok(None);
+            _ => {
+                let key = (original_term.arena_index(), depth);
+                if let Some(prior) = memo.get(key) {
+                    return Ok(Some(prior));
+                }
+                let Some(next_budget) = remaining_budget.checked_sub(1) else {
+                    return Ok(None);
+                };
+                *remaining_budget = next_budget;
+                let Some(decomposed) =
+                    Self::term_children_with_kind(self.arena.get_ref(original_term))
+                else {
+                    return Ok(None);
+                };
+                decomposed
+            }
         };
+        let key = (original_term.arena_index(), depth);
         let (mut rewritten_children, mut context_children) = (children, children);
         for child_index in 0..child_count {
             let child_depth = if binds_variable && child_index == 1 {
@@ -1542,8 +1656,8 @@ impl Denotation {
             context_children[child_index] = context_child;
         }
         let replacement = (
-            self.rebuild_term(&term, original_term, rewritten_children),
-            self.rebuild_term(&term, original_term, context_children),
+            self.rebuild_term_kind(kind, children, original_term, rewritten_children),
+            self.rebuild_term_kind(kind, children, original_term, context_children),
         );
         memo.insert(key, replacement);
         Ok(Some(replacement))

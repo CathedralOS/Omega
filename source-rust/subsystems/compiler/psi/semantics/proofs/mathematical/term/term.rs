@@ -1004,7 +1004,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(crate) fn base_len_u32(&self) -> u32 {
+    pub fn base_len_u32(&self) -> u32 {
         self.base_len
     }
 
@@ -1032,7 +1032,8 @@ impl TermArena {
         }
     }
 
-    pub(crate) fn is_all_valid_and_interned(&self) -> bool {
+    #[inline]
+    pub fn is_all_valid_and_interned(&self) -> bool {
         self.all_valid_and_interned
     }
 
@@ -1576,8 +1577,18 @@ impl TermArena {
         {
             return false;
         }
-        let mut pending = vec![(term, index)];
-        while let Some((term, index)) = pending.pop() {
+        let mut inline_stack = [(TermHandle::invalid(), 0u32); 16];
+        inline_stack[0] = (term, index);
+        let mut inline_len = 1usize;
+        let mut overflow = Vec::new();
+        while let Some((term, index)) = if !overflow.is_empty() {
+            overflow.pop()
+        } else if inline_len > 0 {
+            inline_len -= 1;
+            Some(inline_stack[inline_len])
+        } else {
+            None
+        } {
             let node = self.node(term);
             if let Term::Variable(position) = node {
                 if *position == index {
@@ -1591,7 +1602,12 @@ impl TermArena {
                         .required_bindings(child)
                         .is_some_and(|required| required <= nested)
                 {
-                    pending.push((child, nested));
+                    if inline_len < inline_stack.len() && overflow.is_empty() {
+                        inline_stack[inline_len] = (child, nested);
+                        inline_len += 1;
+                    } else {
+                        overflow.push((child, nested));
+                    }
                 }
             }
         }
@@ -1671,6 +1687,11 @@ impl TermArena {
 
     pub fn get(&self, handle: TermHandle) -> Term {
         self.node(handle).clone()
+    }
+
+    #[inline]
+    pub fn get_ref(&self, handle: TermHandle) -> &Term {
+        self.node(handle)
     }
 
     #[cold]

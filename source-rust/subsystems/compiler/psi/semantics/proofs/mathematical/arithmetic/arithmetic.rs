@@ -1006,7 +1006,7 @@ impl CheckedIntegerPrefix {
     /// prefix (O(1) shared base without cloning the prefix's term or intern
     /// tables), along with the prefix declaration list and theory index map.
     pub fn instantiate(&self) -> (TermArena, Vec<Declaration>, IntegerTheory) {
-        let mut declarations = Vec::with_capacity(self.signature.len() + 8);
+        let mut declarations = Vec::with_capacity(self.signature.len() + 64);
         declarations.extend_from_slice(self.signature.declarations());
         (
             TermArena::from_frozen_prefix(std::sync::Arc::clone(&self.frozen)),

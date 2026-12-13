@@ -1536,12 +1536,13 @@ impl Denotation {
         Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
-    pub(in crate::bounded_denotation) fn conjunction_terms(
+    pub(in crate::bounded_denotation) fn conjunction_terms_slice(
         &mut self,
-        mut ms: Vec<TermHandle>,
+        ms: &[TermHandle],
     ) -> TermHandle {
-        let mut tail = ms.pop().expect("arity >= 2");
-        while let Some(d) = ms.pop() {
+        let (&last, prefix) = ms.split_last().expect("arity >= 2");
+        let mut tail = last;
+        for &d in prefix.iter().rev() {
             tail = self.sigma(d, tail);
         }
         tail
@@ -1565,10 +1566,18 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn disjunction_terms(
         &mut self,
-        mut ms: Vec<TermHandle>,
+        ms: Vec<TermHandle>,
     ) -> TermHandle {
-        let mut tail = ms.pop().expect("arity >= 2");
-        while let Some(f) = ms.pop() {
+        self.disjunction_terms_slice(&ms)
+    }
+
+    pub(in crate::bounded_denotation) fn disjunction_terms_slice(
+        &mut self,
+        ms: &[TermHandle],
+    ) -> TermHandle {
+        let (&last, prefix) = ms.split_last().expect("arity >= 2");
+        let mut tail = last;
+        for &f in prefix.iter().rev() {
             tail = self.tagged_sum(f, tail);
         }
         tail
