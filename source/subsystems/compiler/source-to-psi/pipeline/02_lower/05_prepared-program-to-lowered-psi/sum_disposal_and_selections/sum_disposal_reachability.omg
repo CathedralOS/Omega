@@ -50,8 +50,203 @@ public machine propagate_case_cleanup_types(
             },
         1u32 -> CleanupReachabilityResult { is_densely_indexed: true, any_type_needs_case_cleanup: false },
         _ -> {
-            run_fixed_point(types, fields, type_flags, types.length);
+            match types.length <= 64u64 && types.length <= type_flags.length {
+                true -> {
+                    mutable parent_masks: [u64; 64];
+                    build_reverse_parent_masks(types, fields, type_flags, 0u64, @mutable parent_masks);
+                    mutable worklist: [u64; 64];
+                    let seed_count: u64 = seed_flagged_types(@type_flags[..], types.length, 0u64, @mutable worklist, 0u64);
+                    bfs_parent_masks(@parent_masks, types.length, type_flags, @mutable worklist, 0u64, seed_count, types.length);
+                },
+                false -> {
+                    run_fixed_point(types, fields, type_flags, types.length);
+                }
+            };
             CleanupReachabilityResult { is_densely_indexed: true, any_type_needs_case_cleanup: true }
+        }
+    }
+
+    machine bit_u64(
+        idx: u64
+    ) -> u64 {
+        match idx < 64u64 {
+            true -> 1u64 << idx,
+            false -> 0u64
+        }
+    }
+
+    machine record_field_reverse_edges(
+        fields: @[StructuralFieldEdge],
+        type_count: u64,
+        parent_bit: u64,
+        field_offset: u64,
+        remaining_count: u64,
+        parent_masks: @mutable [u64; 64]
+    ) -> bool
+        requires type_count <= 64u64
+        terminates by remaining_count
+    {
+        transition remaining_count == 0u64 || field_offset >= fields.length {
+            true -> false,
+            false -> {
+                let field: StructuralFieldEdge = fields[field_offset];
+                match (field.is_erased == false) && field.is_structural_child {
+                    false -> record_field_reverse_edges(fields, type_count, parent_bit, field_offset + 1u64, remaining_count - 1u64, parent_masks),
+                    true ->
+                        match field.child_type_identifier == 0u32 {
+                            true -> true,
+                            false -> {
+                                let child_slot: u64 = (field.child_type_identifier - 1u32) as u64;
+                                match child_slot < type_count {
+                                    false -> true,
+                                    true -> {
+                                        parent_masks[child_slot] = parent_masks[child_slot] | parent_bit;
+                                        record_field_reverse_edges(fields, type_count, parent_bit, field_offset + 1u64, remaining_count - 1u64, parent_masks)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_reverse_parent_masks(
+        types: @[StructuralTypeSummary],
+        fields: @[StructuralFieldEdge],
+        type_flags: @mutable [bool],
+        parent_slot: u64,
+        parent_masks: @mutable [u64; 64]
+    )
+        requires types.length <= 64u64 && types.length <= type_flags.length && parent_slot <= types.length
+        terminates by types.length - parent_slot
+    {
+        transition parent_slot < types.length {
+            false -> {},
+            true -> {
+                match type_flags[parent_slot] {
+                    true -> {},
+                    false -> {
+                        let decl: StructuralTypeSummary = types[parent_slot];
+                        let parent_bit: u64 = bit_u64(parent_slot);
+                        let missing_field_child: bool = record_field_reverse_edges(
+                            fields,
+                            types.length,
+                            parent_bit,
+                            decl.field_start as u64,
+                            decl.field_count as u64,
+                            parent_masks
+                        );
+                        let missing_array_child: bool = match missing_field_child {
+                            true -> true,
+                            false ->
+                                match decl.shape_kind == SHAPE_FIXED_ARRAY {
+                                    false -> false,
+                                    true ->
+                                        match decl.array_element_type == 0u32 {
+                                            true -> true,
+                                            false -> {
+                                                let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
+                                                match elem_slot < types.length {
+                                                    false -> true,
+                                                    true -> {
+                                                        parent_masks[elem_slot] = parent_masks[elem_slot] | parent_bit;
+                                                        false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        };
+                        match missing_array_child {
+                            true -> {
+                                type_flags[parent_slot] = true;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                build_reverse_parent_masks(types, fields, type_flags, parent_slot + 1u64, parent_masks)
+            }
+        }
+    }
+
+    machine seed_flagged_types(
+        type_flags: @[bool],
+        type_count: u64,
+        slot_index: u64,
+        worklist: @mutable [u64; 64],
+        seed_count: u64
+    ) -> u64
+        requires type_count <= 64u64 && type_count <= type_flags.length && slot_index <= type_count && seed_count <= 64u64
+        ensures result <= 64u64
+        terminates by type_count - slot_index
+    {
+        transition slot_index < type_count {
+            false -> seed_count,
+            true -> {
+                let next_count: u64 = match type_flags[slot_index] && seed_count < 64u64 {
+                    true -> {
+                        worklist[seed_count] = slot_index;
+                        seed_count + 1u64
+                    },
+                    false -> seed_count
+                };
+                seed_flagged_types(type_flags, type_count, slot_index + 1u64, worklist, next_count)
+            }
+        }
+    }
+
+    machine enqueue_parent_slots(
+        parents_mask: u64,
+        type_count: u64,
+        parent_slot: u64,
+        type_flags: @mutable [bool],
+        worklist: @mutable [u64; 64],
+        tail_index: u64
+    ) -> u64
+        requires type_count <= 64u64 && type_count <= type_flags.length && parent_slot <= type_count && tail_index <= 64u64
+        ensures result <= 64u64
+        terminates by type_count - parent_slot
+    {
+        transition parent_slot < type_count {
+            false -> tail_index,
+            true -> {
+                let next_tail: u64 = match (parents_mask & bit_u64(parent_slot)) != 0u64 && !type_flags[parent_slot] && tail_index < 64u64 {
+                    true -> {
+                        type_flags[parent_slot] = true;
+                        worklist[tail_index] = parent_slot;
+                        tail_index + 1u64
+                    },
+                    false -> tail_index
+                };
+                enqueue_parent_slots(parents_mask, type_count, parent_slot + 1u64, type_flags, worklist, next_tail)
+            }
+        }
+    }
+
+    machine bfs_parent_masks(
+        parent_masks: @[u64; 64],
+        type_count: u64,
+        type_flags: @mutable [bool],
+        worklist: @mutable [u64; 64],
+        head_index: u64,
+        tail_index: u64,
+        remaining_steps: u64
+    )
+        requires type_count <= 64u64 && type_count <= type_flags.length && head_index <= 64u64 && tail_index <= 64u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+            false -> {},
+            true -> {
+                let child_slot: u64 = worklist[head_index];
+                let next_tail: u64 = match child_slot < type_count {
+                    true -> enqueue_parent_slots(parent_masks[child_slot], type_count, 0u64, type_flags, worklist, tail_index),
+                    false -> tail_index
+                };
+                bfs_parent_masks(parent_masks, type_count, type_flags, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
+            }
         }
     }
 
@@ -172,13 +367,11 @@ public machine propagate_case_cleanup_types(
         terminates by remaining_rounds
     {
         transition remaining_rounds == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let changed: bool = sweep_once(types, fields, type_flags, 0u64, false);
                 match changed {
-                    false -> {
-                    },
+                    false -> {},
                     true -> run_fixed_point(types, fields, type_flags, remaining_rounds - 1u64)
                 }
             }
@@ -212,8 +405,7 @@ public machine mark_eligible_machines(
         terminates by eligible_flags.length - flag_index
     {
         transition flag_index == eligible_flags.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 eligible_flags[flag_index] = false;
                 clear_flags(eligible_flags, flag_index + 1u64)

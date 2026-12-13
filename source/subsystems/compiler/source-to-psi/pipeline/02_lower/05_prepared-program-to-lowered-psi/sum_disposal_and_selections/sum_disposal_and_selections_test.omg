@@ -13,8 +13,7 @@ machine assert_equal_u32(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -28,8 +27,7 @@ machine assert_equal_bool(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -229,4 +227,90 @@ public machine test_sum_disposal_and_provider_fast_path_gates()
 
     assert_equal_bool(|provider_selection_validation|::should_probe_static_providers(0u64), false);
     assert_equal_bool(|provider_selection_validation|::should_probe_static_providers(2u64), true);
+}
+
+// 6. Reverse-ordered multi-hop chain and out-of-range child type both propagate via reverse-parent BFS.
+public machine test_case_cleanup_reverse_chain_and_missing_child_bfs()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+{
+    // Reverse chain: Type 1 (FixedArray of 2) -> Type 2 (Record of 3) -> Type 3 (Sum seed).
+    // Type 4: Record holding missing child type 99 (conservative true).
+    // Type 5: Clean record holding no cleanup types.
+    mutable types: [|sum_disposal_reachability|::StructuralTypeSummary; 5];
+    types[0u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 1u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_FIXED_ARRAY,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        array_element_type: 2u32
+    };
+    types[1u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 2u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_RECORD,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 1u32,
+        array_element_type: 0u32
+    };
+    types[2u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 3u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_SUM,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        array_element_type: 0u32
+    };
+    types[3u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 4u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_RECORD,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 1u32,
+        field_count: 1u32,
+        array_element_type: 0u32
+    };
+    types[4u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 5u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_RECORD,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        array_element_type: 0u32
+    };
+    let fields: [|sum_disposal_reachability|::StructuralFieldEdge; 2] = [
+        |sum_disposal_reachability|::StructuralFieldEdge {
+            is_erased: false,
+            is_structural_child: true,
+            child_type_identifier: 3u32
+        },
+        |sum_disposal_reachability|::StructuralFieldEdge {
+            is_erased: false,
+            is_structural_child: true,
+            child_type_identifier: 99u32
+        }
+    ];
+    mutable flags: [bool; 5];
+    let result: |sum_disposal_reachability|::CleanupReachabilityResult = |sum_disposal_reachability|::propagate_case_cleanup_types(
+        @types[..],
+        @fields[..],
+        @mutable flags[..]
+    );
+    assert_equal_bool(result.is_densely_indexed, true);
+    assert_equal_bool(result.any_type_needs_case_cleanup, true);
+    assert_equal_bool(flags[0u64], true);
+    assert_equal_bool(flags[1u64], true);
+    assert_equal_bool(flags[2u64], true);
+    assert_equal_bool(flags[3u64], true);
+    assert_equal_bool(flags[4u64], false);
 }

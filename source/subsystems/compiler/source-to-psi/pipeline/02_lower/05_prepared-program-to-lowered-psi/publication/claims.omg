@@ -402,8 +402,7 @@ machine sort_slice_range_loop(
     terminates by end - pos
 {
     match pos < end {
-        false -> {
-        },
+        false -> {},
         true -> {
             let key: u64 = buf[pos];
             insert_u64_sorted_loop(buf, base, key, pos);
@@ -660,8 +659,7 @@ machine compute_all_closures_loop(
                     let count: u64 = progress.written - cursor;
                     match count > 1u64 {
                         true -> sort_slice_range_loop(reads, cursor, progress.written, cursor + 1u64),
-                        false -> {
-                        }
+                        false -> {}
                     };
                     headers[root] = ClosureRowHeader { complete: true, start: cursor, count: count };
                     progress.written
@@ -682,8 +680,7 @@ machine mark_all_incomplete_loop(
     terminates by count - index
 {
     match index < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             out_headers[index] = ClosureRowHeader { complete: false, start: 0u64, count: 0u64 };
             mark_all_incomplete_loop(out_headers, count, index + 1u64)
@@ -699,8 +696,7 @@ machine clear_stamps(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             stamps[remaining - 1u64] = 0u64;
             clear_stamps(stamps, remaining - 1u64)
@@ -716,8 +712,7 @@ machine clear_cleanup_slots(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             slots[remaining - 1u64] = CleanupSlot { stamp: 0u64, previous: 0u64 };
             clear_cleanup_slots(slots, remaining - 1u64)
@@ -797,6 +792,144 @@ public machine compute_static_claim_read_sets(
                         0u64
                     )
                 }
+            }
+        }
+    }
+}
+
+public data ClaimTypeEdge [copy] {
+    child_slot: u64;
+    parent_slot: u64;
+}
+
+// 1:1 port of `publication/claims.rs::propagate_claim_bearing_types_bfs`:
+// single-pass reverse-parent CSR BFS over up to 64 dense structural type slots.
+public machine propagate_claim_bearing_types_bfs(
+    type_count: u64,
+    edges: @[ClaimTypeEdge],
+    needs_claim_walk: @mutable [bool]
+)
+    requires type_count <= 64u64 && type_count <= needs_claim_walk.length
+{
+    transition type_count == 0u64 || edges.length == 0u64 {
+        true -> {},
+        false -> {
+            mutable parent_masks: [u64; 64];
+            build_parent_masks(type_count, edges, 0u64, @mutable parent_masks);
+            mutable worklist: [u64; 64];
+            let seed_count: u64 = seed_claim_types(type_count, @needs_claim_walk[..], 0u64, @mutable worklist, 0u64);
+            bfs_claim_parents(type_count, @parent_masks, needs_claim_walk, @mutable worklist, 0u64, seed_count, type_count);
+        }
+    }
+
+    machine bit_u64(
+        idx: u64
+    ) -> u64 {
+        match idx < 64u64 {
+            true -> 1u64 << idx,
+            false -> 0u64
+        }
+    }
+
+    machine build_parent_masks(
+        count: u64,
+        rows: @[ClaimTypeEdge],
+        edge_index: u64,
+        parent_masks: @mutable [u64; 64]
+    )
+        requires count <= 64u64 && edge_index <= rows.length
+        terminates by rows.length - edge_index
+    {
+        transition edge_index < rows.length {
+            false -> {},
+            true -> {
+                let edge: ClaimTypeEdge = rows[edge_index];
+                match edge.child_slot < count && edge.parent_slot < count {
+                    true -> {
+                        parent_masks[edge.child_slot] = parent_masks[edge.child_slot] | bit_u64(edge.parent_slot);
+                    },
+                    false -> {}
+                };
+                build_parent_masks(count, rows, edge_index + 1u64, parent_masks)
+            }
+        }
+    }
+
+    machine seed_claim_types(
+        count: u64,
+        flags: @[bool],
+        slot_index: u64,
+        worklist: @mutable [u64; 64],
+        seed_count: u64
+    ) -> u64
+        requires count <= 64u64 && count <= flags.length && slot_index <= count && seed_count <= 64u64
+        ensures result <= 64u64
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> seed_count,
+            true -> {
+                let next_count: u64 = match flags[slot_index] && seed_count < 64u64 {
+                    true -> {
+                        worklist[seed_count] = slot_index;
+                        seed_count + 1u64
+                    },
+                    false -> seed_count
+                };
+                seed_claim_types(count, flags, slot_index + 1u64, worklist, next_count)
+            }
+        }
+    }
+
+    machine enqueue_parents(
+        count: u64,
+        parents_mask: u64,
+        parent_slot: u64,
+        flags: @mutable [bool],
+        worklist: @mutable [u64; 64],
+        tail_index: u64
+    ) -> u64
+        requires count <= 64u64 && count <= flags.length && parent_slot <= count && tail_index <= 64u64
+        ensures result <= 64u64
+        terminates by count - parent_slot
+    {
+        transition parent_slot < count {
+            false -> tail_index,
+            true -> {
+                let next_tail: u64 = match (parents_mask & bit_u64(parent_slot)) != 0u64 && !flags[parent_slot] && tail_index < 64u64 {
+                    true -> {
+                        flags[parent_slot] = true;
+                        worklist[tail_index] = parent_slot;
+                        tail_index + 1u64
+                    },
+                    false -> tail_index
+                };
+                enqueue_parents(count, parents_mask, parent_slot + 1u64, flags, worklist, next_tail)
+            }
+        }
+    }
+
+    machine bfs_claim_parents(
+        count: u64,
+        parent_masks: @[u64; 64],
+        flags: @mutable [bool],
+        worklist: @mutable [u64; 64],
+        head_index: u64,
+        tail_index: u64,
+        remaining_steps: u64
+    )
+        requires count <= 64u64 && count <= flags.length && head_index <= 64u64 && tail_index <= 64u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+            false -> {},
+            true -> {
+                let child_slot: u64 = worklist[head_index];
+                let next_tail: u64 = match child_slot < count {
+                    true -> enqueue_parents(count, parent_masks[child_slot], 0u64, flags, worklist, tail_index),
+                    false -> tail_index
+                };
+                bfs_claim_parents(count, parent_masks, flags, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
             }
         }
     }
