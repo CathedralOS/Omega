@@ -625,3 +625,293 @@ public machine validate_owned_cleanup_invocation(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// O(log W) edge-sorted binary-search cleanup write slicing (1:1 with
+// `places.rs::cleanup_writes_for_edge` / `cleanup_writes_on_edge_up_to` and
+// zero-scratch `cleanup.rs::cleanup_arrival`).
+// ---------------------------------------------------------------------------
+
+public data CleanupWriteSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
+machine lower_bound_edge_step(
+    writes: @[CleanupWriteRow],
+    target_edge: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= writes.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    match writes[mid].edge < target_edge {
+                        true -> lower_bound_edge_step(writes, target_edge, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_edge_step(writes, target_edge, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_edge_step(
+    writes: @[CleanupWriteRow],
+    target_edge: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= writes.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    match writes[mid].edge <= target_edge {
+                        true -> upper_bound_edge_step(writes, target_edge, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> upper_bound_edge_step(writes, target_edge, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ordinal_bound_step(
+    writes: @[CleanupWriteRow],
+    action_ordinal: u64,
+    inclusive: bool,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= writes.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    let take_right: bool = match inclusive {
+                        true -> writes[mid].action_ordinal <= action_ordinal,
+                        false -> writes[mid].action_ordinal < action_ordinal
+                    };
+                    match take_right {
+                        true -> ordinal_bound_step(writes, action_ordinal, inclusive, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> ordinal_bound_step(writes, action_ordinal, inclusive, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `places.rs::cleanup_writes_for_edge` over writes sorted by `(edge, action_ordinal)`.
+public machine cleanup_write_span_for_edge(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    edge: u64
+) -> CleanupWriteSpan
+    requires write_count <= writes.length
+{
+    let start_pos: u64 = lower_bound_edge_step(writes, edge, 0u64, write_count, write_count);
+    let end_pos: u64 = upper_bound_edge_step(writes, edge, start_pos, write_count, write_count - start_pos);
+    CleanupWriteSpan { start_index: start_pos, end_index: end_pos }
+}
+
+// Mirrors `places.rs::cleanup_writes_on_edge_up_to`.
+public machine cleanup_write_span_on_edge_up_to(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    edge: u64,
+    action_ordinal: u64,
+    inclusive: bool
+) -> CleanupWriteSpan
+    requires write_count <= writes.length
+{
+    let edge_span: CleanupWriteSpan = cleanup_write_span_for_edge(writes, write_count, edge);
+    match edge_span.start_index <= edge_span.end_index && edge_span.end_index <= writes.length {
+        false -> CleanupWriteSpan { start_index: 0u64, end_index: 0u64 },
+        true -> {
+            let end_pos: u64 = ordinal_bound_step(
+                writes,
+                action_ordinal,
+                inclusive,
+                edge_span.start_index,
+                edge_span.end_index,
+                edge_span.end_index - edge_span.start_index
+            );
+            CleanupWriteSpan { start_index: edge_span.start_index, end_index: end_pos }
+        }
+    }
+}
+
+data EdgeArrivalEval [copy] {
+    unestablished: bool;
+    ended: bool;
+}
+
+machine eval_edge_writes_span(
+    writes: @[CleanupWriteRow],
+    end_index: u64,
+    cursor: u64,
+    asked: u64,
+    watched: BackingPlace,
+    segments: @[PathSeg],
+    ended_so_far: bool
+) -> EdgeArrivalEval
+    requires end_index <= writes.length
+    requires cursor <= end_index
+    terminates by end_index - cursor
+{
+    match cursor < end_index {
+        false -> EdgeArrivalEval { unestablished: false, ended: ended_so_far },
+        true -> {
+            let w: CleanupWriteRow = writes[cursor];
+            let overlaps: bool = backings_overlap(watched, w.backing, segments);
+            let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+            match skip {
+                true -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far),
+                false -> {
+                    let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
+                    let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                    match unestablished {
+                        true -> EdgeArrivalEval { unestablished: true, ended: true },
+                        false -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far || ends)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-scratch `cleanup.rs::cleanup_arrival` using O(log W) edge-sorted slicing.
+public machine cleanup_arrival_indexed(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    asked: u64,
+    watched: BackingPlace,
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    target_block: u64,
+    segments: @[PathSeg]
+) -> u64
+    requires write_count <= writes.length
+    requires edge_count <= edges.length
+{
+    eval_target_edges(writes, write_count, asked, watched, edges, edge_count, 0u64, target_block, segments, false, false, true)
+
+    machine eval_target_edges(
+        writes: @[CleanupWriteRow],
+        write_count: u64,
+        asked: u64,
+        watched: BackingPlace,
+        edges: @[SuccessorEdgeRow],
+        edge_count: u64,
+        edge_index: u64,
+        target_block: u64,
+        segments: @[PathSeg],
+        saw_target_edge: bool,
+        any_ended: bool,
+        all_edges_restored: bool
+    ) -> u64
+        requires write_count <= writes.length
+        requires edge_count <= edges.length
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        match edge_index < edge_count {
+            false ->
+                match !saw_target_edge {
+                    true -> REACHED_NONE,
+                    false ->
+                        match asked == ASKED_WINDOW {
+                            true ->
+                                match all_edges_restored {
+                                    true -> REACHED_CLOSED,
+                                    false -> REACHED_NONE
+                                },
+                            false ->
+                                match any_ended {
+                                    true -> REACHED_UNKNOWN,
+                                    false -> REACHED_NONE
+                                }
+                        }
+                },
+            true -> {
+                let edge_row: SuccessorEdgeRow = edges[edge_index];
+                match edge_row.target_block == target_block {
+                    false ->
+                        eval_target_edges(
+                            writes,
+                            write_count,
+                            asked,
+                            watched,
+                            edges,
+                            edge_count,
+                            edge_index + 1u64,
+                            target_block,
+                            segments,
+                            saw_target_edge,
+                            any_ended,
+                            all_edges_restored
+                        ),
+                    true -> {
+                        let span: CleanupWriteSpan = cleanup_write_span_for_edge(writes, write_count, edge_row.edge);
+                        let res: EdgeArrivalEval = match span.start_index <= span.end_index && span.end_index <= writes.length {
+                            true -> eval_edge_writes_span(writes, span.end_index, span.start_index, asked, watched, segments, false),
+                            false -> EdgeArrivalEval { unestablished: false, ended: false }
+                        };
+                        match res.unestablished {
+                            true -> REACHED_UNESTABLISHED,
+                            false ->
+                                eval_target_edges(
+                                    writes,
+                                    write_count,
+                                    asked,
+                                    watched,
+                                    edges,
+                                    edge_count,
+                                    edge_index + 1u64,
+                                    target_block,
+                                    segments,
+                                    true,
+                                    any_ended || res.ended,
+                                    all_edges_restored && res.ended
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

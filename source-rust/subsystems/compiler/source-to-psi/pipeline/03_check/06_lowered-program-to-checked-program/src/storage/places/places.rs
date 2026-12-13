@@ -638,8 +638,14 @@ impl<'a> Storage<'a> {
         );
         storage.initial_contents_are_declared(references, tables)?;
         storage.forming().log = storage.stores(references, tables, value_types)?;
-        storage.forming().cleanup_writes =
+        let mut cleanup_writes =
             crate::owned_cleanup::writes(module, lowered, type_index, references)?;
+        if cleanup_writes.len() > 1
+            && !cleanup_writes.is_sorted_by_key(|write| (write.edge, write.action_ordinal))
+        {
+            cleanup_writes.sort_by_key(|write| (write.edge, write.action_ordinal));
+        }
+        storage.forming().cleanup_writes = cleanup_writes;
         // All writes have been authenticated against their operations. Keep the
         // writes to original guest addresses for reaching-value queries. Provider
         // scalar cells have no captured guest address, including when lent to a
@@ -748,6 +754,59 @@ impl<'a> Storage<'a> {
             .source(source)
             .map(|_| ())
             .map_err(|detail| crate::Unbound::Refused(self.foreign(Construct::Machine, detail)))
+    }
+
+    pub(in crate::storage::places) fn cleanup_writes_for_edge(
+        &self,
+        edge: EdgeId,
+    ) -> &[crate::owned_cleanup::Write] {
+        if self.cleanup_writes.is_empty() {
+            return &[];
+        }
+        let start = self
+            .cleanup_writes
+            .partition_point(|write| write.edge < edge);
+        if start == self.cleanup_writes.len() || self.cleanup_writes[start].edge != edge {
+            return &[];
+        }
+        let end = start + self.cleanup_writes[start..].partition_point(|write| write.edge == edge);
+        &self.cleanup_writes[start..end]
+    }
+
+    pub(in crate::storage::places) fn cleanup_writes_for_edge_ordinal(
+        &self,
+        edge: EdgeId,
+        action_ordinal: u32,
+    ) -> &[crate::owned_cleanup::Write] {
+        let edge_writes = self.cleanup_writes_for_edge(edge);
+        if edge_writes.is_empty() {
+            return &[];
+        }
+        let start = edge_writes.partition_point(|write| write.action_ordinal < action_ordinal);
+        if start == edge_writes.len() || edge_writes[start].action_ordinal != action_ordinal {
+            return &[];
+        }
+        let end = start
+            + edge_writes[start..].partition_point(|write| write.action_ordinal == action_ordinal);
+        &edge_writes[start..end]
+    }
+
+    pub(in crate::storage::places) fn cleanup_writes_on_edge_up_to(
+        &self,
+        edge: EdgeId,
+        action_ordinal: u32,
+        inclusive: bool,
+    ) -> &[crate::owned_cleanup::Write] {
+        let edge_writes = self.cleanup_writes_for_edge(edge);
+        if edge_writes.is_empty() {
+            return &[];
+        }
+        let end = if inclusive {
+            edge_writes.partition_point(|write| write.action_ordinal <= action_ordinal)
+        } else {
+            edge_writes.partition_point(|write| write.action_ordinal < action_ordinal)
+        };
+        &edge_writes[..end]
     }
 }
 
