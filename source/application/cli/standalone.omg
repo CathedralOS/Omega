@@ -4519,7 +4519,7 @@ public machine cli_run_source_psi(
             0,
             0,
             0,
-            |popt|::OPT_ALL_MASK,
+            0,
             ts,
             prog,
             @providers,

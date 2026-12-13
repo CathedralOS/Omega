@@ -207,9 +207,11 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(
     let orig_br_op: u8 = ir.insts[12].op;
     ir.erased_mode = 0;
 
-    // 1. Empty selection (mask = 0): literal identity
+    // 1. Empty selection (mask = 0): literal identity, even when rollback requests disabling unselected rules
     let s_empty: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, 0, false);
-    let id_ok: bool = s_empty.ok && s_empty.passes_run == 0 && !s_empty.rolled_back && ir.insts[12].op == orig_br_op;
+    let s_noop: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, 0, true);
+    let id_ok: bool = s_empty.ok && s_empty.passes_run == 0 && !s_empty.rolled_back && s_noop.ok && s_noop.passes_run == 0 && !s_noop.rolled_back
+        && ir.insts[12].op == orig_br_op;
 
     // 2. --disable-optimization rollback: literal identity + rolled_back == true + PreOptHistory retained
     let s_dis: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, true);
