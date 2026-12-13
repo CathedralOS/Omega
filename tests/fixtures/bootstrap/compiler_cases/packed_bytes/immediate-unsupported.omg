@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable vector: [u32; 4];
+    asm { vpsrld vector, vector, 7 }
+    42
+}

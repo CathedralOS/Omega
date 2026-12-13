@@ -19,3 +19,6 @@ extra-operand	refuse	1
 unknown-place	refuse	1
 dangling-comma	refuse	1
 unknown-instruction	refuse	2
+immediate-source	refuse	1	0	7
+immediate-output	refuse	1	0	11u32
+immediate-unsupported	refuse	2	0	vpsrld

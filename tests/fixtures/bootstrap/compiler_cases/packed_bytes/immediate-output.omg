@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable source: [u8; 16];
+    asm { vpaddb 11u32, source, source }
+    42
+}
