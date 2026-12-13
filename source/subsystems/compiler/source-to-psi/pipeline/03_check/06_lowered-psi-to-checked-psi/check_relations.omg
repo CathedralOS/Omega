@@ -4,6 +4,55 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 
+// Fresh storage identities are below this range. A scalar local may instead
+// retain the identity of its unique defining value across a store.
+public const VALUE_KEY_BASE: u64 = 32768;
+
+machine current_scalar_key(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    place: u64,
+    key: u16,
+    before: u64
+) -> bool
+    requires place < |psi|::MAX_PLACES
+{
+    let slot: u64 = |cint|::place_slot(body, place);
+    let identity: u64 = key as u64;
+    transition {
+        |cint|::place_val_key(body, state, place) != key -> false,
+        identity < VALUE_KEY_BASE -> true,
+        identity > VALUE_KEY_BASE && identity < VALUE_KEY_BASE + |psi|::MAX_VALS && slot > 0 && slot < |psi|::MAX_PLACES -> {
+            let source: u64 = identity - VALUE_KEY_BASE;
+            let binding: |psi|::Place = body.places[place];
+            binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
+                && state.place_live[slot] == 1 && state.place_val[slot] == source && source < |psi|::MAX_VALS && state.val_known[source] == 1
+                && state.val_key[source] == 0 && body.vals[source].type_id == binding.type_id && |psi|::defining_inst(body, source, before) != 0
+        },
+        _ -> false
+    }
+}
+
+// Copy propagation can replace a guard's read with the defining SSA value
+// while the successor still reads the local. Recover the store's identity
+// only while that exact value is live in an immutable scalar binding.
+machine forwarded_scalar_key(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    key: u16,
+    before: u64,
+    place: u64
+) -> u16
+    requires place <= |psi|::MAX_PLACES
+    terminates by |psi|::MAX_PLACES - place
+{
+    transition {
+        place > body.place_count || place >= |psi|::MAX_PLACES -> 0,
+        current_scalar_key(body, state, place, key, before) -> key,
+        _ -> forwarded_scalar_key(body, state, key, before, place + 1)
+    }
+}
+
 // A nonzero signed value may still have a negative lower bound and a
 // positive upper bound. Retain that single hole by the checker's existing
 // scalar identity. Only lossless policy wrappers preserve the subject.
@@ -19,13 +68,21 @@ machine nonzero_key(
         true -> {
             let key: u16 = state.val_key[value];
             let definition: u64 = body.vals[value].def_inst;
-            transition key > 0 && key < 32768 && definition > 0 && definition < before && definition < |psi|::MAX_INSTS {
+            transition definition > 0 && definition < before && definition < |psi|::MAX_INSTS {
                 true -> {
                     let producer: |psi|::Inst = body.insts[definition];
                     let source: u64 = producer.arg0;
                     transition {
                         producer.dst != value -> 0,
-                        producer.op == |psi|::OP_READ && source > 0 && source < |psi|::MAX_PLACES && |cint|::place_val_key(body, state, source) == key -> key,
+                        key == 0 && producer.type_id == body.vals[value].type_id ->
+                            forwarded_scalar_key(body, state, (VALUE_KEY_BASE + value) as u16, before, 1),
+                        key == 0 -> 0,
+                        producer.op == |psi|::OP_READ && source > 0 && source < |psi|::MAX_PLACES && current_scalar_key(body, state, source, key, definition) ->
+                            key,
+                        // check_strip_domain_inst already verified equal integer
+                        // carriers. A forwarded operand obtains its key at the strip.
+                        producer.op == |psi|::OP_STRIP_DOMAIN && |psi|::int_bit_width(producer.type_id) > 1 && source > 0 && source < |psi|::MAX_VALS && state.val_key[source] == 0 && (key as u64) == VALUE_KEY_BASE + source ->
+                            nonzero_key(body, state, source, definition),
                         (producer.op == |psi|::OP_STRIP_DOMAIN || producer.op == |psi|::OP_ADMIT_DOMAIN) && source > 0 && source < |psi|::MAX_VALS && state.val_key[source] == key ->
                             nonzero_key(body, state, source, definition),
                         _ -> 0

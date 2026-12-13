@@ -2275,7 +2275,8 @@ public machine lower_qualified_atom(
                 true -> {
                     prog.mods.active_fid = dfid;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
             let fty: u16 = match m.type_len > 0 {
@@ -2430,7 +2431,8 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[fi_br] = |psi|::TY_FIELD_INFO;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             let ctx_v: u64 = match fi_br > 0 {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_BORROW_MUT, ctx_p, 0, 0, pos, ir),
@@ -2458,7 +2460,8 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[fv_br] = fty;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             mutable arg_vals: [u64; 32];
             arg_vals[0] = ctx_v;
@@ -2635,7 +2638,8 @@ public machine lower_qualified_atom(
                 true -> {
                     ir.val_elem_types[vid] = rt.type_id;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             transition vid > 0 && a.next_tok < 4095 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: a.next_tok + 1 },

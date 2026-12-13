@@ -2931,7 +2931,7 @@ machine emit_fcvt_plan(
     }
 }
 
-// Register-aware OP_FCLASS (97): is_nan / is_finite via ucomiss/ucomisd x0, x0.
+// Classify the original register bits, including both infinities and NaN payloads.
 machine emit_fclass_plan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2965,24 +2965,26 @@ machine emit_fclass_plan(
             true -> true,
             _ -> |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
         };
-        ok_l && (
-            match is_f64 {
-                true -> |xops|::push_u8(out, 102),
-                _ -> true
-            }
-        ) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, |xops|::x64_modrm_rr(x0, x0)) // ucomiss/sd x0, x0
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(
-            out,
-            match ins.imm == 0 {
-                true -> 154,
-                _ -> 155
-            }
-        ) && |xops|::push_u8(out, 192) // setp / setnp al
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
-            && match dr != |ra|::REG_NONE {
+        ok_l && |xpln|::classify_xmm(out, x0, is_f64, ins.imm) && match dr != |ra|::REG_NONE {
             true -> |xpln|::x64_mov_rr(out, dr, 0),
             _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, ins.dst)
         }
+    }
+}
+
+// Floating register numbers name XMM registers. Preserve their raw bits for stack arguments.
+machine load_stack_argument(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    vb: u64,
+    vid: u64
+) -> bool {
+    let vr: u8 = |ra|::get_val_reg(plan, vid);
+    transition vid > 0 && vid < |psi|::MAX_VALS && vr != |ra|::REG_NONE && |ra|::is_scalar_float_type(|psi|::strip_domains(prog, ir.vals[vid].type_id)) {
+        true -> |xpln|::x64_movq_gpr_xmm(out, 0, vr),
+        _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0)
     }
 }
 
@@ -3210,7 +3212,7 @@ machine emit_call_plan(
     ) -> bool
         requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < 512, sk < |xops|::X64_STACK_WORDS, shadow <= 32
     {
-        transition |xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0) && |xops|::emit_rsp_pos_store(out, shadow + sk * 8) {
+        transition load_stack_argument(prog, ir, plan, out, vb, vid) && |xops|::emit_rsp_pos_store(out, shadow + sk * 8) {
             true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk, vk, sk + 1, pc, call_sret_off, ret_sz, use_sret, out),
             _ -> false
         }
@@ -3638,7 +3640,7 @@ machine emit_tail_call_plan(
     {
         let off: u64 = 16 + shadow + sk * 8;
         // mov [rbp + off], rax (48 89 85 <off:u32>)
-        transition |xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0) && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, 133)
+        transition load_stack_argument(prog, ir, plan, out, vb, vid) && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, 133)
                 && |xops|::push_u32_le(out, off as u32) {
             true -> load_a(prog, ir, plan, vb, ins, first_a, k + 1, pk, sk + 1, argc, reg_cnt, shadow, pc, cs_base_off, out),
             _ -> false
@@ -4647,7 +4649,7 @@ public machine emit_x64_with_ready_plan(
                 43 -> emit_make_subslice(prog, ir, plan, out, vb, ins), // OP_MAKE_SUBSLICE
                 44 -> emit_make_case(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
                 45 -> |xpln|::emit_get_tag(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG
-                46 -> |xpln|::emit_case_payload(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_CASE_PAYLOAD
+                46 -> |xpln|::emit_case_payload(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_CASE_PAYLOAD
                 47 -> |xops|::emit_unreachable(out), // OP_UNREACHABLE
                 48 -> true, // OP_ASSUME
                 49 -> true, // OP_ASSERT_REQ

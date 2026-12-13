@@ -49,6 +49,10 @@ public machine check_strip_domain_inst(
         transition {
             cs.val_known[a0] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             (src_mask & rem_m) != rem_m -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            // Branch guards can flow back through a policy removal, never a
+            // change of integer width or signedness.
+            |psi|::int_bit_width(ins.type_id) > 1 && (|psi|::strip_domains(prog, raw_ty) != |psi|::strip_domains(prog, ins.type_id) || ir.vals[dst].type_id != ins.type_id) ->
+                |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             |psi|::has_orphaned_child(prog, survive, rem_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
             |psi|::mask_has_cleanup_domain(prog, rem_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CLEANUP_FAIL, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, |psi|::strip_domains(prog, raw_ty), |psi|::strip_domains(prog, ins.type_id), cs)
@@ -1532,6 +1536,8 @@ public machine check_slice_write_inst(
 }
 
 public machine check_io_inst(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
@@ -1540,6 +1546,7 @@ public machine check_io_inst(
     let arg2: u64 = ins.imm >> 8;
     transition {
         ins.dst == 0 || ins.dst >= 1024 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+        |psi|::is_stream_read(ins.imm) -> check_console_read(prog, ir, ins, idx, cs),
         io_kind == |psi|::IO_READ_IN -> record(ins.dst, 0, 65536, cs),
         io_kind == |psi|::IO_WRITE_OUT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> check_write(ins, idx, ins.dst, ins.arg0, cs),
         io_kind == |psi|::IO_IN_GET && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> check_get(ins, idx, ins.dst, ins.arg0, 65536, cs),
@@ -1555,6 +1562,88 @@ public machine check_io_inst(
         (io_kind == |psi|::IO_FS_READ_AT || io_kind == |psi|::IO_FS_WRITE_AT) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && arg2 > 0 && arg2 < 1024 ->
             record(ins.dst, 0, 0, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+    }
+    // There is no ordinary callee for the intrinsic. Enforce the blocking
+    // effect here, without inventing a scalar interval for the returned sum.
+    machine check_console_read(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool {
+        let did: u64 = |psi|::data_decl_id(ins.type_id);
+        let line: bool = ins.imm == |psi|::IO_CONSOLE_READ_LINE;
+        let expected_cases: u64 = match line {
+            true -> 5,
+            _ -> 3
+        };
+        let expected_bytes: u64 = match line {
+            true -> 16,
+            _ -> 8
+        };
+        transition {
+            idx >= |psi|::MAX_INSTS || (!line && ins.arg0 != 0) || ins.arg1 != 0 || ins.dst == 0 || ins.dst >= |psi|::MAX_VALS || ir.vals[ins.dst].type_id != ins.type_id || did == 0 || did >= |arena|::MAX_DECLS || did > prog.decl_count || prog.decls[did].kind != |arena|::DECL_DATA || (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 || prog.decls[did].member_count != expected_cases || prog.decls[did].byte_size != expected_bytes ->
+                |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            (ir.inst_flags[idx] & (|psi|::INST_ACK_BLOCK | |psi|::INST_ACK_BLOCK_MUST)) != |psi|::INST_ACK_BLOCK ->
+                |cint|::reject(cs, |cst|::CHK_ACK_MISSING, idx, ins.src_tok),
+            (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0 -> |cint|::reject(cs, |cst|::CHK_CRASH_LINEAR_LEAK, idx, ins.src_tok),
+            (cs.infer_flags & 8) == 0 && (cs.ceil_op_flags & |arena|::EFF_BLOCKS) == 0 -> |cint|::reject(cs, |cst|::CHK_EFFECT_BLOCKS, idx, ins.src_tok),
+            _ -> {
+                cs.derived_op_flags = cs.derived_op_flags | |arena|::EFF_BLOCKS;
+                // The host produces an initialized sum on every path, including
+                // EOF and failure. Its tag and payload remain unknown.
+                transition (!line || check_buffer(ir, ins, idx, cs)) && ins.dst < |psi|::MAX_VALS {
+                    true -> |cint|::set_val_bounds(ins.dst, |cint|::carrier_min(|psi|::TY_U64), |cint|::carrier_max_sm(|psi|::TY_U64), cs),
+                    _ -> false
+                }
+            }
+        }
+        machine check_buffer(
+            ir: @|psi|::TerminalMachine,
+            ins: |psi|::Inst,
+            idx: u64,
+            cs: @mutable |cst|::CheckState
+        ) -> bool {
+            let def: u64 = |psi|::defining_inst(ir, ins.arg0, idx);
+            let pid: u64 = match def > 0 && def < |psi|::MAX_INSTS {
+                true ->
+                    match ir.insts[def].op {
+                        |psi|::OP_MAKE_SLICE -> ir.insts[def].arg1,
+                        |psi|::OP_MAKE_SUBSLICE -> ir.insts[def].arg1,
+                        |psi|::OP_READ -> ir.insts[def].arg0,
+                        _ -> 0
+                    },
+                _ -> 0
+            };
+            let loan: u64 = match ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ir.vals[ins.arg0].type_id == |psi|::TY_SLICE {
+                true -> cs.val_loan_id[ins.arg0] as u64,
+                _ -> 0
+            };
+            transition {
+                pid == 0 || pid >= |psi|::MAX_PLACES || ir.places[pid].type_id != |psi|::TY_SLICE || ir.places[pid].elem_type != |psi|::TY_U8 ->
+                    |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+                ir.places[pid].mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
+                loan > 0 && loan < 32 && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_kind[loan] == (|psi|::ACCESS_MUT as u8) -> {
+                    let root: u64 = cs.loan_root[loan] as u64;
+                    // The call may overwrite any prefix, including no bytes.
+                    // Forget old contents without asserting full initialization.
+                    |crel|::invalidate_elem_cache_place(pid, cs);
+                    |cown|::invalidate_place_keys(ir, pid, cs);
+                    |cown|::mark_param_written(ir, pid, loan, cs);
+                    match root > 0 && root < |psi|::MAX_PLACES && root != pid {
+                        true -> {
+                            |crel|::invalidate_elem_cache_place(root, cs);
+                            |cown|::invalidate_place_keys(ir, root, cs);
+                        },
+                        _ -> {
+                        }
+                    };
+                    true
+                },
+                _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
+            }
+        }
     }
     machine check_write(
         ins: |psi|::Inst,
@@ -2379,6 +2468,25 @@ public machine check_case_payload_inst(
                 _ -> false
             }
         }
+        // A direct call stores a declaration and an argument offset, neither
+        // of which is an SSA value. Check the actual inputs, including any
+        // still-unguarded predicate computed from the payload.
+        machine independent_arguments(
+            ir: @|psi|::TerminalMachine,
+            slot: u64,
+            remaining: u64,
+            tainted: @[u64; 8],
+            count: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> true,
+                slot == 0 || slot >= |psi|::MAX_CALL_ARGS || slot > ir.call_arg_count -> false,
+                has_taint(tainted, count, ir.call_args[slot], 0) -> false,
+                _ -> independent_arguments(ir, slot + 1, remaining - 1, tainted, count)
+            }
+        }
         machine scan(
             ir: @|psi|::TerminalMachine,
             k: u64,
@@ -2394,8 +2502,14 @@ public machine check_case_payload_inst(
             transition k <= ir.inst_count && k < |psi|::MAX_INSTS {
                 true -> {
                     let i0: |psi|::Inst = ir.insts[k];
-                    transition is_term_op(i0.op) {
-                        true -> guarded,
+                    transition {
+                        is_term_op(i0.op) -> guarded,
+                        i0.op == |psi|::OP_CALL -> {
+                            transition independent_arguments(ir, i0.arg1, i0.imm, t, cnt) {
+                                true -> scan(ir, k + 1, pid, tag, t, cnt, guarded),
+                                _ -> false
+                            }
+                        },
                         _ -> {
                             let u0: bool = has_taint(t, cnt, i0.arg0, 0);
                             let u1: bool = has_taint(t, cnt, i0.arg1, 0);
@@ -2505,9 +2619,40 @@ public machine check_case_payload_inst(
     ) -> bool
         requires dst < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES
     {
-        transition tag_ok {
-            true -> try_inherit_cp(prog, ir, ins, idx, dst, pid, tag, f_idx, cs),
+        transition {
+            tag_ok && tag == 1 && f_idx == 0 && ins.type_id == |psi|::TY_I32 && ins.imm == 4 && from_console_byte(ir, cs, pid, idx) ->
+                |cint|::set_val_bounds(dst, |cint|::carrier_min(|psi|::TY_U8), |cint|::carrier_max_sm(|psi|::TY_U8), cs),
+            tag_ok -> try_inherit_cp(prog, ir, ins, idx, dst, pid, tag, f_idx, cs),
             _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ins.type_id), |cint|::carrier_max_sm_p(prog, ins.type_id), cs)
+        }
+        // Both hosts zero-extend a single input byte at offset four. A sum
+        // with the same shape, an unknown tag or a replaced value cannot
+        // establish that fact. Only follow the checked result's identity.
+        machine from_console_byte(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            pid: u64,
+            before: u64
+        ) -> bool
+            requires pid < |psi|::MAX_PLACES
+        {
+            let key: u64 = cs.place_agg_key[pid] as u64;
+            transition key > |cown|::VALUE_KEY_BASE && key < |cown|::VALUE_KEY_BASE + |psi|::MAX_VALS && cs.place_state[pid] == |cst|::PSTATE_INIT
+                    && ir.places[pid].kind == |psi|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
+                true -> {
+                    let value: u64 = key - |cown|::VALUE_KEY_BASE;
+                    let index: u64 = |psi|::defining_inst(ir, value, before);
+                    transition index > 0 && index < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && cs.val_known[value] == 1 && cs.val_key[value] == 0 {
+                        true -> {
+                            let read: |psi|::Inst = ir.insts[index];
+                            read.op == |psi|::OP_IO_CALL && read.imm == |psi|::IO_CONSOLE_READ_BYTE && read.type_id == ir.places[pid].type_id
+                                && read.arg0 == 0 && read.arg1 == 0 && (ir.inst_flags[index] & (|psi|::INST_ERASED | |psi|::INST_ACK_BLOCK)) == |psi|::INST_ACK_BLOCK
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
         }
         machine try_inherit_cp(
             prog: @|pops|::ProgramArena,
@@ -2818,7 +2963,8 @@ machine entry_field_intact(
                 let ok: bool = match {
                     op.op == |psi|::OP_JUMP -> forward(ir, op.arg0, i, at),
                     op.op == |psi|::OP_BRANCH -> forward(ir, op.arg1, i, at) && forward(ir, op.imm, i, at),
-                    _ -> op.op == |psi|::OP_RETURN || op.op == |psi|::OP_CRASH
+                    // Process exit has no outgoing edge and cannot revisit the field.
+                    _ -> op.op == |psi|::OP_RETURN || op.op == |psi|::OP_CRASH || op.op == |psi|::OP_PROCESS_EXIT
                 };
                 transition ok {
                     true -> forward_only(ir, b + 1, at),

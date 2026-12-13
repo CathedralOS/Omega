@@ -7,6 +7,7 @@ use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 use representations/mono.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 
@@ -60,8 +61,36 @@ public machine machine_contract_substitution(
                 declaration,
                 specializations.template_decl[specialization]
             ) {
-            true -> |mcor|::load_subst(specializations, specialization),
+            true -> {
+                let bindings: |mcor|::TypeSubst = |mcor|::load_subst(specializations, specialization);
+                transition {
+                    bindings.template_decl == machine_decl.mono_origin_decl -> bindings,
+                    matches_parent_application(program, specializations, machine_decl.parent_decl, @bindings) -> bindings,
+                    _ -> |mono|::empty_subst()
+                }
+            },
             _ -> |mono|::empty_subst()
+        }
+    }
+    // Two applications of the same parent have identical lexical ancestry.
+    // Resolve the child's copied tuple back to the exact parent application.
+    machine matches_parent_application(
+        program: @|pops|::ProgramArena,
+        specializations: @|mcor|::MonoTable,
+        parent: u64,
+        bindings: @|mcor|::TypeSubst
+    ) -> bool {
+        let template: u64 = bindings.template_decl;
+        transition parent > 0 && parent < |arena|::MAX_DECLS && template > 0 && template < |arena|::MAX_DECLS {
+            true -> {
+                let application: u64 = program.decls[parent].mono_id;
+                program.decls[template].kind == |arena|::DECL_MACHINE && application > 0 && application <= specializations.mono_count && application < |mcor|::MAX_MONOS
+                    && specializations.concrete_decl[application] == parent && bindings.arg_count <= 16 && (bindings.arg_count as u64) == |mcor|::count_non_lt_gparams(
+                    program,
+                    template
+                ) && |mcor|::lookup_mono(specializations, template, bindings) == application
+            },
+            _ -> false
         }
     }
 }
@@ -89,11 +118,13 @@ public machine static_contract_substitution(
                         bindings.arg_kinds[slot] = 0;
                         bindings.arg_consts[slot] = 0;
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 clear_runtime_keys(bindings, slot + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }
@@ -116,66 +147,11 @@ machine lower_operand_cast(
     transition |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_MINUS {
         true -> {
             match i < 4089 && lhs.val_id > 0 && lhs.val_id < |psi|::MAX_VALS {
-                true -> remove_policy(src, prog, ts, lhs.val_id, i + 2, expected, owner, base, ir),
+                true -> |llfp|::remove_integer_policy(src, prog, @ts.tokens[..], ts.count, lhs.val_id, i + 2, expected, owner, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, i, base))
             }
         },
         _ -> |llfp|::lower_contract_cast(src, prog, ts, lhs, expected, base, ir)
-    }
-
-    machine remove_policy(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
-        value: u64,
-        first: u64,
-        expected: u16,
-        owner: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires first <= 4090, value < |psi|::MAX_VALS
-        terminates?
-    {
-        let a: u16 = |lcor|::ctok_kind(ts, first);
-        let qualified: bool = a == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, first + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, first + 2) == |lex|::TOK_PIPE
-            && |lcor|::ctok_kind(ts, first + 3) == |lex|::TOK_COLON2;
-        let last: u64 = match qualified {
-            true -> first + 4,
-            _ -> first
-        };
-        let start: u64 = |lcor|::ctok_abs_start(ts, first, base);
-        let tail: u64 = |lcor|::ctok_abs_start(ts, last, base);
-        let tail_len: u64 = |lcor|::ctok_len(ts, last);
-        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
-            true -> prog.decls[owner].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let source_ty: u16 = ir.vals[value].type_id;
-        let carrier: u16 = |psi|::strip_domains(prog, source_ty);
-        let source_mask: u64 = |psi|::type_domain_mask(prog, source_ty);
-        let bit: u8 = match |lcor|::ctok_kind(ts, last) == |lex|::TOK_IDENT && start <= tail && tail <= src.length && tail_len <= src.length - tail {
-            true -> |psi|::lookup_domain_bit_checked(src, prog, carrier, start, tail + tail_len - start, file),
-            _ -> 0
-        };
-        let removed: u64 = match {
-            bit == |arena|::DOM_BIT_WRAPPING -> |arena|::DOM_MASK_WRAPPING,
-            bit == |arena|::DOM_BIT_SATURATING -> |arena|::DOM_MASK_SATURATING,
-            bit == |arena|::DOM_BIT_TRAPPING -> |arena|::DOM_MASK_TRAPPING,
-            _ -> 0
-        };
-        let suffix: u16 = |lcor|::ctok_kind(ts, last + 1);
-        let dst_ty: u16 = |psi|::lookup_qual_type(prog, carrier, source_mask & (~removed));
-        let vid: u64 = match removed != 0 && (source_mask & removed) == removed && |psi|::int_bit_width(carrier) > 0 && carrier != |psi|::TY_BOOL
-                && dst_ty != |psi|::TY_NONE && (expected == |psi|::TY_NONE || |lcor|::domain_expectation_matches(prog, dst_ty, expected)) && suffix != |lex|::TOK_MINUS
-                && suffix != |lex|::TOK_PLUS && suffix != |lex|::TOK_EQ && |psi|::type_cleanup_decl(prog, dst_ty) == |psi|::type_cleanup_decl(prog, source_ty) {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_STRIP_DOMAIN, dst_ty, value, 0, removed, start, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: dst_ty, next_tok: last + 1 },
-            _ -> |lcor|::err_expr_d(ir, 113, start)
-        }
     }
 }
 
@@ -378,7 +354,8 @@ machine lower_contract_atom(
                 true -> {
                     ir.val_elem_types[rv] = dst_ty;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             let tmp_p: u64 = match rv > 0 {
                 true ->
@@ -930,6 +907,26 @@ machine hash_pred_tf_args(
     }
 }
 
+machine in_requirement(
+    program: @|pops|::ProgramArena,
+    first: u64,
+    remaining: u64,
+    position: u64
+) -> bool
+    terminates by remaining
+{
+    transition first > 0 && first < |arena|::MAX_CONTRACTS && remaining > 0 {
+        true -> {
+            let clause: |ptab|::ContractSpan = program.contracts[first];
+            transition position >= clause.start && position - clause.start < clause.len {
+                true -> (clause.kind == |arena|::CONTRACT_REQUIRES),
+                _ -> in_requirement(program, first + 1, remaining - 1, position)
+            }
+        },
+        _ -> false
+    }
+}
+
 // A type equation inside a runtime predicate observes the closed generic
 // substitution. Keep it as an erased Boolean so the ordinary checker
 // still proves the entire predicate, including every runtime conjunct.
@@ -951,10 +948,10 @@ machine scalar_type_equation(
         _ -> ir.decl_id
     };
     let template: u64 = substitution.template_decl;
-    transition template > 0 && token < 126 && token + 2 <= tokens.count && |lcor|::ctok_kind(tokens, token + 1) == |lex|::TOK_EQ2 && |lcor|::ctok_kind(
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && template > 0 && token < 126 && token + 2 <= tokens.count && |lcor|::ctok_kind(
             tokens,
-            token + 2
-        ) == |lex|::TOK_IDENT && owns_contract_types(prog, declaration, template) {
+            token + 1
+        ) == |lex|::TOK_EQ2 && |lcor|::ctok_kind(tokens, token + 2) == |lex|::TOK_IDENT && owns_contract_types(prog, declaration, template) {
         true -> {
             let name: u64 = |lcor|::ctok_abs_start(tokens, token, base);
             let length: u64 = |lcor|::ctok_len(tokens, token);
@@ -976,17 +973,41 @@ machine scalar_type_equation(
                     ) > 0,
                 _ -> |lcor|::lookup_place(src, ir, name, length) > 0 || |lcor|::lookup_place(src, ir, right, size) > 0
             };
+            // Resolve names in the contract owner's scope, including nested
+            // machines whose value parameters hide a builtin spelling.
+            let scope: |ptab|::Decl = prog.decls[declaration];
             transition !shadowed && slot > 0 && slot <= 16 && slot <= (substitution.arg_count as u64) && substitution.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE
-                    && |lcor|::lookup_const_decl(src, prog, right, size) == 0 && (slot == right_slot || (right_slot == 0 && (expected == |psi|::TY_BOOL
-                    || |psi|::int_bit_width(expected) > 0))) {
+                    && |arena|::lookup_decl_scoped(src, prog, 0, scope.file_id, |arena|::DECL_CONST, false, right, size) == 0 && |arena|::lookup_decl_scoped(
+                    src,
+                    prog,
+                    declaration,
+                    0,
+                    |arena|::DECL_CONST,
+                    false,
+                    right,
+                    size
+                ) == 0 && |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_CONST, right, size) == 0 && |mcor|::find_non_lt_gparam(
+                    src,
+                    prog,
+                    template,
+                    |arena|::GPARAM_RUNTIME_VAL,
+                    right,
+                    size
+                ) == 0 {
                 true -> {
                     let selected: u16 = substitution.arg_types[slot - 1];
+                    let floats: bool = scope.kind == |arena|::DECL_MACHINE && (expected == |psi|::TY_F32 || expected == |psi|::TY_F64 || selected == |psi|::TY_F32
+                        || selected == |psi|::TY_F64) && in_requirement(prog, scope.first_contract, scope.contract_count, name);
+                    let valid_right: bool = expected == |psi|::TY_BOOL || |psi|::int_bit_width(expected) > 0 || (floats && (expected == |psi|::TY_F32
+                        || expected == |psi|::TY_F64));
+                    let valid_left: bool = selected == |psi|::TY_BOOL || |psi|::int_bit_width(selected) > 0 || (floats && (selected == |psi|::TY_F32
+                        || selected == |psi|::TY_F64));
                     match {
                         selected == |psi|::TY_NONE -> 0,
                         slot == right_slot -> 2,
+                        right_slot != 0 || !valid_right || !valid_left || |psi|::type_domain_mask(prog, selected) != 0 -> 0,
                         selected == expected -> 2,
-                        selected == |psi|::TY_BOOL || |psi|::int_bit_width(selected) > 0 -> 1,
-                        _ -> 0
+                        _ -> 1
                     }
                 },
                 _ -> 0
@@ -1619,7 +1640,10 @@ machine lower_contract_cmp(
         requires i < 4090
         terminates?
     {
-        let did: u64 = |lcor|::lookup_data_decl(src, prog, |lcor|::ctok_abs_start(ts, i + 2, base), |lcor|::ctok_len(ts, i + 2));
+        // An imported invariant names the sum in its own file, even when
+        // its self place belongs to the caller. Keep the carrier check below.
+        let fid: u64 = |lidx|::contract_file(prog, subst_did, ir.decl_id);
+        let did: u64 = |lali|::lookup_data_or_alias_unqual(src, prog, fid, |lcor|::ctok_abs_start(ts, i + 2, base), |lcor|::ctok_len(ts, i + 2));
         transition did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
             true -> resolve_sum_at(src, prog, ts, i, i + 4, pos0, base, did, subst_did, subst_ca, res_vid, ir),
             _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir)
@@ -2246,7 +2270,8 @@ machine bind_contract_arguments(
                         true -> {
                             ir.val_elem_types[vid] = prog.members[fi.member_slot].type_id;
                         },
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                     match vid > 0 {
                         true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: dot_i + 2 },
@@ -3418,7 +3443,8 @@ machine lower_predicate_atom(
                     true -> {
                         ir.inst_flags[instruction] = ir.inst_flags[instruction] | |psi|::INST_ADDRESS_ENDPOINT_PREDICATE;
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 match vid > 0 {
                     true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_BOOL, next_tok: rp + 1 },
@@ -3956,7 +3982,8 @@ machine lower_predicate_atom(
             true -> {
                 tokens.count = tokens.count - 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         mutable groups: |lcor|::ContractBooleanGroups;
         let value: |lcor|::ExprResult = match ok && scalar_comparisons(@tokens, 2) {
@@ -4254,7 +4281,8 @@ machine emit_domain_conjuncts(
                     true -> {
                         _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 let n: u64 = pending.count;
                 transition {
@@ -4497,7 +4525,8 @@ machine emit_one_contract_imm(
             true -> {
                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
             },
-            _ -> {}
+            _ -> {
+            }
         };
         emitted
     }
@@ -4631,7 +4660,8 @@ machine emit_one_contract_imm(
                             true -> {
                                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                         emitted
                     }
@@ -4958,7 +4988,8 @@ public machine emit_mask_domain_preds(
             let ok: bool = walk(src, prog, mask, emit_op, self_vid, err_pos, 4, ir);
             match ok {
                 true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, emit_op == |psi|::OP_DOMAIN_ASSERT),
-                _ -> {}
+                _ -> {
+                }
             };
             ok
         }
@@ -5314,7 +5345,8 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 ir.sequential_contract = saved_sequential;
                 ok
@@ -5378,7 +5410,8 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 ir.sequential_contract = saved_sequential;
                 ok
@@ -5458,7 +5491,8 @@ public machine emit_decl_contracts_imm_sub(
         let after: u64 = ir.inst_count;
         match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS) {
             true -> attribute(ir, before, after, slot, emit_op),
-            _ -> {}
+            _ -> {
+            }
         };
         transition ok {
             true -> walk(src, prog, fc, cc, first_conj, k + 1, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
@@ -5498,11 +5532,13 @@ public machine emit_decl_contracts_imm_sub(
                     true -> {
                         ir.inst_contract[last] = slot;
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 attribute(ir, before, last - 1, slot, assertion)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }

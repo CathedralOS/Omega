@@ -707,6 +707,75 @@ machine emit_data_record(
     |fix|::require_true(test_emit_data_record(ts, prog, mono, ir, cs, out));
 }
 
+machine emit_qualified_case_payload(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    // The first local is the sum. Its payload ends at rbp and must be loaded
+    // with the carrier's width and signedness, independently of its policy.
+    let signed: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box [copy] { case Empty; case Some(value: i32 in |numeric_policy|::Wrapping); } machine decode() -> i32 { let b: Box = Box::Some { value: 1994i32 as + |numeric_policy|::Wrapping }; transition b { Box::Some { value } -> (value as - |numeric_policy|::Wrapping), Box::Empty -> 0 } }";
+    |fix|::require_true(|index|::scan_file(signed, ts, prog) && lower_plain(signed, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_SYSV64, out) && has_x64_seq4(out, 72, 99, 69, 252)); // movsxd rax, dword [rbp-4]
+    let wide: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box [copy] { case Empty; case Some(value: i64 in |numeric_policy|::Wrapping); } machine decode() -> i64 { let b: Box = Box::Some { value: 10000000000i64 as + |numeric_policy|::Wrapping }; transition b { Box::Some { value } -> (value as - |numeric_policy|::Wrapping), Box::Empty -> 0 } }";
+    |fix|::require_true(|index|::scan_file(wide, ts, prog) && lower_plain(wide, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |x64_fixture|::single(
+        prog,
+        ir,
+        cs,
+        |emit|::ABI_SYSV64,
+        out
+    ) && has_x64_seq4(out, 72, 139, 69, 248)); // mov rax, qword [rbp-8]
+    let narrow: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box [copy] { case Empty; case Some(value: u16 in |numeric_policy|::Wrapping); } machine decode() -> u16 { let b: Box = Box::Some { value: 4660u16 as + |numeric_policy|::Wrapping }; transition b { Box::Some { value } -> (value as - |numeric_policy|::Wrapping), Box::Empty -> 0 } }";
+    |fix|::require_true(|index|::scan_file(narrow, ts, prog) && lower_plain(narrow, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_SYSV64, out) && has_x64_seq4(out, 15, 183, 69, 254)); // movzx eax, word [rbp-2]
+}
+
+machine emit_qualified_integer_tail_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalar: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine accept(x: i64 in |numeric_policy|::Wrapping) -> i64 { x as - |numeric_policy|::Wrapping } machine forward(x: i64 in |numeric_policy|::Wrapping) -> i64 { accept(x) }";
+    let borrowed: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine accept(b: @i64, x: i64 in |numeric_policy|::Wrapping) -> i64 { x as - |numeric_policy|::Wrapping } machine forward(x: i64 in |numeric_policy|::Wrapping) -> i64 { let b: i64 = 7; accept(@b, x) }";
+    |fix|::require_true(call_opcode(scalar, ts, prog, mono, ir, cs, out) == 233); // jmp rel32
+    |fix|::require_true(call_opcode(borrowed, ts, prog, mono, ir, cs, out) == 232); // call rel32 retains the borrowed local
+
+    machine call_opcode(
+        source: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer
+    ) -> u8
+        terminates?
+    {
+        |emit|::reset_output(out);
+        let ok: bool = |index|::scan_file(source, ts, prog) && lower_plain(source, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+            && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_SYSV64, out);
+        let pos: u64 = out.fixups[0].patch_pos as u64;
+        match ok && out.fixup_count == 1 && out.fixups[0].kind == |emit|::FIXUP_CALL && pos > 0 && pos <= 65536 {
+            true -> out.bytes[pos - 1],
+            _ -> 0
+        }
+    }
+}
+
 machine emit_array_and_borrow(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -780,4 +849,22 @@ machine emit_u32x4_simd_packed(
     terminates?
 {
     |fix|::require_true(test_emit_u32x4_simd_packed(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_float_stack_argument(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine last(a:u64,b:u64,c:u64,d:u64,e:u64,f:u64,g:f64) -> f64 { g } machine invoke(x:f64) -> f64 { last(1,2,3,4,5,6,x * 10.0) }";
+    |emit|::reset_output(out);
+    |fix|::require_true(|index|::scan_file(source, ts, prog) && lower_plain(source, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_SYSV64, out) && has_x64_seq4(out, 15, 126, 192, 72)); // movq rax, xmm0 before stack store
 }

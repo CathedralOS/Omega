@@ -2,6 +2,8 @@
 // mutated-IR refusal tests.
 
 use {omega_source}/lexer.omg as lex;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_domains_proofs.omg as domains;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_places.omg as places;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -4475,6 +4477,18 @@ machine check_shift_and_bitwise_bounds(
     terminates?
 {
     require_true(test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs));
+    let right: @[u8] = "machine small(value: i32) -> u8 { (value & 255) as u8 }";
+    require_true(check_decl_id(right, 1, ts, prog, mono, ir, cs));
+    let left: @[u8] = "machine small(value: i32) -> u8 { (255 & value) as u8 }";
+    require_true(check_decl_id(left, 1, ts, prog, mono, ir, cs));
+    let too_wide: @[u8] = "machine small(value: i32) -> u8 { (value & 256) as u8 }";
+    require_true(!check_decl_id(too_wide, 1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    let union_bits: @[u8] = "machine small(value: i32) -> u8 { (value | 255) as u8 }";
+    require_true(!check_decl_id(union_bits, 1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    let toggle: @[u8] = "machine small(value: i32) -> u8 { (value ^ 255) as u8 }";
+    require_true(!check_decl_id(toggle, 1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
+    let negative: @[u8] = "machine small(value: i32) -> u8 { (value & (0 - 1)) as u8 }";
+    require_true(!check_decl_id(negative, 1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE);
 }
 
 machine check_bitnot_wrap_trap_rel_bounds(
@@ -7682,4 +7696,507 @@ machine check_arm_indexed_stores(
     require_true(!compile_and_check_mono(case_missing, ts, prog, mono, ir, cs));
     let case_shared: @[u8] = "data Item [copy] { key:u64; } machine f(xs:@[Item],i:u64,flag:bool) requires i < xs.length { match flag { true -> { xs[i].key = 9u64; }, _ -> {} }; }";
     require_true(!compile_and_check_mono(case_shared, ts, prog, mono, ir, cs));
+}
+
+machine check_console_result_initialization(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |chk|::reset_check_state(cs);
+    prog.decl_count = 1;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_IS_SUM,
+        member_count: 3,
+        byte_size: 8,
+        ..
+    };
+    let ty: u16 = |psi|::TY_DATA_BASE + 1;
+    let place: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            type_id: ty,
+            field_count: 1,
+            name_len: 1,
+            copy_kind: |arena|::COPY_COPY,
+            ..
+        },
+        0
+    );
+    let value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: 1, src_tok: 10 }, 10);
+    let input: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_IO_CALL,
+        dst: value,
+        type_id: ty,
+        imm: |psi|::IO_CONSOLE_READ_BYTE,
+        src_tok: 10,
+        ..
+    };
+    let store: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_STORE,
+        dst: place,
+        arg0: value,
+        type_id: ty,
+        src_tok: 11,
+        ..
+    };
+    require_true(place == 1 && value == 1 && |psi|::push_inst(ir, input, 10) == 1 && |psi|::push_inst(ir, store, 11) == 2);
+    ir.inst_flags[1] = |psi|::INST_ACK_BLOCK;
+    cs.dirty_vals = ir.val_count;
+    cs.dirty_places = ir.place_count;
+    cs.ceil_op_flags = |arena|::EFF_BLOCKS;
+    require_true(|domains|::check_io_inst(prog, ir, input, 1, cs));
+    require_true(cs.val_known[1] == 1 && cs.val_lo[1] == 0 && cs.val_hi[1] == 18446744073709551615u64);
+    require_true(|places|::check_store_inst(prog, ir, store, 2, cs));
+    prog.decls[1].first_member = 1;
+    prog.variants[2] = |ptab|::Variant {
+        tag: 1,
+        first_field: 1,
+        field_count: 1,
+        payload_size: 4,
+        payload_align: 4,
+        ..
+    };
+    prog.members[1] = |ptab|::Member { type_id: |psi|::TY_I32, byte_offset: 4, .. };
+    let result: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_I32, def_inst: 3,.. }, 12);
+    let payload: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_CASE_PAYLOAD,
+        dst: result,
+        type_id: |psi|::TY_I32,
+        arg0: place,
+        arg1: 1,
+        imm: 4,
+        ..
+    };
+    require_true(result == 2 && |psi|::push_inst(ir, payload, 12) == 3);
+    cs.dirty_vals = ir.val_count;
+    cs.place_case[1] = |cst|::CaseValue { mask: 2, .. };
+    require_true(|domains|::check_case_payload_inst(prog, ir, payload, 3, cs) && cs.val_lo_neg[2] == 0 && cs.val_lo[2] == 0 && cs.val_hi[2] == 255);
+    cs.place_agg_key[1] = 0;
+    require_true(|domains|::check_case_payload_inst(prog, ir, payload, 3, cs) && cs.val_lo_neg[2] == 1 && cs.val_hi[2] == 2147483647);
+    require_true(!|places|::check_store_inst(prog, ir, store, 2, cs) && cs.err_kind == |cst|::CHK_IMMUTABLE_WRITE);
+    |chk|::reset_check_state(cs);
+    cs.ceil_op_flags = |arena|::EFF_BLOCKS;
+    ir.inst_flags[1] = 0;
+    require_true(!|domains|::check_io_inst(prog, ir, input, 1, cs) && cs.err_kind == |cst|::CHK_ACK_MISSING && cs.val_known[1] == 0);
+}
+
+machine check_guarded_policy_division(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(d: i32 in |numeric_policy|::Wrapping) requires (d as - |numeric_policy|::Wrapping) > 0 {} machine pass(divisor: i32 in |numeric_policy|::Wrapping) requires (divisor as - |numeric_policy|::Wrapping) > 0 { transition (divisor as - |numeric_policy|::Wrapping) >= 10 { true -> take(divisor / 10), false -> end() } machine end() {} }";
+    require_true(compile_and_check_mono(valid, ts, prog, mono, ir, cs));
+    let too_small: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(d: i32 in |numeric_policy|::Wrapping) requires (d as - |numeric_policy|::Wrapping) > 0 {} machine pass(divisor: i32 in |numeric_policy|::Wrapping) requires (divisor as - |numeric_policy|::Wrapping) > 0 { transition (divisor as - |numeric_policy|::Wrapping) >= 9 { true -> take(divisor / 10), false -> end() } machine end() {} }";
+    require_true(!compile_and_check_mono(too_small, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unrelated: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(d: i32 in |numeric_policy|::Wrapping) requires (d as - |numeric_policy|::Wrapping) > 0 {} machine pass(other: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) requires (divisor as - |numeric_policy|::Wrapping) > 0 { transition (divisor as - |numeric_policy|::Wrapping) >= 10 { true -> take(other / 10), false -> end() } machine end() {} }";
+    require_true(!compile_and_check_mono(unrelated, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_borrowed_byte_predicates(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @[u8; 3] in Ascii) {} machine pass(input: @[u8; 3] in Ascii) { take(input); }";
+    let missing: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @[u8; 3] in Ascii) {} machine pass(input: @[u8; 3]) { take(input); }";
+    let preserved: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @mutable [u8; 3] in Ascii) ensures input in Ascii {} machine pass(input: @mutable [u8; 3] in Ascii) ensures input in Ascii { take(input); }";
+    let changed: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @mutable [u8; 3] in Ascii) ensures input in Ascii {} machine pass(input: @mutable [u8; 3] in Ascii) ensures input in Ascii { (input as -Ascii)[1] = 255; take(input); }";
+    require_true(compile_and_check_mono(shared, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(missing, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(preserved, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+}
+
+machine check_erased_payload_call_operands(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |chk|::reset_check_state(cs);
+    prog.decl_count = 4;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_IS_SUM,
+        first_member: 1,
+        member_count: 2,
+        byte_size: 8,
+        ..
+    };
+    prog.decls[3] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, param_count: 1, .. };
+    prog.decls[4] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, param_count: 1, .. };
+    prog.variants[2] = |ptab|::Variant {
+        tag: 1,
+        first_field: 1,
+        field_count: 1,
+        payload_size: 4,
+        payload_align: 4,
+        ..
+    };
+    prog.members[1] = |ptab|::Member { type_id: |psi|::TY_I32, byte_offset: 4, .. };
+    require_true(|psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            type_id: |psi|::TY_DATA_BASE + 1,
+            field_count: 1,
+            copy_kind: |arena|::COPY_COPY,
+            ..
+        },
+        0
+    ) == 1);
+    cs.dirty_places = ir.place_count;
+    cs.place_case[1] = |cst|::CaseValue { mask: 3, .. };
+    ir.erased_mode = |psi|::INST_ERASED;
+    emit_payload_test_value(ir, |psi|::OP_GET_TAG, |psi|::TY_I32, 1, 0, 0, 1);
+    emit_payload_test_value(ir, |psi|::OP_CONST_INT, |psi|::TY_I32, 0, 0, 1, 2);
+    emit_payload_test_value(ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, 1, 2, 0, 3);
+    emit_payload_test_value(ir, |psi|::OP_CASE_PAYLOAD, |psi|::TY_I32, 1, 1, 4, 4);
+    emit_payload_test_value(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, 4, 2, 0, 5);
+    emit_payload_test_value(ir, |psi|::OP_LOG_AND, |psi|::TY_BOOL, 3, 5, 0, 6);
+    ir.erased_mode = 0;
+    ir.inst_flags[2] = 0;
+    cs.dirty_vals = ir.val_count;
+    require_true(|psi|::push_call_arg(ir, 2, 7) == 1);
+    require_true(|psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, arg0: 4, arg1: 1, imm: 1, type_id: |psi|::TY_UNIT,.. }, 7) == 7);
+    // Declaration 4 is unrelated to value 4. Passing the payload itself
+    // in the argument table would let it escape the tag guard.
+    let payload: |psi|::Inst = ir.insts[4];
+    require_true(|domains|::check_case_payload_inst(prog, ir, payload, 4, cs));
+    ir.insts[7].arg0 = 3;
+    ir.call_args[1] = 4;
+    require_true(!|domains|::check_case_payload_inst(prog, ir, payload, 4, cs) && cs.err_kind == |cst|::CHK_WRONG_TAG);
+}
+
+machine emit_payload_test_value(
+    body: @mutable |psi|::TerminalMachine,
+    operation: u8,
+    carrier: u16,
+    first: u64,
+    second: u64,
+    immediate: u64,
+    instruction: u64
+)
+    crashes? Trap
+{
+    let value: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: instruction,.. }, instruction);
+    require_true(value == instruction && |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: operation,
+            dst: value,
+            type_id: carrier,
+            arg0: first,
+            arg1: second,
+            imm: immediate,
+            ..
+        },
+        instruction
+    ) == instruction);
+}
+
+machine computed_local_nonzero_guard(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let difference: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(value: i32 in |numeric_policy|::Wrapping) requires value != 0 {} machine pass(a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping) { let v: i32 in |numeric_policy|::Wrapping = b - a; transition v != 0 { true -> take(v), false -> end() } machine end() {} }";
+    let scaled: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(value: i64 in |numeric_policy|::Wrapping) requires (value as - |numeric_policy|::Wrapping) != 0 {} machine pass(a: i64 in |numeric_policy|::Wrapping, b: i64 in |numeric_policy|::Wrapping) { let v: i64 in |numeric_policy|::Wrapping = 2 * a; transition (v as - |numeric_policy|::Wrapping) != 0 { true -> take(v), false -> end() } machine end() {} }";
+    let unrelated: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(value: i32 in |numeric_policy|::Wrapping) requires value != 0 {} machine pass(a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping) { let v: i32 in |numeric_policy|::Wrapping = b - a; transition v != 0 { true -> take(b), false -> end() } machine end() {} }";
+    let changed: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine take(value: i32 in |numeric_policy|::Wrapping) requires value != 0 {} machine pass(a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping) { mutable v: i32 in |numeric_policy|::Wrapping = b - a; transition v != 0 { true -> { v = 0 as + |numeric_policy|::Wrapping; take(v); }, false -> end() } machine end() {} }";
+    require_true(compile_and_check_mono(difference, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(scaled, ts, prog, mono, ir, cs));
+    // Copy propagation can forward the stored result directly to the guard
+    // even when the callee argument is still a read in the next block.
+    require_true(check_decl_id(difference, 2, ts, prog, mono, ir, cs));
+    let plain: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_COPY_PROP, 0);
+    require_true(plain.ok && plain.copies_propagated > 0 && |chk|::check_machine(prog, ir, cs));
+    require_true(check_decl_id(scaled, 2, ts, prog, mono, ir, cs));
+    let stripped: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_COPY_PROP, 0);
+    require_true(stripped.ok && stripped.copies_propagated > 0 && |chk|::check_machine(prog, ir, cs));
+    require_true(!compile_and_check_mono(unrelated, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_whole_byte_input_branches(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let guard: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine take(input: @[u8; 3] in Utf8, index: i32) {} machine pass(input: @[u8; 3] in Utf8, index: i32) requires index >= 0 { transition index < input.length { true -> take(input,index), _ -> end() } machine end() {} }";
+    let ascii: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @[u8; 3] in Ascii, index: i32) {} machine pass(input: @[u8; 3] in Ascii, index: i32) requires index >= 0 { transition index < input.length { true -> take(input,index), _ -> end() } machine end() {} }";
+    let different: @[u8] = "language/core/collections/byte_observation.omgpass.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine take(valid: bool) requires valid {} machine pass(input: @[u8; 3] in Utf8, other: @[u8; 3], index: i32) { transition index >= 0 { true -> take(|bytes|::valid_utf8(@other[..])), _ -> end() } machine end() {} }";
+    let prefix: @[u8] = "language/core/collections/byte_observation.omgpass.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine take(valid: bool) requires valid {} machine pass(input: @[u8; 3] in Utf8, other: @[u8; 3], index: i32) { transition index >= 0 { true -> take(|bytes|::valid_utf8(@(input as -Utf8)[..2])), _ -> end() } machine end() {} }";
+    let stale: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]); machine take(input: @mutable [u8; 3] in Ascii, index: i32) ensures input in Ascii {} machine pass(input: @mutable [u8; 3] in Ascii, index: i32) ensures input in Ascii requires index >= 0 { (input as -Ascii)[1] = 255; transition index < input.length { true -> take(input,index), _ -> end() } machine end() {} }";
+    require_true(compile_and_check_mono(guard, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(ascii, ts, prog, mono, ir, cs));
+    require_true(reject_byte_argument(different, ts, prog, mono, ir, cs));
+    require_true(reject_byte_argument(prefix, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(stale, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+}
+
+// A nested call resolves the imported declaration before the checker can
+// test whether its result satisfies the callee's precondition. Supply the
+// bundled signature just as the project loader does.
+machine reject_byte_argument(
+    source: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    let start: u64 = 130;
+    |arena|::reset_program(prog);
+    let scanned: bool = start < source.length && |index|::scan_file_in_pkg(source, |arena|::PKG_OMEGA, 0, 0, 46, 54, 76, ts, prog) && |index|::scan_file_append(
+        source,
+        46,
+        8,
+        start,
+        source.length - start,
+        ts,
+        prog
+    ) && |index|::resolve_layouts(source, prog);
+    let caller: u64 = |arena|::lookup_decl_scoped(source, prog, 0, prog.file_count, |arena|::DECL_MACHINE, false, 46, 4);
+    scanned && caller > 0 && lower_plain(source, prog, mono, caller, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND
+}
+
+machine check_layout_storage_initial_zero(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify the checker at the store, even when no field is subsequently read.
+    let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(scalar, ts, prog));
+    require_true(lower_plain(scalar, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(|chk|::check_machine(prog, ir, cs));
+    let direct: @[u8] = "data Rec [copy] { a: @u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(direct, ts, prog));
+    require_true(lower_plain(direct, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    let nested: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(nested, ts, prog));
+    require_true(lower_plain(nested, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(scalar_array, ts, prog));
+    require_true(lower_plain(scalar_array, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(|chk|::check_machine(prog, ir, cs));
+    let nested_array: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(nested_array, ts, prog));
+    require_true(lower_plain(nested_array, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    let inactive: @[u8] = "data Cell [copy] { case None; case Ref(x: @u64); } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(inactive, ts, prog));
+    require_true(lower_plain(inactive, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(|chk|::check_machine(prog, ir, cs));
+    let selected: @[u8] = "data Cell [copy] { case Ref(x: @u64); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    require_true(|index|::scan_file(selected, ts, prog));
+    require_true(lower_plain(selected, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+}
+
+machine check_indexed_reborrow_siblings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let sibling: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable u64, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(@mutable b.head, b.values[slot]); }";
+    let tail_sibling: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable u64, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(@mutable b.head, b.values[slot]) } }";
+    let borrowed_record: @[u8] = "data Header { used: u64; spare: u64; } data Box { head: Header; values: [f64; 4]; } machine consume(arg: @mutable Header, value: f64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(@mutable b.head, b.values[slot] * 2.0); }";
+    let sibling_before: @[u8] = "data Box { values: [u64; 4]; head: u64; } machine consume(arg: @mutable u64, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(@mutable b.head, b.values[slot]); }";
+    let same_later: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable [u64; 4], value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(@mutable b.values, b.values[slot]); }";
+    let same_later_tail: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable [u64; 4], value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(@mutable b.values, b.values[slot]) } }";
+    let same_later_computed: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable [u64; 4], value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(@mutable b.values, b.values[slot] +% 1); }";
+    let whole: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(b, b.values[slot]); }";
+    let tail_whole: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot]) } }";
+    let tail_same: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable u64, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(@mutable b.head, b.head) } }";
+    let computed_outer: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(b, b.values[slot] +% 1); }";
+    require_true(compile_and_check_mono(sibling, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(tail_sibling, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(borrowed_record, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(sibling_before, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(same_later, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(same_later_tail, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(same_later_computed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(whole, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(tail_whole, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(tail_same, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(computed_outer, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
+machine check_projected_byte_exit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/process/process_exit.omg; use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine basic(b: @mutable Box) reaches |process_exit|::ProcessExit { (@mutable b.out as -Plain)[0] = 32; |process_exit|::ProcessExit::exit_process(0); }";
+    let observed: @[u8] = "use {omega}/language/core/process/process_exit.omg; use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine take(b: @[u8; 3] in Plain) {} machine basic(b: @mutable Box) reaches |process_exit|::ProcessExit { (@mutable b.out as -Plain)[0] = 255; take(@b.out); |process_exit|::ProcessExit::exit_process(0); }";
+    require_true(compile_and_check_mono(valid, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(observed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_projected_byte_writes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // A plain console slice needs no callee predicates. The same
+    // unqualified view cannot establish an arbitrary byte contract.
+    let console_view: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine emit(b: @mutable Box) { (@mutable b.out as -Plain)[1] = 32; Console::write_line((@b.out as -Plain)[..]); }";
+    require_true(compile_and_check_mono(console_view, ts, prog, mono, ir, cs));
+    let incomplete_view: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); domain [u8; 3]::Text requires |bytes|::valid_utf8(@self[..]); data Box { guard: u64; out: [u8; 3] in Text & Plain; } machine emit(b: @mutable Box) { Console::write_line((@b.out as -Plain)[..]); }";
+    require_true(!compile_and_check_mono(incomplete_view, ts, prog, mono, ir, cs));
+    let fixed: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[0] = 32; }";
+    require_true(compile_and_check_mono(fixed, ts, prog, mono, ir, cs));
+    let guarded: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box, i: i32, value: u8) requires i >= 0 requires i < 3 requires value < 128 { (@mutable b.out as -Plain)[i] = value; }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    let repeated: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); domain [u8; 3]::Text requires |bytes|::valid_utf8(@self[..]); data Box { guard: u64; out: [u8; 3] in Text & Plain; } machine take(input: @[u8; 3] in Text & Plain) {} machine pass(b: @mutable Box) { (@mutable b.out as -Text -Plain)[0] = 127; (@mutable b.out as -Text -Plain)[1] = 32; take(@b.out); }";
+    require_true(compile_and_check_mono(repeated, ts, prog, mono, ir, cs));
+    let restored: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); domain [u8; 3]::Text requires |bytes|::valid_utf8(@self[..]); data Box { guard: u64; out: [u8; 3] in Text & Plain; } machine take(input: @[u8]) requires |bytes|::valid_utf8(input) {} machine pass(b: @mutable Box) { (@mutable b.out as -Text -Plain)[0] = 127; (@mutable b.out as -Text -Plain)[1] = 32; take((@b.out as -Text -Plain)[..]); }";
+    require_true(!compile_and_check_mono(restored, ts, prog, mono, ir, cs));
+    let invalid: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[0] = 255; }";
+    require_true(!compile_and_check_mono(invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let stale: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine take(input: @[u8; 3] in Plain) {} machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[0] = 255; take(@b.out); }";
+    require_true(!compile_and_check_mono(stale, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unproved: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box, value: u8) { (@mutable b.out as -Plain)[0] = value; }";
+    require_true(!compile_and_check_mono(unproved, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let high: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[3] = 65; }";
+    require_true(!compile_and_check_mono(high, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    let partial: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); domain [u8; 3]::Text requires |bytes|::valid_utf8(@self[..]); data Box { guard: u64; out: [u8; 3] in Text & Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Plain)[0] = 32; }";
+    require_true(!compile_and_check_mono(partial, ts, prog, mono, ir, cs));
+    let missing: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { b.out[0] = 32; }";
+    require_true(!compile_and_check_mono(missing, ts, prog, mono, ir, cs));
+    let wrong: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @mutable Box) { (@mutable b.out as -Other)[0] = 32; }";
+    require_true(!compile_and_check_mono(wrong, ts, prog, mono, ir, cs));
+    let readonly: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 3]::Plain requires |bytes|::ascii_only(@self[..]); data Box { guard: u64; out: [u8; 3] in Plain; } machine pass(b: @Box) { (@mutable b.out as -Plain)[0] = 32; }";
+    require_true(!compile_and_check_mono(readonly, ts, prog, mono, ir, cs));
+}
+
+machine check_computed_transition_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let same_later_tail_computed: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable [u64; 4], value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(@mutable b.values, b.values[slot] +% 1) } }";
+    let computed: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] +% 1) } }";
+    let cast: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64 in |numeric_policy|::Wrapping) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] as u64 + |numeric_policy|::Wrapping) } }";
+    let tail_cast_only: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] as u64) } }";
+    let tail_float: @[u8] = "data Box { head: u64; values: [f64; 4]; } machine consume(arg: @mutable Box, value: f64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] * 2.0) } }";
+    let tail_index_identity: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] +% 0) } }";
+    let mixed: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64, second: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] +% 1, b.values[slot]) } }";
+    let outer_cast_domain: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64 in |numeric_policy|::Wrapping) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(b, b.values[slot] as u64 + |numeric_policy|::Wrapping); }";
+    let outer_cast_only: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(b, b.values[slot] as u64); }";
+    let outer_float: @[u8] = "data Box { head: u64; values: [f64; 4]; } machine consume(arg: @mutable Box, value: f64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { consume(b, b.values[slot] * 2.0); }";
+    let tail_parens: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, (b.values[slot])) } }";
+    let tail_scalar_computed: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.head +% 1) } }";
+    require_true(compile_and_check_mono(same_later_tail_computed, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(computed, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(cast, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(tail_cast_only, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(tail_float, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(tail_index_identity, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(mixed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(outer_cast_domain, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(outer_cast_only, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(outer_float, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(tail_parens, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(tail_scalar_computed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
+machine check_transition_cast_subject(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let alias_proof: @[u8] = "data Box { head: u64; values: [u32; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] as u64) } }";
+    let promoted: @[u8] = "data Box { head: u64; values: [u32; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot]) } }";
+    let selector_cast: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot as u64]) } }";
+    let unrelated_cast: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64, another: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot], slot as u64) } }";
+    let computed_later: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable Box, value: u64, later: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(b, b.values[slot] +% 1, slot) } }";
+    let same_add_concrete: @[u8] = "data Box { head: u64; values: [u64; 4]; } machine consume(arg: @mutable [u64; 4], value: u64) {} machine pass(b: @mutable Box, slot: u64) requires slot < 4 { transition { _ -> consume(@mutable b.values, b.values[slot] +% slot) } }";
+    require_true(compile_and_check_mono(alias_proof, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(computed_later, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(same_add_concrete, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(promoted, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(selector_cast, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(!compile_and_check_mono(unrelated_cast, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
 }

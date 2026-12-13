@@ -721,13 +721,26 @@ machine g5_uses_and_omega_rel(
         naturals.length
     );
 
+    let paths: @[u8] = "filesystem_host.omg";
+    let posix_host: @[u8] = "families/posix/filesystem_host.omg";
+    let windows_host: @[u8] = "families/windows/filesystem_host.omg";
+    let lookalike: @[u8] = "unrelated/filesystem_host.omg";
+    let filesystem_contracts: bool = write_pool_src(@mutable pool, paths) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, paths.length) && write_pool_src(
+        @mutable pool,
+        posix_host
+    ) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, posix_host.length) && write_pool_src(@mutable pool, windows_host) && |loader|::is_emittable_bundled_rel(
+        @pool.buf,
+        0,
+        windows_host.length
+    ) && write_pool_src(@mutable pool, lookalike) && !|loader|::is_emittable_bundled_rel(@pool.buf, 0, lookalike.length);
+
     let math_path: @[u8] = "language/core/math/math.omg";
     let runtime_math: bool = write_pool_src(@mutable pool, math_path) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, math_path.length);
     let direct_fits: bool = |pl_pool|::DIRECT_SOURCE_CAP == 262144 && pool.buf.length >= |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1;
     let stream_fits: bool = |pl_pool|::CONSTANT_BASE == |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::CONSTANT_BASE + 131072
         && |pl_pool|::STREAM_WIN_CAP == 229376 && pool.buf.length == |pl_pool|::STREAM_BASE + |pl_pool|::STREAM_WIN_CAP;
     direct_fits && stream_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
-        && proof_declarations && runtime_math
+        && proof_declarations && runtime_math && filesystem_contracts
 
     machine slice_eq(
         a: @[u8],
@@ -1343,4 +1356,52 @@ machine modres_g5_qualified_array_elements(
     terminates?
 {
     |fix|::require_true(g5_qualified_array_elements(ts, prog, mono, ir, cs));
+}
+
+machine imports_with_keyword_path_components(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "use domain/model.omg; use data/packet.omg as packet; use some/other.omg; machine use(x: u64) -> u64 { x }";
+    mutable uses: |pl_pool|::ParsedUseList;
+    |fix|::require_true(|lex|::lex_slice(src, ts));
+    |pl_pool|::extract_uses_from_tokens(src, ts, @mutable uses);
+    |fix|::require_true(uses.count == 3);
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[0], uses.rel_l[0], "domain/model.omg"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[1], uses.rel_l[1], "data/packet.omg"));
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, uses.rel_s[2], uses.rel_l[2], "some/other.omg"));
+}
+
+machine modres_entry_constant_discovery(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let entry: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { scope: |pl_pool|::empty_build_scope() };
+    let product: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::Product { bundled_index: false };
+    let qualified: @[u8] = "public const HEIGHT: i32 = |sizes|::ROOM + (|sizes|::HUD as i32);";
+    |fix|::require_true(|loader|::defer_entry_constant(entry, qualified, ts));
+    |fix|::require_true(ts.count == 0 && !|loader|::defer_entry_constant(product, qualified, ts));
+    |fix|::require_true(!|loader|::defer_entry_constant(entry, "public machine build(plan: @mutable BuildPlan) {}", ts));
+    |fix|::require_true(!|loader|::defer_entry_constant(entry, "data BuildPlan {}", ts));
+    let invalid: @[u8] = "const N: i32 = 2147483647 + 1;";
+    |fix|::require_true(|loader|::defer_entry_constant(entry, invalid, ts));
+    |fix|::require_true(!|index|::scan_file(invalid, ts, prog));
+    |fix|::require_true(!|index|::scan_file(qualified, ts, prog));
+    let bad_build: @[u8] = "const N: i32 = 2147483647 + 1; machine build(plan: @mutable BuildPlan) { }";
+    |arena|::reset_program(prog);
+    |fix|::require_true(|lex|::lex_slice(bad_build, ts));
+    |fix|::require_true(|pl_pool|::build_entry_status(bad_build, ts, prog) == |pl_pool|::LOAD_ERR_BUILD_PARSE);
+    |lex|::reset_tokens(ts);
+    let source: @[u8] = "sizes.omgmain.omgpublic const ROOM: i32 = 160; public const HUD: u16 = 32;use sizes.omg; public const HEIGHT: i32 = |sizes|::ROOM + (|sizes|::HUD as i32);";
+    |arena|::reset_program(prog);
+    |fix|::require_true(|index|::scan_file_append(source, 0, 9, 17, 57, ts, prog));
+    |fix|::require_true(|index|::scan_file_append(source, 9, 8, 74, 80, ts, prog));
+    |fix|::require_true(prog.decl_count == 3 && prog.decls[3].const_val == 192);
 }

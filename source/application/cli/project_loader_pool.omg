@@ -1354,7 +1354,7 @@ public machine is_import_use_tok(
         _ -> 0
     };
     k == |lex|::TOK_USE && prev_k != |lex|::TOK_MACHINE && prev_k != |lex|::TOK_COLON2 && prev_k != |lex|::TOK_DOT && prev_k != |lex|::TOK_CONST
-        && prev_k != |lex|::TOK_DATA && prev_k != |lex|::TOK_LET && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT)
+        && prev_k != |lex|::TOK_DATA && prev_k != |lex|::TOK_LET && (next_k == |lex|::TOK_LBRACE || |lex|::is_word_token(next_k) || next_k == |lex|::TOK_DOT)
 }
 
 public machine resolve_local_str_let(
@@ -1789,7 +1789,9 @@ public machine is_scannable_omega_rel(
         && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg") && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
 }
 
-// Only bundled modules with executable implementations enter body lowering.
+// Keep bundled runtime implementations and the contracts their callers use.
+// Filesystem host declarations and the Path domain supply signatures only.
+// Native bindings still require a selected provider for the active target.
 // Nat is a proof-only recursive type. IntPair contains Nat and has no runtime
 // layout either. Its declarations remain available to the source index.
 public machine is_emittable_bundled_rel(
@@ -1831,7 +1833,12 @@ public machine is_emittable_bundled_rel(
         rel_s,
         rel_l,
         "families/posix/byte_view_calling.omg"
-    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "entry_shapes.omg")
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "entry_shapes.omg") || buf_span_eq_lit(
+        buf,
+        rel_s,
+        rel_l,
+        "filesystem_host.omg"
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/posix/filesystem_host.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "families/windows/filesystem_host.omg")
 }
 
 // A row of the import graph and the set of completed files share the same

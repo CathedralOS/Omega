@@ -140,7 +140,7 @@ machine push_prefix(
     };
     let ty: u16 = match {
         kind == |lcor|::FRM_NOT -> |psi|::TY_BOOL,
-        kind == |lcor|::FRM_PAREN && |llfp|::paren_followed_by_as(ts, i) -> |psi|::TY_NONE,
+        kind == |lcor|::FRM_PAREN -> |llfp|::paren_expected_ty(prog, ts, i, stk, outer_exp),
         _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
     };
     transition |llfp|::push_frame(stk, |lcor|::ExprFrame { kind: kind, bp: bp, ty: ty, pos: pos,.. }) {

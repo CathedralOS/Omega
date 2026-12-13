@@ -73,6 +73,10 @@ public data PsiHostEnv {
     // The live CLI consumes one write before the next guest step. Its
     // payload stays in guest memory. Single bytes and line endings use the
     // existing buffers. Embedders and batch runs retain bounded capture.
+    pending_byte_result: u64;
+    pending_line_result: u64;
+    line_start: u64;
+    line_capacity: u64;
     output_start: u64;
     output_length: u64;
 
@@ -113,6 +117,7 @@ public data PsiHostEnv {
     process_exit_code: u64;
     dirty: u8;
     stream_output: bool;
+    stream_input: bool;
     output_is_error: bool;
     process_exited: bool;
 }
@@ -132,6 +137,11 @@ public machine reset_psi_host_env(
     env.stderr_len = 0;
     env.stderr_limit = 1024;
     env.stream_output = false;
+    env.stream_input = false;
+    env.pending_byte_result = 0;
+    env.pending_line_result = 0;
+    env.line_start = 0;
+    env.line_capacity = 0;
     env.output_start = 0;
     env.output_length = 0;
     env.output_is_error = false;
@@ -157,7 +167,8 @@ public machine reset_psi_host_env(
     {
         transition i < 16 {
             true -> step(env, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step(
@@ -521,7 +532,8 @@ public machine host_env_set(
     {
         transition i < s.length {
             true -> step_k(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_k(
@@ -549,7 +561,8 @@ public machine host_env_set(
     {
         transition i < s.length {
             true -> step_v(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_v(
@@ -796,7 +809,8 @@ public machine host_vfs_add_mount(
     {
         transition i < s.length {
             true -> step_m(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_m(
@@ -918,7 +932,8 @@ public machine host_vfs_write(
     {
         transition i < s.length {
             true -> step_p(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_p(
@@ -946,7 +961,8 @@ public machine host_vfs_write(
     {
         transition i < s.length {
             true -> step_d(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_d(
@@ -1028,7 +1044,8 @@ public machine host_vfs_seed_file(
     {
         transition i < s.length {
             true -> step_p(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_p(
@@ -1056,7 +1073,8 @@ public machine host_vfs_seed_file(
     {
         transition i < s.length {
             true -> step_d(env, base, s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_d(
@@ -1420,7 +1438,8 @@ public machine complete_native_provider_result(
                     state.frame_pc[request.frame] = program_counter + 1;
                     state.pending_native_provider_step = 0;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             status
         },
@@ -1728,7 +1747,8 @@ machine stage_provider_scalar(
             staged_bytes[byte_index] = ((bits >>(byte_index * 8)) & 255) as u8;
             stage_provider_scalar(bits, staged_bytes, byte_count, byte_index + 1)
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -1815,7 +1835,8 @@ machine copy_provider_result(
             |pw_cod|::mem_write_le(state, guest_address + byte_index, 1, result_bytes[byte_index] as u64);
             copy_provider_result(state, result_bytes, guest_address, byte_index + 1)
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -1859,7 +1880,7 @@ machine dispatch_host_svc_call(
         2017 -> |pmem|::psi_mem_store_u8(mem, a0, a1, (a2 & 255) as u8),
         2018 -> |pmem|::psi_mem_load_u64(mem, a0, a1, out_rval),
         2019 -> |pmem|::psi_mem_store_u64(mem, a0, a1, a2),
-        2020 -> svc_io_call(m, st, env, f, oidx, out_rval),
+        2020 -> svc_io_call(m, st, env, f, oidx, out_rval, result_storage),
         2021 -> svc_foreign_strlen(st, a0, out_rval),
         2022 -> svc_foreign_write(st, env, a0, a1, a2, out_rval),
         2023 -> svc_foreign_setmode(a0, a1, out_rval),
@@ -1919,7 +1940,8 @@ machine dispatch_host_svc_call(
                 |pw_cod|::mem_write_le(st, addr, 1, byte);
                 memset_bytes(st, addr + 1, count - 1, byte)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -2115,7 +2137,8 @@ machine dispatch_host_svc_call(
                     let reserved: u8 = reserve_host_record(m, st, f, oidx, 4, out_rval, result_storage);
                     match reserved == CHK_HOST_OK {
                         true -> |pw_cod|::mem_write_le(st, $out_rval, 4, address),
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                     reserved
                 },
@@ -2167,15 +2190,136 @@ machine dispatch_host_svc_call(
 
     machine svc_io_call(
         m: @|pw_cod|::PsiModule,
-        st: @|pw_cod|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         env: @mutable PsiHostEnv,
         f: u64,
         oidx: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8 {
-        transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
-            true -> do_io(m, st, env, f, oidx, out_rval),
-            _ -> CHK_HOST_DENIED
+        transition {
+            f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
+            m.op_imm[oidx] == |psi|::IO_CONSOLE_READ_LINE -> read_line(m, st, env, f, oidx, out_rval, result_storage),
+            m.op_imm[oidx] == |psi|::IO_CONSOLE_READ_BYTE -> read_byte(m, st, env, f, oidx, out_rval, result_storage),
+            _ -> do_io(m, st, env, f, oidx, out_rval)
+        }
+
+        machine read_line(
+            m: @|pw_cod|::PsiModule,
+            st: @mutable |pw_cod|::PsiExecState,
+            env: @mutable PsiHostEnv,
+            f: u64,
+            oidx: u64,
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
+        ) -> u8
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+        {
+            let header: u64 = |pw_cod|::get_val(st, f, m.op_arg0[oidx]);
+            let limit: u64 = st.frame_mem_end[f] as u64;
+            transition {
+                !host_has_cap(env, HOST_CAP_STDIN) || env.pending_byte_result != 0 || env.pending_line_result != 0 || m.op_arg0[oidx] == 0 || m.op_arg1[oidx] != 0 ->
+                    CHK_HOST_DENIED,
+                header < 64 || header > limit || limit > |pw_cod|::PSI_MAX_MEM || limit - header < 16 || env.stdin_pos > env.stdin_len || env.stdin_len > 1024 ->
+                    CHK_HOST_LIMIT,
+                _ -> {
+                    let addr: u64 = |pw_cod|::mem_read_le(st, header, 8);
+                    let capacity: u64 = |pw_cod|::mem_read_le(st, header + 8, 8);
+                    transition {
+                        capacity > 0 && (addr < 64 || addr > limit || capacity > limit - addr) -> CHK_HOST_LIMIT,
+                        _ -> {
+                            let status: u8 = reserve_host_record(m, st, f, oidx, 16, out_rval, result_storage);
+                            let slot: u64 = $out_rval;
+                            transition {
+                                status != CHK_HOST_OK -> status,
+                                slot > |pw_cod|::PSI_MAX_MEM - 16 -> CHK_HOST_LIMIT,
+                                capacity == 0 -> {
+                                    |pw_cod|::mem_write_le(st, slot, 8, 3);
+                                    |pw_cod|::mem_write_le(st, slot + 8, 8, 0);
+                                    CHK_HOST_OK
+                                },
+                                env.stream_input -> {
+                                    env.pending_line_result = slot;
+                                    env.line_start = addr;
+                                    env.line_capacity = capacity;
+                                    CHK_HOST_OK
+                                },
+                                addr <= |pw_cod|::PSI_MAX_MEM && capacity <= |pw_cod|::PSI_MAX_MEM - addr -> {
+                                    let count: u64 = copy_line(env, @mutable st.mem[addr..addr + capacity], 0);
+                                    let complete: bool = count > 0 && count <= capacity && st.mem[addr + (count - 1)] == 10;
+                                    let tag: u64 = match {
+                                        complete -> 1,
+                                        count == capacity -> 3,
+                                        _ -> 2
+                                    };
+                                    |pw_cod|::mem_write_le(st, slot, 8, tag);
+                                    |pw_cod|::mem_write_le(st, slot + 8, 8, count);
+                                    CHK_HOST_OK
+                                },
+                                _ -> CHK_HOST_LIMIT
+                            }
+                        }
+                    }
+                }
+            }
+            machine copy_line(
+                env: @mutable PsiHostEnv,
+                buffer: @mutable [u8],
+                count: u64
+            ) -> u64
+                requires count <= buffer.length
+                terminates by buffer.length - count
+            {
+                transition count < buffer.length && env.stdin_pos < env.stdin_len && env.stdin_pos < 1024 {
+                    true -> {
+                        let value: u8 = env.stdin_buf[env.stdin_pos];
+                        env.stdin_pos = env.stdin_pos + 1;
+                        buffer[count] = value;
+                        transition value == 10 {
+                            true -> (count + 1),
+                            _ -> copy_line(env, buffer, count + 1)
+                        }
+                    },
+                    _ -> count
+                }
+            }
+        }
+        machine read_byte(
+            m: @|pw_cod|::PsiModule,
+            st: @mutable |pw_cod|::PsiExecState,
+            env: @mutable PsiHostEnv,
+            f: u64,
+            oidx: u64,
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
+        ) -> u8
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+        {
+            transition {
+                !host_has_cap(env, HOST_CAP_STDIN) || env.pending_byte_result != 0 || env.pending_line_result != 0 || m.op_arg0[oidx] != 0 || m.op_arg1[oidx] != 0 ->
+                    CHK_HOST_DENIED,
+                env.stdin_pos > env.stdin_len || env.stdin_len > 1024 -> CHK_HOST_LIMIT,
+                _ -> {
+                    let status: u8 = reserve_host_record(m, st, f, oidx, 8, out_rval, result_storage);
+                    transition {
+                        status != CHK_HOST_OK -> status,
+                        env.stream_input -> {
+                            env.pending_byte_result = $out_rval;
+                            CHK_HOST_OK
+                        },
+                        env.stdin_pos < env.stdin_len && env.stdin_pos < 1024 -> {
+                            let byte: u64 = env.stdin_buf[env.stdin_pos] as u64;
+                            env.stdin_pos = env.stdin_pos + 1;
+                            |pw_cod|::mem_write_le(st, $out_rval, 8, 1 | (byte << 32));
+                            CHK_HOST_OK
+                        },
+                        _ -> {
+                            |pw_cod|::mem_write_le(st, $out_rval, 8, 0);
+                            CHK_HOST_OK
+                        }
+                    }
+                }
+            }
         }
         machine do_io(
             m: @|pw_cod|::PsiModule,
@@ -2261,7 +2405,8 @@ machine dispatch_host_svc_call(
                 true -> {
                     $out_rval = slice.length;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             rc
         }
@@ -2454,7 +2599,8 @@ machine dispatch_host_svc_call(
                         true -> {
                             $out_rval = dl;
                         },
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                     rc
                 },
@@ -2510,7 +2656,8 @@ machine dispatch_host_svc_call(
                 $out_exited = true;
                 $out_exit_code = code;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         rc
     }
@@ -2615,6 +2762,97 @@ public machine output_pending(
     environment: @PsiHostEnv
 ) -> bool {
     environment.stream_output && (environment.output_length > 0 || environment.stdout_len > 0 || environment.stderr_len > 0)
+}
+
+public machine line_pending(
+    environment: @PsiHostEnv
+) -> bool {
+    environment.stream_input && environment.pending_line_result >= 64 && environment.pending_line_result <= |pw_cod|::PSI_MAX_MEM - 16 && environment.line_start >= 64
+        && environment.line_start <= environment.pending_line_result && environment.line_capacity > 0 && environment.line_capacity <= environment.pending_line_result - environment.line_start
+}
+
+public machine psi_resume_after_line(
+    module: @|pw_cod|::PsiModule,
+    previous: PsiHostRunResult,
+    state: @mutable |pw_cod|::PsiExecState,
+    memory: @mutable |pmem|::PsiMemArena,
+    environment: @mutable PsiHostEnv,
+    tag: u8,
+    count: u64
+) -> PsiHostRunResult {
+    let slot: u64 = environment.pending_line_result;
+    let capacity: u64 = environment.line_capacity;
+    let valid: bool = match tag {
+        1 -> count > 0 && count <= capacity,
+        2 -> count < capacity,
+        3 -> count == capacity,
+        4 -> count < capacity,
+        _ -> false
+    };
+    transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK && line_pending(environment) && valid && host_has_cap(
+            environment,
+            HOST_CAP_STDIN
+        ) && previous.steps_used == state.steps && state.steps <= state.work_budget && slot <= |pw_cod|::PSI_MAX_MEM - 16 {
+        true -> {
+            let remaining: u64 = state.work_budget - state.steps;
+            |pw_cod|::mem_write_le(state, slot, 8, tag as u64);
+            |pw_cod|::mem_write_le(state, slot + 8, 8, count);
+            environment.pending_line_result = 0;
+            environment.line_start = 0;
+            environment.line_capacity = 0;
+            run_host_steps(module, previous.entry_ram_slot, previous.host_calls, remaining, state, memory, environment)
+        },
+        _ ->
+            PsiHostRunResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: state.steps,
+                host_calls: previous.host_calls,
+                host_err: CHK_HOST_DENIED,
+                entry_ram_slot: previous.entry_ram_slot,
+                exited_via_host: false
+            }
+    }
+}
+
+public machine input_pending(
+    environment: @PsiHostEnv
+) -> bool {
+    environment.stream_input && environment.pending_byte_result >= 64 && environment.pending_byte_result <= |pw_cod|::PSI_MAX_MEM - 8
+}
+
+// A byte is supplied only after a checked, capability-authorized read has
+// reserved its result. Resume at the next instruction on the original budget.
+public machine psi_resume_after_byte(
+    module: @|pw_cod|::PsiModule,
+    previous: PsiHostRunResult,
+    state: @mutable |pw_cod|::PsiExecState,
+    memory: @mutable |pmem|::PsiMemArena,
+    environment: @mutable PsiHostEnv,
+    tag: u8,
+    value: u8
+) -> PsiHostRunResult {
+    transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK && input_pending(environment) && host_has_cap(
+            environment,
+            HOST_CAP_STDIN
+        ) && previous.steps_used == state.steps && state.steps <= state.work_budget && tag <= 2 && (tag == 1 || value == 0) {
+        true -> {
+            let remaining: u64 = state.work_budget - state.steps;
+            |pw_cod|::mem_write_le(state, environment.pending_byte_result, 8, (tag as u64) | ((value as u64) << 32));
+            environment.pending_byte_result = 0;
+            run_host_steps(module, previous.entry_ram_slot, previous.host_calls, remaining, state, memory, environment)
+        },
+        _ ->
+            PsiHostRunResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: state.steps,
+                host_calls: previous.host_calls,
+                host_err: CHK_HOST_DENIED,
+                entry_ram_slot: previous.entry_ram_slot,
+                exited_via_host: false
+            }
+    }
 }
 
 // Acknowledge an already committed write. Keep the original work budget,
@@ -2726,7 +2964,8 @@ machine run_host_steps(
                             |psi_wire|::psi_host_write_ret(m, st, s.frame, s.oidx, rval);
                             match result_storage.guest_borrow {
                                 true -> |pw_cod|::set_val_ptr(st, s.frame, m.op_dst[s.oidx], 1),
-                                _ -> {}
+                                _ -> {
+                                }
                             };
                             let size: u64 = result_storage.owned_bytes;
                             match size > 0 {
@@ -2735,12 +2974,14 @@ machine run_host_steps(
                                     |pw_cod|::set_val_agg(st, s.frame, dst, 1);
                                     |pw_cod|::set_val_agg_size(st, s.frame, dst, size);
                                 },
-                                _ -> {}
+                                _ -> {
+                                }
                             };
                         },
-                        _ -> {}
+                        _ -> {
+                        }
                     };
-                    transition remaining_steps == 0 || output_pending(env) {
+                    transition remaining_steps == 0 || output_pending(env) || input_pending(env) || line_pending(env) {
                         true ->
                             PsiHostRunResult {
                                 outcome: |psi_wire|::PSI_OUTCOME_PAUSED,
@@ -2789,7 +3030,8 @@ machine htsv_append(
     let base: u64 = $len;
     transition base <= 2048 && s.length <= 2048 - base {
         true -> walk(dst, base, s, 0, len),
-        _ -> {}
+        _ -> {
+        }
     }
     machine walk(
         dst: @mutable [u8; 2048],
@@ -2876,7 +3118,8 @@ machine htsv_append_u64(
         terminates by 2 * k
     {
         transition k == 0 {
-            true -> {},
+            true -> {
+            },
             _ -> step_e(dst, len, tmp, k - 1)
         }
     }
@@ -2895,7 +3138,8 @@ machine htsv_append_u64(
                 dst[p] = tmp[idx];
                 $len = p + 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         transition {
             _ -> emit_rev(dst, len, tmp, idx)
@@ -3035,7 +3279,8 @@ public machine psi_host_run_batch_inputs(
             true -> {
                 out_tsv.cases_ok = out_tsv.cases_ok + 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
 
         htsv_append_u64(@mutable out_tsv.results_buf, @mutable out_tsv.results_len, ci);

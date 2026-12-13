@@ -155,6 +155,13 @@ public const TOK_SOME: u16 = 104; // `some` (existential package witness binder,
 public const TOK_ASM: u16 = 105; // `asm` (checked asm machine / inline asm block, M18)
 public const TOK_CLOBBERS: u16 = 106; // `clobbers` (asm clobber specification clause, M18)
 
+// File paths can contain words that are keywords in declarations.
+public machine is_word_token(
+    kind: u16
+) -> bool {
+    kind == TOK_IDENT || (kind >= TOK_MACHINE && kind <= TOK_DOMAIN) || (kind >= TOK_TERMINATES && kind <= TOK_CLOBBERS)
+}
+
 // --- Primary data structures ---
 
 public const MAX_TOKENS: u64 = 4096;
@@ -1940,6 +1947,14 @@ machine scan(
                     st.status == STEP_SKIP && end_pos <= src.length && src.length - end_pos < src.length - idx -> next_tok(src, end_pos, tokens, count),
                     st.status == STEP_EMIT && count < TOK_LAST && count + 1 < tokens.length && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx -> {
                         let next: u64 = count + 1;
+                        // A call or path named move differs from an ownership transfer.
+                        match count > 0 && count < tokens.length && (st.kind == TOK_LPAREN || st.kind == TOK_COLON2) && tokens[count].kind == TOK_MOVE {
+                            true -> {
+                                tokens[count].kind = TOK_IDENT;
+                            },
+                            _ -> {
+                            }
+                        };
                         tokens[next].kind = st.kind;
                         tokens[next].start = st.start;
                         tokens[next].len = end_pos - st.start;

@@ -5860,9 +5860,11 @@ public machine instantiate_decl(
             _ -> {}
         };
         let ok_pr: bool = clone_machine_params_and_reqs(src, prog, mono, template_id, new_did, subst, depth);
-        prog.mods.active_fid = saved_fid;
+        // Nested signatures share the template's lexical scope. Resolve them
+        // before returning to the file that requested this specialization.
         let lim: u64 = prog.decl_count;
         let ok_ch: bool = ok_pr && clone_nested(src, prog, mono, template_id, new_did, subst, depth, 1, lim);
+        prog.mods.active_fid = saved_fid;
         match ok_ch {
             true -> new_did,
             _ -> 0

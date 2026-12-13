@@ -2162,6 +2162,10 @@ public machine emit_io_call(
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |psi|::MAX_VALS || ins.arg1 > |psi|::MAX_VALS || ins.dst > |psi|::MAX_VALS -> false,
+        ins.imm == |psi|::IO_CONSOLE_READ_LINE && abi == |obuf|::ABI_SYSV64 && ins.dst > 0 && a0_ty == |psi|::TY_SLICE && ins.arg1 == 0 && |psi|::is_data_type(ins.type_id) && call_sret_off >= 16 ->
+            read_line_linux(out, plan, vb, ins, call_sret_off),
+        ins.imm == |psi|::IO_CONSOLE_READ_BYTE && abi == |obuf|::ABI_SYSV64 && ins.dst > 0 && ins.arg0 == 0 && ins.arg1 == 0 && |psi|::is_data_type(ins.type_id) && call_sret_off >= 8 ->
+            read_byte_linux(out, plan, vb, ins.dst, call_sret_off),
         is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, plan, vb, ins, is_byte, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != |obuf|::ABI_WIN64 -> false,
@@ -2190,6 +2194,128 @@ public machine emit_io_call(
         out.has_dll_import = 1;
         out.dll_imp_mask = out.dll_imp_mask | (1u64 << (imp_id as u8));
         ok
+    }
+    machine read_line_linux(
+        out: @mutable |obuf|::OutputBuffer,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        ins: |psi|::Inst,
+        slot: u64
+    ) -> bool
+        requires vb <= 16777216, ins.dst <= |psi|::MAX_VALS, ins.arg0 <= |psi|::MAX_VALS
+    {
+        // r8 points to the result, rsi to the slice header. The fixed loop
+        // checks capacity before read(0, cursor, 1), so LF in the final
+        // slot completes the line and Full never consumes an extra byte.
+        // Internal branches are relative to the beginning of this block.
+        let code: [u8; 70] = [
+            0x4c,
+            0x8b,
+            0x4e,
+            0x08, // mov r9,QWORD PTR [rsi+0x8]
+            0x48,
+            0x8b,
+            0x36, // mov rsi,QWORD PTR [rsi]
+            0x31,
+            0xc0, // xor eax,eax
+            0x49,
+            0x89,
+            0x00, // mov QWORD PTR [r8],rax
+            0x49,
+            0x89,
+            0x40,
+            0x08, // mov QWORD PTR [r8+0x8],rax
+            0x31,
+            0xff, // xor edi,edi
+            0xba,
+            0x01,
+            0x00,
+            0x00,
+            0x00, // mov edx,0x1
+            0x4d,
+            0x39,
+            0x48,
+            0x08, // cmp QWORD PTR [r8+0x8],r9
+            0x73,
+            0x19, // jae 36 <full>
+            0x31,
+            0xc0, // xor eax,eax
+            0x0f,
+            0x05, // syscall
+            0x48,
+            0x85,
+            0xc0, // test rax,rax
+            0x78,
+            0x14, // js 3a <error>
+            0x74,
+            0x16, // je 3e <eof>
+            0x49,
+            0xff,
+            0x40,
+            0x08, // inc QWORD PTR [r8+0x8]
+            0x80,
+            0x3e,
+            0x0a, // cmp BYTE PTR [rsi],0xa
+            0x74,
+            0x0f, // je 40 <finish>
+            0x48,
+            0xff,
+            0xc6, // inc rsi
+            0xeb,
+            0xe1, // jmp 17 <next>
+            0xb0,
+            0x03, // mov al,0x3
+            0xeb,
+            0x06, // jmp 40 <finish>
+            0xb0,
+            0x04, // mov al,0x4
+            0xeb,
+            0x02, // jmp 40 <finish>
+            0xb0,
+            0x02, // mov al,0x2
+            0x41,
+            0x88,
+            0x00, // mov BYTE PTR [r8],al
+            0x4c,
+            0x89,
+            0xc0 // mov rax,r8
+        ];
+        emit_rbp_rex_byte(out, 76, 141, 133, slot) && emit_rbp_reg_byte(out, 139, 181, val_off(plan, vb, ins.arg0)) && append_loop(out, @code[..], 0)
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
+        machine append_loop(
+            out: @mutable |obuf|::OutputBuffer,
+            code: @[u8],
+            position: u64
+        ) -> bool
+            requires position <= code.length
+            terminates by code.length - position
+        {
+            transition {
+                position >= code.length -> true,
+                push_u8(out, code[position]) -> append_loop(out, code, position + 1),
+                _ -> false
+            }
+        }
+    }
+    machine read_byte_linux(
+        out: @mutable |obuf|::OutputBuffer,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        dst: u64,
+        slot: u64
+    ) -> bool
+        requires vb <= 16777216, dst <= |psi|::MAX_VALS, slot >= 8
+    {
+        // Clear the entire sum, then read(0, &result.value, 1). A short
+        // read of zero already has the Eof tag. Negative errno maps to Error.
+        push_u8(out, 49) && push_u8(out, 192) // xor eax,eax
+            && emit_rbp_byte(out, 137, slot) && emit_rbp_reg_byte(out, 141, 181, slot - 4) && push_u8(out, 49) && push_u8(out, 255) // xor edi,edi
+            && push_u8(out, 186) && push_u32_le(out, 1) && push_u8(out, 15) && push_u8(out, 5) // syscall
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192) // test rax,rax
+            && push_u8(out, 121) && push_u8(out, 2) // jns +2
+            && push_u8(out, 176) && push_u8(out, 2) // mov al,2
+            && push_u8(out, 136) && push_u8(out, 70) && push_u8(out, 252) // mov [rsi-4],al
+            && emit_rbp_byte(out, 141, slot) && emit_rbp_byte(out, 137, val_off(plan, vb, dst))
     }
     machine do_con_io_sysv(
         out: @mutable |obuf|::OutputBuffer,

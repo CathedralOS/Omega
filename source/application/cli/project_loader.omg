@@ -471,9 +471,66 @@ machine load_and_index_queued_files(
             && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l);
         let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
         transition {
+            is_bund_sys && !pool.streaming_mode && |pl_pool|::buf_span_eq_lit(@pool.buf[..], rel_s, rel_l, "console.omg") && src_s <= |pl_pool|::POOL_CAP && avail_l <= |pl_pool|::POOL_CAP - src_s -> {
+                // Keep the library's result declarations and their invariants without
+                // pulling every target-specific implementation into the project.
+                let end: u64 = src_s + avail_l;
+                let start: u64 = console_result_start(@pool.buf[0..end], src_s);
+                let stop: u64 = match start < end {
+                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], start, end),
+                    _ -> 0
+                };
+                let line: u64 = match stop > start && stop < end {
+                    true -> |index|::skip_stream_ws_and_comments(@pool.buf[0..end], stop, end, false).next,
+                    _ -> end
+                };
+                let last: u64 = match line < end && |pl_pool|::buf_span_eq_lit(@pool.buf[0..end], line, 26, "public data LineReadResult") {
+                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], line, end),
+                    _ -> stop
+                };
+                transition last > start && last <= end {
+                    true -> {
+                        match end == pool.len && avail_l == total_l && src_s >= META_CAP {
+                            true -> {
+                                pool.len = last;
+                            },
+                            _ -> {
+                            }
+                        };
+                        pool.file_src_start[cur] = start;
+                        pool.file_src_len[cur] = last - start;
+                        pool.file_scanned[cur] = 3;
+                        transition {
+                            _ -> blocks? read_loop(pool, cur + 1, ts, prog)
+                        }
+                    },
+                    _ -> blocks? mark_bund_index_and_next(pool, cur, ts, prog)
+                }
+            },
             is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
             is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
             _ -> blocks? discover_uses(pool, cur, pkg_id, src_s, avail_l, ts, prog)
+        }
+    }
+
+    machine console_result_start(
+        source: @[u8],
+        offset: u64
+    ) -> u64
+        terminates?
+    {
+        let item: u64 = |index|::skip_stream_ws_and_comments(source, offset, source.length, false).next;
+        transition {
+            item >= source.length -> source.length,
+            |pl_pool|::buf_span_eq_lit(source, item, 20, "public data ByteRead") -> item,
+            |pl_pool|::buf_span_eq_lit(source, item, 4, "use ") -> {
+                let next: u64 = |index|::find_top_item_end_exact(source, item, source.length);
+                transition next > item && next < source.length {
+                    true -> console_result_start(source, next),
+                    _ -> source.length
+                }
+            },
+            _ -> source.length
         }
     }
 
@@ -901,6 +958,20 @@ machine load_and_index_queued_files(
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
         let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
+        // Streaming reopens the complete file. A contiguous retry must
+        // retain the bundled index role instead of lowering provider bodies.
+        match pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0 && |pl_pool|::buf_span_eq_lit(
+                @pool.buf[..],
+                rel_s,
+                rel_l,
+                "console.omg"
+            ) {
+            true -> {
+                pool.file_scanned[fidx] = 4;
+            },
+            _ -> {
+            }
+        };
         let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::Product { bundled_index: pool.file_scanned[fidx] == 4 };
         mutable scan: |pl_pool|::SourceScan;
         scan.package = pkg_id;
@@ -950,6 +1021,30 @@ machine load_and_index_queued_files(
         transition {
             _ -> blocks? topo_scan_loop(pool, rounds + 1, |pl_pool|::done_mask_set(done_mask, fidx), ts, prog, sidx)
         }
+    }
+}
+
+// The entry pass identifies build and BuildPlan before resolving imports.
+// A constant cannot supply either declaration. Its initializer belongs to
+// the subsequent load, which has the declarations of imported files.
+public machine defer_entry_constant(
+    output: |pl_pool|::ScanOutput,
+    item: @[u8],
+    ts: @mutable |lex|::TokenStream
+) -> bool {
+    let discovery: bool = match output {
+        |pl_pool|::ScanOutput::BuildEntry { scope } -> true,
+        _ -> false
+    };
+    transition discovery && item.length > 0 && item[item.length - 1] == 59 && (item[0] == 99 || item[0] == 112) {
+        true -> {
+            let parsed: bool = |lex|::lex_slice(item, ts);
+            let bare: bool = ts.count >= 2 && ts.tokens[1].kind == |lex|::TOK_CONST && ts.tokens[2].kind == |lex|::TOK_IDENT;
+            let exported: bool = ts.count >= 3 && ts.tokens[1].kind == |lex|::TOK_PUBLIC && ts.tokens[2].kind == |lex|::TOK_CONST && ts.tokens[3].kind == |lex|::TOK_IDENT;
+            |lex|::reset_tokens(ts);
+            parsed && (bare || exported)
+        },
+        _ -> false
     }
 }
 
@@ -1364,7 +1459,15 @@ machine do_stream_scan(
             true -> |pl_pool|::begin_file_batch(pool, scan.package, scan.path_start, scan.path_len, win_len, prog),
             _ -> fid
         };
-        let scan_ok: bool = fl_ok && cur_fid > 0 && |pl_stm|::scan_file_item(pool, win_len, item_s, item_e, ts, prog, sidx);
+        let scan_ok: bool = fl_ok && cur_fid > 0 && (defer_entry_constant(scan.output, @pool.buf[item_s..item_e], ts) || |pl_stm|::scan_file_item(
+            pool,
+            win_len,
+            item_s,
+            item_e,
+            ts,
+            prog,
+            sidx
+        ));
         let is_bund_idx: bool = match scan.output {
             |pl_pool|::ScanOutput::Product { bundled_index } -> bundled_index,
             _ -> false
@@ -2372,8 +2475,8 @@ public machine load_project_from_disk(
             info.has_bind && sel_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog, sidx),
             uses.imports.count > 0 -> blocks? load_all_build_uses(uses, 0, pool, ts, prog, sidx),
             info.is_package || info.is_non_app_product -> blocks? load_package_dir_files(dir_s, dir_l, pool, ts, prog, sidx),
-            info.is_application && !info.has_bind -> blocks? load_default_app_main(info, pool, ts, prog, sidx, 0, 0),
-            info.is_application && info.has_bind && sel_fn_l > 0 -> blocks? load_default_app_main(info, pool, ts, prog, sidx, sel_fn_s, sel_fn_l),
+            info.is_application && !info.has_bind -> blocks? load_default_app_main(info, pool, ts, prog, sidx, dir_s, dir_l, 0, 0),
+            info.is_application && info.has_bind && sel_fn_l > 0 -> blocks? load_default_app_main(info, pool, ts, prog, sidx, dir_s, dir_l, sel_fn_s, sel_fn_l),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
         }
     }
@@ -2678,21 +2781,113 @@ public machine load_project_from_disk(
         }
     }
 
+    // An application without imports or explicit bindings may consist of a
+    // single source beside build.omg. Do not infer an entry from a partial
+    // listing, a nested package or the order returned by the directory.
+    machine default_app_source(
+        dir: @[u8],
+        pool: @mutable |pl_pool|::ProjectPool
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        mutable path: [u8; 512];
+        let size: u64 = |pl_stm|::join_paths(dir, "main.omg", @mutable path[..]);
+        let exists: bool = size > 0 && size <= 512 && blocks? |pl_pool|::probe_file_exists(@path[0..size]);
+        transition {
+            exists -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, "main.omg"),
+            size > 0 && size <= 512 && |bytes|::no_nul(dir) -> blocks? discover(dir, pool),
+            _ -> 0
+        }
+        machine discover(
+            dir: @[u8],
+            pool: @mutable |pl_pool|::ProjectPool
+        ) -> u64
+            requires |bytes|::no_nul(dir)
+            blocks?
+            reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(dir as + |fshost|::Path);
+            transition opened {
+                |fs|::OpenDirResult::Ok { directory } -> {
+                    mutable handle: |fs|::ReadDir = directory;
+                    mutable source: [u8; 512];
+                    let len: u64 = blocks? unique_name(@mutable handle, @mutable source[..], 0, 0);
+                    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(handle);
+                    match closed in |fs|::UnitResult::Ok && len > 0 && len <= 512 {
+                        true -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @source[0..len]),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+        machine unique_name(
+            handle: @mutable |fs|::ReadDir,
+            source: @mutable [u8],
+            found: u64,
+            steps: u64
+        ) -> u64
+            blocks?
+            reaches |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+            terminates?
+        {
+            let result: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(handle);
+            transition result {
+                |fs|::DirEntryResult::End -> found,
+                |fs|::DirEntryResult::Ok { entry } -> {
+                    let n: u64 = entry.name_len;
+                    let candidate: bool = entry.is_file && n > 4 && n <= 765 && |sa_cor|::span_eq(@entry.name[..], n - 4, 4, ".omg") && !|sa_cor|::span_eq(
+                        @entry.name[..],
+                        0,
+                        n,
+                        "build.omg"
+                    );
+                    transition {
+                        steps >= 128 || n == 0 || n > 765 || (candidate && (found != 0 || n > source.length)) -> 0,
+                        candidate && n <= 765 && steps < 128 -> {
+                            let len: u64 = |pl_pool|::pathbuf_append(source, 0, @entry.name[0..n]);
+                            blocks? unique_name(handle, source, len, steps + 1)
+                        },
+                        steps < 128 -> blocks? unique_name(handle, source, found, steps + 1),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+
     machine load_default_app_main(
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         sidx: @mutable |pops|::StreamDeclIndex,
+        dir_s: u64,
+        dir_l: u64,
         fn_s: u64,
         fn_l: u64
     ) -> bool
         blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
         terminates?
     {
-        let def_rel: [u8; 8] = "main.omg";
-        let fidx1: u64 = |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @def_rel[..]);
+        let fidx1: u64 = match {
+            info.has_bind -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, "main.omg"),
+            dir_l == 0 -> blocks? default_app_source(".", pool),
+            dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s -> {
+                mutable dir: [u8; 512];
+                let n: u64 = |pl_pool|::pathbuf_append(@mutable dir[..], 0, @pool.buf[dir_s..dir_s + dir_l]);
+                match n > 0 && n <= 512 {
+                    true -> blocks? default_app_source(@dir[0..n], pool),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
         let cpy_s: u64 = match fn_l > 0 && fn_s <= |pl_pool|::POOL_CAP && fn_l <= |pl_pool|::POOL_CAP - fn_s {
             true -> |pl_stm|::pool_copy_span_to_meta(pool, fn_s, fn_l),
             _ -> 0

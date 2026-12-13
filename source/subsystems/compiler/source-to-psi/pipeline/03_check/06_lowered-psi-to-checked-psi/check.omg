@@ -136,7 +136,7 @@ machine dispatch_check_inst(
             35 -> |cdom|::check_slice_len_inst(prog, ir, ins, idx, cs), // OP_SLICE_LEN
             36 -> |cdom|::check_slice_read_inst(prog, ir, ins, idx, cs), // OP_SLICE_READ
             37 -> |cdom|::check_make_slice_inst(prog, ir, ins, idx, cs), // OP_MAKE_SLICE
-            38 -> |cdom|::check_io_inst(ins, idx, cs), // OP_IO_CALL
+            38 -> |cdom|::check_io_inst(prog, ir, ins, idx, cs), // OP_IO_CALL
             39 -> |cari|::check_neg_inst(prog, ins, idx, cs), // OP_NEG_TRAP
             40 -> |cari|::check_bit_not_inst(prog, ins, idx, cs), // OP_BIT_NOT
             41 -> |cari|::check_bitwise_inst(prog, ins, idx, false, cs), // OP_BIT_XOR
@@ -2565,7 +2565,33 @@ machine may_reenter(
         || op == |psi|::OP_PARK || op == |psi|::OP_TASK_START || op == |psi|::OP_TASK_CONTROL || op == |psi|::OP_ACT_OP
 }
 
+// A direct call whose entire retained body is a unit return cannot
+// re-enter the reader. Use only the image bound to this product.
+machine calls_unit_return(
+    image: @|pops|::ProgressImage,
+    call: |psi|::Inst
+) -> bool {
+    let callee: u64 = call.arg0;
+    transition call.op == |psi|::OP_CALL && call.type_id == |psi|::TY_UNIT && callee > 0 && callee < |arena|::MAX_DECLS {
+        true -> {
+            let header: |pops|::ProgressHeader = image.headers[callee];
+            let start: u64 = header.first as u64;
+            transition header.count == 1 && header.blocks == 1 && header.result == |psi|::TY_UNIT && header.params as u64 == call.imm && start > 0
+                    && start <= image.count && start < 2048 {
+                true -> {
+                    let row: |pops|::ProgressInst = image.insts[start];
+                    row.owner as u64 == callee && row.op == |psi|::OP_RETURN && row.a == 0 && (row.flags & |psi|::INST_ERASED) == 0
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 machine observations(
+    image: @|pops|::ProgressImage,
+    matched: bool,
     ir: @|psi|::TerminalMachine,
     remaining: u64,
     first: u64,
@@ -2579,12 +2605,12 @@ machine observations(
             let op: u8 = ir.insts[remaining].op;
             let live: bool = (ir.inst_flags[remaining] & |psi|::INST_ERASED) == 0;
             let reads: bool = |progress|::reads_atomic(op);
-            let call: bool = may_reenter(op);
+            let call: bool = may_reenter(op) && !(matched && calls_unit_return(image, ir.insts[remaining]));
             let next: u64 = match live && reads {
                 true -> remaining,
                 _ -> first
             };
-            observations(ir, remaining - 1, next, calls || (live && call))
+            observations(image, matched, ir, remaining - 1, next, calls || (live && call))
         },
         _ -> Observations { first_read: first, calls: calls }
     }
@@ -2631,10 +2657,10 @@ machine close_progress(
         !ordered && mode != CHECK_OPEN -> |cint|::reject(cs, |progress|::UNPROVED, 0, ir.err_pos),
         pending != 0 -> true,
         _ -> {
-            let found: Observations = observations(ir, ir.inst_count, 0, false);
-            let first: u64 = found.first_read;
             let replay: bool = mode != CHECK_RETAIN && prog.private_progress_checked;
             let matches: bool = replay && |evidence|::matches_body(prog, ir);
+            let found: Observations = observations(@prog.private_image, matches && mode == CHECK_CLOSED, ir, ir.inst_count, 0, false);
+            let first: u64 = found.first_read;
             match matches {
                 true -> {
                     cs.replay_root = prog.private_image.root;

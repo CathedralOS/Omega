@@ -6,6 +6,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_calls.omg as ccal;
 
 public machine check_simd_packed_mem_inst(
     ir: @|psi|::TerminalMachine,
@@ -348,7 +349,18 @@ public machine check_call_indirect_inst(
             bad_b -> |cint|::reject(cs, |cst|::CHK_EFFECT_BLOCKS, idx, ins.src_tok),
             bad_term -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, idx, ins.src_tok),
             !check_indirect_args(ir, ins.arg1, argc, 0, f_oid, idx, ins.src_tok, cs) -> false,
-            _ -> finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
+            _ -> {
+                // Only a declared unit result rules out a returned loan here.
+                // No concrete write frame is assumed for an indirect target.
+                match al > 0 && al < |arena|::MAX_DECLS && prog.callables.ret_ty[al] == |psi|::TY_UNIT && ins.type_id == |psi|::TY_UNIT {
+                    true -> {
+                        |ccal|::release_call_loans(prog, ir, idx, 0, ins.arg1, argc, 0, cs);
+                    },
+                    _ -> {
+                    }
+                };
+                finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
+            }
         }
     }
     machine is_opening_stale(

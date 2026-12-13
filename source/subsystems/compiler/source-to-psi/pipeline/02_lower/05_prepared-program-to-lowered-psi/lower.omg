@@ -1375,6 +1375,8 @@ machine lower_machine_core(
                 do_deref_assign(src, prog, mono, prov, ts, i, base, ir),
             statement.expression > 0 -> lower_call_statement(src, prog, mono, prov, ts, statement, i, pos, base, ir),
             k == |lex|::TOK_IDENT && i < 4093 && k1 == |lex|::TOK_EQ -> do_assign(src, prog, mono, prov, ts, i, base, ir),
+            k == |lex|::TOK_LPAREN && i < 4086 && k1 == |lex|::TOK_AT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_AS && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_MINUS && is_paren_index_assign(ts, i) ->
+                store_projected_byte(src, prog, mono, prov, ts, i, pos, base, ir),
             k == |lex|::TOK_LPAREN && i < 4086 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS && is_paren_index_assign(ts, i) ->
                 do_paren_index_assign(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4091 && k1 == |lex|::TOK_DOT && is_field_assign(ts, i) -> do_field_assign(src, prog, mono, prov, ts, i, base, ir),
@@ -1623,6 +1625,92 @@ machine lower_machine_core(
             _ -> |lasm|::lower_checked_asm_stmt(src, prog, mono, prov, ts, i, pos, base, ir)
         };
         step_stmt(src, prog, mono, prov, ts, next_i, i, base, ir)
+    }
+
+    machine store_projected_byte(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires i < 4086
+        terminates?
+    {
+        let view: |lcst|::ByteProjection = |lcst|::projected_byte_view(src, prog, ts, i, true, base, ir);
+        let before: u64 = ir.inst_count;
+        let raw: |lcor|::ExprResult = match view.address > 0 {
+            true -> |lstm|::lower_expr(src, prog, mono, prov, ts, view.index_tok, base, |psi|::TY_NONE, ir),
+            _ -> |lcor|::ExprResult { .. }
+        };
+        let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
+        let rhs: |lcor|::ExprResult = match index.val_id > 0 && index.next_tok < 4093 && |lcor|::tok_kind(ts, index.next_tok) == |lex|::TOK_RBRACKET
+                && |lcor|::tok_kind(ts, index.next_tok + 1) == |lex|::TOK_EQ {
+            true -> |lstm|::lower_expr(src, prog, mono, prov, ts, index.next_tok + 2, base, |psi|::TY_U8, ir),
+            _ -> |lcor|::ExprResult { .. }
+        };
+        let origin: u64 = view.origin;
+        // Limit this path to a single mutation with side-effect-free
+        // operands. The loan cannot escape or survive the handback.
+        transition rhs.val_id > 0 && rhs.type_id == |psi|::TY_U8 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI
+                && origin > 0 && origin < |psi|::MAX_INSTS && before < |psi|::MAX_INSTS && ir.inst_count < |psi|::MAX_INSTS && |psi|::observed_place_unchanged(
+                ir,
+                before + 1,
+                ir.inst_count + 1
+            ) {
+            true -> {
+                let anchor: u64 = ir.insts[origin].dst;
+                let owed: u64 = ir.field_borrows[origin].domains;
+                let limit: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 128, pos, ir);
+                let ascii: u64 = match limit > 0 {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_LT, |psi|::TY_BOOL, rhs.val_id, limit, 0, pos, ir),
+                    _ -> 0
+                };
+                let proven: bool = ascii > 0 && |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_ASSERT_REQ,
+                        type_id: |psi|::TY_BOOL,
+                        arg0: ascii,
+                        imm: |psi|::ASSERT_REQ_FATAL,
+                        src_tok: pos,
+                        ..
+                    },
+                    pos
+                ) > 0;
+                let write: u64 = match proven {
+                    true ->
+                        |psi|::push_inst(
+                            ir,
+                            |psi|::Inst {
+                                op: |psi|::OP_INDEX_WRITE,
+                                type_id: |psi|::TY_U8,
+                                dst: view.address,
+                                arg0: index.val_id,
+                                arg1: rhs.val_id,
+                                src_tok: pos,
+                                ..
+                            },
+                            pos
+                        ),
+                    _ -> 0
+                };
+                let emitted: bool = write > 0 && |lcon|::emit_mask_domain_preds(src, prog, owed, |psi|::OP_DOMAIN_ASSERT, anchor, pos, ir);
+                let restored: u64 = ir.inst_count;
+                transition emitted && restored > write && restored < |psi|::MAX_INSTS && restored <= 65535 {
+                    true -> {
+                        ir.field_borrows[origin].restored_at = restored as u16;
+                        step_stmt(src, prog, mono, prov, ts, rhs.next_tok + 1, i, base, ir)
+                    },
+                    _ -> fail_if_unset(ir, pos)
+                }
+            },
+            _ -> fail_if_unset(ir, pos)
+        }
     }
 
     machine is_paren_index_assign(

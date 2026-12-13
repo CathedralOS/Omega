@@ -252,36 +252,6 @@ machine lower_named_float_operations(
     require_true(|index|::scan_file(wrong_file, ts, prog) && !lower_plain(wrong_file, prog, mono, 1, ts, ir));
     let extra: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value, value) }";
     require_true(|index|::scan_file(extra, ts, prog) && !lower_plain(extra, prog, mono, 1, ts, ir));
-    let unsupported: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_u64(value) }";
-    require_true(|index|::scan_file(unsupported, ts, prog) && !lower_plain(unsupported, prog, mono, 1, ts, ir));
-    let minimum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value, value) }";
-    // A repeated read of one immutable parameter forwards the first value.
-    require_true(|index|::scan_file(minimum, ts, prog) && lower_plain(minimum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCMP
-        && ir.insts[2].imm == |psi|::FCMP_LT && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].arg1 == ir.insts[1].dst && ir.insts[3].op == |psi|::OP_SELECT
-        && ir.insts[3].arg0 == ir.insts[2].dst && ir.insts[3].arg1 == ir.insts[1].dst && ir.insts[3].imm == ir.insts[1].dst);
-    let distinct: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64) -> f64 { |fp|::F64::minimum(left, right) }";
-    require_true(|index|::scan_file(distinct, ts, prog) && lower_plain(distinct, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
-        && ir.insts[3].imm == |psi|::FCMP_LT && ir.insts[3].arg0 == ir.insts[1].dst && ir.insts[3].arg1 == ir.insts[2].dst && ir.insts[4].op == |psi|::OP_SELECT
-        && ir.insts[4].arg0 == ir.insts[3].dst && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
-    let maximum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f32, right: f32) -> f32 { |fp|::F32::maximum(left, right) }";
-    require_true(|index|::scan_file(maximum, ts, prog) && lower_plain(maximum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
-        && ir.insts[3].imm == |psi|::FCMP_GT && ir.insts[4].op == |psi|::OP_SELECT && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
-    let missing: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value) }";
-    require_true(|index|::scan_file(missing, ts, prog) && !lower_plain(missing, prog, mono, 1, ts, ir));
-    let mismatch: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f32) -> f64 { |fp|::F64::maximum(left, right) }";
-    require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
-    let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
-    require_true(|index|::scan_file(square_root, ts, prog) && lower_plain(square_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
-        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F64);
-    let narrow_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value) }";
-    require_true(|index|::scan_file(narrow_root, ts, prog) && lower_plain(narrow_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
-        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F32);
-    let wrong_width: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f32 { |fp|::F32::square_root(value) }";
-    require_true(|index|::scan_file(wrong_width, ts, prog) && !lower_plain(wrong_width, prog, mono, 1, ts, ir));
-    let second_argument: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value, value) }";
-    require_true(|index|::scan_file(second_argument, ts, prog) && !lower_plain(second_argument, prog, mono, 1, ts, ir));
-    let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
-    require_true(|index|::scan_file(directed, ts, prog) && !lower_plain(directed, prog, mono, 1, ts, ir));
 }
 
 machine lower_named_fixed_record_layout(
@@ -711,6 +681,10 @@ machine lower_statement_call_results(
     require_true(!lower_plain(source, prog, mono, 5, ts, ir) && ir.err_diag == 240);
     require_true(lower_plain(source, prog, mono, 6, ts, ir));
     require_true(!lower_plain(source, prog, mono, 7, ts, ir) && ir.err_diag == 241);
+    let metadata: @[u8] = "machine selected(x: u64) -> u64 { x } machine request() { code_layout::<selected>(); } machine ordinary() -> CodeLayout { code_layout::<selected>() } machine lost() { ordinary(); }";
+    require_true(|index|::scan_file(metadata, ts, prog));
+    require_true(lower_plain(metadata, prog, mono, 2, ts, ir) && ir.ok && ir.insts[1].op == |psi|::OP_CODE_LAYOUT);
+    require_true(!lower_plain(metadata, prog, mono, 4, ts, ir) && ir.err_diag == 241);
 }
 
 machine lower_params_locals_assign(
@@ -1186,6 +1160,15 @@ machine test_data_reqs_invokes_and_aliases(
     let d_in: u64 = find_last_machine_did(prog);
     let ok_inv_neg: bool = s_in && !lower_plain(@inv_neg[..], prog, mono, d_in, ts, ir) && !ir.ok && ir.err_kind == 45;
 
+    let callbacks: @[u8] = "data Cell [copy] { n: u32; } data Step = machine(x: @mutable Cell) reaches none; machine repeat(x: @mutable Cell, f: Step) invokes f { f(x); f(x); }";
+    let indexed: bool = |index|::scan_file(callbacks, ts, prog);
+    let repeat_id: u64 = find_last_machine_did(prog);
+    let repeated: bool = indexed && lower_plain(callbacks, prog, mono, repeat_id, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
+    let shared: @[u8] = "data Cell [copy] { n: u32; } data Step = machine(x: @mutable Cell) reaches none; machine repeat(x: @Cell, f: Step) invokes f { f(x); }";
+    let indexed_shared: bool = |index|::scan_file(shared, ts, prog);
+    let shared_id: u64 = find_last_machine_did(prog);
+    let refused: bool = indexed_shared && !lower_plain(shared, prog, mono, shared_id, ts, ir) && !ir.ok;
+
     // 4. Transparent generic array alias literal init and local array copy.
     let arr_pos: [u8; 109] = "data Bytes<const N: u64> = [u8; N]; machine ok() -> u8 { let a: Bytes<2> = [1, 2]; let b: [u8; 2] = a; b[1] }";
     let ok_arr_pos: bool = |index|::scan_file(@arr_pos[..], ts, prog) && lower_plain(@arr_pos[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
@@ -1194,7 +1177,7 @@ machine test_data_reqs_invokes_and_aliases(
         @mutable cs
     );
 
-    ok_rec_pos && ok_rec_neg && ok_sum_pos && ok_sum_neg && ok_inv_pos && ok_inv_neg && ok_arr_pos
+    ok_rec_pos && ok_rec_neg && ok_sum_pos && ok_sum_neg && ok_inv_pos && ok_inv_neg && repeated && refused && ok_arr_pos
 }
 
 machine lower_data_reqs_invokes_and_aliases(
@@ -2941,6 +2924,969 @@ machine lower_final_transition_comma(
     require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0,, } }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> 0,, } }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0, } 2 }", tokens, program, body, @mutable state));
+}
+
+machine lower_wide_and_nested_conversions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let wide: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_u64(value) }";
+    require_true(|index|::scan_file(wide, ts, prog) && lower_plain(wide, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_SHR && ir.insts[5].op == |psi|::OP_BIT_AND
+        && ir.insts[6].op == |psi|::OP_FCVT && ir.insts[6].arg0 == ir.insts[4].dst && ir.insts[7].op == |psi|::OP_FCVT && ir.insts[7].arg0 == ir.insts[5].dst
+        && ir.insts[9].op == |psi|::OP_FMUL && ir.insts[10].op == |psi|::OP_FADD);
+    let signed_only: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_i64(value) }";
+    require_true(|index|::scan_file(signed_only, ts, prog) && !lower_plain(signed_only, prog, mono, 1, ts, ir));
+    let nested: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine take(x:f64) {} machine use_value(n:i32) { take(|fp|::F64::from_i32(n)); }";
+    require_true(|index|::scan_file(nested, ts, prog) && lower_plain(nested, prog, mono, 2, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCVT);
+    let wrong_nested: @[u8] = "use {omega}/language/core/math/math.omg as fp; machine take(x:f64) {} machine use_value(n:i32) { take(|fp|::F64::from_i32(n)); }";
+    require_true(|index|::scan_file(wrong_nested, ts, prog) && !lower_plain(wrong_nested, prog, mono, 2, ts, ir));
+    let removed: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; use {omega}/language/core/float/float_operations.omg as fp; machine sink(f: f64) {} machine pass(x: i32 in |numeric_policy|::Wrapping) { sink(|fp|::F64::from_i32(x as - |numeric_policy|::Wrapping)); }";
+    require_true(|index|::scan_file(removed, ts, prog) && lower_plain(removed, prog, mono, 2, ts, ir) && ir.ok);
+    let missing_removal: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; use {omega}/language/core/float/float_operations.omg as fp; machine sink(f: f64) {} machine pass(x: i32 in |numeric_policy|::Wrapping) { sink(|fp|::F64::from_i32(x)); }";
+    require_true(|index|::scan_file(missing_removal, ts, prog) && !lower_plain(missing_removal, prog, mono, 2, ts, ir));
+    let wrong_removal: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; use {omega}/language/core/float/float_operations.omg as fp; machine sink(f: f64) {} machine pass(x: i32 in |numeric_policy|::Wrapping) { sink(|fp|::F64::from_i32(x as - |numeric_policy|::Saturating)); }";
+    require_true(|index|::scan_file(wrong_removal, ts, prog) && !lower_plain(wrong_removal, prog, mono, 2, ts, ir));
+}
+
+machine lower_float_minimum_maximum(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let minimum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value, value) }";
+    // A repeated read of one immutable parameter forwards the first value.
+    require_true(|index|::scan_file(minimum, ts, prog) && lower_plain(minimum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCMP
+        && ir.insts[2].imm == |psi|::FCMP_LT && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].arg1 == ir.insts[1].dst && ir.insts[3].op == |psi|::OP_SELECT
+        && ir.insts[3].arg0 == ir.insts[2].dst && ir.insts[3].arg1 == ir.insts[1].dst && ir.insts[3].imm == ir.insts[1].dst);
+    let distinct: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64) -> f64 { |fp|::F64::minimum(left, right) }";
+    require_true(|index|::scan_file(distinct, ts, prog) && lower_plain(distinct, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
+        && ir.insts[3].imm == |psi|::FCMP_LT && ir.insts[3].arg0 == ir.insts[1].dst && ir.insts[3].arg1 == ir.insts[2].dst && ir.insts[4].op == |psi|::OP_SELECT
+        && ir.insts[4].arg0 == ir.insts[3].dst && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
+    let maximum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f32, right: f32) -> f32 { |fp|::F32::maximum(left, right) }";
+    require_true(|index|::scan_file(maximum, ts, prog) && lower_plain(maximum, prog, mono, 1, ts, ir) && ir.ok && ir.insts[3].op == |psi|::OP_FCMP
+        && ir.insts[3].imm == |psi|::FCMP_GT && ir.insts[4].op == |psi|::OP_SELECT && ir.insts[4].arg1 == ir.insts[1].dst && ir.insts[4].imm == ir.insts[2].dst);
+    let missing: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value) }";
+    require_true(|index|::scan_file(missing, ts, prog) && !lower_plain(missing, prog, mono, 1, ts, ir));
+    let mismatch: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f32) -> f64 { |fp|::F64::maximum(left, right) }";
+    require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
+}
+
+machine lower_float_classification_and_roots(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let finite: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> bool { |fp|::F64::is_finite(value) }";
+    require_true(|index|::scan_file(finite, ts, prog) && lower_plain(finite, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCLASS
+        && ir.insts[2].imm == |psi|::FCLASS_IS_FINITE && ir.insts[2].type_id == |psi|::TY_BOOL);
+    let infinite: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> bool { |fp|::F32::is_infinite(value) }";
+    require_true(|index|::scan_file(infinite, ts, prog) && lower_plain(infinite, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCLASS
+        && ir.insts[2].imm == |psi|::FCLASS_IS_INF && ir.insts[2].type_id == |psi|::TY_BOOL);
+    let widen: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f64 { |fp|::F64::from_f32(value) }";
+    require_true(|index|::scan_file(widen, ts, prog) && lower_plain(widen, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCVT
+        && ir.insts[2].imm == (|psi|::FCVT_F2F << 4) && ir.insts[2].type_id == |psi|::TY_F64);
+    let wrong_carrier: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> bool { |fp|::F32::is_finite(value) }";
+    require_true(|index|::scan_file(wrong_carrier, ts, prog) && !lower_plain(wrong_carrier, prog, mono, 1, ts, ir));
+    let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
+    require_true(|index|::scan_file(square_root, ts, prog) && lower_plain(square_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
+        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F64);
+    let narrow_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value) }";
+    require_true(|index|::scan_file(narrow_root, ts, prog) && lower_plain(narrow_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
+        && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F32);
+    let wrong_width: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f32 { |fp|::F32::square_root(value) }";
+    require_true(|index|::scan_file(wrong_width, ts, prog) && !lower_plain(wrong_width, prog, mono, 1, ts, ir));
+    let second_argument: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f32 { |fp|::F32::square_root(value, value) }";
+    require_true(|index|::scan_file(second_argument, ts, prog) && !lower_plain(second_argument, prog, mono, 1, ts, ir));
+    let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
+    require_true(|index|::scan_file(directed, ts, prog) && !lower_plain(directed, prog, mono, 1, ts, ir));
+}
+
+machine lower_signed_imported_integer_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "sizes.omgmain.omgpublic const TILE: u16 = 16; public const STEP: i32 = 2; public const WIDTH: i32 = (TILE as i32) * 16;use sizes.omg as cfg; const STEP: i32 = 99; const LOW: i32 = - |cfg|::STEP; const HIGH: i32 = |cfg|::WIDTH + |cfg|::STEP; machine low() -> i32 { LOW } machine high() -> i32 { HIGH }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(source, 0, 9, 17, 102, ts, prog));
+    require_true(|index|::scan_file_append(source, 9, 8, 119, 181, ts, prog));
+    require_true(lower_plain(source, prog, mono, 7, ts, ir) && ir.ok);
+    require_true(ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].arg0 == 1 && ir.insts[1].imm == 2);
+    require_true(lower_plain(source, prog, mono, 8, ts, ir) && ir.ok);
+    require_true(ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].arg0 == 0 && ir.insts[1].imm == 258);
+
+    require_true(!|index|::scan_file("const N: i32 = 1; const N: i32 = 2;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = 2147483647 + 1 - 1;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = -2147483648 - 1;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = 2 / 0;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = |missing|::STEP;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = -UNKNOWN;", ts, prog));
+    require_true(!|index|::scan_file("const C: i32 = 18446744073709551614;", ts, prog));
+    require_true(!|index|::scan_file("const STEP: u16 = 2; const C: i32 = - STEP;", ts, prog));
+    require_true(!|index|::scan_file("const S: i32 = -2147483648; const C: i32 = - S;", ts, prog));
+    require_true(!|index|::scan_file("const S: i = -18446744073709551615i; const C: i32 = S as i32;", ts, prog));
+}
+
+machine lower_constants_in_reused_slots(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // A match result inherits its first arm's element type. Lowering the
+    // same scalar after a reference must reproduce the same result place.
+    let selection: @[u8] = "machine pick(select: bool) -> u32 { match select { true -> 7, false -> 9 } }";
+    require_true(|index|::scan_file(selection, tokens, program));
+    require_true(lower_plain(selection, program, mono, 1, tokens, ir) && ir.ok);
+    ir.val_elem_types[2] = |psi|::TY_U8;
+    ir.val_is_accessor[2] = 1;
+    require_true(lower_plain(selection, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(ir.vals[2].kind == |psi|::VAL_CONST_INT && ir.val_elem_types[2] == |psi|::TY_NONE && ir.val_is_accessor[2] == 0);
+
+    let floating: @[u8] = "machine scalar() -> f64 { 1.5f64 }";
+    require_true(|index|::scan_file(floating, tokens, program));
+    ir.val_elem_types[1] = |psi|::TY_U8;
+    ir.val_is_accessor[1] = 1;
+    require_true(lower_plain(floating, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(ir.insts[1].op == |psi|::OP_CONST_FLOAT && ir.val_elem_types[1] == |psi|::TY_NONE && ir.val_is_accessor[1] == 0);
+}
+
+machine lower_qualified_array_field_writes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain: @[u8] = "data Box { out: [u8; 3]; } machine store(b: @mutable Box, i: u64) requires i < 3 { b.out[0] = 255; b.out[i] = 32; }";
+    require_true(|index|::scan_file(plain, ts, prog));
+    let plain_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(plain, prog, mono, plain_id, ts, ir) && ir.ok);
+    let fixed: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine store(b: @mutable Box) { b.out[0] = 255; }";
+    require_true(|index|::scan_file(fixed, ts, prog));
+    let fixed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(fixed, prog, mono, fixed_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let indexed: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine store(b: @mutable Box, i: u64) requires i < 3 { b.out[i] = 32; }";
+    require_true(|index|::scan_file(indexed, ts, prog));
+    let indexed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(indexed, prog, mono, indexed_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+}
+
+machine lower_shared_field_lengths(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: @[u8] = "data Record<'a> { fields: @'a mutable [u8]; count: u64; } machine accept(values: @[u8], n: u64) requires n <= values.length {} machine wrapper(context: @Record) requires context.count <= context.fields.length { accept(@context.fields[..], context.count); }";
+    require_true(|index|::scan_file(valid, ts, prog) && lower_plain(valid, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(|chk|::check_machine(prog, ir, @mutable cs));
+    let strict: @[u8] = "data Record<'a> { fields: @'a mutable [u8]; count: u64; } machine accept(values: @[u8], n: u64) requires n < values.length {} machine wrapper(context: @Record) requires context.count <= context.fields.length { accept(@context.fields[..], context.count); }";
+    require_true(|index|::scan_file(strict, ts, prog) && lower_plain(strict, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let other: @[u8] = "data Record<'a, 'b> { fields: @'a mutable [u8]; other: @'b mutable [u8]; count: u64; } machine accept(values: @[u8], n: u64) requires n <= values.length {} machine wrapper(context: @Record) requires context.count <= context.fields.length { accept(@context.other[..], context.count); }";
+    require_true(|index|::scan_file(other, ts, prog) && lower_plain(other, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine lower_policy_match_slots_and_shift_counts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let choices: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine choose(x: i32 in |numeric_policy|::Wrapping, pick: bool) -> i32 in |numeric_policy|::Wrapping { let a: i32 in |numeric_policy|::Wrapping = match pick { true -> x + 1, false -> x }; let b: i32 in |numeric_policy|::Wrapping = match a > x { true -> a, false -> x }; a + b }";
+    require_true(|index|::scan_file(choices, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(choices, prog, mono, did, ts, ir) && ir.ok);
+    require_true(disjoint_results(prog, ir, ir.place_count, 0));
+    let shift: @[u8] = "machine test_count(negative: i64) -> bool { (1u32 <<% negative) == 2147483648u32 }";
+    require_true(|index|::scan_file(shift, ts, prog) && lower_plain(shift, prog, mono, 1, ts, ir) && ir.ok);
+
+    machine disjoint_results(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        index: u64,
+        seen: u64
+    ) -> bool
+        terminates?
+    {
+        transition index > 1 && index < |psi|::MAX_PLACES && seen < |psi|::MAX_PLACES {
+            true -> {
+                let slot: |psi|::Place = ir.places[index];
+                let previous: u64 = ir.places[index - 1].byte_offset;
+                transition slot.kind == |psi|::PLACE_LOCAL && slot.name_len == 0 && |psi|::strip_domains(prog, slot.type_id) == |psi|::TY_I32 {
+                    true -> {
+                        transition slot.byte_offset >= previous && slot.byte_offset - previous >= 4 && slot.byte_offset % 4 == 0 {
+                            true -> disjoint_results(prog, ir, index - 1, seen + 1),
+                            _ -> false
+                        }
+                    },
+                    _ -> disjoint_results(prog, ir, index - 1, seen)
+                }
+            },
+            _ -> (seen >= 2)
+        }
+    }
+}
+
+machine lower_console_nested_numeric_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine narrow(n: i64) -> i32 { 0 } machine emit(x: i64 in |numeric_policy|::Wrapping) { Console::write_byte(narrow(x as - |numeric_policy|::Wrapping)); }";
+    require_true(|index|::scan_file(direct, ts, prog));
+    let direct_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(direct, prog, mono, direct_id, ts, ir) && ir.ok);
+    let grouped: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine narrow(n: i64) -> i32 { 0 } machine emit(x: i64 in |numeric_policy|::Wrapping) { Console::write_byte(narrow((x + 48) as - |numeric_policy|::Wrapping)); }";
+    require_true(|index|::scan_file(grouped, ts, prog));
+    let grouped_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(grouped, prog, mono, grouped_id, ts, ir) && ir.ok);
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine narrow(n: i64) -> i32 { 0 } machine emit(x: i64 in |numeric_policy|::Wrapping) { Console::write_byte(narrow(x as - |numeric_policy|::Saturating)); }";
+    require_true(|index|::scan_file(wrong, ts, prog));
+    let wrong_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong, prog, mono, wrong_id, ts, ir) && !ir.ok);
+    let missing: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine narrow(n: i64) -> i32 { 0 } machine emit(x: i64 in |numeric_policy|::Wrapping) { Console::write_byte(narrow(x)); }";
+    require_true(|index|::scan_file(missing, ts, prog));
+    let missing_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(missing, prog, mono, missing_id, ts, ir) && !ir.ok);
+}
+
+machine lower_numeric_policy_patterns_and_boundary_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine choose(n: i32 in |numeric_policy|::Wrapping) -> u64 { transition n { 0 -> 9, 1 -> 7, _ -> 3 } }";
+    require_true(|index|::scan_file(valid, ts, prog));
+    let valid_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(valid, prog, mono, valid_id, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine choose(n: i32 in |numeric_policy|::Wrapping) -> u64 { transition n { 0u64 -> 9, _ -> 3 } }";
+    require_true(|index|::scan_file(wrong, ts, prog));
+    let invalid_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong, prog, mono, invalid_id, ts, ir) && !ir.ok);
+
+    let invoke: @[u8] = "machine boundary(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { boundary(n) }";
+    require_true(|index|::scan_file(invoke, ts, prog));
+    let caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(invoke, prog, mono, caller, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_index_policy_removal(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[index as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(valid, tokens, program));
+    let valid_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(valid, program, mono, valid_id, tokens, ir) && ir.ok);
+
+    let signed: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine offset() -> i32 in |numeric_policy|::Wrapping { (0 - 1) as + |numeric_policy|::Wrapping }";
+    require_true(|index|::scan_file(signed, tokens, program));
+    let signed_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(signed, program, mono, signed_id, tokens, ir) && ir.ok);
+
+    let explicit_width: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine offset() -> i32 in |numeric_policy|::Wrapping { (1u64) as + |numeric_policy|::Wrapping }";
+    require_true(|index|::scan_file(explicit_width, tokens, program));
+    let explicit_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(explicit_width, program, mono, explicit_id, tokens, ir) && !ir.ok);
+
+    let grouped: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[(index as - |numeric_policy|::Wrapping)] }";
+    require_true(|index|::scan_file(grouped, tokens, program));
+    let grouped_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(grouped, program, mono, grouped_id, tokens, ir) && ir.ok);
+
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 4 { values[index as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(wrong, tokens, program));
+    let wrong_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong, program, mono, wrong_id, tokens, ir) && !ir.ok);
+}
+
+machine lower_qualified_case_arguments(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Event { case Tick(n: i32 in |numeric_policy|::Saturating); case Stop; } machine apply(a: Event) {} machine main() { apply(Event::Tick { n: 1 as + |numeric_policy|::Saturating }); apply(Event::Tick { n: -1 as + |numeric_policy|::Saturating }); }";
+    require_true(|index|::scan_file(valid, tokens, program));
+    require_true(|index|::resolve_layouts(valid, program));
+    let valid_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(valid, program, mono, valid_id, tokens, ir) && ir.ok);
+
+    let wrong_width: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Event { case Tick(n: i32 in |numeric_policy|::Saturating); case Stop; } machine apply(a: Event) {} machine main() { apply(Event::Tick { n: 1u64 as + |numeric_policy|::Saturating }); }";
+    require_true(|index|::scan_file(wrong_width, tokens, program));
+    require_true(|index|::resolve_layouts(wrong_width, program));
+    let invalid_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong_width, program, mono, invalid_id, tokens, ir) && !ir.ok);
+}
+
+machine lower_imported_sum_invariant(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // The caller has an unrelated sum of the same name in reverse tag order.
+    let files: [u8; 234] = "dep.omgmain.omgpublic data Reading requires (self in Reading::Eof) || (self in Reading::Byte) { case Eof; case Byte(value: i32); }use dep.omg; data Reading { case Byte(value: i32); case Eof; } machine observe(input: |dep|::Reading) {}";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@files[..], 0, 7, 15, 115, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 7, 8, 130, 104, ts, prog));
+    require_true(|index|::resolve_layouts(@files[..], prog));
+    require_true(lower_plain(@files[..], prog, mono, 3, ts, ir) && ir.ok);
+}
+
+machine lower_large_byte_array_borrow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let valid: @[u8] = "machine get(x: @u8) -> u8 { $x } machine demo(idx: u64) -> u8 { mutable a: [u8; 40] = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"; get(@a[0]) }";
+    let conflict: @[u8] = "machine get(x: @u8) -> u8 { $x } machine demo(idx: u64) -> u8 { mutable a: [u8; 40] = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"; let loan: @u8 = @a[0]; a[0] = 0; get(loan) }";
+    let past_end: @[u8] = "machine get(x: @u8) -> u8 { $x } machine demo(idx: u64) -> u8 { mutable a: [u8; 40] = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"; get(@a[40]) }";
+    require_true(|index|::scan_file(valid, ts, prog) && lower_plain(valid, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(|index|::scan_file(conflict, ts, prog) && lower_plain(conflict, prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, @mutable checker)
+        && checker.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    require_true(|index|::scan_file(past_end, ts, prog) && !lower_plain(past_end, prog, mono, 2, ts, ir));
+}
+
+machine lower_streamed_console_result(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "systemconsole.omgmain.omgpublic data ByteRead { case Eof; case Byte(value: i32); case Error; }use {system}/console.omg; machine read() blocks? { let byte: |console|::ByteRead = blocks? |console|::Console::read_byte(); }";
+    |arena|::reset_program(prog);
+    require_true(|arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 6, 0));
+    require_true(|index|::scan_file_in_pkg(source, 1, 0, 6, 11, 25, 69, ts, prog));
+    require_true(|index|::scan_file_append(source, 17, 8, 94, 125, ts, prog));
+    require_true(|index|::resolve_layouts(source, prog));
+    require_true(lower_plain(source, prog, mono, 2, ts, ir) && ir.ok);
+    // The stream loader records variant names as hashes with no source span.
+    prog.variants[1].name_start = |arena|::fnv1a_span("Eof", 0, 3);
+    prog.variants[1].name_len = 0;
+    prog.variants[2].name_start = |arena|::fnv1a_span("Byte", 0, 4);
+    prog.variants[2].name_len = 0;
+    prog.variants[3].name_start = |arena|::fnv1a_span("Error", 0, 5);
+    prog.variants[3].name_len = 0;
+    require_true(lower_plain(source, prog, mono, 2, ts, ir) && ir.ok && ir.insts[1].op == |psi|::OP_IO_CALL && ir.insts[1].imm == |psi|::IO_CONSOLE_READ_BYTE);
+    prog.variants[2].name_start = |arena|::fnv1a_span("Fake", 0, 4);
+    require_true(!lower_plain(source, prog, mono, 2, ts, ir));
+    prog.variants[2].name_start = |arena|::fnv1a_span("Byte", 0, 4);
+    prog.variants[2].payload_size = 8;
+    require_true(!lower_plain(source, prog, mono, 2, ts, ir));
+}
+
+machine lower_qualified_case_match_result(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // A computed store inside a transition block uses the nested expression
+    // path. Both the case owner and its field type must match the target.
+    let files: [u8; 1182] = "dep.omgmain.omgpublic data Token [copy] { case A(index: u64); case B(index: u64); } public data Other [copy] { case C(index: u64); } public data RegisterSet { entries: [Token; 42]; }use dep.omg; machine fill(items: @mutable |dep|::RegisterSet, ordinal: u64) requires ordinal < 42 { transition ordinal < 41 { true -> { items.entries[ordinal] = match { ordinal < 18 -> |dep|::Token::A { index: ordinal }, ordinal < 26 -> |dep|::Token::B { index: ordinal - 18 }, _ -> |dep|::Token::B { index: ordinal - 10 } }; }, _ -> {} } } machine bad_owner(items: @mutable |dep|::RegisterSet, ordinal: u64) requires ordinal < 42 { transition ordinal < 41 { true -> { items.entries[ordinal] = match { ordinal < 18 -> |dep|::Token::A { index: ordinal }, ordinal < 26 -> |dep|::Token::B { index: ordinal - 18 }, _ -> |dep|::Other::C { index: ordinal - 10 } }; }, _ -> {} } } machine bad_payload(items: @mutable |dep|::RegisterSet, ordinal: u64) requires ordinal < 42 { transition ordinal < 41 { true -> { items.entries[ordinal] = match { ordinal < 18 -> |dep|::Token::A { index: ordinal }, ordinal < 26 -> |dep|::Token::B { index: ordinal - 18 }, _ -> |dep|::Token::B { index: true } }; }, _ -> {} } }";
+    |arena|::reset_program(program);
+    require_true(|index|::scan_file_append(@files[..], 0, 7, 15, 167, tokens, program));
+    require_true(|index|::scan_file_append(@files[..], 7, 8, 182, 1000, tokens, program));
+    require_true(|index|::resolve_layouts(@files[..], program));
+    require_true(lower_plain(@files[..], program, mono, 4, tokens, body) && body.ok);
+    require_true(!lower_plain(@files[..], program, mono, 5, tokens, body));
+    require_true(!lower_plain(@files[..], program, mono, 6, tokens, body));
+}
+
+machine lower_named_integer_payload_patterns(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let repeated: @[u8] = "data Item [copy] { case End; case Code(value: i32); } machine pick(item: Item) -> i32 { transition item { Item::Code { value: 32 } -> 1, Item::Code { value: 10 } -> 2, _ -> 3 } }";
+    require_true(|index|::scan_file(repeated, tokens, program));
+    let selected: u64 = find_last_machine_did(program);
+    require_true(lower_plain(repeated, program, mono, selected, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+
+    // Matching one payload value cannot exhaust every value of this variant.
+    let partial: @[u8] = "data Item [copy] { case End; case Code(value: i32); } machine pick(item: Item) -> i32 { transition item { Item::Code { value: 32 } -> 1, Item::End -> 2 } }";
+    require_true(|index|::scan_file(partial, tokens, program));
+    let partial_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(partial, program, mono, partial_id, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+
+    let unknown: @[u8] = "data Item [copy] { case End; case Code(value: i32); } machine pick(item: Item) -> i32 { transition item { Item::Code { other: 32 } -> 1, _ -> 2 } }";
+    require_true(|index|::scan_file(unknown, tokens, program));
+    let invalid: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(unknown, program, mono, invalid, tokens, body));
+}
+
+machine lower_array_field_selectors(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let fixed: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box) -> u8 { b.out[0] }";
+    require_true(|index|::scan_file(fixed, ts, prog));
+    let fixed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(fixed, prog, mono, fixed_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let indexed: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box, i: u64) -> u8 requires i < 3 { b.out[i] }";
+    require_true(|index|::scan_file(indexed, ts, prog));
+    let indexed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(indexed, prog, mono, indexed_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let borrowed: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box) { let x: @u8 = @b.out[0]; }";
+    require_true(|index|::scan_file(borrowed, ts, prog));
+    let borrowed_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(borrowed, prog, mono, borrowed_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let plain: @[u8] = "data Box { out: [u8; 3]; } machine get(b: @Box) -> u8 { b.out[0] }";
+    require_true(|index|::scan_file(plain, ts, prog));
+    let plain_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(plain, prog, mono, plain_id, ts, ir) && ir.ok);
+    let dynamic: @[u8] = "data Box { out: [u8; 3]; } machine get(b: @Box, i: u64) -> u8 requires i < 3 { b.out[i] }";
+    require_true(|index|::scan_file(dynamic, ts, prog));
+    let dynamic_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(dynamic, prog, mono, dynamic_id, ts, ir) && ir.ok);
+    let element: @[u8] = "domain u8::Checked; data Box { out: [u8 in Checked; 3]; } machine get(b: @Box) -> u8 in Checked { b.out[0] }";
+    require_true(|index|::scan_file(element, ts, prog));
+    let element_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(element, prog, mono, element_id, ts, ir) && ir.ok);
+    let full: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box) { let bytes: @[u8] = @b.out[..]; }";
+    require_true(|index|::scan_file(full, ts, prog));
+    let full_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(full, prog, mono, full_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let partial: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box) { let bytes: @[u8] = @b.out[0..1]; }";
+    require_true(|index|::scan_file(partial, ts, prog));
+    let partial_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(partial, prog, mono, partial_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let shared: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine get(b: @Box, i: u64) requires i < 3 { let byte: @u8 = @b.out[i]; }";
+    require_true(|index|::scan_file(shared, ts, prog));
+    let shared_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(shared, prog, mono, shared_id, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let arm0: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine test(b: @mutable Box, flag: bool) { match flag { true -> { b.out[0] = 255; }, _ -> {} } }";
+    require_true(|index|::scan_file(arm0, ts, prog));
+    let arm0_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(arm0, prog, mono, arm0_id, ts, ir));
+    let arm1: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine test(b: @mutable Box, flag: bool, i: u64) requires i < 3 { match flag { true -> { b.out[i] = 255; }, _ -> {} } }";
+    require_true(|index|::scan_file(arm1, ts, prog));
+    let arm1_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(arm1, prog, mono, arm1_id, ts, ir));
+    let arm2: @[u8] = "data Box { out: [u8; 3]; } machine test(b: @mutable Box, flag: bool, i: u64) requires i < 3 { match flag { true -> { b.out[i] = 255; }, _ -> {} } }";
+    require_true(|index|::scan_file(arm2, ts, prog));
+    let arm2_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(arm2, prog, mono, arm2_id, ts, ir));
+}
+
+machine lower_fixed_array_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let length_ok: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine accept(n: u64) requires n == 3 {} machine count(b: @Box) { accept(b.out.length); }";
+    require_true(|index|::scan_file(length_ok, ts, prog));
+    let length_ok_caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(length_ok, prog, mono, length_ok_caller, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    let wrong_length: @[u8] = "domain [u8; 3]::Checked; data Box { out: [u8; 3] in Checked; } machine accept(n: u64) requires n == 4 {} machine count(b: @Box) { accept(b.out.length); }";
+    require_true(|index|::scan_file(wrong_length, ts, prog));
+    let wrong_length_caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(wrong_length, prog, mono, wrong_length_caller, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
+    let range_ok: @[u8] = "machine accept(bytes: @[u8]) {} machine pass(bytes: @[u8; 3], count: u64) requires count <= 3 { accept(bytes[..count]); }";
+    require_true(|index|::scan_file(range_ok, ts, prog));
+    let range_ok_caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(range_ok, prog, mono, range_ok_caller, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    let past_end: @[u8] = "machine accept(bytes: @[u8]) {} machine pass(bytes: @[u8; 3], count: u64) requires count <= 4 { accept(bytes[..count]); }";
+    require_true(|index|::scan_file(past_end, ts, prog));
+    let past_end_caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(past_end, prog, mono, past_end_caller, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
+    let scalar: @[u8] = "machine accept(bytes: @[u8]) {} machine pass(bytes: @u8) { accept(bytes[..]); }";
+    require_true(|index|::scan_file(scalar, ts, prog));
+    let scalar_caller: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(scalar, prog, mono, scalar_caller, ts, ir) && !ir.ok);
+    let exclusive: @[u8] = "machine accept(bytes: @mutable [u8]) {} machine pass(bytes: @[u8; 3]) { accept(bytes[..]); }";
+    require_true(|index|::scan_file(exclusive, ts, prog));
+    let exclusive_caller: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(exclusive, prog, mono, exclusive_caller, ts, ir) && !ir.ok);
+    let qualified: @[u8] = "domain [u8; 3]::Checked; machine accept(bytes: @[u8]) {} machine pass(bytes: @[u8; 3] in Checked) { accept(bytes[..]); }";
+    require_true(|index|::scan_file(qualified, ts, prog));
+    let qualified_caller: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(qualified, prog, mono, qualified_caller, ts, ir) && !ir.ok);
+}
+
+machine lower_imported_nested_specialization(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both specializations must resolve the nested parameter in the defining file.
+    let valid: [u8; 378] = "dep.omgmain.omgpublic data Row<const Width: u64> [copy] { mark: i32; } public machine value<const Width: u64>(item: @Row<Width>) -> i32 { transition { _ -> read(item) } machine read(item: @Row<Width>) -> i32 { item.mark } }use dep.omg; machine observe(first: @|dep|::Row<6>, second: @|dep|::Row<7>) -> i32 { let found: i32 = |dep|::value::<6>(first); |dep|::value::<7>(second) }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@valid[..], 0, 7, 15, 208, ts, prog));
+    require_true(|index|::scan_file_append(@valid[..], 7, 8, 223, 155, ts, prog));
+    require_true(|index|::resolve_layouts(@valid[..], prog));
+    let valid_caller: u64 = find_last_machine_did(prog);
+    let valid_file: u64 = prog.mods.active_fid;
+    require_true(lower_plain(@valid[..], prog, mono, valid_caller, ts, ir) && ir.ok);
+    require_true(prog.mods.active_fid == valid_file);
+    // The dependency cannot resolve a declaration that exists only in the caller.
+    let invalid: [u8; 359] = "dep.omgmain.omgpublic data Row<const Width: u64> [copy] { mark: i32; } public machine value<const Width: u64>(item: @Row<Width>) -> i32 { transition { _ -> read(item) } machine read(item: @Leak<Width>) -> i32 { item.mark } }use dep.omg; data Leak<const Width: u64> [copy] { mark: i32; } machine observe(item: @|dep|::Row<6>) -> i32 { |dep|::value::<6>(item) }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@invalid[..], 0, 7, 15, 209, ts, prog));
+    require_true(|index|::scan_file_append(@invalid[..], 7, 8, 224, 135, ts, prog));
+    require_true(|index|::resolve_layouts(@invalid[..], prog));
+    let invalid_caller: u64 = find_last_machine_did(prog);
+    let invalid_file: u64 = prog.mods.active_fid;
+    require_true(!lower_plain(@invalid[..], prog, mono, invalid_caller, ts, ir) && !ir.ok);
+    require_true(prog.mods.active_fid == invalid_file);
+}
+
+machine lower_grouped_index_policies(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let precedence: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i64 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 2 { values[(1 + index*2) as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(precedence, tokens, program));
+    let precedence_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(precedence, program, mono, precedence_id, tokens, ir) && ir.ok);
+    require_true(contains_arithmetic(ir, 1, |psi|::OP_MUL_TRAP, |psi|::ARITH_WRAP));
+    require_true(contains_arithmetic(ir, 1, |psi|::OP_ADD_TRAP, |psi|::ARITH_WRAP));
+
+    let saturate: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[(index % 4) as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(saturate, tokens, program));
+    let saturate_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(saturate, program, mono, saturate_id, tokens, ir) && ir.ok);
+    require_true(contains_arithmetic(ir, 1, |psi|::OP_MOD_TRAP, |psi|::ARITH_SAT));
+
+    let field: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Frame { index: i32 in |numeric_policy|::Wrapping; } machine fetch(values: @[u8; 4], frame: @Frame) -> u8 requires frame.index >= 0 && frame.index < 4 { values[frame.index as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(field, tokens, program));
+    let field_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(field, program, mono, field_id, tokens, ir) && ir.ok);
+
+    let wrong_width: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i32 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 3 { values[(index + 1u64) as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(wrong_width, tokens, program));
+    let wrong_width_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong_width, program, mono, wrong_width_id, tokens, ir) && !ir.ok);
+
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i32 in |numeric_policy|::Wrapping) -> u8 requires index >= 0 && index < 3 { values[(index + 1) as - |numeric_policy|::Trapping] }";
+    require_true(|index|::scan_file(wrong, tokens, program));
+    let wrong_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong, program, mono, wrong_id, tokens, ir) && !ir.ok);
+
+    let cross: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Saturating) -> u8 requires index >= 0 && index < 2 && right >= 0 && right < 2 { values[(index + right) as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(cross, tokens, program));
+    let cross_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(cross, program, mono, cross_id, tokens, ir) && !ir.ok);
+
+    let missing: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Wrapping) -> u8 requires index < 3 { values[(index + 1)] }";
+    require_true(|index|::scan_file(missing, tokens, program));
+    let missing_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(missing, program, mono, missing_id, tokens, ir) && !ir.ok);
+
+    machine contains_arithmetic(
+        ir: @|psi|::TerminalMachine,
+        cursor: u64,
+        operation: u8,
+        mode: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cursor >= |psi|::MAX_INSTS || cursor > ir.inst_count -> false,
+            cursor < |psi|::MAX_INSTS && ir.insts[cursor].op == operation && ir.insts[cursor].imm == mode -> true,
+            _ -> contains_arithmetic(ir, cursor + 1, operation, mode)
+        }
+    }
+}
+
+machine lower_mixed_type_requirements(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // The value condition and the type alternatives must both hold.
+    mutable checker: |cst|::CheckState;
+    let selected: @[u8] = "machine inspect<Kind>(value: @Kind, limit: u64) requires limit == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } machine main() { let value: u16 = 2; inspect::<u16>(@value, 3); }";
+    require_true(|index|::scan_file(selected, tokens, program));
+    require_true(lower_plain(selected, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let wrong_type: @[u8] = "machine inspect<Kind>(value: @Kind, limit: u64) requires limit == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } machine main() { let value: u32 = 2; inspect::<u32>(@value, 3); }";
+    require_true(|index|::scan_file(wrong_type, tokens, program));
+    require_true(lower_plain(wrong_type, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let wrong_limit: @[u8] = "machine inspect<Kind>(value: @Kind, limit: u64) requires limit == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } machine main() { let value: u16 = 2; inspect::<u16>(@value, 4); }";
+    require_true(|index|::scan_file(wrong_limit, tokens, program));
+    require_true(lower_plain(wrong_limit, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let shadowed_builtin: @[u8] = "machine inspect<Kind>(value: @Kind, u16: u64) requires u16 == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } machine main() { let value: u16 = 2; inspect::<u16>(@value, 3); }";
+    require_true(|index|::scan_file(shadowed_builtin, tokens, program));
+    require_true(!lower_plain(shadowed_builtin, program, specializations, 2, tokens, body) && !body.ok);
+    let caller_names: @[u8] = "machine inspect<Kind>(value: @Kind, limit: u64) requires limit == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } machine main() { let value: u16 = 2; let Kind: u64 = 12; let u16: u64 = 99; inspect::<u16>(@value, 3); }";
+    require_true(|index|::scan_file(caller_names, tokens, program));
+    require_true(lower_plain(caller_names, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    // The specialized parent calls a nested machine with the parent's typed argument.
+    let nested: @[u8] = "machine inspect<Kind>(value: @Kind, limit: u64) requires Kind == u8 || Kind == u16 || Kind == f32 requires limit == 3 { transition { _ -> tag(value, limit) } machine tag(value: @Kind, limit: u64) requires limit == 3 && (Kind == u8 || Kind == u16 || Kind == f32) { } } machine main() { let value: u16 = 2; inspect::<u16>(@value, 3); }";
+    require_true(|index|::scan_file(nested, tokens, program));
+    let caller: u64 = find_last_machine_did(program);
+    require_true(lower_plain(nested, program, specializations, caller, tokens, body) && body.ok);
+    let parent: u64 = specializations.concrete_decl[1];
+    let selected_types: |mcor|::TypeSubst = |mcor|::load_subst(specializations, 1);
+    require_true(parent > 0 && |lower|::lower_machine_mono(nested, program, specializations, parent, @selected_types, 0, tokens, body) && body.ok);
+}
+
+machine lower_sum_invariant_bindings(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // The construction site has unrelated locals named like the indices and payload.
+    mutable checker: |cst|::CheckState;
+    let indexed: @[u8] = "data V<N:u64,T:u64> requires ((self in V::Nil) && (N == 0 && T == 1)) || ((self in V::Pair) && (self.value == T)) {case Nil; case Pair(value:u64);} machine main() {let v: V<0,1> = V::Nil;}";
+    require_true(|index|::scan_file(indexed, tokens, program));
+    require_true(lower_plain(indexed, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let shadowed_indices: @[u8] = "data V<N:u64,T:u64> requires ((self in V::Nil) && (N == 0 && T == 1)) || ((self in V::Pair) && (self.value == T)) {case Nil; case Pair(value:u64);} machine main() {let N: u64 = 1; let T: u64 = 0; let v: V<0,1> = V::Nil;}";
+    require_true(|index|::scan_file(shadowed_indices, tokens, program));
+    require_true(lower_plain(shadowed_indices, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let wrong_indices: @[u8] = "data V<N:u64,T:u64> requires ((self in V::Nil) && (N == 0 && T == 1)) || ((self in V::Pair) && (self.value == T)) {case Nil; case Pair(value:u64);} machine main() {let N: u64 = 0; let T: u64 = 1; let v: V<1,2> = V::Nil;}";
+    require_true(|index|::scan_file(wrong_indices, tokens, program));
+    require_true(lower_plain(wrong_indices, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let wrong_payload: @[u8] = "data Choice requires (self in Choice::Empty) || ((self in Choice::Full) && self.x == 1) { case Empty; case Full(x: u64); } machine main() { let x: u64 = 1; let v: Choice = Choice::Full { x: 2 }; }";
+    require_true(|index|::scan_file(wrong_payload, tokens, program));
+    require_true(lower_plain(wrong_payload, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let shadowed_payload: @[u8] = "data Choice requires (self in Choice::Empty) || ((self in Choice::Full) && self.x == 1) { case Empty; case Full(x: u64); } machine main() { let x: u64 = 2; let v: Choice = Choice::Full { x: 1 }; }";
+    require_true(|index|::scan_file(shadowed_payload, tokens, program));
+    require_true(lower_plain(shadowed_payload, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+}
+
+machine lower_nested_field_selectors(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let source: @[u8] = "data Rows { other: u64; matrix: [[u64; 3]; 4]; } machine write_at(target: @mutable Rows, row: u64, column: u64) requires row < 4 requires column < 3 { target.matrix[row][column] = 2; } machine read_at(target: @ Rows, row: u64, column: u64) -> u64 requires row < 4 requires column < 3 { target.matrix[row][column] } machine spills(target: @mutable Rows, row: u64, column: u64) requires row < 4 requires column < 4 { target.matrix[row][column] = 2; } machine leaks(target: @ Rows, row: u64, column: u64) -> u64 requires row < 4 requires column < 4 { target.matrix[row][column] } machine past_end(target: @mutable Rows, row: u64, column: u64) requires row < 5 requires column < 3 { target.matrix[row][column] = 2; }";
+    require_true(|index|::scan_file(source, tokens, program));
+    require_true(lower_plain(source, program, mono, 2, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 3, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    // Column three aliases the next row even when the flat index fits.
+    require_true(lower_plain(source, program, mono, 4, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 5, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 6, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+
+    let qrow: @[u8] = "domain [u64; 3]::Triple requires self[0] <= 3; data Rows { other: u64; matrix: [[u64; 3] in Triple; 4]; } machine write_at(target: @mutable Rows, row: u64, column: u64) requires row < 4 requires column < 3 { target.matrix[row][column] = 2; }";
+    require_true(|index|::scan_file(qrow, tokens, program));
+    let qrow_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(qrow, program, mono, qrow_id, tokens, body));
+
+    let qmatrix: @[u8] = "domain [[u64; 3]; 4]::Table requires self[0][0] <= 3; data Rows { other: u64; matrix: [[u64; 3]; 4] in Table; } machine read_at(target: @ Rows, row: u64, column: u64) -> u64 requires row < 4 requires column < 3 { target.matrix[row][column] }";
+    require_true(|index|::scan_file(qmatrix, tokens, program));
+    let qmatrix_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(qmatrix, program, mono, qmatrix_id, tokens, body));
+
+    let qmatrixwrite: @[u8] = "domain [[u64; 3]; 4]::Table requires self[0][0] <= 3; data Rows { other: u64; matrix: [[u64; 3]; 4] in Table; } machine write_at(target: @mutable Rows, row: u64, column: u64) requires row < 4 requires column < 3 { target.matrix[row][column] = 2; }";
+    require_true(|index|::scan_file(qmatrixwrite, tokens, program));
+    let qmatrixwrite_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(qmatrixwrite, program, mono, qmatrixwrite_id, tokens, body));
+}
+
+machine lower_multidimensional_field_selectors(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    // Distinct extents catch use of a neighboring dimension's bound.
+    let source: @[u8] = "data Cells { guard: u64; values: [[[f64; 4]; 3]; 2]; } machine read_at(cells: @Cells, layer: u64, row: u64, column: u64) -> f64 requires layer < 2 requires row < 3 requires column < 4 { cells.values[layer][row][column] } machine write_at(cells: @mutable Cells, layer: u64, row: u64, column: u64) requires layer < 2 requires row < 3 requires column < 4 { cells.values[layer][row][column] = 41.0; } machine last_at(cells: @Cells, layer: u64, row: u64, column: u64) -> f64 requires layer < 2 requires row < 3 requires column < 4 { cells.values[1][2][column] } machine middle_at(cells: @mutable Cells, layer: u64, row: u64, column: u64) requires layer < 2 requires row < 3 requires column < 4 { cells.values[1][row][column] = 41.0; } machine layer_spill(cells: @Cells, layer: u64, row: u64, column: u64) -> f64 requires layer < 3 requires row < 3 requires column < 4 { cells.values[layer][row][column] } machine row_spill(cells: @mutable Cells, layer: u64, row: u64, column: u64) requires layer < 2 requires row < 4 requires column < 4 { cells.values[layer][row][column] = 41.0; } machine column_spill(cells: @Cells, layer: u64, row: u64, column: u64) -> f64 requires layer < 2 requires row < 3 requires column < 5 { cells.values[layer][row][column] }";
+    require_true(|index|::scan_file(source, tokens, program));
+    require_true(lower_plain(source, program, mono, 2, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 3, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    // One or two constant indices precede a dynamic selector.
+    require_true(lower_plain(source, program, mono, 4, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 5, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    // The outermost, middle and innermost selectors each need a proof.
+    require_true(lower_plain(source, program, mono, 6, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 7, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 8, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable state));
+
+    let qrow: @[u8] = "domain [f64; 4]::Row requires self[0] < 2.0; data Cells { guard: u64; values: [[[f64; 4] in Row; 3]; 2]; } machine read_at(cells: @Cells, layer: u64, row: u64, column: u64) -> f64 requires layer < 2 requires row < 3 requires column < 4 { cells.values[layer][row][column] }";
+    require_true(|index|::scan_file(qrow, tokens, program));
+    let qrow_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(qrow, program, mono, qrow_id, tokens, body));
+
+    let qlayer: @[u8] = "domain [[f64; 4]; 3]::Layer requires self[0][0] < 2.0; data Cells { guard: u64; values: [[[f64; 4]; 3] in Layer; 2]; } machine write_at(cells: @mutable Cells, layer: u64, row: u64, column: u64) requires layer < 2 requires row < 3 requires column < 4 { cells.values[layer][row][column] = 41.0; }";
+    require_true(|index|::scan_file(qlayer, tokens, program));
+    let qlayer_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(qlayer, program, mono, qlayer_id, tokens, body));
+}
+
+machine lower_nested_record_array(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let valid: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 1 }, zero] }] } }";
+    require_true(|index|::scan_file(valid, ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(valid, prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    let trailing_comma: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [zero, Cell { n: 1 },] }] } }";
+    require_true(|index|::scan_file(trailing_comma, ts, prog));
+    let trailing_comma_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(trailing_comma, prog, mono, trailing_comma_did, ts, ir) && !ir.ok);
+    let too_short: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 1 }] }] } }";
+    require_true(|index|::scan_file(too_short, ts, prog));
+    let too_short_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(too_short, prog, mono, too_short_did, ts, ir) && !ir.ok);
+    let too_long: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 1 }, zero, zero] }] } }";
+    require_true(|index|::scan_file(too_long, ts, prog));
+    let too_long_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(too_long, prog, mono, too_long_did, ts, ir) && !ir.ok);
+    let invalid_requirement: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 2 }, zero] }] } }";
+    require_true(|index|::scan_file(invalid_requirement, ts, prog));
+    let invalid_requirement_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(invalid_requirement, prog, mono, invalid_requirement_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
+    let wrong_decl: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Other { n: 1 }, zero] }] } }";
+    require_true(|index|::scan_file(wrong_decl, ts, prog));
+    let wrong_decl_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong_decl, prog, mono, wrong_decl_did, ts, ir) && !ir.ok);
+    let wrong_binding: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [other, zero] }] } }";
+    require_true(|index|::scan_file(wrong_binding, ts, prog));
+    let wrong_binding_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong_binding, prog, mono, wrong_binding_did, ts, ir) && !ir.ok);
+    let missing_separator: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 1 } zero] }] } }";
+    require_true(|index|::scan_file(missing_separator, ts, prog));
+    let missing_separator_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(missing_separator, prog, mono, missing_separator_did, ts, ir) && !ir.ok);
+    let wrong_field_type: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: true }, zero] }] } }";
+    require_true(|index|::scan_file(wrong_field_type, ts, prog));
+    let wrong_field_type_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong_field_type, prog, mono, wrong_field_type_did, ts, ir) && !ir.ok);
+}
+
+machine lower_nested_index_policies(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let deep: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[(((index+1)%3)+1) as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(deep, tokens, program));
+    let deep_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(deep, program, mono, deep_id, tokens, ir) && ir.ok);
+
+    let right: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[(index%(2+2)) as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(right, tokens, program));
+    let right_id: u64 = find_last_machine_did(program);
+    require_true(lower_plain(right, program, mono, right_id, tokens, ir) && ir.ok);
+
+    let wrong: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[((index+1)%4) as - |numeric_policy|::Wrapping] }";
+    require_true(|index|::scan_file(wrong, tokens, program));
+    let wrong_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(wrong, program, mono, wrong_id, tokens, ir) && !ir.ok);
+
+    let width: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[((index+1)%4u32) as - |numeric_policy|::Saturating] }";
+    require_true(|index|::scan_file(width, tokens, program));
+    let width_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(width, program, mono, width_id, tokens, ir) && !ir.ok);
+
+    let missing: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine fetch(values: @[u8; 4], index: u64 in |numeric_policy|::Saturating) -> u8 requires index < 64 { values[((index+1)%4)] }";
+    require_true(|index|::scan_file(missing, tokens, program));
+    let missing_id: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(missing, program, mono, missing_id, tokens, ir) && !ir.ok);
+}
+
+machine lower_subject_bound_payloads(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let bound: @[u8] = "data V [copy] requires (self in V::Empty) || ((self in V::Full) && self.x <= 5) { case Empty; case Full(x: u64); } machine consume(v: V) -> u64 { transition v { V::Full { x } -> 5 - x, V::Empty -> 0 } } machine main() {}";
+    require_true(|index|::scan_file(bound, tokens, program));
+    require_true(lower_plain(bound, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let two_variants: @[u8] = "data V [copy] requires ((self in V::A) && self.x <= 5) || ((self in V::B) && self.x <= 7) { case A(x: u64); case B(x: u64); } machine consume(v: V) -> u64 { transition v { V::A { x } -> 5 - x, V::B { x } -> 7 - x } } machine main() {}";
+    require_true(|index|::scan_file(two_variants, tokens, program));
+    require_true(lower_plain(two_variants, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let wrong_variant: @[u8] = "data V [copy] requires ((self in V::A) && self.x <= 5) || ((self in V::B) && self.x <= 7) { case A(x: u64); case B(x: u64); } machine consume(v: V) -> u64 { transition v { V::A { x } -> 5 - x, V::B { x } -> 5 - x } } machine main() {}";
+    require_true(|index|::scan_file(wrong_variant, tokens, program));
+    require_true(lower_plain(wrong_variant, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let other_subject: @[u8] = "data V [copy] requires (self in V::Empty) || ((self in V::Full) && self.x <= 5) { case Empty; case Full(x: u64); } machine consume(v: V) -> u64 { transition v { V::Full { x } -> { let other: V = V::Full { x: 9 }; x }, V::Empty -> 0 } } machine main() {}";
+    require_true(|index|::scan_file(other_subject, tokens, program));
+    require_true(lower_plain(other_subject, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+    let two_fields: @[u8] = "data V [copy] requires (self in V::Empty) || ((self in V::Full) && self.x <= 5 && self.y <= 6) { case Empty; case Full(x: u64,y: u64); } machine consume(v: V) -> u64 { transition v { V::Full { x,y } -> (5 - x) + (6 - y), V::Empty -> 0 } } machine main() {}";
+    require_true(|index|::scan_file(two_fields, tokens, program));
+    require_true(lower_plain(two_fields, program, specializations, 2, tokens, body) && body.ok);
+    require_true(|chk|::check_machine(program, body, @mutable checker));
+    let wrong_field: @[u8] = "data V [copy] requires (self in V::Empty) || ((self in V::Full) && self.x <= 5 && self.y <= 6) { case Empty; case Full(x: u64,y: u64); } machine consume(v: V) -> u64 { transition v { V::Full { x,y } -> 5 - y, V::Empty -> 0 } } machine main() {}";
+    require_true(|index|::scan_file(wrong_field, tokens, program));
+    require_true(lower_plain(wrong_field, program, specializations, 2, tokens, body) && body.ok);
+    require_true(!|chk|::check_machine(program, body, @mutable checker));
+}
+
+machine lower_owned_scalar_row(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let row: @[u8] = "machine pair(m: @[[f64; 2]; 3], i: u64) -> [f64; 2] requires i < 3 { m[i] }";
+    require_true(|index|::scan_file(row, ts, prog) && lower_plain(row, prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(ir.place_count >= 3 && ir.places[3].type_id == |psi|::TY_ARRAY && ir.places[3].elem_type == |psi|::TY_F64 && ir.places[3].field_count == 2);
+    let unbounded: @[u8] = "machine pair(m: @[[f64; 2]; 3], i: u64) -> [f64; 2] { m[i] }";
+    require_true(|index|::scan_file(unbounded, ts, prog) && lower_plain(unbounded, prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, @mutable checker));
+    let wider: @[u8] = "machine pair(m: @[[f64; 2]; 3], i: u64) -> [f64; 3] requires i < 3 { m[i] }";
+    require_true(|index|::scan_file(wider, ts, prog) && !lower_plain(wider, prog, mono, 1, ts, ir));
+    let different: @[u8] = "machine pair(m: @[[f64; 2]; 3], i: u64) -> [i64; 2] requires i < 3 { m[i] }";
+    require_true(|index|::scan_file(different, ts, prog) && !lower_plain(different, prog, mono, 1, ts, ir));
 }
 
 machine lower_constant_operand_types(

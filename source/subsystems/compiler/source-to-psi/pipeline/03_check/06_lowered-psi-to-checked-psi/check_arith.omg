@@ -4465,6 +4465,10 @@ public machine check_bitwise_inst(
             true -> xor_hi1,
             _ -> cmax.mag
         };
+        // A nonnegative AND operand clears the sign bit and bounds every
+        // surviving bit. The result need not be <= the other (signed) operand.
+        let mask_left: bool = is_and && cs.val_lo_neg[a0] == 0 && cs.val_hi_neg[a0] == 0 && hi0 <= cmax.mag;
+        let mask_right: bool = is_and && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && hi1 <= cmax.mag;
         let exact_v: u64 = match {
             is_and -> lo0 & lo1,
             is_or -> lo0 | lo1,
@@ -4473,6 +4477,7 @@ public machine check_bitwise_inst(
         let rlo: |cint|::SmInt = match {
             both_const -> |cint|::SmInt { neg: 0, mag: exact_v },
             nonneg && is_and && and_lo <= and_hi -> |cint|::SmInt { neg: 0, mag: and_lo },
+            mask_left || mask_right -> |cint|::SmInt { neg: 0, mag: 0 },
             nonneg && is_or && or_lo <= or_hi -> |cint|::SmInt { neg: 0, mag: or_lo },
             nonneg && is_xor && xor_lo <= xor_hi -> |cint|::SmInt { neg: 0, mag: xor_lo },
             nonneg && is_and -> |cint|::SmInt { neg: 0, mag: 0 },
@@ -4483,6 +4488,8 @@ public machine check_bitwise_inst(
         let rhi: |cint|::SmInt = match {
             both_const -> |cint|::SmInt { neg: 0, mag: exact_v },
             nonneg && is_and -> |cint|::SmInt { neg: 0, mag: and_hi },
+            mask_left -> |cint|::SmInt { neg: 0, mag: hi0 },
+            mask_right -> |cint|::SmInt { neg: 0, mag: hi1 },
             nonneg && is_or -> |cint|::SmInt { neg: 0, mag: or_hi },
             nonneg && is_xor -> |cint|::SmInt { neg: 0, mag: xor_hi },
             _ -> cmax

@@ -401,7 +401,8 @@ public machine install_import(
     let p_s: u64 = binding.path_start;
     let p_l: u64 = binding.path_len;
     let imp: |ptab|::Import = |ptab|::Import {
-        file_id: 0,
+        // Integer initializers can refer to this import before the final file tagging pass.
+        file_id: prog.file_count,
         path_start: p_s,
         path_len: p_l,
         alias_start: binding.alias_start,

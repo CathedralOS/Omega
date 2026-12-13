@@ -15,9 +15,7 @@ public machine span_eq(
     start: u64,
     len: u64,
     lit: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         len != lit.length -> false,
         len == 0 -> true,
@@ -31,7 +29,7 @@ public machine span_eq(
         i: u64
     ) -> bool
         requires start <= src.length, lit.length <= src.length - start, i < lit.length
-        terminates?
+        terminates by lit.length - i
     {
         transition {
             src[start + i] != lit[i] -> false,
@@ -914,6 +912,10 @@ public machine tok_kind(
         terminates?
     {
         transition {
+            // Declaration scanning owns the data keyword. A machine body
+            // can bind, borrow and project a local named data.
+            kind == |lex|::TOK_DATA -> (|lex|::TOK_IDENT),
+            kind == |lex|::TOK_BOUNDARY && i < ts.count && i < |lex|::TOK_LAST && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN -> (|lex|::TOK_IDENT),
             kind != |lex|::TOK_MUTABLE -> (kind),
             i > 0 && (ts.tokens[i - 1].kind == |lex|::TOK_AT || ts.tokens[i - 1].kind == |lex|::TOK_TICK_IDENT) -> (kind),
             i < ts.count && i < |lex|::TOK_LAST && local_name_token(ts.tokens[i + 1].kind) -> (kind),
@@ -1326,7 +1328,8 @@ public machine emit_decoded_bytes(
             true -> {
                 cache[bv] = vid as u16;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         let iid2: u64 = match iid1 > 0 {
             true ->
@@ -1702,7 +1705,8 @@ public machine emit_val_inst_local(
             true -> {
                 ir.has_borrow = 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         vid
     }
@@ -2296,7 +2300,8 @@ public machine mark_field_assumptions(
                     ir.insts[i].arg1 = anchor;
                     ir.inst_flags[i] = ir.inst_flags[i] | |psi|::INST_FIELD_ASSUMPTION;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             mark_field_assumptions(ir, i + 1, anchor)
         },
@@ -2482,7 +2487,8 @@ public machine set_inst_contract(
 {
     transition iid > 0 && iid < |psi|::MAX_INSTS && contract_id > 0 {
         true -> do_set(ir, iid, contract_id),
-        _ -> {}
+        _ -> {
+        }
     }
     machine do_set(
         ir: @mutable |psi|::TerminalMachine,
@@ -3348,7 +3354,8 @@ public machine stamp_inst_invoke(
 {
     transition inv_bit > 0 && vid > 0 && vid < |psi|::MAX_VALS {
         true -> do_stamp(ir, vid, inv_bit),
-        _ -> {}
+        _ -> {
+        }
     }
     machine do_stamp(
         ir: @mutable |psi|::TerminalMachine,
@@ -3363,7 +3370,8 @@ public machine stamp_inst_invoke(
             true -> {
                 ir.inst_invoke_bit[iid] = inv_bit;
             },
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }
@@ -4078,7 +4086,8 @@ public machine stamp_inst_field(
             ir.inst_field_valid[iid] = 1;
             ir.inst_acc_op[iid] = acc_op;
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -4098,7 +4107,8 @@ public machine stamp_val_accessor(
             ir.val_acc_field[vid] = fidx as u16;
             ir.val_acc_plan[vid] = plan_id as u16;
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -4245,7 +4255,8 @@ public machine emit_ls_bits_read_val(
             true -> {
                 ir.inst_flags[riid] = ir.inst_flags[riid] | |psi|::INST_BITS_FIELD_READ;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         stamp_inst_field(ir, riid, fidx, |psi|::ACC_OP_READ);
         let c64: u64 = match cv > 0 && cty != |psi|::TY_U64 {
@@ -4730,7 +4741,8 @@ public machine emit_val_inst(
             true -> {
                 ir.has_borrow = 1;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         vid
     }
@@ -4760,7 +4772,8 @@ public machine stamp_call_ack(
 {
     transition ack_flags != 0 && vid > 0 && vid < |psi|::MAX_VALS {
         true -> do_s(ir, vid, ack_flags),
-        _ -> {}
+        _ -> {
+        }
     }
     machine do_s(
         ir: @mutable |psi|::TerminalMachine,
@@ -4775,7 +4788,8 @@ public machine stamp_call_ack(
             true -> {
                 ir.inst_flags[iid] = ir.inst_flags[iid] | ack_flags;
             },
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }
@@ -4995,7 +5009,8 @@ public machine hide_scoped_places(
 {
     transition saved_pc < 128 {
         true -> walk(saved_pc + 1, ir),
-        _ -> {}
+        _ -> {
+        }
     }
     machine walk(
         k: u64,
@@ -5005,7 +5020,8 @@ public machine hide_scoped_places(
     {
         transition k <= ir.place_count && k < 128 {
             true -> step(k, ir),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step(
@@ -5083,7 +5099,7 @@ public machine local_name_token(
 ) -> bool
     terminates?
 {
-    k == |lex|::TOK_IDENT || k == |lex|::TOK_WRITE || k == |lex|::TOK_MUTABLE || k == |lex|::TOK_BLOCKS
+    k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA || k == |lex|::TOK_WRITE || k == |lex|::TOK_MUTABLE || k == |lex|::TOK_BLOCKS
 }
 
 // An assignment names the binding. Only a projection or an explicit dereference writes through it.
