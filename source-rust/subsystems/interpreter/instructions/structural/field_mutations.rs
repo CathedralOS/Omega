@@ -1,4 +1,46 @@
 use super::*;
+use crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active;
+
+fn validate_move_field_projections(
+    required: &[StructuralPathQualification],
+    available: &[StructuralPathQualification],
+    mut is_active: impl FnMut(&[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
+) -> Result<(), TerminalInterpretError> {
+    // Both sets describe the same value, so an exact match for an active
+    // requirement is active too. Walk ordered rows together without copying paths.
+    let mut remaining = available;
+    let mut any_active = false;
+    let mut ordered = false;
+    let mut missing = false;
+    for row in required {
+        if !is_active(&row.path)? || missing {
+            continue;
+        }
+        if !any_active {
+            any_active = true;
+            ordered = required.is_sorted() && available.is_sorted();
+        }
+        if ordered {
+            while remaining.first().is_some_and(|candidate| candidate < row) {
+                remaining = &remaining[1..];
+            }
+            missing = remaining.first() != Some(row);
+        } else {
+            missing = !available.contains(row);
+        }
+    }
+    // Check available case metadata only for an active requirement. A bad
+    // case must still be reported before a missing membership.
+    if any_active {
+        for row in available {
+            is_active(&row.path)?;
+        }
+    }
+    if missing {
+        return Err(malformed());
+    }
+    Ok(())
+}
 
 impl TerminalExecution<'_> {
     pub(crate) fn execute_structural_scalar_field_store(
@@ -383,28 +425,11 @@ impl TerminalExecution<'_> {
         if !result.projected_qualifications.is_empty() {
             let types = self.structural_types();
             let cases = self.array_initialization.cases(&self.structural_cases);
-            let required_projected =
-                crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                    &types,
-                    &selected,
-                    &cases,
-                    &result.projected_qualifications,
-                )?;
-            if !required_projected.is_empty() {
-                let available_projected =
-                    crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                        &types,
-                        &selected,
-                        &cases,
-                        &selected.projected_qualifications,
-                    )?;
-                if required_projected
-                    .iter()
-                    .any(|row| !available_projected.contains(row))
-                {
-                    return Err(malformed());
-                }
-            }
+            validate_move_field_projections(
+                &result.projected_qualifications,
+                &selected.projected_qualifications,
+                |path| case_projection_in_value_is_active(&types, &selected, &cases, path),
+            )?;
         }
         let hole = StructuralRuntimePlace::from(&selected);
         let mut frontier = self.live_affine_frontier.clone();
@@ -1127,5 +1152,65 @@ impl TerminalExecution<'_> {
             self.prune_subtree(retirement)?;
         }
         storage.publish(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn projection(index: u64) -> StructuralPathQualification {
+        StructuralPathQualification {
+            path: vec![StructuralPathSegment::FixedIndex(index)],
+            domain: StructuralDomainId::new(1).unwrap(),
+        }
+    }
+
+    #[test]
+    fn field_move_checks_active_paths_and_domains_in_either_order() {
+        let mut available = [projection(1), projection(2), projection(4)];
+        let mut required = [projection(2), projection(3), projection(4)];
+        let active =
+            |path: &[StructuralPathSegment]| Ok(path != [StructuralPathSegment::FixedIndex(3)]);
+        validate_move_field_projections(&required, &available, active).unwrap();
+        assert!(matches!(
+            validate_move_field_projections(&required, &available, |_| Ok(true)),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        available.reverse();
+        validate_move_field_projections(&required, &available, active).unwrap();
+        available.reverse();
+        required.reverse();
+        validate_move_field_projections(&required, &available, active).unwrap();
+        required[0].domain = StructuralDomainId::new(2).unwrap();
+        assert!(matches!(
+            validate_move_field_projections(&required, &available, active),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+    }
+
+    #[test]
+    fn field_move_checks_available_cases_only_after_active_requirements() {
+        let available = [projection(3)];
+        let check = |path: &[StructuralPathSegment]| match path {
+            [StructuralPathSegment::FixedIndex(1)] => Ok(true),
+            [StructuralPathSegment::FixedIndex(2)] => Ok(false),
+            _ => Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "invalid case",
+            )),
+        };
+        validate_move_field_projections(&[projection(2)], &available, check).unwrap();
+        assert_eq!(
+            validate_move_field_projections(&[projection(1)], &available, check),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "invalid case"
+            ))
+        );
+        assert_eq!(
+            validate_move_field_projections(&[projection(1), projection(3)], &[], check),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "invalid case"
+            ))
+        );
     }
 }
