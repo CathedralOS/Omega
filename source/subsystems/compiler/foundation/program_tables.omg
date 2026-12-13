@@ -304,6 +304,13 @@ public data RankCompSpan [copy] {
     upper_len: u64;
 }
 
+// The original spellings remain in the source buffer until the component
+// is closed. A missing site gives no private measure to the target.
+public data CallArguments [copy] {
+    start: u64;
+    end: u64;
+}
+
 public data TermTable {
     dirty: u8; // 1 if any termination metadata/graph written (O(1) fast-path skip)
     has_terminates: [u8; 4096]; // TERM_* bitflags (indexed by DeclId 1..=4095)
@@ -312,6 +319,10 @@ public data TermTable {
     rank_arity: [u8; 4096]; // 0 = none; 1..=4 = single or tuple arity
     rank_view: [u8; 4096]; // RANK_VIEW_*
     rank_comp_first: [u16; 4096]; // First index in rank_comps[] (1-based; 0 = none)
+    // Private recursion evidence. The owner's formal is indexed by the
+    // helper parameter slot, so changing parameter order preserves identity.
+    rank_owner: [u16; 4096];
+    rank_input: [u16; 16384];
     scc_id: [u16; 4096]; // 1-based SCC ID (0 = unassigned)
     in_cycle: [u8; 4096]; // 1 if scc_size > 1 or self-edge d -> d
 
@@ -323,6 +334,7 @@ public data TermTable {
     cg_head: [u16; 4096]; // First edge index for caller DeclId (0 = none)
     caller_head: [u16; 4096]; // First incoming edge for each callee
     caller_next: [u16; 16384]; // Next incoming edge for the same callee
+    edge_arguments: [CallArguments; 16384];
     edge_from: [u16; 16384];
     edge_to: [u16; 16384];
     edge_next: [u16; 16384]; // Next outgoing edge for edge_from

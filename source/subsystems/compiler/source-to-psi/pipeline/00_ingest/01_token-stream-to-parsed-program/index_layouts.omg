@@ -8,6 +8,7 @@ use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/rank_bindings.omg as ranks;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_contracts.omg as icon;
 
@@ -4221,10 +4222,17 @@ public machine step_body_call_token(
             true -> |icor|::resolve_call_target_unqual(src, prog, caller, ns, nl),
             _ -> 0
         };
-        let ok: bool = callee == 0 || |arena|::push_call_edge(prog, caller, callee, ns) > 0;
-        match ok {
-            true -> next_i,
+        let edge: u64 = match callee > 0 {
+            true -> |arena|::push_call_edge(prog, caller, callee, ns),
             _ -> 0
+        };
+        transition {
+            callee == 0 -> next_i,
+            edge == 0 || edge >= |arena|::MAX_CALL_EDGES -> 0,
+            _ -> {
+                |ranks|::record_site(bts, base, next_i, src.length, @mutable prog.term.edge_arguments[edge]);
+                next_i
+            }
         }
     }
     machine do_colon2(
