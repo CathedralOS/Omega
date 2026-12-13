@@ -267,8 +267,7 @@ public machine idset_clear(
                 set.words[word_index] = 0u64;
                 zero_loop(set, word_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -279,7 +278,7 @@ public machine idset_contains(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word_index: u64 = id / 64u64;
+            let word_index: u64 = id >> 6u64;
             let bit_index: u64 = id & 63u64;
             (set.words[word_index] & (1u64 << bit_index)) != 0u64
         },
@@ -293,10 +292,11 @@ public machine idset_insert(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word_index: u64 = id / 64u64;
+            let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
-            let absent: bool = (set.words[word_index] & mask) == 0u64;
-            set.words[word_index] = set.words[word_index] | mask;
+            let current: u64 = set.words[word_index];
+            let absent: bool = (current & mask) == 0u64;
+            set.words[word_index] = current | mask;
             absent
         },
         _ -> false
@@ -309,10 +309,11 @@ public machine idset_remove(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word_index: u64 = id / 64u64;
+            let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
-            let present: bool = (set.words[word_index] & mask) != 0u64;
-            set.words[word_index] = set.words[word_index] & ~mask;
+            let current: u64 = set.words[word_index];
+            let present: bool = (current & mask) != 0u64;
+            set.words[word_index] = current & ~mask;
             present
         },
         _ -> false
@@ -338,8 +339,7 @@ public machine idset_union_with(
                 dst.words[word_index] = dst.words[word_index] | other.words[word_index];
                 or_loop(dst, other, word_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -393,10 +393,16 @@ public machine idset_len(
     {
         transition word_index < IDSET_WORDS {
             true -> {
-                let bits: u64 = popcount_u64(set.words[word_index]);
-                match bits <= 64u64 {
-                    true -> count_loop(set, word_index + 1u64, total + bits),
-                    _ -> total
+                let word: u64 = set.words[word_index];
+                match word == 0u64 {
+                    true -> count_loop(set, word_index + 1u64, total),
+                    _ -> {
+                        let bits: u64 = popcount_u64(word);
+                        match bits <= 64u64 {
+                            true -> count_loop(set, word_index + 1u64, total + bits),
+                            _ -> total
+                        }
+                    }
                 }
             },
             _ -> total
@@ -433,25 +439,38 @@ machine ctz_nonzero_u64(
     word: u64
 ) -> u64
     requires word != 0u64
+    ensures result < 64u64
 {
-    bit_scan(word, 0u64)
-
-    machine bit_scan(
-        rem: u64,
-        bit: u64
-    ) -> u64
-        requires bit <= 64u64
-        terminates by 64u64 - bit
-    {
-        transition bit < 64u64 {
-            true ->
-                match (rem & 1u64) != 0u64 {
-                    true -> bit,
-                    _ -> bit_scan(rem >> 1u64, bit + 1u64)
-                },
-            _ -> 64u64
-        }
-    }
+    let c32: u64 = match (word & 0xFFFF_FFFFu64) == 0u64 {
+        true -> 32u64,
+        _ -> 0u64
+    };
+    let w1: u64 = word >> c32;
+    let c16: u64 = match (w1 & 0xFFFFu64) == 0u64 {
+        true -> 16u64,
+        _ -> 0u64
+    };
+    let w2: u64 = w1 >> c16;
+    let c8: u64 = match (w2 & 0xFFu64) == 0u64 {
+        true -> 8u64,
+        _ -> 0u64
+    };
+    let w3: u64 = w2 >> c8;
+    let c4: u64 = match (w3 & 0xFu64) == 0u64 {
+        true -> 4u64,
+        _ -> 0u64
+    };
+    let w4: u64 = w3 >> c4;
+    let c2: u64 = match (w4 & 0x3u64) == 0u64 {
+        true -> 2u64,
+        _ -> 0u64
+    };
+    let w5: u64 = w4 >> c2;
+    let c1: u64 = match (w5 & 0x1u64) == 0u64 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    c32 + c16 + c8 + c4 + c2 + c1
 }
 
 // Finds the smallest member >= `start_id` by skipping zero words (`IdSet::iter`).
@@ -461,17 +480,11 @@ public machine idset_next_from(
 ) -> OptU64 {
     match start_id < IDSET_MAX_ID {
         true -> {
-            let start_word: u64 = start_id / 64u64;
+            let start_word: u64 = start_id >> 6u64;
             let start_bit: u64 = start_id & 63u64;
             let first_shifted: u64 = set.words[start_word] >> start_bit;
             match first_shifted != 0u64 {
-                true -> {
-                    let delta: u64 = ctz_nonzero_u64(first_shifted);
-                    match delta < 64u64 {
-                        true -> OptU64 { some: true, value: start_id + delta },
-                        _ -> OptU64 { some: false, value: 0u64 }
-                    }
-                },
+                true -> OptU64 { some: true, value: start_id + ctz_nonzero_u64(first_shifted) },
                 _ -> scan_words(set, start_word + 1u64)
             }
         },
@@ -489,13 +502,10 @@ public machine idset_next_from(
             true -> {
                 let word: u64 = set.words[word_index];
                 match word != 0u64 {
-                    true -> {
-                        let bit: u64 = ctz_nonzero_u64(word);
-                        match bit < 64u64 {
-                            true -> OptU64 { some: true, value: word_index * 64u64 + bit },
-                            _ -> OptU64 { some: false, value: 0u64 }
-                        }
-                    },
+                    true -> OptU64 {
+                            some: true,
+                            value: (word_index << 6u64) | ctz_nonzero_u64(word)
+                        },
                     _ -> scan_words(set, word_index + 1u64)
                 }
             },
