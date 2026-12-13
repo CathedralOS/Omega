@@ -590,14 +590,13 @@ public machine validate_case_replacement_leaf_preservation(
     }
 }
 
-// O(1) dense bitset pair mirroring `boundary_inputs/scalar_fields.rs::TypeContentsRequirements`
-// (two `IdSet` bitsets: `known` + `requiring`, with word-by-word bitwise OR union for
-// closed non-requiring subgraphs).
+// The known and requiring sets survive across walks. The visited set is scratch.
 public const CONTENTS_BITSET_LIMIT: u64 = 256u64;
 
 public data TypeContentsRequirements [copy] {
     known_words: [u64; 4];
     requiring_words: [u64; 4];
+    visited_words: [u64; 4];
 }
 
 public data TypeContentsLookup [copy] {
@@ -652,12 +651,32 @@ public machine type_contents_record(
     }
 }
 
-public machine type_contents_mark_non_requiring(
-    requirements: @mutable TypeContentsRequirements,
-    visited_words: @[u64; 4]
+// A walk that finds a required leaf can leave unproven types in visited_words.
+public machine type_contents_begin_walk(
+    requirements: @mutable TypeContentsRequirements
 ) {
-    requirements.known_words[0u64] = requirements.known_words[0u64] | visited_words[0u64];
-    requirements.known_words[1u64] = requirements.known_words[1u64] | visited_words[1u64];
-    requirements.known_words[2u64] = requirements.known_words[2u64] | visited_words[2u64];
-    requirements.known_words[3u64] = requirements.known_words[3u64] | visited_words[3u64];
+    requirements.visited_words = [0u64, 0u64, 0u64, 0u64];
+}
+
+public machine type_contents_visit(
+    requirements: @mutable TypeContentsRequirements,
+    type_id: u64
+) -> bool
+    requires type_id < CONTENTS_BITSET_LIMIT
+{
+    let word_index: u64 = type_id >> 6u64;
+    let bit_mask: u64 = 1u64 << (type_id & 63u64);
+    let previous: u64 = requirements.visited_words[word_index];
+    requirements.visited_words[word_index] = previous | bit_mask;
+    (previous & bit_mask) == 0u64
+}
+
+// Commit only after the walk exhausts the subgraph without a required leaf.
+public machine type_contents_mark_non_requiring(
+    requirements: @mutable TypeContentsRequirements
+) {
+    requirements.known_words[0u64] = requirements.known_words[0u64] | requirements.visited_words[0u64];
+    requirements.known_words[1u64] = requirements.known_words[1u64] | requirements.visited_words[1u64];
+    requirements.known_words[2u64] = requirements.known_words[2u64] | requirements.visited_words[2u64];
+    requirements.known_words[3u64] = requirements.known_words[3u64] | requirements.visited_words[3u64];
 }
