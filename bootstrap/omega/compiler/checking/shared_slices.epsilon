@@ -1230,9 +1230,26 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         }
     }
     machine unshifted() {
-        return ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, left, right, strict), guard, truth) == 1)) ||
+        transition ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, left, right, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, left, right, strict)) == 1) ||
-            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1);
+            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) {
+            true -> return 1
+            _ -> not_equal_strict()
+        }
+    }
+    machine not_equal_strict() {
+        transition (strict == 1) && (self.derived_order_depth < 4) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValuesNotEqual(state_index, left, right), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, left, right)) == 1)) {
+            true -> not_equal_prove()
+            _ -> return 0
+        }
+    }
+    machine not_equal_prove() {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, left, right, guard, truth, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
     machine ordered(a: i32, b: i32, left_cell: i32, right_cell: i32, need_strict: i32) {
         let a_slot: i32 = self.checked_slice_length_slot(a);
@@ -1249,7 +1266,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         }
     }
     machine prove_ordered(a: i32, b: i32, lcell: i32, loff: i32, rcell: i32, roff: i32, need_strict: i32) {
-        return (((a != left) || (b != right)) &&
+        transition (((a != left) || (b != right)) &&
             (self.parameter_order(source, state_index, before,
                 lcell, loff, rcell, roff, guard, truth, need_strict) == 1)) ||
             ((strict == 0) && (self.stable_predicate(state_index, left) == 1) &&
@@ -1267,7 +1284,10 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                 (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(lcell, loff, rcell, roff), guard, truth) == 1)) ||
                  (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, loff, rcell, roff)) == 1)) &&
                 (self.derived_scalar_order(source, state_index, before, a, b, guard, truth, 0) == 1)) ||
-            ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1));
+            ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1)) {
+            true -> return 1
+            _ -> not_equal_strict()
+        }
     }
 }
 
@@ -2086,9 +2106,13 @@ machine OmegaScalarCompiler::joined_match_bound_stable(
         OmegaMatchBound::Interval{minimum, maximum} -> return 1
         OmegaMatchBound::Word{low, high} -> return 1
         OmegaMatchBound::ScalarUpper{upper, strict} ->
-            return (self.immutable_integer_place(state_index, upper) == 1) || (self.interval_literal(upper) >= 0)
+            return (self.immutable_integer_place(state_index, upper) == 1) ||
+                (self.interval_literal(upper) >= 0) ||
+                (self.stable_predicate(state_index, upper) == 1)
         OmegaMatchBound::ScalarLower{lower, strict} ->
-            return (self.immutable_integer_place(state_index, lower) == 1) || (self.interval_literal(lower) >= 0)
+            return (self.immutable_integer_place(state_index, lower) == 1) ||
+                (self.interval_literal(lower) >= 0) ||
+                (self.stable_predicate(state_index, lower) == 1)
         OmegaMatchBound::SliceLength{slot, strict} ->
             return (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
                 ((slot >= 16384) && (slot < 32768) &&

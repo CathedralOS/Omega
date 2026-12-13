@@ -13717,6 +13717,272 @@ machine main() -> u8 {
     )
 
 
+def joined_bound_subrange_ceil_offset_step_weighted_diff_and_field_bounds_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Pair [copy] {
+    count: u64;
+}
+
+machine need_le(a: u64, b: u64) -> u64
+    requires a <= b
+{
+    a
+}
+
+machine need_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    a
+}
+
+machine check_joined_expr(flag: bool, r: u64) -> u64
+    requires r <= 100u64
+{
+    let x: u64 = match flag {
+        true -> {
+            let k: u64 = r;
+            k
+        },
+        false -> {
+            let k: u64 = r + 1u64;
+            k
+        }
+    };
+    need_le(x, r + 1u64)
+}
+
+machine check_values_ne(s: u64, n: u64) -> u64
+    requires s < n
+    requires n <= 100u64
+{
+    match s + 1u64 != n {
+        true -> need_lt(s + 1u64, n),
+        false -> 0u64
+    }
+}
+
+machine need_slice_bounds(s: @[u64]) -> u64
+    requires s.length >= 1u64
+    requires s.length <= 1024u64
+{
+    s[0u64]
+}
+
+machine need_slice_ceil(s: @[u64]) -> u64
+    requires s.length <= 1024u64
+{
+    s.length
+}
+
+machine check_subrange(out: @mutable [u64], n: u64) -> u64
+    requires out.length >= 1u64
+    requires out.length <= 1024u64
+    requires n <= out.length
+{
+    let a: u64 = need_slice_bounds(@out[..]);
+    let b: u64 = need_slice_ceil(@out[0u64..n]);
+    match a <= 100u64 && b <= 1024u64 {
+        true -> a + b,
+        false -> 0u64
+    }
+}
+
+machine step_offset(cursor: u64, ver: u64, limit: u64) -> u64
+    requires cursor <= limit
+    requires limit <= 100u64
+    requires ver <= cursor + 2u64
+    terminates by limit - cursor
+{
+    match cursor == limit {
+        true -> ver,
+        false -> {
+            let before: u64 = ver;
+            let next_v: u64 = match cursor % 2u64 == 0u64 {
+                true -> before,
+                false -> before + 1u64
+            };
+            step_offset(cursor + 1u64, next_v, limit)
+        }
+    }
+}
+
+machine drain_wcd(a: u64, b: u64, limit: u64) -> u64
+    requires a <= 8u64
+    requires limit <= 16u64
+    requires b <= limit
+    terminates by 17u64 * (8u64 - a) + b
+{
+    transition b == 0u64 {
+        true -> a,
+        false -> match b == 1u64 && a < 8u64 {
+            true -> drain_wcd(a + 1u64, limit, limit),
+            false -> drain_wcd(a, b - 1u64, limit)
+        }
+    }
+}
+
+machine bsearch_mid(low: u64, half: u64, n: u64) -> u64
+    requires low <= n
+    ensures result <= n
+{
+    match half < n - low {
+        true -> low + half,
+        false -> n
+    }
+}
+
+machine make_pair_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    Pair { count: s.length }
+}
+
+machine make_pair_n(n: u64) -> Pair
+    ensures result.count <= n
+{
+    Pair { count: n }
+}
+
+machine check_local_field_upper(s: @[u64]) -> u64
+    requires s.length <= 1048576u64
+{
+    let p: Pair = make_pair_slice(s);
+    p.count + 1u64
+}
+
+machine forward_local_field(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    let p: Pair = make_pair_slice(s);
+    Pair { count: p.count }
+}
+
+machine forward_scalar_to_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    make_pair_n(s.length)
+}
+
+machine main() -> u8 {
+    let j: u64 = check_joined_expr(false, 4u64);
+    let ne: u64 = check_values_ne(2u64, 5u64);
+    mutable arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let sr: u64 = check_subrange(@mutable arr[..], 2u64);
+    let of: u64 = step_offset(0u64, 1u64, 4u64);
+    let w: u64 = drain_wcd(6u64, 2u64, 2u64);
+    let mid: u64 = bsearch_mid(3u64, 2u64, 10u64);
+    let lf: u64 = check_local_field_upper(@arr[..]);
+    let p1: Pair = forward_local_field(@arr[..]);
+    let p2: Pair = forward_scalar_to_slice(@arr[..]);
+    transition (j == 5u64) && (ne == 3u64) && (sr == 12u64) &&
+        (of == 3u64) && (w == 8u64) && (mid == 5u64) &&
+        (lf == 4u64) && (p1.count == 3u64) && (p2.count == 3u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "joined-bound-mutable-upper-refused",
+            rb"machine need_le(a: u64, b: u64) -> u64 requires a <= b { a }" + b"\n"
+            + rb"machine bad(flag: bool, n: u64) -> u64 requires n <= 100u64 {" + b"\n"
+            + rb"    mutable r: u64 = n;" + b"\n"
+            + rb"    let x: u64 = match flag { true -> { let k: u64 = n + 1u64; r = 0u64; k }, false -> { r } };" + b"\n"
+            + rb"    match r <= 100u64 { true -> need_le(x, r + 1u64), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_le(x, r + 1u64)",
+        ),
+        neg_case(
+            "values-ne-missing-guard-refused",
+            rb"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }" + b"\n"
+            + rb"machine bad(s: u64, n: u64) -> u64 requires s < n && n <= 100u64 { need_lt(s + 1u64, n) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_lt(s + 1u64, n)",
+        ),
+        neg_case(
+            "subrange-missing-ceiling-refused",
+            rb"machine need_ceil(s: @[u64]) -> u64 requires s.length <= 1024u64 { s.length }" + b"\n"
+            + rb"machine bad(out: @mutable [u64]) -> u64 { need_ceil(@out[..]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_ceil(@out[..])",
+        ),
+        neg_case(
+            "subrange-partial-floor-refused",
+            rb"machine need_nonempty(s: @[u64]) -> u64 requires s.length >= 1u64 { s[0u64] }" + b"\n"
+            + rb"machine bad(out: @mutable [u64], n: u64) -> u64 requires out.length >= 1u64 && n <= out.length { need_nonempty(@out[0u64..n]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_nonempty(@out[0u64..n])",
+        ),
+        neg_case(
+            "offset-order-plus-two-step-refused",
+            rb"machine need_off(v: u64, c: u64) -> u64 requires v <= c + 2u64 { v }" + b"\n"
+            + rb"machine bad(v: u64, c: u64) -> u64 requires c < 100u64 && v <= c + 2u64 { need_off(v + 2u64, c + 1u64) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_off(v + 2u64, c + 1u64)",
+        ),
+        neg_case(
+            "wcd-unbounded-b-refused",
+            rb"machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 && b <= 20u64 terminates by 17u64 * (8u64 - a) + b { a }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "wcd-nonincreasing-a-refused",
+            rb"machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 && b <= 16u64 terminates by 17u64 * (8u64 - a) + b {" + b"\n"
+            + rb"    match b == 0u64 { true -> a, false -> bad(a, b) }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(a, b)",
+        ),
+        neg_case(
+            "sum-below-cell-wrong-limit-refused",
+            rb"machine bad(low: u64, half: u64, m: u64, n: u64) -> u64 requires low <= m ensures result <= n { match half < m - low { true -> low + half, false -> n } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result <= n",
+        ),
+        neg_case(
+            "local-field-unbounded-slice-add-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine mk(s: @[u64]) -> Pair ensures result.count <= s.length { Pair { count: s.length } }" + b"\n"
+            + rb"machine bad(s: @[u64]) -> u64 { let p: Pair = mk(s); p.count + 1u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "local-field-exit-wrong-slice-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine mk(s: @[u64]) -> Pair ensures result.count <= s.length { Pair { count: s.length } }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64]) -> Pair ensures result.count <= b.length { let p: Pair = mk(a); Pair { count: p.count } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.count <= b.length",
+        ),
+    ]
+
+    return (
+        [("joined-bound-subrange-ceil-offset-step-weighted-diff-and-field-bounds", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -13978,6 +14244,9 @@ if __name__ == "__main__":
     wm_pr86_pos, wm_pr86_neg = wide_mul_transitive_ceilings_scaled_order_converging_rank_and_bool_exits_cases()
     programs.extend(wm_pr86_pos)
     refusals.extend(wm_pr86_neg)
+    jb_pr87_pos, jb_pr87_neg = joined_bound_subrange_ceil_offset_step_weighted_diff_and_field_bounds_cases()
+    programs.extend(jb_pr87_pos)
+    refusals.extend(jb_pr87_neg)
     run_cases(__doc__, programs, refusals)
 
 

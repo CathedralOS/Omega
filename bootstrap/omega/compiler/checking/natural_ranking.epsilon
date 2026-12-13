@@ -144,8 +144,50 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let a_node: OmegaExpressionSyntax = self.parser.expressions[a_expr];
         transition a_node.kind {
             OmegaExpressionKind::Path -> weighted_param_a_path(a_node, b_expr, weight, acc_offset, kkind, orig_mul, orig_b, lit_kind, retry)
+            OmegaExpressionKind::Binary -> weighted_diff_op(self.parser.binary_expressions[a_node.payload0], b_expr, weight, acc_offset, kkind, orig_mul, orig_b, lit_kind, retry)
             _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
         }
+    }
+    machine weighted_diff_op(drow: OmegaBinaryExpressionSyntax, b_expr: i32, weight: i32, acc_offset: i32, kkind: i32,
+        orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
+        transition drow.operator {
+            OmegaBinaryOperatorKind::Subtract -> weighted_diff_const(drow.right, b_expr, weight, acc_offset, kkind,
+                self.scan_rank_bounded_int(source, state, drow.left, kkind, 1073741823),
+                orig_mul, orig_b, lit_kind, retry)
+            _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_diff_const(a_expr: i32, b_expr: i32, weight: i32, acc_offset: i32, kkind: i32,
+        c_lim: i32, orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
+        let ckind: i32 = self.literal_high;
+        transition (c_lim >= 1) && (c_lim <= 1073741823) {
+            true -> weighted_diff_slots(self.rank_param_slot(source, state, a_expr),
+                self.rank_param_slot(source, state, b_expr), weight, acc_offset, kkind, c_lim, ckind,
+                orig_mul, orig_b, lit_kind, retry)
+            _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_diff_slots(a_slot: i32, b_slot: i32, weight: i32, acc_offset: i32, kkind: i32,
+        c_lim: i32, ckind: i32, orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
+        transition (a_slot >= 0) && (b_slot >= 0) && (a_slot != b_slot) {
+            true -> weighted_diff_types(a_slot, b_slot, self.parameter_type(source, a_slot),
+                self.parameter_type(source, b_slot), weight, acc_offset, kkind, c_lim, ckind,
+                orig_mul, orig_b, lit_kind, retry)
+            _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
+        }
+    }
+    machine weighted_diff_types(a_slot: i32, b_slot: i32, akind: i32, bkind: i32, weight: i32, acc_offset: i32, kkind: i32,
+        c_lim: i32, ckind: i32, orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
+        transition (akind == bkind) && (omega_unsigned_width(akind) > 0) &&
+            ((kkind == 0) || (kkind == akind)) && ((ckind == 0) || (ckind == akind)) &&
+            ((lit_kind == 0) || (lit_kind == akind)) {
+            true -> remember_weighted_const_diff(a_slot, b_slot, weight, acc_offset, c_lim)
+            _ -> weighted_retry(orig_mul, orig_b, acc_offset, lit_kind, retry)
+        }
+    }
+    machine remember_weighted_const_diff(a_slot: i32, b_slot: i32, weight: i32, acc_offset: i32, c_lim: i32) {
+        self.rank_limit_offsets[state] = c_lim;
+        transition true { true -> remember(a_slot, 10, b_slot, weight, acc_offset) }
     }
     machine weighted_param_a_path(a_node: OmegaExpressionSyntax, b_expr: i32, weight: i32, acc_offset: i32, kkind: i32,
         orig_mul: i32, orig_b: i32, lit_kind: i32, retry: i32) {
@@ -875,7 +917,25 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             7 -> check_shifted_param(slot, kind, limit, scale, offset)
             8 -> check_weighted_pair(slot, limit, scale, offset)
             9 -> check_diff_pair(slot, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], offset)
+            10 -> check_weighted_const_diff(slot, limit, scale, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine check_weighted_const_diff(slot: i32, b_slot: i32, weight: i32, offset: i32) {
+        let pkind: i32 = self.parameter_types[slot];
+        let c_lim: i32 = self.rank_limit_offsets[state];
+        transition (weight >= 2) && (weight <= 1073741823) && (offset >= 0) && (offset <= 65535) && (c_lim >= 1) {
+            true -> check_weighted_const_diff_bounds(slot, b_slot, weight, offset, pkind, c_lim,
+                self.max_linear_rank_base(omega_unsigned_width(pkind), weight, (weight - 1) + offset))
+            _ -> reject()
+        }
+    }
+    machine check_weighted_const_diff_bounds(slot: i32, b_slot: i32, weight: i32, offset: i32, pkind: i32, c_lim: i32, max_a: i32) {
+        transition (max_a >= 0) && (c_lim <= max_a) &&
+            (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, c_lim, -1, 0) == 1) &&
+            (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) {
+            true -> return 1
+            _ -> reject()
         }
     }
     machine check_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, offset: i32) {
@@ -1074,7 +1134,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
         }
     }
     machine check_combine(current: i32, offset: i32, rkind: i32) {
-        transition rkind == 8 {
+        transition (rkind == 8) || (rkind == 10) {
             true -> combine(self.base_rank_change(source, caller, target, before, first, count, guard, truth,
                 self.parser.call_arguments[first + offset], current, rkind),
                 1, self.rank_offsets[caller], self.rank_offsets[target])
@@ -1144,7 +1204,70 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target),
             self.rank_limit_fields[target] - self.state_first_parameter(target))
+        10 -> weighted_const_diff(arg_value, entry_slot, self.rank_limits[caller], self.rank_scales[caller],
+            self.rank_limit_offsets[caller],
+            self.rank_limits[target] - self.state_first_parameter(target))
         _ -> return OmegaRankChange::Unknown
+    }
+    machine weighted_const_diff(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, target_b_offset: i32) {
+        transition (caller_b >= 0) && (weight >= 2) && (c_lim >= 1) &&
+            (self.rank_limit_offsets[target] == c_lim) &&
+            (target_b_offset >= 0) && (target_b_offset < count) &&
+            (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
+            true -> wcd_a_guard(value, caller_a, caller_b, weight, c_lim, self.parser.call_arguments[first + target_b_offset])
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_guard(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition self.guard_diff_rank(caller, target, before, first, guard, truth, 3, -1, c_lim, caller_a) {
+            1 -> weighted_pair_b_bound(weight, b_actual)
+            _ -> wcd_a_kind(value, caller_a, caller_b, weight, c_lim, b_actual)
+        }
+    }
+    machine wcd_a_kind(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> wcd_a_place(value, caller_a, caller_b, weight, b_actual)
+            OmegaCheckedValueKind::Literal -> wcd_a_lit(self.value_payloads[value], caller_a, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::ExactAddition -> wcd_a_add(self.parser.binary_expressions[self.value_payloads[value]], caller_a, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::ExactWordArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::MatchExpr -> wcd_a_match(caller_a, weight, c_lim, b_actual)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_place(value: i32, caller_a: i32, caller_b: i32, weight: i32, b_actual: i32) {
+        transition self.entry_rank_operand(value, caller_a) {
+            1 -> return self.base_rank_change(source, caller, target, before, first, count,
+                guard, truth, b_actual, caller_b, 0)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_lit(lit: i32, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition (lit > 0) && (lit <= c_lim) &&
+            (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, lit - 1, guard, truth) == 1) {
+            true -> weighted_pair_b_bound(weight, b_actual)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_word(row: OmegaBinaryExpressionSyntax, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> wcd_a_add(row, caller_a, weight, c_lim, b_actual)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_add(row: OmegaBinaryExpressionSyntax, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_a, guard, truth, 1, 0) == 1) &&
+            (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
+            true -> weighted_pair_b_bound(weight, b_actual)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine wcd_a_match(caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+        transition (self.rank_at_least_entry(source, caller, before, actual, caller_a, guard, truth, 1, 0) == 1) &&
+            (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
+            true -> weighted_pair_b_bound(weight, b_actual)
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, t_hi1_off: i32, t_lo2_off: i32, t_hi2_off: i32) {
         transition (hi1 >= 0) && (lo2 >= 0) && (hi2 >= 0) &&

@@ -1185,6 +1185,28 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaCheckedValueKind::ForwardedReference -> proved_order(index,
                 self.prove_word_place(source, state_index, before, self.value_payloads[argument],
                     8, -1, 64, bound.maximum, bound.ceiling_high, guard, truth))
+            OmegaCheckedValueKind::SliceSubrange -> upper_subrange(index, bound, argument, self.slice_subranges[argument])
+            _ -> upper_known_slice(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine upper_subrange(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition sub.backing {
+            OmegaSliceBacking::Descriptor{slot} -> upper_subrange_slot(index, bound, argument, sub, slot)
+            _ -> upper_subrange_end(index, bound, argument, sub)
+        }
+    }
+    machine upper_subrange_slot(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange, slot: i32) {
+        transition self.prove_word_place(source, state_index, before, slot, 8, -1, 64,
+            bound.maximum, bound.ceiling_high, guard, truth) {
+            1 -> requirement(index + 1)
+            _ -> upper_subrange_end(index, bound, argument, sub)
+        }
+    }
+    machine upper_subrange_end(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (sub.end >= 0) &&
+            (self.prove_word_ceiling(source, state_index, before, sub.end,
+                bound.maximum, bound.ceiling_high, guard, truth) == 1) {
+            true -> requirement(index + 1)
             _ -> upper_known_slice(index, bound, self.known_slice_length(source, argument))
         }
     }
@@ -1280,6 +1302,45 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::ForwardedReference -> forward(index, bound, self.value_payloads[argument])
+            OmegaCheckedValueKind::SliceSubrange -> length_subrange(index, bound, argument, self.slice_subranges[argument])
+            _ -> known(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine length_subrange(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (sub.end < 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) {
+            true -> length_subrange_full(index, bound, argument, sub.backing)
+            _ -> length_subrange_upper(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_full(index: i32, bound: OmegaEntryBound, argument: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forward(index, bound, slot)
+            _ -> known(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine length_subrange_upper(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition bound.minimum <= 0 {
+            true -> length_subrange_backing(index, bound, argument, sub)
+            _ -> known(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine length_subrange_backing(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition sub.backing {
+            OmegaSliceBacking::Descriptor{slot} -> length_subrange_slot(index, bound, argument, sub, slot)
+            _ -> length_subrange_end(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_slot(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange, slot: i32) {
+        transition self.prove_place_bound(source, state_index, before, slot, 8, -1, 64,
+            bound.minimum, bound.maximum, guard, truth) {
+            1 -> requirement(index + 1)
+            _ -> length_subrange_end(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_end(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (bound.maximum >= 0) && (sub.end >= 0) &&
+            (self.prove_bound(source, state_index, before, sub.end, 0, bound.maximum, guard, truth) == 1) {
+            true -> requirement(index + 1)
             _ -> known(index, bound, self.known_slice_length(source, argument))
         }
     }
@@ -1891,7 +1952,7 @@ machine OmegaScalarCompiler::prove_offset_order(
             ((llit >= 0) && (rlit >= 0) && (rlit <= 2147483647 - shift) && (llit <= rlit + shift)) ||
             (self.prove_actual_scalar_order(source, state_index, before, left_arg, right_arg, guard, truth, 0) == 1) {
             true -> return 1
-            _ -> inherited(self.ordered_scalar_cell(source, state_index, before, left_arg, 1, 1),
+            _ -> inherited(self.ordered_scalar_cell(source, state_index, before, self.immutable_value_source(left_arg), 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, right_arg, 1, 1))
         }
     }
@@ -1901,30 +1962,82 @@ machine OmegaScalarCompiler::prove_offset_order(
             (self.preserve_entry_place(state_index, before, rcell, 0) == 1) &&
             (self.entry_offset_order_holds(state_index, lcell, rcell, shift) == 1) {
             true -> return 1
-            _ -> left_sum(self.immutable_value_source(left_arg))
+            _ -> left_sum(lcell, self.immutable_value_source(left_arg))
         }
     }
-    machine left_sum(lval: i32) {
+    machine left_sum(lcell: i32, lval: i32) {
         transition self.value_kinds[lval] {
-            OmegaCheckedValueKind::ExactAddition -> add_check(self.parser.binary_expressions[self.value_payloads[lval]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> word_check(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> word_check(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            OmegaCheckedValueKind::ExactAddition -> add_check(lcell, lval, self.parser.binary_expressions[self.value_payloads[lval]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_check(lcell, lval, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_check(lcell, lval, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_left(self.parser.expressions[lval])
+            _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
+        }
+    }
+    machine match_left(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            (self.prove_offset_order(source, state_index, before, row.payload1, right_arg, shift, guard, truth) == 1) {
+            true -> match_left_next(row.payload0)
             _ -> return 0
         }
     }
-    machine word_check(row: OmegaBinaryExpressionSyntax) {
+    machine match_left_next(idx: i32) {
+        transition idx >= 0 {
+            true -> match_left_arm(self.parser.match_arms[idx])
+            _ -> return 1
+        }
+    }
+    machine match_left_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_offset_order(source, state_index, before, choice.value, right_arg, shift, guard, truth) {
+            1 -> match_left_next(choice.next_arm)
+            _ -> return 0
+        }
+    }
+    machine word_check(lcell: i32, lval: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> add_check(row)
-            _ -> return 0
+            OmegaBinaryOperatorKind::Add -> add_check(lcell, lval, row)
+            _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
         }
     }
-    machine add_check(row: OmegaBinaryExpressionSyntax) {
+    machine add_check(lcell: i32, lval: i32, row: OmegaBinaryExpressionSyntax) {
         let kr: i32 = self.interval_literal(row.right);
         let kl: i32 = self.interval_literal(row.left);
-        return ((kr >= 0) && (kr <= shift) &&
+        transition ((kr >= 0) && (kr <= shift) &&
                 (self.prove_actual_scalar_order(source, state_index, before, row.left, right_arg, guard, truth, 0) == 1)) ||
                ((kl >= 0) && (kl <= shift) &&
-                (self.prove_actual_scalar_order(source, state_index, before, row.right, right_arg, guard, truth, 0) == 1));
+                (self.prove_actual_scalar_order(source, state_index, before, row.right, right_arg, guard, truth, 0) == 1)) {
+            true -> return 1
+            _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
+        }
+    }
+    machine step_check(lcell: i32, lval: i32, r_base: i32) {
+        transition self.order_shift(right_arg, r_base) == 1 {
+            true -> step_right_cell(lcell, lval, self.ordered_scalar_cell(source, state_index, before, self.immutable_value_source(r_base), 1, 1))
+            _ -> return 0
+        }
+    }
+    machine step_right_cell(lcell: i32, lval: i32, rb_cell: i32) {
+        transition (rb_cell >= 0) && (self.preserve_entry_place(state_index, before, rb_cell, 0) == 1) {
+            true -> step_left_unchanged(lcell, lval, rb_cell)
+            _ -> return 0
+        }
+    }
+    machine step_left_unchanged(lcell: i32, lval: i32, rb_cell: i32) {
+        transition (lcell >= 0) && (self.preserve_entry_place(state_index, before, lcell, 0) == 1) &&
+            (self.entry_offset_order_holds(state_index, lcell, rb_cell, shift) == 1) {
+            true -> return 1
+            _ -> step_left_shifted(lval, rb_cell, self.shifted_order_base(lval))
+        }
+    }
+    machine step_left_shifted(lval: i32, rb_cell: i32, l_base: i32) {
+        transition self.order_shift(lval, l_base) == 1 {
+            true -> step_left_cell(rb_cell, self.ordered_scalar_cell(source, state_index, before, self.immutable_value_source(l_base), 1, 1))
+            _ -> return 0
+        }
+    }
+    machine step_left_cell(rb_cell: i32, lb_cell: i32) {
+        return (lb_cell >= 0) && (self.preserve_entry_place(state_index, before, lb_cell, 0) == 1) &&
+            (self.entry_offset_order_holds(state_index, lb_cell, rb_cell, shift) == 1);
     }
 }
 
