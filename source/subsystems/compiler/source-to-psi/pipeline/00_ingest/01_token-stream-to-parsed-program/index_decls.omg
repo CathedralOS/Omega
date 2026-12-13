@@ -9,7 +9,7 @@ use pipeline/00_ingest/01_token-stream-to-parsed-program/rank_bindings.omg as ra
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_layouts.omg as ilay;
 
-// Standalone acyclic helper for scanning one `case <Name>[; | (f: T, ...); | { f: T; ... }]` -> next_tok (0 = fail).
+// Scan one case, consuming its trailing semicolon only when present.
 machine scan_one_variant(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -46,6 +46,7 @@ machine scan_one_variant(
     {
         transition {
             k_after == |lex|::TOK_SEMI -> emit_v(ts, n_idx, p_idx + 1, tag_val, 0, 0, prog),
+            k_after == |lex|::TOK_CASE || k_after == |lex|::TOK_HASH || k_after == |lex|::TOK_RBRACE -> emit_v(ts, n_idx, p_idx, tag_val, 0, 0, prog),
             k_after == |lex|::TOK_LPAREN -> do_paren(src, ts, n_idx, p_idx + 1, tag_val, first_f, prog),
             k_after == |lex|::TOK_LBRACE -> do_brace(ts, n_idx, p_idx + 1, tag_val, first_f, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, p_idx))
@@ -1083,7 +1084,7 @@ public machine scan_data(
             kind == |lex|::TOK_COLON && token < 4089 && |icor|::tok_kind(ts, token + 1) == |lex|::TOK_DATA && |icor|::tok_kind(ts, token + 2) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, token + 3) == |lex|::TOK_LBRACE && |icor|::tok_kind(ts, token + 4) == |lex|::TOK_CASE && prog.variant_count < |arena|::MAX_VARIANTS - 1 -> {
                 let first_variant: u64 = prog.variant_count + 1;
                 let after: u64 = variants(src, ts, token + 4, token + 2, |arena|::FLAG_IS_SUM, first_variant, 0, false, 0, 0, 0, 0, 0, 0, prog);
-                transition after > token && |icor|::tok_kind(ts, after) == |lex|::TOK_SEMI {
+                transition after > token {
                     true -> index_inline_sums(src, ts, after, prog),
                     _ -> false
                 }
@@ -1438,6 +1439,27 @@ public machine scan_data(
         }
     }
 
+    // At top level an optional semicolon may be followed directly by the
+    // next field. Leave its name or identity for the existing field parser.
+    machine field_end(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        kind: u16
+    ) -> bool
+        requires cur < |lex|::TOK_LAST
+    {
+        transition {
+            kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_HASH -> true,
+            |icor|::is_name_tok(kind) -> {
+                let next: u16 = |icor|::tok_kind(ts, cur + 1);
+                next == |lex|::TOK_COLON || next == |lex|::TOK_HASH || (next == |lex|::TOK_LBRACKET && cur < 4091 && |icor|::is_erased_attr_at(src, ts, cur + 1)
+                    && |icor|::tok_kind(ts, cur + 4) == |lex|::TOK_COLON)
+            },
+            _ -> false
+        }
+    }
+
     machine f_scan_ty(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -1466,9 +1488,10 @@ public machine scan_data(
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && k == |lex|::TOK_SEMI && cur > ty_start && cur < |lex|::TOK_LAST ->
+            depth == 0 && cur > ty_start && cur < |lex|::TOK_LAST && field_end(src, ts, cur, k) ->
                 field_push(src, ts, f_idx, ty_start, cur, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LBRACE) && depth < 16 && cur < |lex|::TOK_LAST ->
+            depth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_COMMA || k == |lex|::TOK_COLON) -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur)),
+            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LBRACE) && depth < |lex|::TOK_CAP && cur < |lex|::TOK_LAST ->
                 f_scan_ty(
                     src,
                     ts,
@@ -1569,7 +1592,7 @@ public machine scan_data(
         ts: @|lex|::TokenStream,
         f_idx: u64,
         ty_start: u64,
-        semi_i: u64,
+        end_i: u64,
         mfl: u8,
         has_sid: u8,
         sid_val: u64,
@@ -1585,38 +1608,20 @@ public machine scan_data(
         gpc: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires f_idx < 4086, ty_start < 4094, semi_i > ty_start, semi_i < |lex|::TOK_LAST, m_cnt < |arena|::MAX_MEMBERS
+        requires f_idx < 4086, ty_start < 4094, end_i > ty_start, end_i < |lex|::TOK_LAST, m_cnt < |arena|::MAX_MEMBERS
         terminates?
     {
         let f_s: u64 = ts.tokens[f_idx].start;
         let f_l: u64 = ts.tokens[f_idx].len;
         let t_s: u64 = |icor|::tok_start(ts, ty_start);
-        let t_e: u64 = |icor|::tok_end(ts, semi_i - 1);
+        let t_e: u64 = |icor|::tok_end(ts, end_i - 1);
+        let next: u64 = match |icor|::tok_kind(ts, end_i) == |lex|::TOK_SEMI {
+            true -> end_i + 1,
+            _ -> end_i
+        };
         transition t_e >= t_s {
             true ->
-                do_member(
-                    src,
-                    ts,
-                    semi_i + 1,
-                    mfl,
-                    has_sid,
-                    sid_val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    f_s,
-                    f_l,
-                    t_s,
-                    t_e - t_s,
-                    prog
-                ),
+                do_member(src, ts, next, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, f_s, f_l, t_s, t_e - t_s, prog),
             _ -> |icor|::fail_zero(prog, f_s)
         }
     }
