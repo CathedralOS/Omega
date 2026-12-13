@@ -527,6 +527,7 @@ machine reset_program_ex(
     match !keep_deps {
         true -> {
             prog.psi_optimizations = 0;
+            prog.remainder_mask = false;
         },
         _ -> {}
     };

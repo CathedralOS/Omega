@@ -27,6 +27,14 @@ public machine psi_passes(
     (|selections|::opt_selections_psi_mask(|selections|::OptimizationSelections { mask: mask }) >> 1u16) as u32
 }
 
+// Target rules use global catalog bits, not the compact Psi pass indices.
+public machine remainder_mask(
+    authored: u64,
+    disabled: u64
+) -> bool {
+    (authored & ~disabled & |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)) != 0
+}
+
 // Keep support separate from name recognition. Other known rules can
 // still be explicitly disabled without ever entering an execution stage.
 public machine supported(

@@ -2210,7 +2210,7 @@ machine emit_a64_inst(
                 _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 3, out)
             }, // OP_MUL_TRAP
         20 -> emit_bin(ir, plan, pc, inst, 4, out), // OP_DIV_TRAP
-        21 -> emit_mod(ir, plan, pc, inst, out), // OP_MOD_TRAP
+        21 -> emit_mod(prog, ir, plan, pc, inst, out), // OP_MOD_TRAP
         22 -> emit_bin(ir, plan, pc, inst, 5, out), // OP_BIT_AND
         23 -> emit_bin(ir, plan, pc, inst, 6, out), // OP_BIT_OR
         28 -> emit_bin(ir, plan, pc, inst, 5, out), // OP_LOG_AND
@@ -3379,6 +3379,7 @@ machine emit_a64_inst(
         }
     }
     machine emit_mod(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
@@ -3404,7 +3405,7 @@ machine emit_a64_inst(
             true -> true,
             _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out)
         };
-        let mod_k: u32 = match inst.imm == 0 && !|psi|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
+        let mod_k: u32 = match prog.remainder_mask && inst.imm == 0 && !|psi|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
             true -> |ra|::pow2_log2_u64(|ra|::val_const_bits(ir, plan, inst.arg1)),
             _ -> 64
         };
