@@ -99,8 +99,7 @@ public machine plan_push_symbols(
                 plan.symbols[start + element_index] = items[element_index];
                 copy_symbols(plan, items, start, element_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -129,8 +128,7 @@ public machine plan_set_product_selected(
         true -> {
             plan.machines[machine_index].product_selected = selected;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -182,20 +180,143 @@ machine sym_span_contains(
     }
 }
 
-public machine plan_called_machine_idx(
-    plan: @ProofApplicationPlan,
+public machine plan_machines_sorted_by_id(
+    plan: @ProofApplicationPlan
+) -> bool {
+    let count: u64 = plan.machine_count;
+    match count <= MAX_MACHINES {
+        false -> false,
+        _ -> {
+            transition count > 1u64 {
+                true -> check_order(plan, count, 1u64),
+                _ -> true
+            }
+        }
+    }
+
+    machine check_order(
+        plan: @ProofApplicationPlan,
+        count: u64,
+        machine_index: u64
+    ) -> bool
+        requires count <= MAX_MACHINES && machine_index >= 1u64 && machine_index <= count
+        terminates by count - machine_index
+    {
+        transition machine_index < count {
+            true ->
+                match plan.machines[machine_index - 1u64].machine_id <= plan.machines[machine_index].machine_id {
+                    true -> check_order(plan, count, machine_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lower_bound_plan_machine(
+    rows: @[ProofApplicationMachine],
+    row_count: u64,
     symbol: u32
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    match row_count == 0u64 {
+        true -> 0u64,
+        _ ->
+            match symbol <= rows[0u64].machine_id {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = row_count - 1u64;
+                    match symbol > rows[last_index].machine_id {
+                        true -> row_count,
+                        _ ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> binary_search(rows, row_count, symbol, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine binary_search(
+        rows: @[ProofApplicationMachine],
+        row_count: u64,
+        symbol: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
+        ensures result <= row_count
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= row_count - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match rows[middle_index].machine_id < symbol {
+                            true -> binary_search(rows, row_count, symbol, middle_index + 1u64, tail_span - 1u64),
+                            _ -> binary_search(rows, row_count, symbol, low_index, half_span)
+                        }
+                    },
+                    _ -> low_index
+                }
+            },
+            _ -> low_index
+        }
+    }
+}
+
+machine plan_called_machine_idx_with_order(
+    plan: @ProofApplicationPlan,
+    symbol: u32,
+    machines_sorted: bool
 ) -> u64 {
     let count: u64 = plan.machine_count;
     match count <= MAX_MACHINES {
         true -> {
-            let direct: u64 = find_direct(plan, symbol, count, 0u64);
+            let direct: u64 = match machines_sorted {
+                true -> {
+                    let start_index: u64 = lower_bound_plan_machine(@plan.machines[..], count, symbol);
+                    find_direct_sorted(plan, symbol, count, start_index)
+                },
+                _ -> find_direct(plan, symbol, count, 0u64)
+            };
             match direct < count {
                 true -> direct,
                 _ -> find_by_state(plan, symbol, count, 0u64)
             }
         },
         _ -> MAX_MACHINES
+    }
+
+    machine find_direct_sorted(
+        plan: @ProofApplicationPlan,
+        symbol: u32,
+        count: u64,
+        machine_index: u64
+    ) -> u64
+        requires count <= MAX_MACHINES && machine_index <= count
+        terminates by count - machine_index
+    {
+        transition machine_index < count {
+            true -> {
+                let row: ProofApplicationMachine = plan.machines[machine_index];
+                match row.machine_id == symbol {
+                    true ->
+                        match row.product_selected {
+                            true -> machine_index,
+                            _ -> find_direct_sorted(plan, symbol, count, machine_index + 1u64)
+                        },
+                    _ -> MAX_MACHINES
+                }
+            },
+            _ -> MAX_MACHINES
+        }
     }
 
     machine find_direct(
@@ -239,6 +360,13 @@ public machine plan_called_machine_idx(
             _ -> MAX_MACHINES
         }
     }
+}
+
+public machine plan_called_machine_idx(
+    plan: @ProofApplicationPlan,
+    symbol: u32
+) -> u64 {
+    plan_called_machine_idx_with_order(plan, symbol, false)
 }
 
 public data OptDecl [copy] {
@@ -746,8 +874,7 @@ public machine graph_push_bindings(
                 g.bindings[start + binding_index] = items[binding_index];
                 copy_loop(g, items, start, binding_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -780,8 +907,7 @@ public machine graph_push_calls(
                 g.calls[start + call_index] = items[call_index];
                 copy_loop(g, items, start, call_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -814,8 +940,7 @@ public machine graph_push_cleanup(
                 g.cleanup[start + cleanup_index] = items[cleanup_index];
                 copy_loop(g, items, start, cleanup_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -835,13 +960,115 @@ public machine graph_add_machine(
     }
 }
 
-machine graph_find_machine(
-    g: @ProofCallGraph,
+public machine graph_machines_sorted_by_id(
+    g: @ProofCallGraph
+) -> bool {
+    let count: u64 = g.machine_count;
+    match count <= MAX_MACHINES {
+        false -> false,
+        _ -> {
+            transition count > 1u64 {
+                true -> check_order(g, count, 1u64),
+                _ -> true
+            }
+        }
+    }
+
+    machine check_order(
+        g: @ProofCallGraph,
+        count: u64,
+        machine_index: u64
+    ) -> bool
+        requires count <= MAX_MACHINES && machine_index >= 1u64 && machine_index <= count
+        terminates by count - machine_index
+    {
+        transition machine_index < count {
+            true ->
+                match g.machines[machine_index - 1u64].machine_id <= g.machines[machine_index].machine_id {
+                    true -> check_order(g, count, machine_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lower_bound_graph_machine(
+    rows: @[ProofCallMachine],
+    row_count: u64,
     machine_id: u32
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    match row_count == 0u64 {
+        true -> 0u64,
+        _ ->
+            match machine_id <= rows[0u64].machine_id {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = row_count - 1u64;
+                    match machine_id > rows[last_index].machine_id {
+                        true -> row_count,
+                        _ ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> binary_search(rows, row_count, machine_id, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine binary_search(
+        rows: @[ProofCallMachine],
+        row_count: u64,
+        machine_id: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
+        ensures result <= row_count
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= row_count - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match rows[middle_index].machine_id < machine_id {
+                            true -> binary_search(rows, row_count, machine_id, middle_index + 1u64, tail_span - 1u64),
+                            _ -> binary_search(rows, row_count, machine_id, low_index, half_span)
+                        }
+                    },
+                    _ -> low_index
+                }
+            },
+            _ -> low_index
+        }
+    }
+}
+
+machine graph_find_machine_with_order(
+    g: @ProofCallGraph,
+    machine_id: u32,
+    machines_sorted: bool
 ) -> u64 {
     let count: u64 = g.machine_count;
     match count <= MAX_MACHINES {
-        true -> scan(g, machine_id, count, 0u64),
+        true ->
+            match machines_sorted {
+                true -> {
+                    let start_index: u64 = lower_bound_graph_machine(@g.machines[..], count, machine_id);
+                    match start_index < count && g.machines[start_index].machine_id == machine_id {
+                        true -> start_index,
+                        _ -> MAX_MACHINES
+                    }
+                },
+                _ -> scan(g, machine_id, count, 0u64)
+            },
         _ -> MAX_MACHINES
     }
 
@@ -926,11 +1153,20 @@ machine bindings_equal(
     left_span: SymSpan,
     right_span: SymSpan
 ) -> bool {
-    mutable stack_left: [SymSpan; 32];
-    mutable stack_right: [SymSpan; 32];
-    stack_left[0] = left_span;
-    stack_right[0] = right_span;
-    pop_loop(ws, @mutable stack_left, @mutable stack_right, 1u64, 1024u64)
+    match left_span.len != right_span.len {
+        true -> false,
+        _ ->
+            match left_span.len == 0u32 || left_span.start == right_span.start {
+                true -> true,
+                _ -> {
+                    mutable stack_left: [SymSpan; 32];
+                    mutable stack_right: [SymSpan; 32];
+                    stack_left[0] = left_span;
+                    stack_right[0] = right_span;
+                    pop_loop(ws, @mutable stack_left, @mutable stack_right, 1u64, 1024u64)
+                }
+            }
+    }
 
     machine compare_level(
         ws: @WalkWorkspace,
@@ -1063,11 +1299,16 @@ machine find_binding_in_span(
     binding_span: SymSpan,
     parameter: u32
 ) -> u64 {
-    let start: u64 = binding_span.start as u64;
-    let span_length: u64 = binding_span.len as u64;
-    match start <= MAX_RT_BINDINGS && span_length <= MAX_RT_BINDINGS - start {
-        true -> scan(ws, start, span_length, parameter, 0u64),
-        _ -> MAX_RT_BINDINGS
+    match binding_span.len == 0u32 {
+        true -> MAX_RT_BINDINGS,
+        _ -> {
+            let start: u64 = binding_span.start as u64;
+            let span_length: u64 = binding_span.len as u64;
+            match start <= MAX_RT_BINDINGS && span_length <= MAX_RT_BINDINGS - start {
+                true -> scan(ws, start, span_length, parameter, 0u64),
+                _ -> MAX_RT_BINDINGS
+            }
+        }
     }
 
     machine scan(
@@ -1203,22 +1444,19 @@ machine resolve_static_bindings(
                         let next_measure: u64 = next_remaining_capacity * 33u64 + next_work_len;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, next_work_len, next_remaining_capacity, next_measure),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
                     _ -> {
                         let next_measure: u64 = remaining_capacity * 33u64 + top_index;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, top_index, remaining_capacity, next_measure),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1235,11 +1473,9 @@ machine push_unique_call(
                     ws.calls[call_count] = symbol;
                     ws.call_len = call_count + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1255,11 +1491,9 @@ machine push_unique_machine(
                     ws.machines[machine_count] = symbol;
                     ws.machine_len = machine_count + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1273,8 +1507,7 @@ machine push_pending(
             ws.pending[pending_count] = app;
             ws.pending_len = pending_count + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1288,8 +1521,7 @@ machine push_edge(
             ws.invocations[edge_count] = edge;
             ws.invocation_len = edge_count + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1382,22 +1614,47 @@ public machine walk_applications_with_mode(
     collect_details: bool
 ) {
     let providers_sorted: bool = providers_sorted_by_requirement(provider_edges);
+    let plan_machines_sorted: bool = plan_machines_sorted_by_id(plan);
+    let graph_machines_sorted: bool = graph_machines_sorted_by_id(graph);
     let initial_visited: u64 = ws.visited_len;
     let initial_pending: u64 = ws.pending_len;
     match initial_visited <= MAX_APPS && initial_pending <= MAX_APPS {
         true -> {
             let initial_remaining_visits: u64 = MAX_APPS - initial_visited;
             let initial_measure: u64 = initial_remaining_visits * 257u64 + initial_pending;
-            work_loop(plan, graph, ws, provider_edges, providers_sorted, collect_details, initial_remaining_visits, initial_pending, initial_measure);
+            work_loop(
+                plan,
+                graph,
+                ws,
+                provider_edges,
+                providers_sorted,
+                plan_machines_sorted,
+                graph_machines_sorted,
+                collect_details,
+                0u64,
+                initial_remaining_visits,
+                initial_pending,
+                initial_measure
+            );
             match collect_details {
-                true -> normalize_edges(plan, ws),
-                _ -> {
-                }
+                true -> normalize_edges(plan, ws, plan_machines_sorted),
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
+
+    machine callable_with_order(
+        plan: @ProofApplicationPlan,
+        symbol: u32,
+        plan_machines_sorted: bool
+    ) -> OptDecl {
+        let machine_index: u64 = plan_called_machine_idx_with_order(plan, symbol, plan_machines_sorted);
+        match machine_index < plan.machine_count && machine_index < MAX_MACHINES {
+            true -> OptDecl { found: true, decl: plan.machines[machine_index].machine_id },
+            _ -> OptDecl { found: false, decl: 0u32 }
+        }
+    }
 
     machine emit_provider_target(
         ws: @mutable WalkWorkspace,
@@ -1421,8 +1678,7 @@ public machine walk_applications_with_mode(
                         static_delegation: false
                     }
                 ),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1457,12 +1713,10 @@ public machine walk_applications_with_mode(
                             emit_provider_target(ws, source, call_ordinal, edge.realization, collect_details);
                             scan_sorted(ws, source, call_ordinal, provider_edges, candidate, collect_details, edge_index + 1u64)
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1476,39 +1730,36 @@ public machine walk_applications_with_mode(
         call_ordinal: u32,
         provider_edges: @[ProviderEdge],
         providers_sorted: bool,
+        plan_machines_sorted: bool,
         collect_details: bool
     ) {
         match provider_edges.length > 0u64 {
             true -> {
-                let requirement_machine: OptDecl = plan_callable(plan, callee);
+                let requirement_machine: OptDecl = callable_with_order(plan, callee, plan_machines_sorted);
                 match providers_sorted {
                     true -> {
                         emit_providers_for_candidate_sorted(ws, source, call_ordinal, provider_edges, callee, collect_details);
                         let has_distinct_requirement_machine: bool = requirement_machine.found && requirement_machine.decl != callee;
                         match has_distinct_requirement_machine {
                             true -> emit_providers_for_candidate_sorted(ws, source, call_ordinal, provider_edges, requirement_machine.decl, collect_details),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let state_is_distinct: bool = call.state != callee && (!has_distinct_requirement_machine || call.state != requirement_machine.decl);
                         match state_is_distinct {
                             true -> emit_providers_for_candidate_sorted(ws, source, call_ordinal, provider_edges, call.state, collect_details),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let operator_is_distinct: bool = call.operator != callee && (!has_distinct_requirement_machine || call.operator != requirement_machine.decl)
                             && call.operator != call.state;
                         match operator_is_distinct {
                             true -> emit_providers_for_candidate_sorted(ws, source, call_ordinal, provider_edges, call.operator, collect_details),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ -> scan_linear(ws, source, call, callee, requirement_machine, call_ordinal, provider_edges, collect_details, 0u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine scan_linear(
@@ -1532,13 +1783,11 @@ public machine walk_applications_with_mode(
                         || edge.requirement == call.state || edge.requirement == call.operator;
                     match matches_requirement {
                         true -> emit_provider_target(ws, source, call_ordinal, edge.realization, collect_details),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     scan_linear(ws, source, call, callee, requirement_machine, call_ordinal, provider_edges, collect_details, edge_index + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1552,6 +1801,7 @@ public machine walk_applications_with_mode(
         call_count: u64,
         provider_edges: @[ProviderEdge],
         providers_sorted: bool,
+        plan_machines_sorted: bool,
         collect_details: bool,
         call_index: u64
     )
@@ -1566,8 +1816,7 @@ public machine walk_applications_with_mode(
                         push_unique_call(ws, call.state);
                         push_unique_call(ws, call.operator);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let selected_index: u64 = find_binding_in_span(ws, app.bindings, call.binder);
                 let static_delegation: bool = selected_index < MAX_RT_BINDINGS;
@@ -1597,15 +1846,36 @@ public machine walk_applications_with_mode(
                                 static_delegation: static_delegation
                             }
                         ),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_pending(ws, invoked);
-                emit_providers(plan, ws, app, call, invoked.machine_id, call_index as u32, provider_edges, providers_sorted, collect_details);
-                process_calls(plan, graph, ws, app, call_start, call_count, provider_edges, providers_sorted, collect_details, call_index + 1u64)
+                emit_providers(
+                    plan,
+                    ws,
+                    app,
+                    call,
+                    invoked.machine_id,
+                    call_index as u32,
+                    provider_edges,
+                    providers_sorted,
+                    plan_machines_sorted,
+                    collect_details
+                );
+                process_calls(
+                    plan,
+                    graph,
+                    ws,
+                    app,
+                    call_start,
+                    call_count,
+                    provider_edges,
+                    providers_sorted,
+                    plan_machines_sorted,
+                    collect_details,
+                    call_index + 1u64
+                )
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1640,14 +1910,12 @@ public machine walk_applications_with_mode(
                                 static_delegation: false
                             }
                         ),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_pending(ws, target);
                 process_cleanup(graph, ws, app, cleanup_start, cleanup_count, collect_details, cleanup_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1682,14 +1950,12 @@ public machine walk_applications_with_mode(
                                 static_delegation: false
                             }
                         ),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_pending(ws, target);
                 process_dynamic(plan, ws, app, dynamic_start, dynamic_count, collect_details, dynamic_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1699,7 +1965,10 @@ public machine walk_applications_with_mode(
         ws: @mutable WalkWorkspace,
         provider_edges: @[ProviderEdge],
         providers_sorted: bool,
+        plan_machines_sorted: bool,
+        graph_machines_sorted: bool,
         collect_details: bool,
+        seen_machines_mask: u64,
         remaining_visits: u64,
         pending_len: u64,
         measure: u64
@@ -1716,10 +1985,9 @@ public machine walk_applications_with_mode(
                         ws.pending_len = top_index;
                         match collect_details {
                             true -> push_unique_call(ws, raw_app.machine_id),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
-                        let machine_index: u64 = plan_called_machine_idx(plan, raw_app.machine_id);
+                        let machine_index: u64 = plan_called_machine_idx_with_order(plan, raw_app.machine_id, plan_machines_sorted);
                         match machine_index < plan.machine_count && machine_index < MAX_MACHINES {
                             true -> {
                                 let machine_row: ProofApplicationMachine = plan.machines[machine_index];
@@ -1731,8 +1999,15 @@ public machine walk_applications_with_mode(
                                     true -> {
                                         ws.visited[ws.visited_len] = app;
                                         ws.visited_len = ws.visited_len + 1u64;
-                                        push_unique_machine(ws, machine_row.machine_id);
-                                        let graph_index: u64 = graph_find_machine(graph, machine_row.machine_id);
+                                        let machine_bit: u64 = 1u64 << machine_index;
+                                        let next_seen_machines_mask: u64 = match (seen_machines_mask & machine_bit) == 0u64 {
+                                            true -> {
+                                                push_unique_machine(ws, machine_row.machine_id);
+                                                seen_machines_mask | machine_bit
+                                            },
+                                            _ -> seen_machines_mask
+                                        };
+                                        let graph_index: u64 = graph_find_machine_with_order(graph, machine_row.machine_id, graph_machines_sorted);
                                         match graph_index < graph.machine_count && graph_index < MAX_MACHINES {
                                             true -> {
                                                 let graph_row: ProofCallMachine = graph.machines[graph_index];
@@ -1749,29 +2024,26 @@ public machine walk_applications_with_mode(
                                                             call_count,
                                                             provider_edges,
                                                             providers_sorted,
+                                                            plan_machines_sorted,
                                                             collect_details,
                                                             0u64
                                                         ),
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 };
                                                 let cleanup_start: u64 = graph_row.cleanup.start as u64;
                                                 let cleanup_count: u64 = graph_row.cleanup.len as u64;
                                                 match cleanup_start <= MAX_CLEANUP && cleanup_count <= MAX_CLEANUP - cleanup_start {
                                                     true -> process_cleanup(graph, ws, app, cleanup_start, cleanup_count, collect_details, 0u64),
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 };
                                                 let dynamic_start: u64 = machine_row.dynamic_realizations.start as u64;
                                                 let dynamic_count: u64 = machine_row.dynamic_realizations.len as u64;
                                                 match dynamic_start <= MAX_SYMBOLS && dynamic_count <= MAX_SYMBOLS - dynamic_start {
                                                     true -> process_dynamic(plan, ws, app, dynamic_start, dynamic_count, collect_details, 0u64),
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 };
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                         let next_pending: u64 = ws.pending_len;
                                         match next_pending <= MAX_APPS {
@@ -1786,17 +2058,18 @@ public machine walk_applications_with_mode(
                                                             ws,
                                                             provider_edges,
                                                             providers_sorted,
+                                                            plan_machines_sorted,
+                                                            graph_machines_sorted,
                                                             collect_details,
+                                                            next_seen_machines_mask,
                                                             next_remaining_visits,
                                                             next_pending,
                                                             next_measure
                                                         ),
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 }
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     },
                                     _ -> {
@@ -1809,13 +2082,15 @@ public machine walk_applications_with_mode(
                                                     ws,
                                                     provider_edges,
                                                     providers_sorted,
+                                                    plan_machines_sorted,
+                                                    graph_machines_sorted,
                                                     collect_details,
+                                                    seen_machines_mask,
                                                     remaining_visits,
                                                     top_index,
                                                     next_measure
                                                 ),
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     }
                                 }
@@ -1824,36 +2099,47 @@ public machine walk_applications_with_mode(
                                 let next_measure: u64 = remaining_visits * 257u64 + top_index;
                                 match next_measure < measure {
                                     true ->
-                                        work_loop(plan, graph, ws, provider_edges, providers_sorted, collect_details, remaining_visits, top_index, next_measure),
-                                    _ -> {
-                                    }
+                                        work_loop(
+                                            plan,
+                                            graph,
+                                            ws,
+                                            provider_edges,
+                                            providers_sorted,
+                                            plan_machines_sorted,
+                                            graph_machines_sorted,
+                                            collect_details,
+                                            seen_machines_mask,
+                                            remaining_visits,
+                                            top_index,
+                                            next_measure
+                                        ),
+                                    _ -> {}
                                 }
                             }
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine normalize_edges(
         plan: @ProofApplicationPlan,
-        ws: @mutable WalkWorkspace
+        ws: @mutable WalkWorkspace,
+        plan_machines_sorted: bool
     ) {
         let edge_count: u64 = ws.invocation_len;
         match edge_count <= MAX_EDGES {
-            true -> normalize_loop(plan, ws, edge_count, 0u64),
-            _ -> {
-            }
+            true -> normalize_loop(plan, ws, plan_machines_sorted, edge_count, 0u64),
+            _ -> {}
         }
 
         machine normalize_loop(
             plan: @ProofApplicationPlan,
             ws: @mutable WalkWorkspace,
+            plan_machines_sorted: bool,
             edge_count: u64,
             edge_index: u64
         )
@@ -1863,18 +2149,16 @@ public machine walk_applications_with_mode(
             transition edge_index < edge_count {
                 true -> {
                     let target_id: u32 = ws.invocations[edge_index].target.machine_id;
-                    let resolved: OptDecl = plan_callable(plan, target_id);
+                    let resolved: OptDecl = callable_with_order(plan, target_id, plan_machines_sorted);
                     match resolved.found {
                         true -> {
                             ws.invocations[edge_index].target.machine_id = resolved.decl;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
-                    normalize_loop(plan, ws, edge_count, edge_index + 1u64)
+                    normalize_loop(plan, ws, plan_machines_sorted, edge_count, edge_index + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1904,8 +2188,7 @@ public machine reachability_run(
         _ ->
             match selected_product && plan.machine_count <= MAX_MACHINES {
                 true -> push_selected(plan, ws, plan.machine_count, 0u64),
-                _ -> {
-                }
+                _ -> {}
             }
     };
     walk_applications_with_mode(plan, graph, ws, provider_edges, true);
@@ -1923,8 +2206,7 @@ public machine reachability_run(
                 push_pending(ws, Application { machine_id: roots[root_index], bindings: span_empty() });
                 push_roots(ws, roots, root_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1942,13 +2224,11 @@ public machine reachability_run(
                 let row: ProofApplicationMachine = plan.machines[machine_index];
                 match row.product_selected {
                     true -> push_pending(ws, Application { machine_id: row.machine_id, bindings: span_empty() }),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_selected(plan, ws, count, machine_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1983,8 +2263,7 @@ public machine invocation_machines_walk_step(
                 push_pending(ws, Application { machine_id: roots[root_index], bindings: span_empty() });
                 push_roots(ws, roots, root_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2018,8 +2297,7 @@ public machine invocation_walk_step(
                 push_pending(ws, Application { machine_id: roots[root_index], bindings: span_empty() });
                 push_roots(ws, roots, root_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

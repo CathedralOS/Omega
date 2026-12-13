@@ -339,4 +339,23 @@ machine test_incremental_invocation_walk_reuses_visited_set(
     // Batch 3: repeating root [1] discovers 0 new machines.
     |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch1[..]);
     require_true(bufs.ws.machine_len == 0u64);
+    require_true(|pa|::plan_machines_sorted_by_id(@bufs.plan));
+    require_true(|pa|::graph_machines_sorted_by_id(@bufs.graph));
+
+    // Unsorted plan and call-graph machines fall back to linear lookup with identical reachability.
+    |pa|::plan_init(@mutable bufs.plan);
+    |pa|::graph_init(@mutable bufs.graph);
+    add_selected_machine(@mutable bufs.plan, 3u32);
+    add_selected_machine(@mutable bufs.plan, 1u32);
+    add_selected_machine(@mutable bufs.plan, 2u32);
+    require_true(!|pa|::plan_machines_sorted_by_id(@bufs.plan));
+    let u3: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c1[..]);
+    require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 3u32, calls: u3, cleanup: |pa|::span_empty() }));
+    let u1: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c1[..]);
+    require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 1u32, calls: u1, cleanup: |pa|::span_empty() }));
+    require_true(!|pa|::graph_machines_sorted_by_id(@bufs.graph));
+    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @no_prov[0u64..0u64], true, @batch1[..]);
+    require_true(bufs.ws.machine_len == 2u64);
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
 }
