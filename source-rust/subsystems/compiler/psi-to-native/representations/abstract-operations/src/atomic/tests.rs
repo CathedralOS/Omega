@@ -423,6 +423,67 @@ fn alternatives_reject_changed_backedge_storage() {
 }
 
 #[test]
+fn residency_claims_cover_the_exact_reaching_set_across_word_boundaries() {
+    let block = BlockId::new(1).unwrap();
+    let AbstractOperation::AtomicEvent { event, .. } =
+        operation(AtomicResidencyEdge::InitialResidency)
+    else {
+        unreachable!();
+    };
+    let writer = OperationId::new(2).unwrap();
+    let events = [(writer, (block, 0, &event))];
+    let mut scratch = ReachingWritesScratch::default();
+    let check = |scratch: &mut ReachingWritesScratch, sources| {
+        residency_edge_violation(
+            &event,
+            &AtomicResidencyEdge::PathAlternatives { sources },
+            block,
+            1,
+            &events,
+            scratch,
+            &|_, _| false,
+        )
+    };
+    let invalid = Some(AtomicEdgeViolation::InvalidPathAlternatives);
+    let write = AtomicResidencySource::Write { operation: writer };
+    let effect = |number| AtomicResidencySource::AfterEffect {
+        operation: OperationId::new(number).unwrap(),
+    };
+    scratch.reached = vec![
+        ReachingWrite::Atomic(block, 0),
+        ReachingWrite::Effect(OperationId::new(1).unwrap()),
+    ];
+    assert_eq!(check(&mut scratch, vec![write, effect(1)]), None);
+    assert_eq!(check(&mut scratch, vec![effect(1), write]), invalid);
+    let unknown = OperationId::new(99).unwrap();
+    assert_eq!(
+        check(
+            &mut scratch,
+            vec![
+                AtomicResidencySource::Initial,
+                AtomicResidencySource::Write { operation: unknown }
+            ]
+        ),
+        Some(AtomicEdgeViolation::Unresolved { claimed: unknown })
+    );
+
+    for count in [32, 64, 65, 130, 65] {
+        scratch.reached = (1..=count)
+            .map(|number| ReachingWrite::Effect(OperationId::new(number).unwrap()))
+            .collect();
+        assert_eq!(check(&mut scratch, (1..=count).map(effect).collect()), None);
+        assert_eq!(
+            check(&mut scratch, (1..count).map(effect).collect()),
+            invalid
+        );
+        assert_eq!(
+            check(&mut scratch, (1..=count + 1).map(effect).collect()),
+            invalid
+        );
+    }
+}
+
+#[test]
 fn alternatives_must_be_canonical_and_nontrivial() {
     for sources in [
         vec![AtomicResidencySource::Initial],

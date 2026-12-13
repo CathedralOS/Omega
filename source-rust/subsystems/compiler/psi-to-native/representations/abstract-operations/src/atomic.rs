@@ -706,6 +706,7 @@ struct PendingBlock {
 #[derive(Default)]
 struct ReachingWritesScratch {
     reached: Vec<ReachingWrite>,
+    claimed_words: Vec<u64>,
     visited: FlatVisitedLocations,
     pending: Vec<PendingBlock>,
     ancestry: Vec<(BlockId, usize, PlaceId)>,
@@ -864,7 +865,7 @@ pub fn happens_before_atomic_coherence_violation(
                         block,
                         operation_index,
                         &events,
-                        &scratch.reached,
+                        &mut scratch,
                         &block_dominates,
                     ),
                 };
@@ -1071,9 +1072,10 @@ fn residency_edge_violation(
     block: BlockId,
     index: usize,
     events: &[(OperationId, (BlockId, usize, &AbstractAtomicEvent))],
-    reached: &[ReachingWrite],
+    scratch: &mut ReachingWritesScratch,
     block_dominates: &impl Fn(BlockId, BlockId) -> bool,
 ) -> Option<AtomicEdgeViolation> {
+    let reached = scratch.reached.as_slice();
     let Some(location) = event.location() else {
         return Some(AtomicEdgeViolation::MissingEdge);
     };
@@ -1100,7 +1102,17 @@ fn residency_edge_violation(
             if sources.len() < 2 || sources.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Some(AtomicEdgeViolation::InvalidPathAlternatives);
             }
-            let mut claimed_frontier = Vec::with_capacity(sources.len());
+            // Mark positions in the sorted reaching set. Operation identifiers
+            // need not be ordered by the writer's block and position.
+            let mut inline = [0u64];
+            let claimed = if reached.len() <= 64 {
+                &mut inline[..]
+            } else {
+                scratch.claimed_words.clear();
+                scratch.claimed_words.resize(reached.len().div_ceil(64), 0);
+                scratch.claimed_words.as_mut_slice()
+            };
+            let mut has_extra = false;
             for source in sources {
                 let source = match *source {
                     AtomicResidencySource::Initial => ReachingWrite::Initial,
@@ -1114,10 +1126,17 @@ fn residency_edge_violation(
                         }
                     }
                 };
-                claimed_frontier.push(source);
+                match reached.binary_search(&source) {
+                    Ok(position) => claimed[position / 64] |= 1u64 << (position % 64),
+                    // A later unresolved writer must still report its specific violation.
+                    Err(_) => has_extra = true,
+                }
             }
-            sort_and_dedup_strict(&mut claimed_frontier);
-            (claimed_frontier.as_slice() != reached)
+            let covered = claimed
+                .iter()
+                .map(|word| word.count_ones() as usize)
+                .sum::<usize>();
+            (has_extra || covered != reached.len())
                 .then_some(AtomicEdgeViolation::InvalidPathAlternatives)
         }
         AtomicResidencyEdge::AfterEffect { operation } => (reached

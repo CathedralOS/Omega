@@ -53,13 +53,17 @@ public data BlockSpan [copy] {
     pred_count: u64;
 }
 
-public data ResidencySource [copy] {
-    // 0 = Initial, 1 = AfterEffect(op), 2 = Write(op)
+// AtomicResidencySource follows Rust's derived order.
+public const SOURCE_INITIAL: u8 = 0u8;
+public const SOURCE_WRITE: u8 = 1u8;
+public const SOURCE_AFTER_EFFECT: u8 = 2u8;
+
+public data AtomicResidencySource [copy] {
     kind: u8;
     operation: u32;
 }
 
-public data ResidencyEdge [copy] {
+public data AtomicResidencyEdge [copy] {
     kind: u8;
     operation: u32;
     alt_start: u64;
@@ -80,7 +84,6 @@ public data AtomicWorkspace {
     initial_end: u64;
     unresolved_predecessor: bool;
     reached: [ReachingWrite; 32];
-    frontier: [ReachingWrite; 32];
 }
 
 machine write_lt(
@@ -106,39 +109,35 @@ machine write_eq(
 }
 
 machine source_lt(
-    a: ResidencySource,
-    b: ResidencySource
+    left: AtomicResidencySource,
+    right: AtomicResidencySource
 ) -> bool {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
-        _ -> a.operation < b.operation
-    }
+    left.kind < right.kind || (left.kind == right.kind && left.operation < right.operation)
 }
 
-machine write_present_sorted(
-    buf: @[ReachingWrite; 32],
-    low_index: u64,
-    high_index: u64,
+// One bit per sorted reaching write, with zero for a missing source.
+// Six comparisons cover all 32 entries, including position zero.
+machine reaching_write_bit(
+    reached: @[ReachingWrite; 32],
+    low: u64,
+    high: u64,
     steps_remaining: u64,
     target: ReachingWrite
-) -> bool
-    requires low_index <= high_index && high_index <= 32u64
+) -> u64
+    requires low <= high && high <= MAX_REACHED
     terminates by steps_remaining
 {
-    match low_index < high_index && steps_remaining > 0u64 {
-        false -> false,
+    transition low < high && steps_remaining > 0u64 {
         true -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            let candidate: ReachingWrite = buf[middle_index];
-            match write_eq(candidate, target) {
-                true -> true,
-                false ->
-                    match write_lt(candidate, target) {
-                        true -> write_present_sorted(buf, middle_index + 1u64, high_index, steps_remaining - 1u64, target),
-                        false -> write_present_sorted(buf, low_index, middle_index, steps_remaining - 1u64, target)
-                    }
+            let middle: u64 = low + ((high - low) / 2u64);
+            let candidate: ReachingWrite = reached[middle];
+            transition {
+                write_eq(candidate, target) -> 1u64 << middle,
+                write_lt(candidate, target) -> reaching_write_bit(reached, middle + 1u64, high, steps_remaining - 1u64, target),
+                _ -> reaching_write_bit(reached, low, middle, steps_remaining - 1u64, target)
             }
-        }
+        },
+        _ -> 0u64
     }
 }
 
@@ -594,7 +593,8 @@ machine find_event_by_op(
 data ClaimedWriteResult [copy] {
     violation: u32;
     writer_block: u32;
-    writer_pos: u32;
+    writer_position: u32;
+    reached_bit: u64;
 }
 
 machine resolve_claimed_write(
@@ -602,160 +602,122 @@ machine resolve_claimed_write(
     claimed: u32,
     reader_location: u32,
     reached: @[ReachingWrite; 32],
-    reached_len: u64
+    reached_count: u64
 ) -> ClaimedWriteResult
-    requires reached_len <= 32u64
+    requires reached_count <= MAX_REACHED
 {
-    let lk: EventLookup = find_event_by_op(events, claimed, 0u64, 0u64, 0u64);
-    match lk.count == 1u64 && lk.found_idx < events.length {
+    let lookup: EventLookup = find_event_by_op(events, claimed, 0u64, 0u64, 0u64);
+    match claimed != 0u32 && lookup.count == 1u64 && lookup.found_idx < events.length {
         true -> {
-            let ev: AtomicEventInfo = events[lk.found_idx];
+            let event: AtomicEventInfo = events[lookup.found_idx];
             let target: ReachingWrite = ReachingWrite {
                 kind: WRITE_ATOMIC,
-                block_or_op: ev.block_idx,
-                position: ev.position
+                block_or_op: event.block_idx,
+                position: event.position
             };
-            let in_mod_order: bool = ev.joins_modification_order && (ev.location_id == reader_location || write_present_sorted(
-                reached,
-                0u64,
-                reached_len,
-                6u64,
-                target
-            ));
-            match in_mod_order {
+            let reached_bit: u64 = reaching_write_bit(reached, 0u64, reached_count, 6u64, target);
+            match event.joins_modification_order && (event.location_id == reader_location || reached_bit != 0u64) {
                 true -> ClaimedWriteResult {
                         violation: VIOL_NONE,
-                        writer_block: ev.block_idx,
-                        writer_pos: ev.position
+                        writer_block: event.block_idx,
+                        writer_position: event.position,
+                        reached_bit: reached_bit
                     },
-                _ -> ClaimedWriteResult {
-                        violation: VIOL_OUTSIDE_MOD_ORDER,
-                        writer_block: 0u32,
-                        writer_pos: 0u32
-                    }
+                _ -> ClaimedWriteResult { violation: VIOL_OUTSIDE_MOD_ORDER, .. }
             }
         },
-        _ -> ClaimedWriteResult {
-                violation: VIOL_UNRESOLVED,
-                writer_block: 0u32,
-                writer_pos: 0u32
-            }
+        _ -> ClaimedWriteResult { violation: VIOL_UNRESOLVED, .. }
     }
 }
 
 machine sources_strictly_sorted(
-    alts: @[ResidencySource],
-    start: u64,
-    count: u64,
-    idx: u64
+    sources: @[AtomicResidencySource],
+    index: u64
 ) -> bool
-    requires start <= alts.length && count <= alts.length - start && idx <= count
-    terminates by count - idx
+    requires index <= sources.length
+    terminates by sources.length - index
 {
-    transition idx < count {
+    transition index < sources.length {
         true -> {
-            let ok: bool = match idx == 0u64 {
-                true -> true,
-                _ -> source_lt(alts[start + idx - 1u64], alts[start + idx])
-            };
-            match ok {
-                true -> sources_strictly_sorted(alts, start, count, idx + 1u64),
-                _ -> false
+            let source: AtomicResidencySource = sources[index];
+            transition {
+                source.kind > SOURCE_AFTER_EFFECT -> false,
+                (source.kind == SOURCE_INITIAL) != (source.operation == 0u32) -> false,
+                index > 0u64 && !source_lt(sources[index - 1u64], source) -> false,
+                _ -> sources_strictly_sorted(sources, index + 1u64)
             }
         },
         _ -> true
     }
 }
 
-data FrontierBuild [copy] {
-    violation: u32;
-    len: u64;
-}
-
-machine build_frontier_loop(
-    alts: @[ResidencySource],
-    start: u64,
-    count: u64,
-    idx: u64,
+// Resolve every writer before reporting a set mismatch, as Rust does.
+// A claim outside the reaching set must remain visible even at capacity.
+machine check_path_alternatives(
+    sources: @[AtomicResidencySource],
     events: @[AtomicEventInfo],
     reader_location: u32,
-    ws: @mutable AtomicWorkspace,
-    reached_len: u64,
-    frontier_len: u64
-) -> FrontierBuild
-    requires start <= alts.length && count <= alts.length - start && idx <= count && reached_len <= 32u64 && frontier_len <= 32u64
-    ensures result.len <= 32u64
-    terminates by count - idx
+    reached: @[ReachingWrite; 32],
+    reached_count: u64
+) -> u32
+    requires reached_count <= MAX_REACHED
 {
-    transition idx < count {
-        true -> {
-            let src: ResidencySource = alts[start + idx];
-            match src.kind == 0u8 {
-                true -> {
-                    let next_len: u64 = append_write_compacting(
-                        @mutable ws.frontier,
-                        frontier_len,
-                        ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
-                    );
-                    build_frontier_loop(alts, start, count, idx + 1u64, events, reader_location, ws, reached_len, next_len)
-                },
-                _ -> {
-                    match src.kind == 1u8 {
-                        true -> {
-                            let next_len: u64 = append_write_compacting(
-                                @mutable ws.frontier,
-                                frontier_len,
-                                ReachingWrite {
-                                    kind: WRITE_EFFECT,
-                                    block_or_op: src.operation,
-                                    position: 0u32
-                                }
-                            );
-                            build_frontier_loop(alts, start, count, idx + 1u64, events, reader_location, ws, reached_len, next_len)
-                        },
-                        _ -> {
-                            let cw: ClaimedWriteResult = resolve_claimed_write(events, src.operation, reader_location, @ws.reached, reached_len);
-                            match cw.violation != VIOL_NONE {
-                                true -> FrontierBuild { violation: cw.violation, len: frontier_len },
-                                _ -> {
-                                    let next_len: u64 = append_write_compacting(
-                                        @mutable ws.frontier,
-                                        frontier_len,
-                                        ReachingWrite {
-                                            kind: WRITE_ATOMIC,
-                                            block_or_op: cw.writer_block,
-                                            position: cw.writer_pos
-                                        }
-                                    );
-                                    build_frontier_loop(alts, start, count, idx + 1u64, events, reader_location, ws, reached_len, next_len)
-                                }
-                            }
+    transition sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
+        true -> check_coverage(sources, 0u64, events, reader_location, reached, reached_count, 0u64, false),
+        _ -> VIOL_INVALID_PATH_ALTERNATIVES
+    }
+
+    machine check_coverage(
+        sources: @[AtomicResidencySource],
+        index: u64,
+        events: @[AtomicEventInfo],
+        reader_location: u32,
+        reached: @[ReachingWrite; 32],
+        reached_count: u64,
+        covered: u64,
+        has_extra: bool
+    ) -> u32
+        requires index <= sources.length && reached_count <= MAX_REACHED
+        terminates by sources.length - index
+    {
+        transition index < sources.length {
+            true -> {
+                let source: AtomicResidencySource = sources[index];
+                let claim: ClaimedWriteResult = match source.kind == SOURCE_WRITE {
+                    true -> resolve_claimed_write(events, source.operation, reader_location, reached, reached_count),
+                    _ -> {
+                        let kind: u8 = match source.kind == SOURCE_INITIAL {
+                            true -> WRITE_INITIAL,
+                            _ -> WRITE_EFFECT
+                        };
+                        let target: ReachingWrite = ReachingWrite { kind: kind, block_or_op: source.operation, position: 0u32 };
+                        ClaimedWriteResult {
+                            reached_bit: reaching_write_bit(reached, 0u64, reached_count, 6u64, target),
+                            ..
                         }
                     }
+                };
+                match claim.violation == VIOL_NONE {
+                    true ->
+                        check_coverage(
+                            sources,
+                            index + 1u64,
+                            events,
+                            reader_location,
+                            reached,
+                            reached_count,
+                            covered | claim.reached_bit,
+                            has_extra || claim.reached_bit == 0u64
+                        ),
+                    _ -> claim.violation
                 }
-            }
-        },
-        _ -> FrontierBuild { violation: VIOL_NONE, len: frontier_len }
-    }
-}
-
-machine writes_equal_loop(
-    a: @[ReachingWrite; 32],
-    b: @[ReachingWrite; 32],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= 32u64 && idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        true -> {
-            match write_eq(a[idx], b[idx]) {
-                true -> writes_equal_loop(a, b, len, idx + 1u64),
-                _ -> false
-            }
-        },
-        _ -> true
+            },
+            _ ->
+                match !has_extra && covered == (1u64 << reached_count) - 1u64 {
+                    true -> VIOL_NONE,
+                    _ -> VIOL_INVALID_PATH_ALTERNATIVES
+                }
+        }
     }
 }
 
@@ -769,148 +731,76 @@ machine reached_is_singleton(
     reached_len == 1u64 && write_eq(reached[0u64], expected)
 }
 
-// Mirrors residency_edge_violation in atomic.rs with zero BTreeSet allocations.
-// `dom_matrix` is a row-major `block_count x block_count` boolean dominance
-// matrix where `dom_matrix[a * block_count + b]` means block `a` dominates `b`.
-public machine check_residency_edge_violation(
+// Mirrors residency_edge_violation in atomic.rs. The dominance matrix is
+// row-major, with one row per potential writer block.
+public machine residency_edge_violation(
     is_member: bool,
     reader_block: u32,
-    reader_pos: u32,
+    reader_position: u32,
     reader_location: u32,
-    edge: ResidencyEdge,
+    edge: AtomicResidencyEdge,
     events: @[AtomicEventInfo],
-    alts: @[ResidencySource],
-    dom_matrix: @[bool],
+    alternatives: @[AtomicResidencySource],
+    dominance: @[bool],
     block_count: u64,
-    ws: @mutable AtomicWorkspace,
-    reached_len: u64
+    workspace: @AtomicWorkspace,
+    reached_count: u64
 ) -> u32
-    requires reached_len <= MAX_REACHED && block_count <= MAX_BLOCKS
+    requires reached_count <= MAX_REACHED && block_count <= MAX_BLOCKS
 {
-    match !is_member {
-        true -> {
-            match edge.kind != EDGE_NONE {
-                true -> VIOL_NON_MEMBER_EDGE,
-                _ -> VIOL_NONE
+    transition {
+        !is_member && edge.kind != EDGE_NONE -> VIOL_NON_MEMBER_EDGE,
+        !is_member -> VIOL_NONE,
+        edge.kind == EDGE_NONE -> VIOL_MISSING_EDGE,
+        edge.kind == EDGE_INITIAL_RESIDENCY -> {
+            let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, .. };
+            match reached_is_singleton(@workspace.reached, reached_count, expected) {
+                true -> VIOL_NONE,
+                _ -> VIOL_INITIAL_AFTER_WRITE
             }
         },
-        _ -> {
-            match edge.kind == EDGE_NONE {
-                true -> VIOL_MISSING_EDGE,
-                _ -> {
-                    match edge.kind == EDGE_INITIAL_RESIDENCY {
-                        true -> {
-                            let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 };
-                            match reached_is_singleton(@ws.reached, reached_len, expected) {
-                                true -> VIOL_NONE,
-                                _ -> VIOL_INITIAL_AFTER_WRITE
-                            }
-                        },
-                        _ -> {
-                            match edge.kind == EDGE_AFTER_EFFECT {
-                                true -> {
-                                    let expected: ReachingWrite = ReachingWrite {
-                                        kind: WRITE_EFFECT,
-                                        block_or_op: edge.operation,
-                                        position: 0u32
-                                    };
-                                    match reached_is_singleton(@ws.reached, reached_len, expected) {
-                                        true -> VIOL_NONE,
-                                        _ -> VIOL_UNRESOLVED
-                                    }
-                                },
-                                _ -> {
-                                    match edge.kind == EDGE_WRITE {
-                                        true -> {
-                                            let cw: ClaimedWriteResult = resolve_claimed_write(
-                                                events,
-                                                edge.operation,
-                                                reader_location,
-                                                @ws.reached,
-                                                reached_len
-                                            );
-                                            match cw.violation != VIOL_NONE {
-                                                true -> cw.violation,
-                                                _ -> {
-                                                    let happens_before: bool = match cw.writer_block == reader_block {
-                                                        true -> cw.writer_pos < reader_pos,
-                                                        _ -> {
-                                                            let wb: u64 = cw.writer_block as u64;
-                                                            let rb: u64 = reader_block as u64;
-                                                            match wb < block_count && rb < block_count {
-                                                                true -> {
-                                                                    let idx: u64 = wb * block_count + rb;
-                                                                    match idx < dom_matrix.length {
-                                                                        true -> dom_matrix[idx],
-                                                                        _ -> false
-                                                                    }
-                                                                },
-                                                                _ -> false
-                                                            }
-                                                        }
-                                                    };
-                                                    match !happens_before {
-                                                        true -> VIOL_NOT_HAPPENS_BEFORE,
-                                                        _ -> {
-                                                            let expected: ReachingWrite = ReachingWrite {
-                                                                kind: WRITE_ATOMIC,
-                                                                block_or_op: cw.writer_block,
-                                                                position: cw.writer_pos
-                                                            };
-                                                            match reached_is_singleton(@ws.reached, reached_len, expected) {
-                                                                true -> VIOL_NONE,
-                                                                _ -> VIOL_OVERWRITTEN
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> {
-                                            // EDGE_PATH_ALTERNATIVES
-                                            match edge.alt_count < 2u64 || edge.alt_start > alts.length || edge.alt_count > alts.length - edge.alt_start {
-                                                true -> VIOL_INVALID_PATH_ALTERNATIVES,
-                                                _ -> {
-                                                    match !sources_strictly_sorted(alts, edge.alt_start, edge.alt_count, 0u64) {
-                                                        true -> VIOL_INVALID_PATH_ALTERNATIVES,
-                                                        _ -> {
-                                                            let fb: FrontierBuild = build_frontier_loop(
-                                                                alts,
-                                                                edge.alt_start,
-                                                                edge.alt_count,
-                                                                0u64,
-                                                                events,
-                                                                reader_location,
-                                                                ws,
-                                                                reached_len,
-                                                                0u64
-                                                            );
-                                                            match fb.violation != VIOL_NONE {
-                                                                true -> fb.violation,
-                                                                _ -> {
-                                                                    let sorted_len: u64 = sort_dedup_writes(@mutable ws.frontier, fb.len);
-                                                                    match sorted_len == reached_len && writes_equal_loop(
-                                                                            @ws.frontier,
-                                                                            @ws.reached,
-                                                                            sorted_len,
-                                                                            0u64
-                                                                        ) {
-                                                                        true -> VIOL_NONE,
-                                                                        _ -> VIOL_INVALID_PATH_ALTERNATIVES
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        edge.kind == EDGE_AFTER_EFFECT -> {
+            let expected: ReachingWrite = ReachingWrite {
+                kind: WRITE_EFFECT,
+                block_or_op: edge.operation,
+                position: 0u32
+            };
+            match edge.operation != 0u32 && reached_is_singleton(@workspace.reached, reached_count, expected) {
+                true -> VIOL_NONE,
+                _ -> VIOL_UNRESOLVED
+            }
+        },
+        edge.kind == EDGE_WRITE -> {
+            let claim: ClaimedWriteResult = resolve_claimed_write(events, edge.operation, reader_location, @workspace.reached, reached_count);
+            transition {
+                claim.violation != VIOL_NONE -> claim.violation,
+                !writer_precedes_reader(claim, reader_block, reader_position, dominance, block_count) -> VIOL_NOT_HAPPENS_BEFORE,
+                reached_count == 1u64 && claim.reached_bit != 0u64 -> VIOL_NONE,
+                _ -> VIOL_OVERWRITTEN
+            }
+        },
+        edge.kind != EDGE_PATH_ALTERNATIVES -> VIOL_INVALID_PATH_ALTERNATIVES,
+        edge.alt_start > alternatives.length || edge.alt_count > alternatives.length - edge.alt_start -> VIOL_INVALID_PATH_ALTERNATIVES,
+        _ -> check_path_alternatives(@alternatives[edge.alt_start..edge.alt_start + edge.alt_count], events, reader_location, @workspace.reached, reached_count)
+    }
+
+    machine writer_precedes_reader(
+        claim: ClaimedWriteResult,
+        reader_block: u32,
+        reader_position: u32,
+        dominance: @[bool],
+        block_count: u64
+    ) -> bool
+        requires block_count <= MAX_BLOCKS
+    {
+        let writer: u64 = claim.writer_block as u64;
+        let reader: u64 = reader_block as u64;
+        transition {
+            writer == reader -> claim.writer_position < reader_position,
+            writer >= block_count || reader >= block_count -> false,
+            _ -> {
+                let index: u64 = writer * block_count + reader;
+                index < dominance.length && dominance[index]
             }
         }
     }

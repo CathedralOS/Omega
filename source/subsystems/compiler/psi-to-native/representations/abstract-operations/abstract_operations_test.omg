@@ -100,7 +100,7 @@ public machine test_linear_write_read_and_overwritten_refusal(
         }
     ];
     let dom: [bool; 1] = [true];
-    let alts: [|ac|::ResidencySource; 0] = [];
+    let alts: [|ac|::AtomicResidencySource; 0] = [];
 
     let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 2u64, 1u32, @mutable bufs.ws);
     require_ok(reached_len == 1u64);
@@ -108,31 +108,31 @@ public machine test_linear_write_read_and_overwritten_refusal(
     require_ok(bufs.ws.reached[0u64].position == 1u32);
 
     // Claiming write op=11 passes.
-    let edge_ok: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_ok: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_WRITE,
         operation: 11u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_ok, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_ok, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
 
     // Claiming overwritten write op=10 fails with VIOL_OVERWRITTEN.
-    let edge_stale: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_stale: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_WRITE,
         operation: 10u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_stale, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_OVERWRITTEN);
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_stale, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_OVERWRITTEN);
 
     // Claiming InitialResidency after a write fails with VIOL_INITIAL_AFTER_WRITE.
-    let edge_init: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_init: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_INITIAL_RESIDENCY,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_init, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_init, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_INITIAL_AFTER_WRITE);
 }
 
 public machine test_diamond_path_alternatives_and_incomplete_frontier(
@@ -231,38 +231,102 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
     require_ok(reached_len == 2u64);
 
     // Exact PathAlternatives([Initial, Write(20)]) passes.
-    let alts_ok: [|ac|::ResidencySource; 2] = [
-        |ac|::ResidencySource { kind: 0u8, operation: 0u32 },
-        |ac|::ResidencySource { kind: 2u8, operation: 20u32 }
+    let alts_ok: [|ac|::AtomicResidencySource; 2] = [
+        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_INITIAL, operation: 0u32 },
+        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 20u32 }
     ];
-    let edge_alt: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_alt: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_PATH_ALTERNATIVES,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 2u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 3u32, 0u32, 1u32, edge_alt, @events[..], @alts_ok[..], @dom[..], 4u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation(true, 3u32, 0u32, 1u32, edge_alt, @events[..], @alts_ok[..], @dom[..], 4u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
 
     // Claiming direct Write(20) from non-dominating block 1 fails with VIOL_NOT_HAPPENS_BEFORE.
-    let edge_direct: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_direct: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_WRITE,
         operation: 20u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(
-        true,
-        3u32,
-        0u32,
-        1u32,
-        edge_direct,
-        @events[..],
-        @alts_ok[..],
-        @dom[..],
-        4u64,
-        @mutable bufs.ws,
-        reached_len
-    ) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
+    require_ok(|ac|::residency_edge_violation(true, 3u32, 0u32, 1u32, edge_direct, @events[..], @alts_ok[..], @dom[..], 4u64, @bufs.ws, reached_len) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
+}
+
+public machine test_residency_claim_order_and_exact_coverage(
+    buffers: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    let events: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { psi_operation: 2u32, block_idx: 0u32, position: 0u32, location_id: 1u32, joins_modification_order: true }];
+    buffers.ws.reached[0] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 0u32 };
+    buffers.ws.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_EFFECT, block_or_op: 1u32, position: 0u32 };
+    let writer: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 2u32 };
+    let effect: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: 1u32 };
+    let mixed: [|ac|::AtomicResidencySource; 3] = [effect, writer, effect];
+    require_ok(check(@buffers.ws, 2u64, @events[..], @mixed[1..3]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.ws, 2u64, @events[..], @mixed[0..2]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let duplicate: [|ac|::AtomicResidencySource; 3] = [writer, writer, effect];
+    require_ok(check(@buffers.ws, 2u64, @events[..], @duplicate[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let malformed: [|ac|::AtomicResidencySource; 2] = [
+        effect,
+        |ac|::AtomicResidencySource { kind: 3u8, operation: 2u32 }
+    ];
+    require_ok(check(@buffers.ws, 2u64, @events[..], @malformed[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let unresolved: [|ac|::AtomicResidencySource; 2] = [
+        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_INITIAL, operation: 0u32 },
+        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 99u32 }
+    ];
+    require_ok(check(@buffers.ws, 2u64, @events[..], @unresolved[..]) == |ac|::VIOL_UNRESOLVED);
+
+    // A 33rd distinct claim must remain visible even when all 32 slots match.
+    mutable effects: [|ac|::AtomicResidencySource; 33];
+    fill_effects(@mutable buffers.ws.reached, @mutable effects, 0u64);
+    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..32]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..31]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[1..33]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+
+    machine check(
+        workspace: @|ac|::AtomicWorkspace,
+        reached_count: u64,
+        events: @[|ac|::AtomicEventInfo],
+        sources: @[|ac|::AtomicResidencySource]
+    ) -> u32
+        requires reached_count <= |ac|::MAX_REACHED
+    {
+        let edge: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
+            kind: |ac|::EDGE_PATH_ALTERNATIVES,
+            alt_count: sources.length,
+            ..
+        };
+        let dominance: [bool; 1] = [true];
+        |ac|::residency_edge_violation(true, 0u32, 1u32, 1u32, edge, events, sources, @dominance[..], 1u64, workspace, reached_count)
+    }
+
+    machine fill_effects(
+        reached: @mutable [|ac|::ReachingWrite; 32],
+        sources: @mutable [|ac|::AtomicResidencySource; 33],
+        index: u64
+    )
+        requires index <= 32u64
+        terminates by 32u64 - index
+    {
+        let operation: u32 = (index + 1u64) as u32;
+        sources[index] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: operation };
+        transition index < 32u64 {
+            true -> {
+                reached[index] = |ac|::ReachingWrite {
+                    kind: |ac|::WRITE_EFFECT,
+                    block_or_op: operation,
+                    position: 0u32
+                };
+                fill_effects(reached, sources, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_writes(
@@ -283,23 +347,11 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     let partial: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @missing[..], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
     require_ok(partial == 2u64);
     require_ok(buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_UNKNOWN);
-    let initial: |ac|::ResidencyEdge = |ac|::ResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
+    let initial: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
     let events: [|ac|::AtomicEventInfo; 0] = [];
-    let alternatives: [|ac|::ResidencySource; 0] = [];
+    let alternatives: [|ac|::AtomicResidencySource; 0] = [];
     let dominance: [bool; 4] = [true, true, false, true];
-    require_ok(|ac|::check_residency_edge_violation(
-        true,
-        1u32,
-        0u32,
-        1u32,
-        initial,
-        @events[..],
-        @alternatives[..],
-        @dominance[..],
-        2u64,
-        @mutable buffers.ws,
-        partial
-    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    require_ok(|ac|::residency_edge_violation(true, 1u32, 0u32, 1u32, initial, @events[..], @alternatives[..], @dominance[..], 2u64, @buffers.ws, partial) == |ac|::VIOL_INITIAL_AFTER_WRITE);
 
     let incoming: [u64; 2] = [0u64, 1u64];
     let truncated: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[0..1], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
@@ -392,7 +444,7 @@ public machine test_after_effect_and_membership_refusals(
     ];
     let preds: [u64; 0] = [];
     let events: [|ac|::AtomicEventInfo; 0] = [];
-    let alts: [|ac|::ResidencySource; 0] = [];
+    let alts: [|ac|::AtomicResidencySource; 0] = [];
     let dom: [bool; 1] = [true];
 
     let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 1u64, 2u32, @mutable bufs.ws);
@@ -400,23 +452,23 @@ public machine test_after_effect_and_membership_refusals(
     require_ok(bufs.ws.reached[0u64].kind == |ac|::WRITE_EFFECT);
     require_ok(bufs.ws.reached[0u64].block_or_op == 77u32);
 
-    let edge_eff: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    let edge_eff: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_AFTER_EFFECT,
         operation: 77u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
 
     // Non-member with an edge fails with VIOL_NON_MEMBER_EDGE; member without edge fails with VIOL_MISSING_EDGE.
-    require_ok(|ac|::check_residency_edge_violation(false, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NON_MEMBER_EDGE);
-    let edge_none: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+    require_ok(|ac|::residency_edge_violation(false, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NON_MEMBER_EDGE);
+    let edge_none: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_NONE,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 1u32, 2u32, edge_none, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_MISSING_EDGE);
+    require_ok(|ac|::residency_edge_violation(true, 0u32, 1u32, 2u32, edge_none, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_MISSING_EDGE);
 }
 
 public machine test_calls_and_control_flow(
