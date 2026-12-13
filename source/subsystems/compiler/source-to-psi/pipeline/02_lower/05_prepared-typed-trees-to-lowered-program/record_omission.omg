@@ -89,7 +89,10 @@ public machine scan_case_omission(
                     count,
                     member
                 ));
-                present && complete(src, base, ts, prog, vi, labels, count, remaining - 1)
+                transition present {
+                    true -> complete(src, base, ts, prog, vi, labels, count, remaining - 1),
+                    _ -> false
+                }
             },
             _ -> false
         }
@@ -109,16 +112,10 @@ public machine scan_case_omission(
         transition count > 0 && count <= 16 {
             true -> {
                 let token: u64 = labels[count - 1] as u64;
-                |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, token, base), |lcor|::tok_len(ts, token)) == member || named(
-                    src,
-                    base,
-                    ts,
-                    prog,
-                    vi,
-                    labels,
-                    count - 1,
-                    member
-                )
+                transition |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, token, base), |lcor|::tok_len(ts, token)) == member {
+                    true -> true,
+                    _ -> named(src, base, ts, prog, vi, labels, count - 1, member)
+                }
             },
             _ -> false
         }
