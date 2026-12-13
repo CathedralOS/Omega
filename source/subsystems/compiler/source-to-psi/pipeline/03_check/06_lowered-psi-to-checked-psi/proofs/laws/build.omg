@@ -1,10 +1,13 @@
-// Build plan for Stage 06 mathematical law judgment, carrier prefixes, operand licenses, and citation scheduling.
+// Build plan for Stage 06 mathematical law judgment, carrier prefixes, operand licenses,
+// citation scheduling, pointwise lifting, family induction, and theorem proving.
 
 use laws_test.omg as test_mod;
+use proving_and_family_test.omg as proving_family_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_laws" };
     _ = builder.tests.group::<|test_mod|::LawsTests::run>();
+    _ = builder.tests.group::<|proving_family_test_mod|::ProvingAndFamilyTests::run, |proving_family_test_mod|::with_proving_family_workspace>();
 }
