@@ -5,6 +5,84 @@ use crate::storage::byte_sequences::{
 };
 
 #[test]
+fn block_commit_retires_only_owned_sources_before_rebinding() {
+    use terminal_psi::StructuralPathSegment::FixedIndex;
+
+    let mut execution =
+        TerminalExecution::start_with_program(empty_program(), &[], Default::default(), None, None)
+            .unwrap();
+    let target = execution.current;
+    let place = |raw| PlaceId::new(raw).unwrap();
+    let id = |raw| ClaimId::new(raw).unwrap();
+    let claim = |owner| LiveClaim {
+        place: owner,
+        path: vec![],
+        multiplicity: Some(StructuralMultiplicity::Linear),
+    };
+    let row = |owner, path| StructuralAffineDiscard {
+        place: place(owner),
+        path,
+        structural_type: StructuralTypeId::new(1).unwrap(),
+    };
+    let retained = row(5, vec![FixedIndex(1)]);
+    let next = row(2, vec![FixedIndex(9)]);
+    execution.live_affine_frontier = SortedIdSet::from([
+        row(1, vec![]),
+        row(2, vec![FixedIndex(0)]),
+        row(2, vec![FixedIndex(1)]),
+        retained.clone(),
+        row(7, vec![]),
+        row(9, vec![]),
+    ]);
+    // Claim IDs run in a different order from their owners.
+    execution.live_claims.insert(id(1), claim(Some(place(7))));
+    execution.live_claims.insert(id(2), claim(None));
+    execution.live_claims.insert(id(3), claim(Some(place(5))));
+    execution.live_claims.insert(id(4), claim(Some(place(2))));
+    let mut bindings = BlockBindings {
+        owned_sources: SortedIdSet::from([place(2), place(4), place(7)]),
+        affine_destinations: SortedIdSet::from([next.clone()]),
+        ..Default::default()
+    };
+    bindings.claims.insert(id(1), claim(Some(place(8))));
+    bindings.commit(&mut execution, target).unwrap();
+    assert_eq!(execution.live_claims.len(), 3);
+    assert_eq!(
+        execution.live_claims.get(&id(1)).unwrap().place,
+        Some(place(8))
+    );
+    assert_eq!(execution.live_claims.get(&id(2)).unwrap().place, None);
+    assert_eq!(
+        execution.live_claims.get(&id(3)).unwrap().place,
+        Some(place(5))
+    );
+    assert_eq!(
+        execution.live_affine_frontier.as_slice(),
+        &[row(1, vec![]), next, retained, row(9, vec![])]
+    );
+    assert!(!frontier_has_projected_place(
+        &execution.live_affine_frontier,
+        place(1)
+    ));
+    assert!(frontier_has_projected_place(
+        &execution.live_affine_frontier,
+        place(2)
+    ));
+
+    let single = BlockBindings {
+        owned_sources: SortedIdSet::from([place(5)]),
+        ..Default::default()
+    };
+    single.commit(&mut execution, target).unwrap();
+    assert!(!execution.live_claims.contains_key(&id(3)));
+    assert!(!frontier_has_place(
+        &execution.live_affine_frontier,
+        place(5)
+    ));
+    assert_eq!(execution.live_affine_frontier.len(), 3);
+}
+
+#[test]
 fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure() {
     use crate::engine::execution::TerminatorFlow;
     use build_model::accounting::BuildEvaluationSponsor;
