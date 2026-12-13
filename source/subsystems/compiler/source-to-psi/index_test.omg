@@ -1001,6 +1001,28 @@ machine index_wide_parameters(
     }
 }
 
+machine index_last_stream_parameter(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine final_input(witness [erased]: u64) {} machine extra_input(value: u8) {}";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    declarations.param_ty_count = 65535;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.param_ty_count == 65536 && declarations.overflow_count == 1);
+    let summary: |tables|::StreamDeclSummary = declarations.entries[1];
+    require_true(summary.first_sub == 65535 && summary.sub_count == 1);
+    |arena|::reset_program(prog);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, summary.first_sub as u64, summary.sub_count as u64, 0) == 1);
+    require_true(prog.param_count == 1 && prog.params[1].type_id == |psi|::TY_U64 && prog.param_flags[1] == |arena|::PARAM_ERASED);
+}
+
 machine index_stream_parameter_capacity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

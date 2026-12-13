@@ -3497,7 +3497,7 @@ public data StreamDeclIndex {
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
     field_count: u64; // Always <= 16384.
-    param_ty_count: u64; // Always <= 32768.
+    param_ty_count: u64; // First unused slot, up to MAX_STREAM_PARAMS.
     overflow_count: u64; // Entries that could not be retained. A partial index cannot be used for resolution.
     cur_file_hash: u32; // Active file path hash during streaming.
     cur_pkg_id: u16; // Active package ID during streaming.
