@@ -29,9 +29,9 @@ fn shared_rows_and_cloned_encodings_mutate_independently() {
 #[test]
 fn digest_collision_does_not_identify_different_evidence() {
     let mut store = SharedFootprints::default();
-    let first = store.intern_in_bucket(footprint(1), [0; 32]);
-    let second = store.intern_in_bucket(footprint(2), [0; 32]);
-    let repeated = store.intern_in_bucket(footprint(1), [0; 32]);
+    let first = store.intern_in_bucket(footprint(1), 0);
+    let second = store.intern_in_bucket(footprint(2), 0);
+    let repeated = store.intern_in_bucket(footprint(1), 0);
     assert_eq!(store.get(first), Some(&footprint(1)));
     assert_eq!(store.get(second), Some(&footprint(2)));
     assert_eq!(first, repeated);

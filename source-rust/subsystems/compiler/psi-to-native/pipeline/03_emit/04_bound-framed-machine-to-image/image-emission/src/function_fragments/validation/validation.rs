@@ -31,7 +31,7 @@ pub(crate) fn validate_function_fragment_object_artifact(
     {
         return Err(Error::Mismatch("composition source custody changed"));
     }
-    if artifact.composition_source.is_none() {
+    if artifact.composition_source.is_none() && artifact.private_functions.is_empty() {
         validate_original(replay, artifact)?;
     }
     validate_current(artifact)
@@ -46,6 +46,11 @@ fn validate_current(artifact: &ObjectArtifact) -> Result<(), Error> {
                 .map_err(|_| Error::Mismatch("composed hosted receiver binding differs"))?;
         }
         return Ok(());
+    }
+    if !artifact.private_functions.is_empty() {
+        return Err(Error::Mismatch(
+            "private object composition source was not retained (ReplayUnavailable)",
+        ));
     }
     if !crate::object_artifact::stack_demand::validate_carried_stack_facts(artifact) {
         return Err(Error::Mismatch(

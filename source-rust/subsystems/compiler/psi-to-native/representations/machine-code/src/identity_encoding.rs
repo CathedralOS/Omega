@@ -3,23 +3,23 @@
 use register_model::{RegisterUnitId, RegisterViewId};
 use wire::digest_encoder;
 
-pub(crate) fn encode_views(
-    hasher: &mut digest_encoder::DomainDigestEncoder,
+pub(crate) fn encode_views<Sink: selected_instructions::MachineIdentityBytes + ?Sized>(
+    hasher: &mut Sink,
     views: &[RegisterViewId],
 ) {
-    hasher.u64(views.len() as u64);
+    hasher.identity_bytes(&(views.len() as u64).to_le_bytes());
     for view in views {
-        hasher.raw(&view.0.to_le_bytes());
+        hasher.identity_bytes(&view.0.to_le_bytes());
     }
 }
 
-pub(crate) fn encode_units(
-    hasher: &mut digest_encoder::DomainDigestEncoder,
+pub(crate) fn encode_units<Sink: selected_instructions::MachineIdentityBytes + ?Sized>(
+    hasher: &mut Sink,
     units: &[RegisterUnitId],
 ) {
-    hasher.u64(units.len() as u64);
+    hasher.identity_bytes(&(units.len() as u64).to_le_bytes());
     for unit in units {
-        hasher.raw(&unit.0.to_le_bytes());
+        hasher.identity_bytes(&unit.0.to_le_bytes());
     }
 }
 

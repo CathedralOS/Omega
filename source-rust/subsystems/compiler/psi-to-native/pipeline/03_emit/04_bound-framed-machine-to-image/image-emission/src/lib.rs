@@ -81,7 +81,9 @@ mod order {
 }
 
 pub use function_fragments::FunctionFragmentObjectArtifactError;
-pub use object::private_object_composition::compose_private_function_objects;
+pub use object::private_object_composition::{
+    compose_private_function_objects, compose_private_function_objects_with_retention,
+};
 pub use object_artifact::{
     ObjectPrivateFunctionEntry, PrivateFunctionObject, PrivateObjectSymbolBinding,
 };

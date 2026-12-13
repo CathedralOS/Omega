@@ -295,6 +295,21 @@ pub(crate) fn emit_realization_object(
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
     let body_object_count = (1 + private_functions.len()) as u64;
+    let retain_composition_source = objects.root.originals.is_some()
+        || objects
+            .root
+            .projection
+            .object()
+            .retained_body_replay()
+            .is_some()
+        || objects
+            .root
+            .projection
+            .object()
+            .has_native_code_layout_pool()
+        || private_functions
+            .iter()
+            .any(|private_body| private_body.body.has_native_code_layout_pool());
     let object = observation.timings.measure_counted(
         artifacts::compile_timings::StageMeta::new("Native 15", "BodyObjects", "FragmentObject"),
         || {
@@ -306,6 +321,7 @@ pub(crate) fn emit_realization_object(
                     physical_entry,
                     hosted_entry,
                     private_functions: &private_functions,
+                    retain_composition_source,
                 },
             )
         },
@@ -423,6 +439,7 @@ pub(crate) fn emit_cohort_realization_object(
             physical_entry: None,
             hosted_entry: None,
             private_functions: &private_functions,
+            retain_composition_source: true,
         },
     )?;
     Ok(EmittedCohortRealizationObject {

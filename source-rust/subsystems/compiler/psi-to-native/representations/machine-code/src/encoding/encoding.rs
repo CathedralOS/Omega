@@ -376,7 +376,7 @@ impl FootprintBucket {
 #[derive(Clone, Default)]
 pub(super) struct SharedFootprints {
     rows: Vec<Arc<SelectedFormDecodedFootprint>>,
-    interned: Vec<Option<([u8; 32], FootprintBucket)>>,
+    interned: Vec<Option<(u64, FootprintBucket)>>,
     interned_count: usize,
 }
 
@@ -387,11 +387,8 @@ impl SharedFootprints {
     }
 
     #[inline]
-    fn digest_slot(digest: &[u8; 32], mask: usize) -> usize {
-        u64::from_le_bytes([
-            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
-        ]) as usize
-            & mask
+    fn digest_slot(digest: u64, mask: usize) -> usize {
+        ((digest ^ (digest >> 32)) as usize) & mask
     }
 
     fn ensure_intern_capacity(&mut self) {
@@ -401,9 +398,9 @@ impl SharedFootprints {
         }
         let new_cap = if cap == 0 { 16 } else { cap * 2 };
         let mask = new_cap - 1;
-        let mut table: Vec<Option<([u8; 32], FootprintBucket)>> = vec![None; new_cap];
+        let mut table: Vec<Option<(u64, FootprintBucket)>> = vec![None; new_cap];
         for entry in self.interned.drain(..).flatten() {
-            let mut slot = Self::digest_slot(&entry.0, mask);
+            let mut slot = Self::digest_slot(entry.0, mask);
             while table[slot].is_some() {
                 slot = (slot + 1) & mask;
             }
@@ -412,12 +409,12 @@ impl SharedFootprints {
         self.interned = table;
     }
 
-    fn probe_slot(&self, digest: &[u8; 32]) -> Result<usize, usize> {
+    fn probe_slot(&self, digest: u64) -> Result<usize, usize> {
         let mask = self.interned.len() - 1;
         let mut slot = Self::digest_slot(digest, mask);
         loop {
             match &self.interned[slot] {
-                Some((existing, _)) if existing == digest => return Ok(slot),
+                Some((existing, _)) if *existing == digest => return Ok(slot),
                 Some(_) => slot = (slot + 1) & mask,
                 None => return Err(slot),
             }
@@ -438,7 +435,7 @@ impl SharedFootprints {
         let digest =
             footprint_bucket::footprint_bucket_parts(register_reads, register_writes, encoded);
         self.ensure_intern_capacity();
-        match self.probe_slot(&digest) {
+        match self.probe_slot(digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
                 if let Some(existing) = bucket.find(|footprint_row_index| {
@@ -481,7 +478,7 @@ impl SharedFootprints {
     pub(super) fn intern_shared(&mut self, footprint: Arc<SelectedFormDecodedFootprint>) -> usize {
         let digest = footprint_bucket::footprint_bucket(&footprint);
         self.ensure_intern_capacity();
-        match self.probe_slot(&digest) {
+        match self.probe_slot(digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
                 if let Some(existing) = bucket.find(|footprint_row_index| {
@@ -505,13 +502,9 @@ impl SharedFootprints {
         }
     }
 
-    fn intern_in_bucket(
-        &mut self,
-        footprint: SelectedFormDecodedFootprint,
-        digest: [u8; 32],
-    ) -> usize {
+    fn intern_in_bucket(&mut self, footprint: SelectedFormDecodedFootprint, digest: u64) -> usize {
         self.ensure_intern_capacity();
-        match self.probe_slot(&digest) {
+        match self.probe_slot(digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
                 if let Some(existing) = bucket.find(|footprint_row_index| {

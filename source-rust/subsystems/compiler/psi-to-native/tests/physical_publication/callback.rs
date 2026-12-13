@@ -806,6 +806,7 @@ fn check_callback_publication(retain_body_source: bool) {
             hosted_entry: None,
             program_entry: None,
             private_functions: &[private],
+            retain_composition_source: true,
         },
     )
     .expect("link demanded callback object, not an injected unused body");
