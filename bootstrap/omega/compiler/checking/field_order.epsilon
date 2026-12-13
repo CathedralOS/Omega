@@ -313,6 +313,14 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
     machine parameter() {
         transition (root >= 0) && (root < 16384) {
             true -> carrier(self.parameter_types[root])
+            _ -> local_slice()
+        }
+    }
+    machine local_slice() {
+        transition (root >= 16384) && (root < 32768) &&
+            (self.parser.local_data_statements[root - 16384].is_mutable == 0) &&
+            (omega_slice_element(self.cell_types[root]) > 0) {
+            true -> slice_snapshot(self.immutable_value_source(value))
             _ -> return -1
         }
     }
@@ -321,6 +329,27 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
             ((kind >= 100000) && (kind < 400000))) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> snapshot(self.immutable_value_source(value))
+            _ -> slice_carrier(kind)
+        }
+    }
+    machine slice_carrier(kind: i32) {
+        transition (omega_slice_element(kind) > 0) &&
+            ((self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) ||
+             (kind / 100000 == 5)) {
+            true -> slice_snapshot(self.immutable_value_source(value))
+            _ -> return -1
+        }
+    }
+    machine slice_snapshot(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> slice_identity(origin)
+            _ -> return -1
+        }
+    }
+    machine slice_identity(origin: i32) {
+        transition (self.place_roots[origin] == root) && (self.place_offsets[origin] == 8) &&
+            (self.place_fields[origin] < 0) {
+            true -> return origin
             _ -> return -1
         }
     }
