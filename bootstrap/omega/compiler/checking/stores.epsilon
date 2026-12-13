@@ -37,6 +37,13 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     }
     machine operand() {
         transition self.check_value(source, owner, state, before, value, self.place_types[target]) {
+            1 -> destination()
+            _ -> return 0
+        }
+    }
+    // A nested call in the value may have consumed the captured destination.
+    machine destination() {
+        transition self.root_live(self.place_roots[target]) {
             1 -> field(self.place_fields[target])
             _ -> return 0
         }

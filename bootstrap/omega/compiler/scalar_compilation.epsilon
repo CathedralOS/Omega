@@ -407,6 +407,9 @@ data OmegaScalarCompiler {
     loan_offsets: [i32; 16384];
     loan_sizes: [i32; 16384];
     loan_count: i32;
+    // Whole owned inputs consumed by moves in the current state.
+    moved_roots: [i32; 32768];
+    moved_count: i32;
     index_plans: [OmegaIndexPlan; 32768];
     literal_value: i32;
     literal_high: i32;
@@ -2122,8 +2125,8 @@ machine OmegaScalarCompiler::check_argument_list(
         }
     }
     machine value(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, kind: i32) {
-        transition self.check_value(source, owner, state_index, before,
-            self.parser.call_arguments[first_argument + offset], kind) {
+        transition self.check_owned_value(source, owner, state_index, before,
+            self.parser.call_arguments[first_argument + offset], kind, 0) {
             1 -> checked(offset, first_loan, keep_start, keep_end, argument_start)
             _ -> failed(first_loan)
         }
@@ -4126,6 +4129,17 @@ machine OmegaScalarCompiler::check_helper_name(
 machine OmegaScalarCompiler::check_transition_target(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, row_index: i32
 ) -> i32 {
+    // Guards run before target selection. Only the selected terminal target
+    // executes, so its moves never reach a sibling or the next predicate.
+    let floor: i32 = self.moved_count;
+    let checked: i32 = self.check_terminal_target(source, owner, state_index, before, row_index);
+    self.moved_count = floor;
+    return checked;
+}
+
+machine OmegaScalarCompiler::check_terminal_target(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, row_index: i32
+) -> i32 {
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
     transition row.target_kind {
@@ -5173,6 +5187,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.state_invocation_count = 0;
     self.reach_member_count = 0;
     self.loan_count = 0;
+    self.moved_count = 0;
     self.layout_depth = 0;
     self.tape.initialize();
     self.prepare_construction(source, entry);
@@ -5895,6 +5910,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_states(index: i32, state_index: i32) {
+        self.moved_count = 0;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         transition state_index < item.first_state + item.state_count {
             true -> state_body(index, state_index)
@@ -8532,9 +8548,12 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine ordinary(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
         let cell: i32 = self.value_cell(source, state_index, before, name.start, name.end);
         transition cell >= 0 {
-            true -> binding(row, cell)
+            true -> live_binding(row, cell)
             _ -> missing(name.start)
         }
+    }
+    machine live_binding(row: OmegaExpressionSyntax, cell: i32) {
+        transition self.root_live(cell) { 1 -> binding(row, cell) _ -> return 0 }
     }
     machine binding(row: OmegaExpressionSyntax, cell: i32) {
         self.place_roots[expression] = cell;
@@ -8684,7 +8703,7 @@ machine OmegaScalarCompiler::place_available(
 }
 
 machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, offset: i32, extent: i32, access: i32) -> i32 {
-    transition true { true -> next(0, extent) }
+    transition self.root_live(root_slot) { 1 -> next(0, extent) _ -> return 0 }
     machine next(index: i32, size: i32) {
         transition index < self.loan_count {
             true -> root(index, size)

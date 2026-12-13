@@ -15,11 +15,11 @@ project	refuse	2
 borrow	refuse	2
 twice	refuse	2
 reuse	refuse	2
-argument	refuse	2
+argument	exit	42
 linear	refuse	2
 wrong	refuse	2
 invariant	refuse	2
-duplicate	refuse	2
+duplicate	exit	42
 continued-match	refuse	2
 fieldcopy	refuse	2
 wrong-field	refuse	1

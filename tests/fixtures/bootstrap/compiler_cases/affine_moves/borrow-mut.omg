@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine bad(a: @mutable Item, b: Item) -> u8 { a.value | b.value }
+machine main() -> u8 { mutable x: Item = Item { value: 42 }; bad(@mutable x, move x) }
