@@ -3239,7 +3239,7 @@ public machine lower_block_expr(
         mutable frames: [UnitArmFrame; |psi|::MAX_BLOCKS];
         let saved: u64 = ir.place_count;
         frames[0] = UnitArmFrame { branch: initial_branch, first_jump: 0, saved_places: saved };
-        let end_i: u64 = walk(src, prog, mono, prov, ts, arm_i, true, frames, 0, pos, base, ir);
+        let end_i: u64 = walk(src, prog, mono, prov, ts, arm_i, true, @mutable frames, 0, pos, base, ir);
         |lcor|::hide_scoped_places(saved, ir);
         end_i
 
