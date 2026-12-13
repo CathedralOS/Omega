@@ -868,7 +868,10 @@ machine load_and_index_queued_files(
         let is_sem_err: bool = prog.err_kind >= |arena|::CHK_GENERIC_ARITY;
         let cap_err: bool = !is_sem_err && (ts.count >= 4095 || |index|::prog_near_capacity(prog) || prog.decl_count >= |arena|::MAX_DECLS - 32);
         transition {
-            ok -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
+            ok -> {
+                |pl_pool|::index_file_imports(pool, fidx);
+                blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx)
+            },
             !pool.streaming_mode && cap_err -> blocks? retry_in_stream_mode(pool, ts, prog, sidx),
             _ -> {
                 pool.err_file_idx = fidx;

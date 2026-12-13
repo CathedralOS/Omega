@@ -448,7 +448,7 @@ public machine scan_file_item(
     let scanned: bool = |index|::scan_stream_item(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], item_s, item_e, ts, prog);
     let ok: bool = match {
         !scanned || prog.import_count == prior_imports -> scanned,
-        prog.import_count > 0 && prog.import_count < |arena|::MAX_IMPORTS && pool.saved_import_count < |arena|::MAX_IMPORTS ->
+        prog.import_count > 0 && prog.import_count < |arena|::MAX_IMPORTS && pool.saved_import_count < |pl_pool|::MAX_PROJECT_IMPORTS ->
             save_import(pool, prog, prog.import_count),
         _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
     };
@@ -463,7 +463,7 @@ public machine scan_file_item(
         prog: @|pops|::ProgramArena,
         import_id: u64
     ) -> bool
-        requires pool.saved_import_count < |arena|::MAX_IMPORTS, import_id < |arena|::MAX_IMPORTS
+        requires pool.saved_import_count < |pl_pool|::MAX_PROJECT_IMPORTS, import_id < |arena|::MAX_IMPORTS
         terminates?
     {
         let entry: |ptab|::Import = prog.imports[import_id];

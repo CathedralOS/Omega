@@ -738,7 +738,7 @@ machine g5_uses_and_omega_rel(
     let math_path: @[u8] = "language/core/math/math.omg";
     let runtime_math: bool = write_pool_src(@mutable pool, math_path) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, math_path.length);
     let direct_fits: bool = |pl_pool|::DIRECT_SOURCE_CAP == 262144 && pool.buf.length >= |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1;
-    let stream_fits: bool = |pl_pool|::RETAINED_BASE == |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::RETAINED_BASE + |pl_pool|::RETAINED_CAP
+    let stream_fits: bool = |pl_pool|::RETAINED_BASE >= |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::RETAINED_BASE + |pl_pool|::RETAINED_CAP
         && |pl_pool|::STREAM_WIN_CAP == 229376 && pool.buf.length == |pl_pool|::STREAM_BASE + |pl_pool|::STREAM_WIN_CAP;
     direct_fits && stream_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
         && proof_declarations && runtime_math && filesystem_contracts
@@ -1162,6 +1162,107 @@ machine file_imports_survive_window_replacement(
     |pl_pool|::reset_file_imports(@mutable pool);
     |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, 0, prog) > 0);
     |fix|::require_true(prog.import_count == 0 && prog.proof_import_id == 0);
+}
+
+machine stream_contract_bindings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    index_one(@mutable pool, @mutable sidx, ts, prog, 0, "bounds.omg", "", "public const LIMIT: u64 = 8;");
+    index_one(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        1,
+        "helper.omg",
+        "use bounds.omg as b;",
+        "public machine take(x: u64) -> bool requires x < |b|::LIMIT { true }"
+    );
+    |fix|::require_true(check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "machine caller() -> bool { |b|::take(3) }"));
+    |fix|::require_true(!check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "machine caller() -> bool { |b|::take(13) }") && ir.ok);
+
+    machine index_one(
+        pool: @mutable |pl_pool|::ProjectPool,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        slot: u64,
+        path: @[u8],
+        binding: @[u8],
+        declaration: @[u8]
+    )
+        requires slot < |pl_pool|::MAX_LOADED_FILES, binding.length <= 64, declaration.length > 0, declaration.length <= 128
+        crashes? Trap
+        terminates?
+    {
+        let start: u64 = |pl_deps|::pool_append(pool, path);
+        pool.file_count = slot + 1;
+        pool.file_pkg[slot] = |arena|::PKG_ROOT;
+        pool.file_path_start[slot] = start;
+        pool.file_path_len[slot] = path.length;
+        let base: u64 = |pl_pool|::STREAM_BASE;
+        let mid: u64 = base + binding.length;
+        let n: u64 = binding.length + declaration.length;
+        |pl_pool|::reset_file_imports(pool);
+        |fix|::require_true(write_pool_at(pool, binding, base) && write_pool_at(pool, declaration, mid));
+        let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, start, path.length, n, prog);
+        |fix|::require_true(fid > 0);
+        match mid > base {
+            true -> |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base, mid, ts, prog, sidx)),
+            _ -> {}
+        };
+        |fix|::require_true(|pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx));
+        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..base + n], fid, ts, prog, false, sidx, false));
+        |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, base + n, 1, 1));
+        |arena|::stream_decl_record_batch(@pool.buf[0..base + n], prog, |arena|::PKG_ROOT, |arena|::fnv1a_span32(path, 0, path.length), true, sidx);
+        |pl_pool|::index_file_imports(pool, slot);
+    }
+
+    machine check_call(
+        pool: @mutable |pl_pool|::ProjectPool,
+        sidx: @|pops|::StreamDeclIndex,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        body: @[u8]
+    ) -> bool
+        requires body.length > 0, body.length <= 128
+        crashes? Trap
+        terminates?
+    {
+        // The caller and the callee use the same alias for different files.
+        let binding: [u8; 20] = "use helper.omg as b;";
+        let base: u64 = |pl_pool|::STREAM_BASE;
+        let n: u64 = 20 + body.length;
+        |pl_pool|::reset_file_imports(pool);
+        |fix|::require_true(write_pool_at(pool, @binding[..], base) && write_pool_at(pool, body, base + 20));
+        let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, 0, 0, n, prog);
+        |fix|::require_true(fid > 0 && |pl_stm|::scan_file_item(pool, n, base, base + 20, ts, prog, sidx));
+        |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base + 20, base + n, ts, prog, sidx));
+        let src: @[u8] = @pool.buf[0..base + n];
+        |fix|::require_true(|index|::finish_indexed_stream_file_batch(src, fid, ts, prog, false, sidx, true));
+        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
+        |fix|::require_true(prog.ok && prog.import_count == 2 && prog.decl_count == 3 && prog.decls[3].const_val == 8);
+        |mono|::reset_mono(mono);
+        let sub: |mcor|::TypeSubst = |mono|::empty_subst();
+        |fix|::require_true(|lower|::lower_machine_mono(src, prog, mono, 1, @sub, 0, ts, ir));
+        |chk|::check_machine(prog, ir, cs)
+    }
 }
 
 machine stream_compilation_resumes_line_comments(

@@ -1796,6 +1796,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 mutable seen_local: [u64; 128];
                 mutable seen_qual: [u64; 64];
                 scan_decl_bodies(
+                    pool,
                     src,
                     prog,
                     sidx,
@@ -4347,6 +4348,7 @@ public machine materialize_stream_stubs_for_file_ex(
     }
 
     machine scan_decl_bodies(
+        pool: @|pl_pool|::ProjectPool,
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
@@ -4364,10 +4366,79 @@ public machine materialize_stream_stubs_for_file_ex(
         terminates?
     {
         transition did <= lim && did < |arena|::MAX_DECLS {
-            true -> step_b(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did, bloom, covered, seen_local, seen_qual),
-            _ -> {}
+            true -> step_b(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did, bloom, covered, seen_local, seen_qual),
+            _ -> {
+                mutable opened: [u8; 256];
+                scan_imported(pool, src, prog, sidx, ts, cur_fid, cur_fhash, did, bloom, @mutable opened)
+            }
+        }
+        // Newly referenced declarations extend the same worklist. Only
+        // signatures survive a window change, so visit their clauses
+        // in the declaring file without trying to read a body.
+        machine scan_imported(
+            pool: @|pl_pool|::ProjectPool,
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            current: u64,
+            current_hash: u32,
+            did: u64,
+            bloom: @mutable |pl_pool|::DotBloom,
+            opened: @mutable [u8; 256]
+        )
+            terminates?
+        {
+            transition prog.ok && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> {
+                    let d: |ptab|::Decl = prog.decls[did];
+                    let owner: u64 = d.file_id;
+                    match d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 && owner > 0 && owner < |arena|::MAX_FILES {
+                        true -> {
+                            let file: |ptab|::SourceFile = prog.files[owner];
+                            let pkg: u16 = prog.mods.file_pkg_id[owner];
+                            let hash: u32 = match owner == current {
+                                true -> current_hash,
+                                _ -> |arena|::fnv1a_span32(src, file.path_start, file.path_len)
+                            };
+                            match owner != current && opened[owner] == 0 {
+                                true -> {
+                                    let id: u64 = |pl_pool|::find_loaded_file(pool, pkg, file.path_start, file.path_len);
+                                    match id > 0 && id <= |pl_pool|::MAX_LOADED_FILES {
+                                        true -> |pl_pool|::restore_file_imports(pool, prog, owner, pool.file_imports[id - 1]),
+                                        _ -> {}
+                                    };
+                                    opened[owner] = 1;
+                                },
+                                _ -> {}
+                            };
+                            mutable local: [u64; 128];
+                            mutable qualified: [u64; 64];
+                            scan_decl_contracts(
+                                src,
+                                prog,
+                                sidx,
+                                ts,
+                                owner,
+                                pkg,
+                                hash,
+                                d.first_contract,
+                                d.contract_count,
+                                0,
+                                bloom,
+                                @mutable local[..],
+                                @mutable qualified
+                            );
+                        },
+                        _ -> {}
+                    };
+                    scan_imported(pool, src, prog, sidx, ts, current, current_hash, did + 1, bloom, opened)
+                },
+                _ -> {}
+            }
         }
         machine step_b(
+            pool: @|pl_pool|::ProjectPool,
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
@@ -4408,7 +4479,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> {}
             };
             transition {
-                _ -> scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did + 1, bloom, covered, seen_local, seen_qual)
+                _ -> scan_decl_bodies(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did + 1, bloom, covered, seen_local, seen_qual)
             }
         }
         machine scan_decl_contracts(

@@ -27,8 +27,10 @@ public const META_CAP: u64 = 32768;
 public const DIRECT_SOURCE_CAP: u64 = 262144;
 public const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
 // Once discovery is complete, streaming reuses the direct source region.
-// File imports reset per file. Indexed declaration spans live across all files.
-public const RETAINED_BASE: u64 = META_CAP + 32768;
+// The active file appends after the indexed files. A checking pass reuses
+// the tail for its own imports, leaving every indexed binding intact.
+public const MAX_PROJECT_IMPORTS: u64 = 8192;
+public const RETAINED_BASE: u64 = META_CAP + 32 * MAX_PROJECT_IMPORTS;
 // The stream index retains initializer bytes and contract operands across
 // all windows. Reserve 32 source bytes per contract slot beyond the array budget.
 public const RETAINED_CAP: u64 = 131072 + 32 * |ptab|::MAX_STREAM_CONTRACTS;
@@ -93,13 +95,21 @@ public data PublicationStatus [copy] {
     case Ready;
 }
 
+public data ImportRange [copy] {
+    first: u64;
+    end: u64;
+}
+
 public data ProjectPool {
     // Both modes preserve names, paths and the entry name below META_CAP.
     // Direct source and streamed windows share one contiguous address space.
     buf: [u8; POOL_CAP];
     meta_len: u64;
     retained_end: u64; // Next byte in [RETAINED_BASE, STREAM_BASE).
-    saved_imports: [|index_core|::ImportBinding; 512];
+    saved_imports: [|index_core|::ImportBinding; MAX_PROJECT_IMPORTS];
+    file_imports: [ImportRange; MAX_LOADED_FILES];
+    indexed_import_count: u64;
+    indexed_import_end: u64;
     saved_import_count: u64;
     import_end: u64; // Next byte in [META_CAP, RETAINED_BASE).
     build_chain_hashes: [u64; 128];
@@ -324,6 +334,8 @@ public machine project_pool_init(
 {
     pool.meta_len = 0;
     pool.retained_end = RETAINED_BASE;
+    pool.indexed_import_count = 0;
+    pool.indexed_import_end = META_CAP;
     reset_file_imports(pool);
     pool.build_chain_count = 0;
     pool.len = META_CAP;
@@ -433,8 +445,42 @@ public machine mark_bundled_index(
 public machine reset_file_imports(
     pool: @mutable ProjectPool
 ) {
-    pool.saved_import_count = 0;
-    pool.import_end = META_CAP;
+    pool.saved_import_count = pool.indexed_import_count;
+    pool.import_end = pool.indexed_import_end;
+}
+
+public machine index_file_imports(
+    pool: @mutable ProjectPool,
+    file: u64
+)
+    requires file < MAX_LOADED_FILES
+{
+    pool.file_imports[file] = ImportRange {
+        first: pool.indexed_import_count,
+        end: pool.saved_import_count
+    };
+    pool.indexed_import_count = pool.saved_import_count;
+    pool.indexed_import_end = pool.import_end;
+}
+
+public machine restore_file_imports(
+    pool: @ProjectPool,
+    prog: @mutable |pops|::ProgramArena,
+    owner: u64,
+    range: ImportRange
+)
+    terminates?
+{
+    transition range.first < range.end && range.end <= pool.indexed_import_count && range.first < MAX_PROJECT_IMPORTS {
+        true -> {
+            let binding: |index_core|::ImportBinding = pool.saved_imports[range.first];
+            transition |index_core|::bind_file_import(owner, binding, prog) {
+                true -> restore_file_imports(pool, prog, owner, ImportRange { first: range.first + 1, end: range.end }),
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
 }
 
 public machine begin_file_batch(
@@ -450,7 +496,7 @@ public machine begin_file_batch(
 {
     let src: @[u8] = @pool.buf[0..STREAM_BASE + win_len];
     let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, STREAM_BASE, win_len, prog);
-    transition fid > 0 && restore_imports(pool, src, prog, 0) {
+    transition fid > 0 && pool.indexed_import_count <= MAX_PROJECT_IMPORTS && restore_imports(pool, src, prog, pool.indexed_import_count) {
         true -> fid,
         _ -> 0
     }
@@ -460,12 +506,12 @@ public machine begin_file_batch(
         prog: @mutable |pops|::ProgramArena,
         slot: u64
     ) -> bool
-        requires slot <= |arena|::MAX_IMPORTS
-        terminates by |arena|::MAX_IMPORTS - slot
+        requires slot <= MAX_PROJECT_IMPORTS
+        terminates by MAX_PROJECT_IMPORTS - slot
     {
         transition {
             slot >= pool.saved_import_count -> true,
-            slot < |arena|::MAX_IMPORTS && |index_core|::install_import(src, pool.saved_imports[slot], prog) -> restore_imports(pool, src, prog, slot + 1),
+            slot < MAX_PROJECT_IMPORTS && |index_core|::install_import(src, pool.saved_imports[slot], prog) -> restore_imports(pool, src, prog, slot + 1),
             _ -> false
         }
     }
@@ -1863,6 +1909,7 @@ public machine file_deps_clear(
     requires fidx < MAX_LOADED_FILES
 {
     pool.file_deps[fidx] = done_mask_zero();
+    pool.file_imports[fidx] = ImportRange { .. };
 }
 
 public machine file_deps_set(

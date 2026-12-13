@@ -393,35 +393,25 @@ public data ImportBinding [copy] {
     effective_len: u64;
 }
 
-public machine install_import(
-    src: @[u8],
+// A retained declaration can be imported into another file's batch.
+// Attach its bindings to their owner without granting the caller any
+// of the capabilities recognized by install_import.
+public machine bind_file_import(
+    owner: u64,
     binding: ImportBinding,
     prog: @mutable |pops|::ProgramArena
 ) -> bool {
-    let p_s: u64 = binding.path_start;
-    let p_l: u64 = binding.path_len;
     let imp: |ptab|::Import = |ptab|::Import {
-        // Integer initializers can refer to this import before the final file tagging pass.
-        file_id: prog.file_count,
-        path_start: p_s,
-        path_len: p_l,
+        file_id: owner,
+        path_start: binding.path_start,
+        path_len: binding.path_len,
         alias_start: binding.alias_start,
         alias_len: binding.alias_len
     };
-    let k_fnd: [u8; 14] = "foundation.omg";
-    let k_uns: [u8; 10] = "unsafe.omg";
-    let k_acc: [u8; 10] = "access.omg";
-    let k_atm: [u8; 10] = "atomic.omg";
-    let in_b: bool = p_s < 1000000000 && p_l < 1000000000 && p_s <= src.length && p_l <= src.length - p_s;
-    let is_fnd: bool = in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]);
-    let is_uns: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]);
-    let is_acc: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]);
-    let is_atm: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]);
-    let ok: bool = |arena|::push_import(prog, imp, p_s);
+    let ok: bool = |arena|::push_import(prog, imp, binding.path_start);
     let imp_id: u64 = prog.import_count;
     transition ok && imp_id > 0 && imp_id < |arena|::MAX_IMPORTS {
         true -> {
-            let import_handle: u32 = imp_id as u32;
             |arena|::set_import_meta(
                 prog,
                 imp_id,
@@ -432,6 +422,33 @@ public machine install_import(
                 binding.effective_start,
                 binding.effective_len
             );
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine install_import(
+    src: @[u8],
+    binding: ImportBinding,
+    prog: @mutable |pops|::ProgramArena
+) -> bool {
+    let p_s: u64 = binding.path_start;
+    let p_l: u64 = binding.path_len;
+    let k_fnd: [u8; 14] = "foundation.omg";
+    let k_uns: [u8; 10] = "unsafe.omg";
+    let k_acc: [u8; 10] = "access.omg";
+    let k_atm: [u8; 10] = "atomic.omg";
+    let in_b: bool = p_s < 1000000000 && p_l < 1000000000 && p_s <= src.length && p_l <= src.length - p_s;
+    let is_fnd: bool = in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]);
+    let is_uns: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]);
+    let is_acc: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]);
+    let is_atm: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]);
+    let ok: bool = bind_file_import(prog.file_count, binding, prog);
+    let imp_id: u64 = prog.import_count;
+    transition ok && imp_id > 0 && imp_id < |arena|::MAX_IMPORTS {
+        true -> {
+            let import_handle: u32 = imp_id as u32;
             match is_fnd {
                 true -> {
                     prog.proof_import_id = import_handle;
