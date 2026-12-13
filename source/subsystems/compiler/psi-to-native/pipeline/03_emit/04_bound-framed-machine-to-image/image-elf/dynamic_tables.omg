@@ -68,6 +68,23 @@ public data NameSpan [copy] {
     len: u64;
 }
 
+public data ElfSysvHashHeader [copy] {
+    ok: bool;
+    bucket_count: u32;
+    chain_count: u32;
+}
+
+public data ElfGnuHashHeader [copy] {
+    ok: bool;
+    bucket_count: u32;
+    symbol_offset: u32;
+    bloom_count: u32;
+    bloom_shift: u32;
+    bloom0: u64;
+    bucket0: u32;
+    chain_count: u64;
+}
+
 public data ElfSysvHash {
     bucket_count: u32;
     chain_count: u32;
@@ -184,106 +201,130 @@ public machine gnu_hash(
     }
 }
 
-public machine build_sysv_hash(
-    out: @mutable ElfSysvHash,
+// Unbounded slice-backed SysV `.hash` builder (caller supplies `buckets` and `tails`
+// of length >= max(1, names.length) and `chains` of length >= names.length + 1).
+public machine build_sysv_hash_slices(
     pool: @[u8],
-    names: @[NameSpan]
-) -> bool {
-    match names.length > MAX_HASH_SYMBOLS {
-        true -> false,
+    names: @[NameSpan],
+    buckets: @mutable [u32],
+    chains: @mutable [u32],
+    tails: @mutable [u32]
+) -> ElfSysvHashHeader {
+    let fail: ElfSysvHashHeader = ElfSysvHashHeader { ok: false, bucket_count: 0u32, chain_count: 0u32 };
+    match names.length > 4294967294u64 {
+        true -> fail,
         _ -> {
             let bcount: u64 = match names.length == 0u64 {
                 true -> 1u64,
                 _ -> names.length
             };
             let ccount: u64 = names.length + 1u64;
-            out.bucket_count = bcount as u32;
-            out.chain_count = ccount as u32;
-            mutable tails: [u32; 32];
-            zero_buckets(out, @mutable tails, 0u64, bcount);
-            zero_chains(out, 0u64, ccount);
-            insert_all(out, @mutable tails, pool, names, 0u64, bcount)
+            transition bcount <= buckets.length && bcount <= tails.length && ccount <= chains.length {
+                false -> fail,
+                true -> {
+                    zero_buckets(buckets, tails, 0u64, bcount);
+                    zero_chains(chains, 0u64, ccount);
+                    let ok: bool = insert_all(buckets, chains, tails, pool, names, 0u64, bcount, ccount);
+                    match ok {
+                        true -> ElfSysvHashHeader {
+                                ok: true,
+                                bucket_count: bcount as u32,
+                                chain_count: ccount as u32
+                            },
+                        _ -> fail
+                    }
+                }
+            }
         }
     }
 
     machine zero_buckets(
-        out: @mutable ElfSysvHash,
-        tails: @mutable [u32; 32],
+        buckets: @mutable [u32],
+        tails: @mutable [u32],
         i: u64,
         n: u64
     )
-        requires n <= MAX_HASH_SYMBOLS && i <= n
+        requires n <= buckets.length && n <= tails.length && i <= n
         terminates by n - i
     {
         transition i < n {
             true -> {
-                out.buckets[i] = 0u32;
+                buckets[i] = 0u32;
                 tails[i] = 0u32;
-                zero_buckets(out, tails, i + 1u64, n)
+                zero_buckets(buckets, tails, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine zero_chains(
-        out: @mutable ElfSysvHash,
+        chains: @mutable [u32],
         i: u64,
         n: u64
     )
-        requires n <= MAX_HASH_CHAINS && i <= n
+        requires n <= chains.length && i <= n
         terminates by n - i
     {
         transition i < n {
             true -> {
-                out.chains[i] = 0u32;
-                zero_chains(out, i + 1u64, n)
+                chains[i] = 0u32;
+                zero_chains(chains, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine insert_all(
-        out: @mutable ElfSysvHash,
-        tails: @mutable [u32; 32],
+        buckets: @mutable [u32],
+        chains: @mutable [u32],
+        tails: @mutable [u32],
         pool: @[u8],
         names: @[NameSpan],
         i: u64,
-        bcount: u64
+        bcount: u64,
+        ccount: u64
     ) -> bool
-        requires names.length <= MAX_HASH_SYMBOLS && bcount >= 1u64 && bcount <= MAX_HASH_SYMBOLS && i <= names.length
+        requires names.length <= 4294967294u64
+            && bcount >= 1u64
+            && bcount <= buckets.length
+            && bcount <= tails.length
+            && ccount <= chains.length
+            && i <= names.length
         terminates by names.length - i
     {
         transition i < names.length {
             true -> {
                 let sp: NameSpan = names[i];
-                match sp.start > pool.length || sp.len > pool.length - sp.start {
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st > pool.length || ln > pool.length - st {
                     true -> false,
                     _ -> {
-                        let end: u64 = sp.start + sp.len;
-                        let h: u32 = elf_hash(@pool[sp.start..end]);
+                        let end: u64 = st + ln;
+                        let h: u32 = elf_hash(@pool[st..end]);
                         let bucket_idx: u64 = (h as u64) % bcount;
                         let sym_idx: u32 = (i + 1u64) as u32;
                         let tail: u32 = tails[bucket_idx];
                         let ok: bool = match tail == 0u32 {
                             true -> {
-                                out.buckets[bucket_idx] = sym_idx;
+                                buckets[bucket_idx] = sym_idx;
                                 tails[bucket_idx] = sym_idx;
                                 true
                             },
-                            _ ->
-                                match (tail as u64) < MAX_HASH_CHAINS {
+                            _ -> {
+                                let tidx: u64 = tail as u64;
+                                match tidx < ccount {
                                     true -> {
-                                        out.chains[tail as u64] = sym_idx;
+                                        chains[tidx] = sym_idx;
                                         tails[bucket_idx] = sym_idx;
                                         true
                                     },
                                     _ -> false
                                 }
+                            }
                         };
                         match ok {
-                            true -> insert_all(out, tails, pool, names, i + 1u64, bcount),
+                            true -> insert_all(buckets, chains, tails, pool, names, i + 1u64, bcount, ccount),
                             _ -> false
                         }
                     }
@@ -294,6 +335,115 @@ public machine build_sysv_hash(
     }
 }
 
+public machine build_sysv_hash(
+    out: @mutable ElfSysvHash,
+    pool: @[u8],
+    names: @[NameSpan]
+) -> bool {
+    match names.length > MAX_HASH_SYMBOLS {
+        true -> false,
+        _ -> {
+            mutable tails: [u32; 32];
+            let hdr: ElfSysvHashHeader = build_sysv_hash_slices(pool, names, @mutable out.buckets[..], @mutable out.chains[..], @mutable tails[..]);
+            match hdr.ok {
+                true -> {
+                    out.bucket_count = hdr.bucket_count;
+                    out.chain_count = hdr.chain_count;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed GNU `.gnu.hash` builder (caller supplies `chains` of length >= names.length).
+public machine build_gnu_hash_slices(
+    pool: @[u8],
+    names: @[NameSpan],
+    chains: @mutable [u32]
+) -> ElfGnuHashHeader {
+    let fail: ElfGnuHashHeader = ElfGnuHashHeader {
+        ok: false,
+        bucket_count: 0u32,
+        symbol_offset: 0u32,
+        bloom_count: 0u32,
+        bloom_shift: 0u32,
+        bloom0: 0u64,
+        bucket0: 0u32,
+        chain_count: 0u64
+    };
+    transition names.length <= 4294967294u64 && names.length <= chains.length {
+        false -> fail,
+        true -> {
+            let filled: GnuFillResult = fill(pool, names, chains, 0u64, 0u64);
+            match filled.ok {
+                false -> fail,
+                true -> {
+                    match names.length > 0u64 {
+                        true -> {
+                            let last: u64 = names.length - 1u64;
+                            chains[last] = chains[last] | 1u32;
+                        },
+                        _ -> {}
+                    };
+                    let b0: u32 = match names.length == 0u64 {
+                        true -> 0u32,
+                        _ -> GNU_HASH_SYMBOL_OFFSET
+                    };
+                    ElfGnuHashHeader {
+                        ok: true,
+                        bucket_count: GNU_HASH_BUCKET_COUNT,
+                        symbol_offset: GNU_HASH_SYMBOL_OFFSET,
+                        bloom_count: GNU_HASH_BLOOM_COUNT,
+                        bloom_shift: GNU_HASH_BLOOM_SHIFT,
+                        bloom0: filled.bloom0,
+                        bucket0: b0,
+                        chain_count: names.length
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill(
+        pool: @[u8],
+        names: @[NameSpan],
+        chains: @mutable [u32],
+        i: u64,
+        bloom: u64
+    ) -> GnuFillResult
+        requires names.length <= chains.length && i <= names.length
+        terminates by names.length - i
+    {
+        transition i < names.length {
+            true -> {
+                let sp: NameSpan = names[i];
+                let st: u64 = sp.start;
+                let ln: u64 = sp.len;
+                match st > pool.length || ln > pool.length - st {
+                    true -> GnuFillResult { ok: false, bloom0: 0u64 },
+                    _ -> {
+                        let end: u64 = st + ln;
+                        let h: u32 = gnu_hash(@pool[st..end]);
+                        let bit1: u64 = (h % GNU_HASH_WORD_BITS) as u64;
+                        let bit2: u64 = ((h >> GNU_HASH_BLOOM_SHIFT) % GNU_HASH_WORD_BITS) as u64;
+                        let next_bloom: u64 = bloom | (1u64 << bit1) | (1u64 << bit2);
+                        chains[i] = h & 4294967294u32;
+                        fill(pool, names, chains, i + 1u64, next_bloom)
+                    }
+                }
+            },
+            _ -> GnuFillResult { ok: true, bloom0: bloom }
+        }
+    }
+}
+
+data GnuFillResult [copy] {
+    ok: bool;
+    bloom0: u64;
+}
+
 public machine build_gnu_hash(
     out: @mutable ElfGnuHash,
     pool: @[u8],
@@ -302,54 +452,20 @@ public machine build_gnu_hash(
     match names.length > MAX_HASH_SYMBOLS {
         true -> false,
         _ -> {
-            out.bucket_count = GNU_HASH_BUCKET_COUNT;
-            out.symbol_offset = GNU_HASH_SYMBOL_OFFSET;
-            out.bloom_count = GNU_HASH_BLOOM_COUNT;
-            out.bloom_shift = GNU_HASH_BLOOM_SHIFT;
-            out.bloom0 = 0u64;
-            out.bucket0 = match names.length == 0u64 {
-                true -> 0u32,
-                _ -> GNU_HASH_SYMBOL_OFFSET
-            };
-            out.chain_count = names.length;
-            let ok: bool = fill(out, pool, names, 0u64);
-            match ok && names.length > 0u64 {
+            let hdr: ElfGnuHashHeader = build_gnu_hash_slices(pool, names, @mutable out.chains[..]);
+            match hdr.ok {
                 true -> {
-                    let last: u64 = names.length - 1u64;
-                    out.chains[last] = out.chains[last] | 1u32;
+                    out.bucket_count = hdr.bucket_count;
+                    out.symbol_offset = hdr.symbol_offset;
+                    out.bloom_count = hdr.bloom_count;
+                    out.bloom_shift = hdr.bloom_shift;
+                    out.bloom0 = hdr.bloom0;
+                    out.bucket0 = hdr.bucket0;
+                    out.chain_count = hdr.chain_count;
                     true
                 },
-                _ -> ok
+                _ -> false
             }
-        }
-    }
-
-    machine fill(
-        out: @mutable ElfGnuHash,
-        pool: @[u8],
-        names: @[NameSpan],
-        i: u64
-    ) -> bool
-        requires names.length <= MAX_HASH_SYMBOLS && i <= names.length
-        terminates by names.length - i
-    {
-        transition i < names.length {
-            true -> {
-                let sp: NameSpan = names[i];
-                match sp.start > pool.length || sp.len > pool.length - sp.start {
-                    true -> false,
-                    _ -> {
-                        let end: u64 = sp.start + sp.len;
-                        let h: u32 = gnu_hash(@pool[sp.start..end]);
-                        let bit1: u64 = (h % GNU_HASH_WORD_BITS) as u64;
-                        let bit2: u64 = ((h >> GNU_HASH_BLOOM_SHIFT) % GNU_HASH_WORD_BITS) as u64;
-                        out.bloom0 = out.bloom0 | (1u64 << bit1) | (1u64 << bit2);
-                        out.chains[i] = h & 4294967294u32;
-                        fill(out, pool, names, i + 1u64)
-                    }
-                }
-            },
-            _ -> true
         }
     }
 }
@@ -389,72 +505,88 @@ public machine encode_dynsym(
     }
 }
 
-public machine encode_sysv_hash(
+machine write_u32_slice(
     out: @mutable [u8],
     pos: u64,
-    hash: @ElfSysvHash
+    values: @[u32],
+    idx: u64,
+    count: u64
+) -> |cb|::WriteResult
+    requires count <= values.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let r: |cb|::WriteResult = |cb|::write_u32(out, pos, values[idx]);
+            match r.ok {
+                true -> write_u32_slice(out, r.next_pos, values, idx + 1u64, count),
+                _ -> r
+            }
+        },
+        _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+    }
+}
+
+public machine encode_sysv_hash_slices(
+    out: @mutable [u8],
+    pos: u64,
+    header: ElfSysvHashHeader,
+    buckets: @[u32],
+    chains: @[u32]
 ) -> |cb|::WriteResult {
-    let bc: u64 = hash.bucket_count as u64;
-    let cc: u64 = hash.chain_count as u64;
-    match bc > MAX_HASH_SYMBOLS || cc > MAX_HASH_CHAINS {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.bucket_count);
-            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, hash.chain_count);
+    let bc: u64 = header.bucket_count as u64;
+    let cc: u64 = header.chain_count as u64;
+    transition header.ok && bc <= buckets.length && cc <= chains.length {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> {
+            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, header.bucket_count);
+            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, header.chain_count);
             match !(r0.ok && r1.ok) {
                 true -> |cb|::WriteResult { ok: false, next_pos: pos },
                 _ -> {
-                    let r2: |cb|::WriteResult = write_buckets(out, r1.next_pos, hash, 0u64, bc);
+                    let r2: |cb|::WriteResult = write_u32_slice(out, r1.next_pos, buckets, 0u64, bc);
                     match !r2.ok {
                         true -> r2,
-                        _ -> write_chains(out, r2.next_pos, hash, 0u64, cc)
+                        _ -> write_u32_slice(out, r2.next_pos, chains, 0u64, cc)
                     }
                 }
             }
         }
     }
+}
 
-    machine write_buckets(
-        out: @mutable [u8],
-        pos: u64,
-        hash: @ElfSysvHash,
-        bucket_index: u64,
-        bucket_count: u64
-    ) -> |cb|::WriteResult
-        requires bucket_count <= MAX_HASH_SYMBOLS && bucket_index <= bucket_count
-        terminates by bucket_count - bucket_index
-    {
-        transition bucket_index < bucket_count {
-            true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.buckets[bucket_index]);
-                match r.ok {
-                    true -> write_buckets(out, r.next_pos, hash, bucket_index + 1u64, bucket_count),
-                    _ -> r
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
+public machine encode_sysv_hash(
+    out: @mutable [u8],
+    pos: u64,
+    hash: @ElfSysvHash
+) -> |cb|::WriteResult {
+    let hdr: ElfSysvHashHeader = ElfSysvHashHeader {
+        ok: true,
+        bucket_count: hash.bucket_count,
+        chain_count: hash.chain_count
+    };
+    encode_sysv_hash_slices(out, pos, hdr, @hash.buckets[..], @hash.chains[..])
+}
 
-    machine write_chains(
-        out: @mutable [u8],
-        pos: u64,
-        hash: @ElfSysvHash,
-        chain_index: u64,
-        chain_count: u64
-    ) -> |cb|::WriteResult
-        requires chain_count <= MAX_HASH_CHAINS && chain_index <= chain_count
-        terminates by chain_count - chain_index
-    {
-        transition chain_index < chain_count {
-            true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[chain_index]);
-                match r.ok {
-                    true -> write_chains(out, r.next_pos, hash, chain_index + 1u64, chain_count),
-                    _ -> r
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+public machine encode_gnu_hash_slices(
+    out: @mutable [u8],
+    pos: u64,
+    header: ElfGnuHashHeader,
+    chains: @[u32]
+) -> |cb|::WriteResult {
+    transition header.ok && header.chain_count <= chains.length {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> {
+            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, header.bucket_count);
+            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, header.symbol_offset);
+            let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, header.bloom_count);
+            let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, header.bloom_shift);
+            let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, header.bloom0);
+            let r5: |cb|::WriteResult = |cb|::write_u32(out, r4.next_pos, header.bucket0);
+            match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
+                true -> write_u32_slice(out, r5.next_pos, chains, 0u64, header.chain_count),
+                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+            }
         }
     }
 }
@@ -464,43 +596,17 @@ public machine encode_gnu_hash(
     pos: u64,
     hash: @ElfGnuHash
 ) -> |cb|::WriteResult {
-    match hash.chain_count > MAX_HASH_SYMBOLS {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.bucket_count);
-            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, hash.symbol_offset);
-            let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, hash.bloom_count);
-            let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, hash.bloom_shift);
-            let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, hash.bloom0);
-            let r5: |cb|::WriteResult = |cb|::write_u32(out, r4.next_pos, hash.bucket0);
-            match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
-                true -> write_chains(out, r5.next_pos, hash, 0u64, hash.chain_count),
-                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-            }
-        }
-    }
-
-    machine write_chains(
-        out: @mutable [u8],
-        pos: u64,
-        hash: @ElfGnuHash,
-        chain_index: u64,
-        chain_count: u64
-    ) -> |cb|::WriteResult
-        requires chain_count <= MAX_HASH_SYMBOLS && chain_index <= chain_count
-        terminates by chain_count - chain_index
-    {
-        transition chain_index < chain_count {
-            true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[chain_index]);
-                match r.ok {
-                    true -> write_chains(out, r.next_pos, hash, chain_index + 1u64, chain_count),
-                    _ -> r
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
+    let hdr: ElfGnuHashHeader = ElfGnuHashHeader {
+        ok: true,
+        bucket_count: hash.bucket_count,
+        symbol_offset: hash.symbol_offset,
+        bloom_count: hash.bloom_count,
+        bloom_shift: hash.bloom_shift,
+        bloom0: hash.bloom0,
+        bucket0: hash.bucket0,
+        chain_count: hash.chain_count
+    };
+    encode_gnu_hash_slices(out, pos, hdr, @hash.chains[..])
 }
 
 public machine encode_versym(
@@ -879,8 +985,7 @@ public machine require_disjoint_fragments(
                 sorted[pos] = sorted[pos - 1u64];
                 shift_right(sorted, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
