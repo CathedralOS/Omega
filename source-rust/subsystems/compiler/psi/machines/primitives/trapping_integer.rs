@@ -38,18 +38,19 @@ impl TrappingIntegerOperation {
         }
     }
 
-    pub fn operands(self) -> Vec<ValueId> {
-        match self {
+    pub fn operands(self) -> impl Iterator<Item = ValueId> {
+        let (first, second) = match self {
             Self::Add { left, right }
             | Self::Subtract { left, right }
             | Self::Multiply { left, right }
             | Self::Divide { left, right }
-            | Self::Remainder { left, right } => vec![left, right],
+            | Self::Remainder { left, right } => (left, Some(right)),
             Self::ShiftLeft { value, count } | Self::ShiftRight { value, count } => {
-                vec![value, count]
+                (value, Some(count))
             }
-            Self::Convert { operand } => vec![operand],
-        }
+            Self::Convert { operand } => (operand, None),
+        };
+        std::iter::once(first).chain(second)
     }
 
     pub fn map_operands(&mut self, map: &mut impl FnMut(ValueId) -> ValueId) {

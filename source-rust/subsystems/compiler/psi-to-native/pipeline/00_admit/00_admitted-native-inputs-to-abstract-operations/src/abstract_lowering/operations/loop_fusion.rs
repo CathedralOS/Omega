@@ -1807,6 +1807,9 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
             visit(*value);
             visit(*count);
         }
+        AbstractOperation::TrappingInteger { operation, .. } => {
+            operation.operands().for_each(visit)
+        }
         AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
             left,
             right,
@@ -1944,6 +1947,9 @@ fn substitute_op(
         AbstractOperation::IntegerShift { value, count, .. } => {
             sub_val(value, val_map);
             sub_val(count, val_map);
+        }
+        AbstractOperation::TrappingInteger { operation, .. } => {
+            operation.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
         }
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. } => {
@@ -3745,6 +3751,82 @@ mod tests {
         let fused = fuse_adjacent_counted_loops(&mut func);
         assert_eq!(fused, 0, "mismatched bounds 0..n vs 0..m must NOT fuse");
         assert_eq!(func, original);
+    }
+
+    #[test]
+    fn trapping_exit_arithmetic_preserves_header_operands() {
+        use terminal_psi::TrappingIntegerOperation::{Divide, Remainder};
+
+        for operation in [
+            Divide {
+                left: val(90),
+                right: val(1),
+            },
+            Remainder {
+                left: val(1),
+                right: val(90),
+            },
+        ] {
+            let mut function = build_two_loop_function(false, false, false, false);
+            function.blocks[4].operations.insert(
+                0,
+                AbstractOperation::IntegerConstant {
+                    psi_operation: op_id(90),
+                    observed: None,
+                    result: val(90),
+                    scalar_type: u64_ty(),
+                    value: IntegerValue::Unsigned(2),
+                },
+            );
+            function.blocks[6].operations.insert(
+                0,
+                AbstractOperation::TrappingInteger {
+                    psi_operation: op_id(91),
+                    result: val(91),
+                    scalar_type: u64_int(),
+                    operand_type: u64_int(),
+                    operation,
+                },
+            );
+            let original = function.clone();
+            assert_eq!(fuse_adjacent_counted_loops(&mut function), 0);
+            assert_eq!(function, original);
+        }
+    }
+
+    #[test]
+    fn trapping_exit_arithmetic_remaps_the_final_counter() {
+        use terminal_psi::TrappingIntegerOperation::Divide;
+
+        let mut function = build_two_loop_function(false, false, false, false);
+        let producer = function.block(blk(2)).unwrap().parameters[0].value;
+        let consumer = function.block(blk(5)).unwrap().parameters[0].value;
+        function.blocks[6].operations.insert(
+            0,
+            AbstractOperation::TrappingInteger {
+                psi_operation: op_id(91),
+                result: val(91),
+                scalar_type: u64_int(),
+                operand_type: u64_int(),
+                operation: Divide {
+                    left: consumer,
+                    right: val(1),
+                },
+            },
+        );
+        assert_eq!(fuse_adjacent_counted_loops(&mut function), 1);
+        let AbstractOperation::TrappingInteger { operation, .. } =
+            function.block(blk(7)).unwrap().operations[0]
+        else {
+            panic!("expected exit division")
+        };
+        assert_eq!(
+            operation,
+            Divide {
+                left: producer,
+                right: val(1)
+            }
+        );
     }
 
     #[test]

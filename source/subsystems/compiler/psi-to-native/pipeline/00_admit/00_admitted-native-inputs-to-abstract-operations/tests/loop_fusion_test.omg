@@ -325,6 +325,10 @@ const BRIDGE_READ_RESET: u8 = 7u8;
 const CONSUMER_READ_PRODUCER: u8 = 8u8;
 const CONSUMER_USE_PRODUCER_VALUE: u8 = 9u8;
 const BRIDGE_READ_INVARIANT: u8 = 10u8;
+const EXIT_DIVIDE_HEADER: u8 = 11u8;
+const EXIT_REMAINDER_HEADER: u8 = 12u8;
+const EXIT_DIVIDE_COUNTER: u8 = 13u8;
+const EXIT_DIVIDE_INVARIANT: u8 = 14u8;
 
 data BuiltTwoLoops [copy] {
     p_tmp: u64;
@@ -450,9 +454,21 @@ machine build_two_loop_cfg(
     _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 6, f6);
 
-    // Block 7 (exit): return ()
+    // Exit arithmetic consumes values from a loop header.
     let f7: u64 = next_inst(ir);
-    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 });
+    let result: u64 = match {
+        mode == EXIT_DIVIDE_HEADER -> emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, vn2, vn1, |psi|::ARITH_TRAP),
+        mode == EXIT_REMAINDER_HEADER -> emit_val(ir, |psi|::OP_MOD_TRAP, |psi|::TY_U64, vn1, vn2, |psi|::ARITH_TRAP),
+        mode == EXIT_DIVIDE_COUNTER -> emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, iv2, vn1, |psi|::ARITH_TRAP),
+        mode == EXIT_DIVIDE_INVARIANT -> emit_val(ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, vn1, vn1, |psi|::ARITH_TRAP),
+        _ -> 0
+    };
+    ir.ret_type = match result != 0 {
+        true -> |psi|::TY_U64,
+        _ -> |psi|::TY_UNIT
+    };
+    let return_type: u16 = ir.ret_type;
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: return_type, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 0 });
     finish_block(ir, 7, f7);
 
     BuiltTwoLoops { p_tmp: p_tmp, p_dst: p_dst, v_sum: v_sum }
@@ -768,4 +784,38 @@ machine test_counter_reads_keep_their_original_iteration(
         let stats: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
         require_unfused(ir, stats);
     }
+}
+
+machine test_exit_arithmetic_keeps_live_header_values(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+    _ = build_two_loop_cfg(ir, EXIT_DIVIDE_HEADER);
+    let division: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_unfused(ir, division);
+    _ = build_two_loop_cfg(ir, EXIT_REMAINDER_HEADER);
+    let remainder: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_unfused(ir, remainder);
+    _ = build_two_loop_cfg(ir, EXIT_DIVIDE_COUNTER);
+    let counter: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_true(counter.fused_pairs == 1u32);
+    let producer_read: u64 = ir.blocks[2].first_inst;
+    let division_inst: u64 = ir.blocks[7].first_inst;
+    let remapped: bool = match producer_read > 0 && producer_read < |psi|::MAX_INSTS && division_inst > 0 && division_inst < |psi|::MAX_INSTS {
+        true -> ir.insts[division_inst].op == |psi|::OP_DIV_TRAP && ir.insts[division_inst].arg0 == ir.insts[producer_read].dst,
+        _ -> false
+    };
+    require_true(remapped);
+
+    // The first header survives fusion, so the same operation remains valid.
+    _ = build_two_loop_cfg(ir, EXIT_DIVIDE_INVARIANT);
+    let invariant: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_true(invariant.fused_pairs == 1u32);
 }
