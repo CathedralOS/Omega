@@ -386,51 +386,105 @@ machine rows_strictly_sorted(
     }
 }
 
-machine insert_row_sorted(
+machine sift_down_captured_rows(
     pool: @[u8],
     rows: @mutable [CapturedMetadataRow],
-    j: u64,
-    key: CapturedMetadataRow
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < rows.length
-    terminates by j
+    requires heap_count <= rows.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    transition j == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0] = key;
-        },
-        false -> {
-            let prev: CapturedMetadataRow = rows[j - 1u64];
-            transition compare_spans(pool, prev.name, key.name) > 0i8 {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            transition left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[j] = prev;
-                    insert_row_sorted(pool, rows, j - 1u64, key)
-                },
-                false -> {
-                    rows[j] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match compare_spans(pool, rows[left_child].name, rows[root_index].name) > 0i8 {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match compare_spans(pool, rows[right_child].name, rows[largest_with_left].name) > 0i8 {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    transition largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: CapturedMetadataRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_captured_rows(pool, rows, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_rows_step(
+machine build_captured_rows_heap(
     pool: @[u8],
     rows: @mutable [CapturedMetadataRow],
-    i: u64,
-    count: u64
+    heap_count: u64,
+    next_root: u64
 )
-    requires count <= rows.length
-    requires i <= count
-    terminates by count - i
+    requires heap_count <= rows.length
+    requires next_root <= heap_count
+    terminates by next_root
 {
-    transition i >= count {
-        true -> {
-        },
+    transition next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: CapturedMetadataRow = rows[i];
-            insert_row_sorted(pool, rows, i, key);
-            sort_rows_step(pool, rows, i + 1u64, count)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_captured_rows(pool, rows, heap_count, root_index, 64u64);
+            build_captured_rows_heap(pool, rows, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_captured_rows_heap(
+    pool: @[u8],
+    rows: @mutable [CapturedMetadataRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    transition heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: CapturedMetadataRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_captured_rows(pool, rows, last_index, 0u64, 64u64);
+            extract_captured_rows_heap(pool, rows, last_index)
+        }
+    }
+}
+
+machine sort_captured_rows_heapsort(
+    pool: @[u8],
+    rows: @mutable [CapturedMetadataRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    transition row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_captured_rows_heap(pool, rows, row_count, row_count / 2u64);
+            extract_captured_rows_heap(pool, rows, row_count);
         }
     }
 }
@@ -469,7 +523,7 @@ public machine canonicalize_capture_rows(
             transition rows_strictly_sorted(pool, rows, 0u64, count) {
                 true -> SNAP_OK,
                 false -> {
-                    sort_rows_step(pool, rows, 1u64, count);
+                    sort_captured_rows_heapsort(pool, rows, count);
                     transition rows_have_duplicate(pool, rows, 0u64, count) {
                         true -> SNAP_ERR_DUPLICATE_NAME,
                         false -> SNAP_OK
@@ -1232,51 +1286,105 @@ public machine build_retained_entries_input(
     }
 }
 
-machine insert_req_sorted(
+machine sift_down_capture_requests(
     pool: @[u8],
     entries: @mutable [CaptureRequestRow],
-    j: u64,
-    key: CaptureRequestRow
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < entries.length
-    terminates by j
+    requires heap_count <= entries.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    transition j == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            entries[0] = key;
-        },
-        false -> {
-            let prev: CaptureRequestRow = entries[j - 1u64];
-            transition compare_spans(pool, prev.name, key.name) > 0i8 {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            transition left_child < heap_count && left_child < entries.length {
+                false -> {},
                 true -> {
-                    entries[j] = prev;
-                    insert_req_sorted(pool, entries, j - 1u64, key)
-                },
-                false -> {
-                    entries[j] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match compare_spans(pool, entries[left_child].name, entries[root_index].name) > 0i8 {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < entries.length {
+                        true ->
+                            match compare_spans(pool, entries[right_child].name, entries[largest_with_left].name) > 0i8 {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    transition largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: CaptureRequestRow = entries[root_index];
+                            entries[root_index] = entries[largest_index];
+                            entries[largest_index] = saved_root;
+                            sift_down_capture_requests(pool, entries, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_req_step(
+machine build_capture_requests_heap(
     pool: @[u8],
     entries: @mutable [CaptureRequestRow],
-    i: u64,
-    count: u64
+    heap_count: u64,
+    next_root: u64
 )
-    requires count <= entries.length
-    requires i <= count
-    terminates by count - i
+    requires heap_count <= entries.length
+    requires next_root <= heap_count
+    terminates by next_root
 {
-    transition i >= count {
-        true -> {
-        },
+    transition next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: CaptureRequestRow = entries[i];
-            insert_req_sorted(pool, entries, i, key);
-            sort_req_step(pool, entries, i + 1u64, count)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_capture_requests(pool, entries, heap_count, root_index, 64u64);
+            build_capture_requests_heap(pool, entries, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_capture_requests_heap(
+    pool: @[u8],
+    entries: @mutable [CaptureRequestRow],
+    heap_count: u64
+)
+    requires heap_count <= entries.length
+    terminates by heap_count
+{
+    transition heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_entry: CaptureRequestRow = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_capture_requests(pool, entries, last_index, 0u64, 64u64);
+            extract_capture_requests_heap(pool, entries, last_index)
+        }
+    }
+}
+
+machine sort_capture_requests_heapsort(
+    pool: @[u8],
+    entries: @mutable [CaptureRequestRow],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    transition entry_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_capture_requests_heap(pool, entries, entry_count, entry_count / 2u64);
+            extract_capture_requests_heap(pool, entries, entry_count);
         }
     }
 }
@@ -1369,7 +1477,7 @@ public machine validate_capture_request_non_nested(
             transition count <= 1u64 {
                 true -> SNAP_OK,
                 false -> {
-                    sort_req_step(pool, entries, 1u64, count);
+                    sort_capture_requests_heapsort(pool, entries, count);
                     check_req_dups_and_nesting(pool, entries, 0u64, count)
                 }
             }
