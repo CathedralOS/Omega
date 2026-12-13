@@ -168,8 +168,7 @@ fn selected_opaque_carrier_owes_its_actual_array_extent() {
     );
 }
 
-#[test]
-fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
+fn target_array_module() -> TerminalModule {
     let mut module = array_module();
     let field = StructuralFieldId::new(1).unwrap();
     let application = terminal_psi::LayoutApplicationId(1);
@@ -225,12 +224,79 @@ fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
                 }],
             }],
         });
+    module
+}
+
+#[test]
+fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
+    let module = target_array_module();
     assert!(
         foreign_storage_extent_dependencies(&module, [identity(3)], "macos_arm64")
             .unwrap()
             .is_empty()
     );
     assert!(foreign_storage_extent_dependencies(&module, [identity(3)], "linux_x86_64").is_err());
+}
+
+#[test]
+fn validate_all_target_fields_before_descending_into_invalid_children() {
+    let mut module = target_array_module();
+    let StructuralTypeShape::Record { fields, .. } = &mut module.types.structural_types[2].shape
+    else {
+        unreachable!()
+    };
+    fields[0].field_type = StructuralFieldType::Structural(identity(999));
+    let mut missing = fields[0].clone();
+    missing.id = StructuralFieldId::new(2).unwrap();
+    fields.push(missing);
+    module.layouts.target_layout_applications[0].realizations[0].fields[0].storage =
+        AuthoredFieldStorage::Direct { byte_offset: 0 };
+    assert_eq!(
+        foreign_storage_extent_dependencies(&module, [identity(3)], "macos_arm64").unwrap_err(),
+        "target boundary layout omitted a live field"
+    );
+}
+
+#[test]
+fn nested_target_masks_preserve_fields_across_word_boundaries() {
+    let mut module = target_array_module();
+    let mut parent = module.types.structural_types[2].clone();
+    parent.id = identity(4);
+    let StructuralTypeShape::Record { fields, storage } = &mut parent.shape else {
+        unreachable!()
+    };
+    let mut layout = module.layouts.target_layout_applications[0].clone();
+    layout.record = parent.id;
+    layout.id = terminal_psi::LayoutApplicationId(2);
+    *storage = StructuralRecordStorage::TargetLayout(layout.id);
+    let placements = &mut layout.realizations[0].fields;
+    fields[0].field_type = StructuralFieldType::Structural(identity(3));
+    placements[0].storage = AuthoredFieldStorage::Direct { byte_offset: 0 };
+    for value in 2..=65 {
+        let mut field = fields[0].clone();
+        field.id = StructuralFieldId::new(value).unwrap();
+        field.field_type = StructuralFieldType::Structural(identity(2));
+        placements.push(TargetLayoutFieldStorage {
+            field: field.id,
+            storage: AuthoredFieldStorage::Scalar {
+                byte_offset: value - 1,
+                stored_scalar: Some(ScalarType::Boolean),
+            },
+        });
+        fields.push(field);
+    }
+    module.types.structural_types.push(parent);
+    module.layouts.target_layout_applications.push(layout);
+    let dependencies = |module: &TerminalModule| {
+        foreign_storage_extent_dependencies(module, [identity(4)], "macos_arm64").unwrap()
+    };
+    assert!(dependencies(&module).is_empty());
+    module.layouts.target_layout_applications[1].realizations[0].fields[64].storage =
+        AuthoredFieldStorage::Direct { byte_offset: 64 };
+    assert_eq!(
+        dependencies(&module),
+        [ScalarApplicationId::new(1).unwrap()]
+    );
 }
 
 #[test]

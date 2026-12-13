@@ -47,8 +47,9 @@ public data RecordFieldEdge [copy] {
 }
 
 public data DfsStepFrame [copy] {
-    is_finish: bool;
-    type_id: u64;
+    slot: u64;
+    position: u64;
+    end: u64;
 }
 
 public data ExtentDepResult [copy] {
@@ -76,62 +77,152 @@ machine find_type_row_loop(
     }
 }
 
-machine reverse_stack_slice_loop(
-    stack: @mutable [DfsStepFrame],
-    lo: u64,
-    hi: u64
-)
-    requires lo <= stack.length
-    requires hi <= stack.length
-    terminates by hi
+// Scanning an erased, scalar-backed or non-structural field does not
+// consume a traversal step. Only entries and finishes count against fuel.
+machine next_child(
+    fields: @[RecordFieldEdge],
+    position: u64,
+    end: u64
+) -> u64
+    requires position <= end && end <= fields.length
+    ensures result <= end
+    terminates by end - position
 {
-    transition (lo >= hi || hi == 0u64) {
-        true -> {
-        },
+    transition position == end {
+        true -> end,
         false -> {
-            let last: u64 = hi - 1u64;
-            transition (lo >= last) {
+            let field: RecordFieldEdge = fields[position];
+            transition field.is_erased || field.stored_as_scalar || !field.is_structural {
+                true -> next_child(fields, position + 1u64, end),
+                false -> position
+            }
+        }
+    }
+}
+
+// The pending child is separate from active cursors. Zero resumes the
+// parent, so an incoming zero identity must fail before it can be queued.
+data ExtentProgress [copy] {
+    error: u8;
+    depth: u64;
+    count: u64;
+    pending: u64;
+}
+
+machine expand_type(
+    row: ForeignTypeRow,
+    slot: u64,
+    field_count: u64,
+    stack: @mutable [DfsStepFrame],
+    depth: u64,
+    apps: @mutable [u64],
+    count: u64
+) -> ExtentProgress
+    requires depth < stack.length
+    requires count <= apps.length
+{
+    let active: u64 = depth + 1u64;
+    let capacity: ExtentProgress = ExtentProgress { error: EXT_ERR_CAPACITY, .. };
+    stack[depth] = DfsStepFrame { slot: slot, .. };
+    transition {
+        row.has_opaque_carrier || row.shape_kind == CALL_SHAPE_FIXED_ARRAY -> {
+            let child: u64 = match row.has_opaque_carrier {
+                true -> row.opaque_carrier_id,
+                false -> row.element_type_id
+            };
+            transition {
+                child == 0u64 -> ExtentProgress { error: EXT_ERR_MISSING, .. },
+                active == stack.length -> capacity,
+                row.has_opaque_carrier || !row.has_extent_app -> ExtentProgress { depth: active, count: count, pending: child, .. },
+                count == apps.length -> capacity,
+                _ -> {
+                    apps[count] = row.extent_app_id;
+                    ExtentProgress { depth: active, count: count + 1u64, pending: child, .. }
+                }
+            }
+        },
+        row.shape_kind == CALL_SHAPE_RECORD -> {
+            let start: u64 = row.field_start;
+            let length: u64 = row.field_len;
+            transition start <= field_count && length <= field_count - start {
+                false -> capacity,
                 true -> {
-                },
-                false -> {
-                    let a: DfsStepFrame = stack[lo];
-                    let b: DfsStepFrame = stack[last];
-                    stack[lo] = b;
-                    stack[last] = a;
-                    reverse_stack_slice_loop(stack, lo + 1u64, last)
+                    stack[depth] = DfsStepFrame { slot: slot, position: start, end: start + length };
+                    ExtentProgress { depth: active, count: count, .. }
+                }
+            }
+        },
+        row.shape_kind == CALL_SHAPE_LEAF -> ExtentProgress { depth: active, count: count, .. },
+        row.shape_kind == CALL_SHAPE_TYPE_PARAM -> ExtentProgress { error: EXT_ERR_TYPE_PARAM, .. },
+        row.shape_kind == CALL_SHAPE_OPAQUE -> ExtentProgress { error: EXT_ERR_OPAQUE, .. },
+        row.shape_kind == CALL_SHAPE_SUM -> ExtentProgress { error: EXT_ERR_SUM, .. },
+        _ -> ExtentProgress { error: EXT_ERR_MISSING, .. }
+    }
+}
+
+machine enter_type(
+    type_id: u64,
+    types: @[ForeignTypeRow],
+    field_count: u64,
+    states: @mutable [u8],
+    stack: @mutable [DfsStepFrame],
+    depth: u64,
+    apps: @mutable [u64],
+    count: u64
+) -> ExtentProgress
+    requires states.length == types.length
+    requires count <= apps.length
+{
+    let slot: u64 = find_type_row_loop(types, type_id, 0u64);
+    transition {
+        depth >= stack.length -> ExtentProgress { error: EXT_ERR_CAPACITY, .. },
+        type_id == 0u64 || slot >= types.length -> ExtentProgress { error: EXT_ERR_MISSING, .. },
+        _ -> {
+            let state: u8 = states[slot];
+            transition {
+                state == VISIT_COMPLETE -> ExtentProgress { depth: depth, count: count, .. },
+                state == VISIT_ACTIVE -> ExtentProgress { error: EXT_ERR_CYCLE, .. },
+                _ -> {
+                    states[slot] = VISIT_ACTIVE;
+                    let row: ForeignTypeRow = types[slot];
+                    expand_type(row, slot, field_count, stack, depth, apps, count)
                 }
             }
         }
     }
 }
 
-machine push_record_children_loop(
+machine resume_record(
+    types: @[ForeignTypeRow],
     fields: @[RecordFieldEdge],
-    idx: u64,
-    end: u64,
+    states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
-    sp: u64
-) -> ExtentDepResult
-    requires idx <= end
-    requires end <= fields.length
-    requires sp <= stack.length
-    ensures result.count <= stack.length
-    terminates by end - idx
+    depth: u64,
+    apps: @mutable [u64],
+    count: u64
+) -> ExtentProgress
+    requires states.length == types.length
+    requires depth > 0u64 && depth <= stack.length
+    requires count <= apps.length
 {
-    transition (idx == end) {
-        true -> ExtentDepResult { error: EXT_OK, count: sp },
+    let top: u64 = depth - 1u64;
+    let cursor: DfsStepFrame = stack[top];
+    let position: u64 = cursor.position;
+    let end: u64 = cursor.end;
+    let slot: u64 = cursor.slot;
+    transition position > end || end > fields.length || slot >= states.length {
+        true -> ExtentProgress { error: EXT_ERR_CAPACITY, .. },
         false -> {
-            let f: RecordFieldEdge = fields[idx];
-            transition (f.is_erased || f.stored_as_scalar || !f.is_structural) {
-                true -> push_record_children_loop(fields, idx + 1u64, end, stack, sp),
+            let child: u64 = next_child(fields, position, end);
+            transition child == end {
+                true -> {
+                    states[slot] = VISIT_COMPLETE;
+                    ExtentProgress { depth: top, count: count, .. }
+                },
                 false -> {
-                    transition (sp == stack.length) {
-                        true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: sp },
-                        false -> {
-                            stack[sp] = DfsStepFrame { is_finish: false, type_id: f.child_type_id };
-                            push_record_children_loop(fields, idx + 1u64, end, stack, sp + 1u64)
-                        }
-                    }
+                    stack[top].position = child + 1u64;
+                    let identity: u64 = fields[child].child_type_id;
+                    enter_type(identity, types, fields.length, states, stack, depth, apps, count)
                 }
             }
         }
@@ -143,243 +234,32 @@ machine dfs_extent_loop(
     fields: @[RecordFieldEdge],
     states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
-    sp: u64,
     apps: @mutable [u64],
-    app_count: u64,
-    unvisited_count: u64,
-    steps: u64,
-    max_steps: u64
+    progress: ExtentProgress,
+    fuel: u64
 ) -> ExtentDepResult
     requires states.length == types.length
-    requires types.length <= 4096u64
-    requires stack.length <= 4096u64
-    requires sp <= stack.length
-    requires app_count <= apps.length
-    requires unvisited_count <= types.length
+    requires progress.depth <= stack.length
+    requires progress.count <= apps.length
     ensures result.count <= apps.length
-    terminates by 4097u64 * unvisited_count + sp
+    terminates by fuel
 {
-    transition (sp == 0u64) {
-        true -> ExtentDepResult { error: EXT_OK, count: app_count },
-        false -> {
-            transition (steps >= max_steps) {
-                true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
-                false -> {
-                    let next_sp: u64 = sp - 1u64;
-                    let frame: DfsStepFrame = stack[next_sp];
-                    let tidx: u64 = find_type_row_loop(types, frame.type_id, 0u64);
-                    transition (frame.is_finish) {
-                        true -> {
-                            transition (tidx < states.length) {
-                                true -> {
-                                    states[tidx] = VISIT_COMPLETE;
-                                    dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps)
-                                },
-                                false -> dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps)
-                            }
-                        },
-                        false -> {
-                            transition (tidx == types.length) {
-                                true -> ExtentDepResult { error: EXT_ERR_MISSING, count: app_count },
-                                false -> {
-                                    let st: u8 = states[tidx];
-                                    transition (st == VISIT_COMPLETE) {
-                                        true ->
-                                            dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps),
-                                        false -> {
-                                            transition (st == VISIT_ACTIVE) {
-                                                true -> ExtentDepResult { error: EXT_ERR_CYCLE, count: app_count },
-                                                false -> {
-                                                    transition (unvisited_count == 0u64) {
-                                                        true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
-                                                        false -> {
-                                                            let next_unvisited: u64 = unvisited_count - 1u64;
-                                                            let row: ForeignTypeRow = types[tidx];
-                                                            states[tidx] = VISIT_ACTIVE;
-                                                            stack[next_sp] = DfsStepFrame { is_finish: true, type_id: frame.type_id };
-                                                            let children_start: u64 = next_sp + 1u64;
-                                                            transition (row.has_opaque_carrier) {
-                                                                true -> {
-                                                                    transition (children_start == stack.length) {
-                                                                        true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
-                                                                        false -> {
-                                                                            stack[children_start] = DfsStepFrame {
-                                                                                is_finish: false,
-                                                                                type_id: row.opaque_carrier_id
-                                                                            };
-                                                                            dfs_extent_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                states,
-                                                                                stack,
-                                                                                children_start + 1u64,
-                                                                                apps,
-                                                                                app_count,
-                                                                                next_unvisited,
-                                                                                steps +% 1u64,
-                                                                                max_steps
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition (row.shape_kind == CALL_SHAPE_TYPE_PARAM) {
-                                                                        true -> ExtentDepResult { error: EXT_ERR_TYPE_PARAM, count: app_count },
-                                                                        false -> {
-                                                                            transition (row.shape_kind == CALL_SHAPE_OPAQUE) {
-                                                                                true -> ExtentDepResult { error: EXT_ERR_OPAQUE, count: app_count },
-                                                                                false -> {
-                                                                                    transition (row.shape_kind == CALL_SHAPE_SUM) {
-                                                                                        true -> ExtentDepResult { error: EXT_ERR_SUM, count: app_count },
-                                                                                        false -> {
-                                                                                            transition (row.shape_kind == CALL_SHAPE_LEAF) {
-                                                                                                true ->
-                                                                                                    dfs_extent_loop(
-                                                                                                        types,
-                                                                                                        fields,
-                                                                                                        states,
-                                                                                                        stack,
-                                                                                                        children_start,
-                                                                                                        apps,
-                                                                                                        app_count,
-                                                                                                        next_unvisited,
-                                                                                                        steps +% 1u64,
-                                                                                                        max_steps
-                                                                                                    ),
-                                                                                                false -> {
-                                                                                                    transition (row.shape_kind == CALL_SHAPE_FIXED_ARRAY) {
-                                                                                                        true -> {
-                                                                                                            transition (children_start == stack.length) {
-                                                                                                                true ->
-                                                                                                                    ExtentDepResult {
-                                                                                                                        error: EXT_ERR_CAPACITY,
-                                                                                                                        count: app_count
-                                                                                                                    },
-                                                                                                                false -> {
-                                                                                                                    stack[children_start] = DfsStepFrame {
-                                                                                                                        is_finish: false,
-                                                                                                                        type_id: row.element_type_id
-                                                                                                                    };
-                                                                                                                    transition (row.has_extent_app) {
-                                                                                                                        true -> {
-                                                                                                                            transition (app_count == apps.length) {
-                                                                                                                                true ->
-                                                                                                                                    ExtentDepResult {
-                                                                                                                                        error: EXT_ERR_CAPACITY,
-                                                                                                                                        count: app_count
-                                                                                                                                    },
-                                                                                                                                false -> {
-                                                                                                                                    apps[app_count] = row.extent_app_id;
-                                                                                                                                    dfs_extent_loop(
-                                                                                                                                        types,
-                                                                                                                                        fields,
-                                                                                                                                        states,
-                                                                                                                                        stack,
-                                                                                                                                        children_start + 1u64,
-                                                                                                                                        apps,
-                                                                                                                                        app_count + 1u64,
-                                                                                                                                        next_unvisited,
-                                                                                                                                        steps +% 1u64,
-                                                                                                                                        max_steps
-                                                                                                                                    )
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        false ->
-                                                                                                                            dfs_extent_loop(
-                                                                                                                                types,
-                                                                                                                                fields,
-                                                                                                                                states,
-                                                                                                                                stack,
-                                                                                                                                children_start + 1u64,
-                                                                                                                                apps,
-                                                                                                                                app_count,
-                                                                                                                                next_unvisited,
-                                                                                                                                steps +% 1u64,
-                                                                                                                                max_steps
-                                                                                                                            )
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            let f_start: u64 = row.field_start;
-                                                                                                            let f_len: u64 = row.field_len;
-                                                                                                            transition (f_start <= fields.length
-                                                                                                                    && f_len <= fields.length - f_start) {
-                                                                                                                false ->
-                                                                                                                    ExtentDepResult {
-                                                                                                                        error: EXT_ERR_CAPACITY,
-                                                                                                                        count: app_count
-                                                                                                                    },
-                                                                                                                true -> {
-                                                                                                                    let pushed: ExtentDepResult = push_record_children_loop(
-                                                                                                                        fields,
-                                                                                                                        f_start,
-                                                                                                                        f_start + f_len,
-                                                                                                                        stack,
-                                                                                                                        children_start
-                                                                                                                    );
-                                                                                                                    transition (pushed.error != EXT_OK) {
-                                                                                                                        true ->
-                                                                                                                            ExtentDepResult {
-                                                                                                                                error: pushed.error,
-                                                                                                                                count: app_count
-                                                                                                                            },
-                                                                                                                        false -> {
-                                                                                                                            reverse_stack_slice_loop(
-                                                                                                                                stack,
-                                                                                                                                children_start,
-                                                                                                                                pushed.count
-                                                                                                                            );
-                                                                                                                            transition (pushed.count <= stack.length
-                                                                                                                                    && 4097u64 * next_unvisited + pushed.count < 4097u64 * unvisited_count + sp) {
-                                                                                                                                false ->
-                                                                                                                                    ExtentDepResult {
-                                                                                                                                        error: EXT_ERR_CAPACITY,
-                                                                                                                                        count: app_count
-                                                                                                                                    },
-                                                                                                                                true ->
-                                                                                                                                    dfs_extent_loop(
-                                                                                                                                        types,
-                                                                                                                                        fields,
-                                                                                                                                        states,
-                                                                                                                                        stack,
-                                                                                                                                        pushed.count,
-                                                                                                                                        apps,
-                                                                                                                                        app_count,
-                                                                                                                                        next_unvisited,
-                                                                                                                                        steps +% 1u64,
-                                                                                                                                        max_steps
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let depth: u64 = progress.depth;
+    let count: u64 = progress.count;
+    let pending: u64 = progress.pending;
+    let capacity: ExtentDepResult = ExtentDepResult { error: EXT_ERR_CAPACITY, count: count };
+    transition {
+        depth == 0u64 && pending == 0u64 -> ExtentDepResult { error: EXT_OK, count: count },
+        fuel == 0u64 -> capacity,
+        _ -> {
+            let next: ExtentProgress = match pending != 0u64 {
+                true -> enter_type(pending, types, fields.length, states, stack, depth, apps, count),
+                false -> resume_record(types, fields, states, stack, depth, apps, count)
+            };
+            transition {
+                next.error != EXT_OK -> ExtentDepResult { error: next.error, count: count },
+                next.depth > stack.length || next.count > apps.length -> capacity,
+                _ -> dfs_extent_loop(types, fields, states, stack, apps, next, fuel - 1u64)
             }
         }
     }
@@ -422,8 +302,7 @@ machine sort_u64_loop(
     terminates by count - idx
 {
     transition (idx == count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: u64 = arr[idx];
             insert_u64(arr, key, idx);
@@ -471,7 +350,7 @@ machine run_roots_loop(
     types: @[ForeignTypeRow],
     fields: @[RecordFieldEdge],
     roots: @[u64],
-    ridx: u64,
+    root_index: u64,
     states: @mutable [u8],
     stack: @mutable [DfsStepFrame],
     apps: @mutable [u64],
@@ -479,22 +358,26 @@ machine run_roots_loop(
     fuel: u64
 ) -> ExtentDepResult
     requires states.length == types.length
-    requires ridx <= roots.length
+    requires root_index <= roots.length
     requires app_count <= apps.length
     ensures result.count <= apps.length
-    terminates by roots.length - ridx
+    terminates by roots.length - root_index
 {
-    transition (ridx == roots.length) {
+    transition (root_index == roots.length) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
         false -> {
             transition (stack.length == 0u64 || types.length > 4096u64 || stack.length > 4096u64) {
                 true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                 false -> {
-                    stack[0u64] = DfsStepFrame { is_finish: false, type_id: roots[ridx] };
-                    let res: ExtentDepResult = dfs_extent_loop(types, fields, states, stack, 1u64, apps, app_count, types.length, 0u64, fuel);
-                    transition (res.error != EXT_OK) {
-                        true -> res,
-                        false -> run_roots_loop(types, fields, roots, ridx + 1u64, states, stack, apps, res.count, fuel)
+                    let root: u64 = roots[root_index];
+                    let start: ExtentProgress = ExtentProgress { pending: root, count: app_count, .. };
+                    let result: ExtentDepResult = match root == 0u64 {
+                        true -> ExtentDepResult { error: EXT_ERR_MISSING, count: app_count },
+                        false -> dfs_extent_loop(types, fields, states, stack, apps, start, fuel)
+                    };
+                    transition (result.error != EXT_OK) {
+                        true -> result,
+                        false -> run_roots_loop(types, fields, roots, root_index + 1u64, states, stack, apps, result.count, fuel)
                     }
                 }
             }
