@@ -2,6 +2,8 @@
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping
 // cleanly at field 13 `contract`).
 use {psi_declaration_encoding}/wire.omg;
+use semantic_prefix.omg as prefix;
+use operation_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
@@ -73,10 +75,23 @@ public machine decode_machine_body_prefix_reader(
     bytes: @[u8],
     out_row: @mutable MachineBodyRow
 ) -> u8 {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites)
+}
+
+public machine decode_body_with_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out_row: @mutable MachineBodyRow,
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    sites.owner = 0;
     let start_offset: u64 = reader.offset;
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
-    let status: u8 = decode_machine_fields(reader, bytes, @mutable summary);
+    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, @mutable summary);
     match status == |codec|::CODEC_OK {
         true -> {
             summary.blocks_end = reader.offset;
@@ -116,6 +131,8 @@ public machine decode_machine_body_prefix_reader(
 machine decode_machine_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 1: id
@@ -135,7 +152,7 @@ machine decode_machine_fields(
                     let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match attachment_result.status != |codec|::CODEC_OK {
                         true -> attachment_result.status,
-                        false -> decode_machine_header_collections(reader, bytes, summary)
+                        false -> decode_machine_header_collections(reader, bytes, keys, sites, summary)
                     }
                 }
             }
@@ -146,6 +163,8 @@ machine decode_machine_fields(
 machine decode_machine_header_collections(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 4: ranked_scc
@@ -160,7 +179,7 @@ machine decode_machine_header_collections(
                 false -> {
                     summary.structural_place_count = places_result.value;
                     // Field 6: block_entry_claims
-                    let claims_status: u8 = decode_entry_claims(reader, bytes);
+                    let claims_status: u8 = decode_entry_claims(reader, bytes, keys, sites);
                     match claims_status != |codec|::CODEC_OK {
                         true -> claims_status,
                         false -> {
@@ -171,12 +190,12 @@ machine decode_machine_header_collections(
                                 false -> {
                                     summary.call_formation_count = formations_result.value;
                                     // Field 8: loan_completions
-                                    let completions_result: |wire|::ReadU64Result = decode_loan_completions(reader, bytes);
+                                    let completions_result: |wire|::ReadU64Result = decode_loan_completions(reader, bytes, keys, sites);
                                     match completions_result.status != |codec|::CODEC_OK {
                                         true -> completions_result.status,
                                         false -> {
                                             summary.loan_completion_count = completions_result.value;
-                                            decode_machine_content_and_blocks(reader, bytes, summary)
+                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, summary)
                                         }
                                     }
                                 }
@@ -192,6 +211,8 @@ machine decode_machine_header_collections(
 machine decode_machine_content_and_blocks(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 9: content_identity_reshuffles
@@ -210,8 +231,10 @@ machine decode_machine_content_and_blocks(
                         true -> entry_result.status,
                         false -> {
                             summary.entry_block = entry_result.value;
+                            // Only executable operands can own an operation seal.
+                            sites.owner = summary.machine_id;
                             // Field 12: blocks
-                            decode_blocks_list(reader, bytes, summary)
+                            decode_blocks_list(reader, bytes, keys, sites, summary)
                         }
                     }
                 }
@@ -454,18 +477,22 @@ machine skip_structural_place_entries(
 
 machine decode_entry_claims(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let claim_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 20u64);
     match claim_count.status != |codec|::CODEC_OK {
         true -> claim_count.status,
-        false -> skip_entry_claim_rows(reader, bytes, claim_count.value)
+        false -> skip_entry_claim_rows(reader, bytes, keys, sites, claim_count.value)
     }
 }
 
 machine skip_entry_claim_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_claims: u64
 ) -> u8
     terminates by remaining_claims
@@ -477,10 +504,10 @@ machine skip_entry_claim_rows(
             match ids_status != |codec|::CODEC_OK {
                 true -> ids_status,
                 false -> {
-                    let path_status: u8 = skip_structural_path(reader, bytes);
+                    let path_status: u8 = skip_structural_path(reader, bytes, keys, sites);
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
-                        false -> skip_entry_claim_rows(reader, bytes, remaining_claims - 1u64)
+                        false -> skip_entry_claim_rows(reader, bytes, keys, sites, remaining_claims - 1u64)
                     }
                 }
             }
@@ -584,13 +611,15 @@ machine decode_single_call_formation(
 
 machine decode_loan_completions(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> |wire|::ReadU64Result {
     let completion_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 25u64);
     match completion_count.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: completion_count.status, value: 0u64 },
         false -> {
-            let status: u8 = skip_loan_completion_rows(reader, bytes, completion_count.value);
+            let status: u8 = skip_loan_completion_rows(reader, bytes, keys, sites, completion_count.value);
             match status == |codec|::CODEC_OK {
                 true -> |wire|::ReadU64Result { status: status, value: completion_count.value },
                 false -> |wire|::ReadU64Result { status: status, value: 0u64 }
@@ -602,6 +631,8 @@ machine decode_loan_completions(
 machine skip_loan_completion_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_completions: u64
 ) -> u8
     terminates by remaining_completions
@@ -613,7 +644,7 @@ machine skip_loan_completion_rows(
             match ids_status != |codec|::CODEC_OK {
                 true -> ids_status,
                 false -> {
-                    let path_status: u8 = skip_structural_path(reader, bytes);
+                    let path_status: u8 = skip_structural_path(reader, bytes, keys, sites);
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
                         false -> {
@@ -621,10 +652,10 @@ machine skip_loan_completion_rows(
                             match multiplicity_status != |codec|::CODEC_OK {
                                 true -> multiplicity_status,
                                 false -> {
-                                    let claims_status: u8 = skip_claim_bindings(reader, bytes);
+                                    let claims_status: u8 = skip_claim_bindings(reader, bytes, keys, sites);
                                     match claims_status != |codec|::CODEC_OK {
                                         true -> claims_status,
-                                        false -> skip_loan_completion_rows(reader, bytes, remaining_completions - 1u64)
+                                        false -> skip_loan_completion_rows(reader, bytes, keys, sites, remaining_completions - 1u64)
                                     }
                                 }
                             }
@@ -739,6 +770,8 @@ machine skip_partition_composition_rows(
 machine decode_blocks_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow
 ) -> u8 {
     let block_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 30u64);
@@ -746,7 +779,7 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, summary, block_count.value, 0u64)
+            decode_block_rows(reader, bytes, keys, sites, summary, block_count.value, 0u64)
         }
     }
 }
@@ -754,6 +787,8 @@ machine decode_blocks_list(
 machine decode_block_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow,
     remaining_blocks: u64,
     previous_block: u64
@@ -769,11 +804,11 @@ machine decode_block_rows(
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> decode_block_contents(reader, bytes, summary, is_entry)
+                _ -> decode_block_contents(reader, bytes, keys, sites, summary, is_entry)
             };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
-                false -> decode_block_rows(reader, bytes, summary, remaining_blocks - 1u64, block.value)
+                false -> decode_block_rows(reader, bytes, keys, sites, summary, remaining_blocks - 1u64, block.value)
             }
         }
     }
@@ -782,6 +817,8 @@ machine decode_block_rows(
 machine decode_block_contents(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     summary: @mutable MachineBodyRow,
     is_entry: bool
 ) -> u8 {
@@ -795,7 +832,7 @@ machine decode_block_contents(
         false -> erased_scalars_status
     };
     let structural_params_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
-        true -> decode_block_parameters(reader, bytes, is_entry),
+        true -> decode_block_parameters(reader, bytes, keys, sites, is_entry),
         false -> erased_proofs_status
     };
     match structural_params_status != |codec|::CODEC_OK {
@@ -807,9 +844,9 @@ machine decode_block_contents(
                 operation_count.value > MAX_U64 - summary.operation_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 _ -> {
                     summary.operation_count = summary.operation_count + operation_count.value;
-                    let ops_status: u8 = decode_operation_rows(reader, bytes, operation_count.value);
+                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, operation_count.value);
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
-                        true -> decode_terminator(reader, bytes),
+                        true -> decode_terminator(reader, bytes, keys, sites),
                         false -> ops_status
                     };
                     match term_status == |codec|::CODEC_OK {
@@ -914,19 +951,23 @@ machine skip_proof_formal_rows(
 machine decode_block_parameters(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     is_entry: bool
 ) -> u8 {
     let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 34u64);
     transition {
         parameter_count.status != |codec|::CODEC_OK -> parameter_count.status,
         is_entry && parameter_count.value != 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> decode_block_parameter_rows(reader, bytes, parameter_count.value, 0u64)
+        _ -> decode_block_parameter_rows(reader, bytes, keys, sites, parameter_count.value, 0u64)
     }
 }
 
 machine decode_block_parameter_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     parameter_count: u64,
     index: u64
 ) -> u8
@@ -964,16 +1005,16 @@ machine decode_block_parameter_rows(
                 false -> access_status
             };
             let projected_status: u8 = match qualifications_status == |codec|::CODEC_OK {
-                true -> skip_path_qualifications(reader, bytes),
+                true -> skip_path_qualifications(reader, bytes, keys, sites),
                 false -> qualifications_status
             };
             let additional_status: u8 = match projected_status == |codec|::CODEC_OK {
-                true -> skip_path_qualifications(reader, bytes),
+                true -> skip_path_qualifications(reader, bytes, keys, sites),
                 false -> projected_status
             };
             match additional_status != |codec|::CODEC_OK {
                 true -> additional_status,
-                false -> decode_block_parameter_rows(reader, bytes, parameter_count, index + 1u64)
+                false -> decode_block_parameter_rows(reader, bytes, keys, sites, parameter_count, index + 1u64)
             }
         }
     }
@@ -986,6 +1027,8 @@ machine decode_block_parameter_rows(
 machine decode_operation_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_operations: u64
 ) -> u8
     terminates by remaining_operations
@@ -993,10 +1036,10 @@ machine decode_operation_rows(
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let operation_status: u8 = decode_single_operation(reader, bytes);
+            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites);
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
-                false -> decode_operation_rows(reader, bytes, remaining_operations - 1u64)
+                false -> decode_operation_rows(reader, bytes, keys, sites, remaining_operations - 1u64)
             }
         }
     }
@@ -1004,7 +1047,9 @@ machine decode_operation_rows(
 
 machine decode_single_operation(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let operation_id_status: u8 = |wire|::read_id(reader, bytes).status;
     let reach_status: u8 = match operation_id_status == |codec|::CODEC_OK {
@@ -1016,11 +1061,11 @@ machine decode_single_operation(
         false -> reach_status
     };
     let result_status: u8 = match contract_status == |codec|::CODEC_OK {
-        true -> decode_operation_result(reader, bytes),
+        true -> decode_operation_result(reader, bytes, keys, sites),
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes),
+        true -> decode_operation_kind(reader, bytes, keys, sites),
         false -> result_status
     };
     match kind_status == |codec|::CODEC_OK {
@@ -1031,21 +1076,25 @@ machine decode_single_operation(
 
 machine decode_operation_result(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let result_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         result_tag.status != |codec|::CODEC_OK -> result_tag.status,
         result_tag.value == 0u8 -> |codec|::CODEC_OK,
         result_tag.value == 1u8 -> skip_single_value_declaration(reader, bytes),
-        result_tag.value == 2u8 -> decode_structural_operation_result(reader, bytes),
+        result_tag.value == 2u8 -> decode_structural_operation_result(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
 
 machine decode_structural_operation_result(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     let multiplicity_status: u8 = match ids_status == |codec|::CODEC_OK {
@@ -1057,11 +1106,11 @@ machine decode_structural_operation_result(
         false -> multiplicity_status
     };
     let projected_status: u8 = match qualifications_status == |codec|::CODEC_OK {
-        true -> skip_path_qualifications(reader, bytes),
+        true -> skip_path_qualifications(reader, bytes, keys, sites),
         false -> qualifications_status
     };
     let additional_status: u8 = match projected_status == |codec|::CODEC_OK {
-        true -> skip_path_qualifications(reader, bytes),
+        true -> skip_path_qualifications(reader, bytes, keys, sites),
         false -> projected_status
     };
     let establishments_status: u8 = match additional_status == |codec|::CODEC_OK {
@@ -1069,7 +1118,7 @@ machine decode_structural_operation_result(
         false -> additional_status
     };
     match establishments_status == |codec|::CODEC_OK {
-        true -> skip_claim_bindings(reader, bytes),
+        true -> skip_claim_bindings(reader, bytes, keys, sites),
         false -> establishments_status
     }
 }
@@ -1117,7 +1166,9 @@ machine skip_establishment_rows(
 
 machine decode_operation_kind(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
@@ -1125,11 +1176,37 @@ machine decode_operation_kind(
         false -> {
             let operation_tag: u8 = tag_result.value;
             transition {
-                operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, operation_tag),
-                operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, operation_tag),
-                operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, operation_tag),
+                operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
+                operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
+                operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
+        }
+    }
+}
+
+// Scalar safety goals, bounds, byte windows and restricted primitive
+// stores end in an obligation ID. Contract requirements and ordinary
+// receiving fields are separate from operation evidence.
+machine read_safety_operands(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operands: u64
+) -> u8 {
+    let status: u8 = skip_fixed_ids(reader, bytes, operands);
+    match status == |codec|::CODEC_OK {
+        false -> status,
+        true -> {
+            let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match obligation.status == |codec|::CODEC_OK {
+                true -> {
+                    |evidence|::observe(keys, sites, obligation.value);
+                },
+                false -> {}
+            };
+            obligation.status
         }
     }
 }
@@ -1138,26 +1215,30 @@ machine decode_operation_kind(
 machine decode_operation_kind_low(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     operation_tag: u8
 ) -> u8 {
     transition {
         operation_tag == 1u8 -> skip_integer_value(reader, bytes),
         operation_tag == 2u8 -> |wire|::read_bool(reader, bytes).status,
-        (operation_tag >= 3u8 && operation_tag <= 8u8) || (operation_tag >= 10u8 && operation_tag <= 18u8) || operation_tag == 21u8 || operation_tag == 43u8 ->
+        (operation_tag >= 3u8 && operation_tag <= 8u8) || (operation_tag >= 10u8 && operation_tag <= 18u8) || operation_tag == 43u8 ->
             skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 9u8 || operation_tag == 19u8 || operation_tag == 20u8 || operation_tag == 37u8 -> |wire|::read_id(reader, bytes).status,
-        (operation_tag >= 22u8 && operation_tag <= 32u8) || operation_tag == 45u8 -> skip_fixed_ids(reader, bytes, 3u64),
+        operation_tag == 21u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
+        operation_tag >= 22u8 && operation_tag <= 32u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
+        operation_tag == 45u8 -> skip_fixed_ids(reader, bytes, 3u64),
         operation_tag == 33u8 -> decode_scalar_call(reader, bytes),
-        operation_tag == 34u8 || operation_tag == 39u8 -> decode_call_unit_or_structural_scalar(reader, bytes),
-        operation_tag == 35u8 -> decode_boundary_call(reader, bytes),
+        operation_tag == 34u8 || operation_tag == 39u8 -> decode_call_unit_or_structural_scalar(reader, bytes, keys, sites),
+        operation_tag == 35u8 -> decode_boundary_call(reader, bytes, keys, sites),
         operation_tag == 36u8 -> decode_port_write(reader, bytes),
         operation_tag == 38u8 || operation_tag == 47u8 -> decode_structural_scalar_field_read(reader, bytes),
         operation_tag == 40u8 -> decode_establish_byte_sequence_literal(reader, bytes),
-        operation_tag == 41u8 -> decode_call_structural(reader, bytes),
+        operation_tag == 41u8 -> decode_call_structural(reader, bytes, keys, sites),
         operation_tag == 42u8 -> decode_establish_scalar_case(reader, bytes),
         operation_tag == 44u8 -> skip_ieee_float_value(reader, bytes),
-        operation_tag == 46u8 -> decode_structural_scalar_field_store(reader, bytes, false),
-        operation_tag == 50u8 -> decode_call_structural_with_scalars(reader, bytes),
+        operation_tag == 46u8 -> decode_structural_scalar_field_store(reader, bytes, keys, sites, false),
+        operation_tag == 50u8 -> decode_call_structural_with_scalars(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -1166,41 +1247,43 @@ machine decode_operation_kind_low(
 machine decode_operation_kind_mid(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     operation_tag: u8
 ) -> u8 {
     transition {
-        operation_tag == 58u8 || operation_tag == 86u8 -> decode_byte_sequence_field_four_ids(reader, bytes),
-        operation_tag == 59u8 || operation_tag == 66u8 -> decode_place_path_id(reader, bytes),
-        operation_tag == 60u8 -> decode_byte_sequence_field_five_ids(reader, bytes),
+        operation_tag == 58u8 || operation_tag == 86u8 -> decode_byte_sequence_field_four_ids(reader, bytes, keys, sites, operation_tag == 86u8),
+        operation_tag == 59u8 || operation_tag == 66u8 -> decode_place_path_id(reader, bytes, keys, sites),
+        operation_tag == 60u8 -> decode_byte_sequence_field_five_ids(reader, bytes, keys, sites),
         operation_tag == 62u8 || operation_tag == 70u8 || operation_tag == 101u8 -> |wire|::read_id(reader, bytes).status,
         operation_tag == 64u8 -> skip_counted_ids(reader, bytes),
         operation_tag == 65u8 -> decode_ieee_float_compare(reader, bytes),
-        operation_tag == 68u8 -> skip_record_fields(reader, bytes),
-        operation_tag == 69u8 -> skip_structural_argument(reader, bytes),
-        operation_tag == 75u8 -> decode_structural_scalar_field_store(reader, bytes, true),
-        operation_tag == 77u8 -> decode_move_structural_field(reader, bytes),
-        operation_tag == 78u8 -> decode_store_structural_field(reader, bytes),
-        operation_tag == 79u8 || operation_tag == 98u8 -> decode_establish_element_view(reader, bytes),
-        operation_tag == 81u8 -> decode_element_view_read(reader, bytes, false),
-        operation_tag == 83u8 -> decode_establish_structural_case(reader, bytes),
-        operation_tag == 84u8 -> decode_structural_leaf_copy(reader, bytes),
+        operation_tag == 68u8 -> skip_record_fields(reader, bytes, keys, sites),
+        operation_tag == 69u8 -> skip_structural_argument(reader, bytes, keys, sites),
+        operation_tag == 75u8 -> decode_structural_scalar_field_store(reader, bytes, keys, sites, true),
+        operation_tag == 77u8 -> decode_move_structural_field(reader, bytes, keys, sites),
+        operation_tag == 78u8 -> decode_store_structural_field(reader, bytes, keys, sites),
+        operation_tag == 79u8 || operation_tag == 98u8 -> decode_establish_element_view(reader, bytes, keys, sites),
+        operation_tag == 81u8 -> decode_element_view_read(reader, bytes, keys, sites, false),
+        operation_tag == 83u8 -> decode_establish_structural_case(reader, bytes, keys, sites),
+        operation_tag == 84u8 -> decode_structural_leaf_copy(reader, bytes, keys, sites),
         operation_tag == 85u8 -> skip_canonical_structural_field(reader, bytes),
-        operation_tag == 89u8 || operation_tag == 108u8 -> decode_projected_place_only(reader, bytes),
-        operation_tag == 90u8 -> decode_projected_primitive_store(reader, bytes),
+        operation_tag == 89u8 || operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites),
+        operation_tag == 90u8 -> decode_projected_primitive_store(reader, bytes, keys, sites),
         operation_tag == 91u8 -> decode_trapping_integer(reader, bytes),
-        operation_tag == 92u8 -> decode_element_view_read(reader, bytes, true),
-        operation_tag == 93u8 -> decode_atomic_access(reader, bytes, false),
+        operation_tag == 92u8 -> decode_element_view_read(reader, bytes, keys, sites, true),
+        operation_tag == 93u8 -> decode_atomic_access(reader, bytes, keys, sites, false),
         operation_tag == 94u8 || operation_tag == 103u8 -> |codec|::CODEC_OK,
-        operation_tag == 95u8 -> decode_byte_sequence_concatenation(reader, bytes),
+        operation_tag == 95u8 -> decode_byte_sequence_concatenation(reader, bytes, keys, sites),
         operation_tag == 96u8 -> skip_fixed_ids(reader, bytes, 4u64),
-        operation_tag == 97u8 -> decode_element_view_write(reader, bytes),
+        operation_tag == 97u8 -> decode_element_view_write(reader, bytes, keys, sites),
         operation_tag == 99u8 -> decode_float_result_policy(reader, bytes),
-        operation_tag == 100u8 -> decode_byte_view_field_store(reader, bytes, false),
+        operation_tag == 100u8 -> decode_byte_view_field_store(reader, bytes, keys, sites, false),
         operation_tag == 102u8 -> skip_fixed_ids(reader, bytes, 2u64),
-        operation_tag == 104u8 -> decode_byte_sequence_predicate_op(reader, bytes),
-        operation_tag == 105u8 -> decode_byte_sequence_equal(reader, bytes),
-        operation_tag == 106u8 -> decode_byte_view_field_store(reader, bytes, true),
-        operation_tag == 107u8 -> skip_structural_arguments(reader, bytes),
+        operation_tag == 104u8 -> decode_byte_sequence_predicate_op(reader, bytes, keys, sites),
+        operation_tag == 105u8 -> decode_byte_sequence_equal(reader, bytes, keys, sites),
+        operation_tag == 106u8 -> decode_byte_view_field_store(reader, bytes, keys, sites, true),
+        operation_tag == 107u8 -> skip_structural_arguments(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -1209,44 +1292,46 @@ machine decode_operation_kind_mid(
 machine decode_operation_kind_high(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     operation_tag: u8
 ) -> u8 {
     transition {
-        operation_tag == 111u8 -> decode_establish_reference_with_storage(reader, bytes),
+        operation_tag == 111u8 -> decode_establish_reference_with_storage(reader, bytes, keys, sites),
         operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 ->
-            skip_structural_argument(reader, bytes),
-        operation_tag == 113u8 || operation_tag == 114u8 -> decode_subslice_operation(reader, bytes),
-        operation_tag == 116u8 -> decode_restricted_primitive_store(reader, bytes),
+            skip_structural_argument(reader, bytes, keys, sites),
+        operation_tag == 113u8 || operation_tag == 114u8 -> decode_subslice_operation(reader, bytes, keys, sites),
+        operation_tag == 116u8 -> decode_restricted_primitive_store(reader, bytes, keys, sites),
         operation_tag == 117u8 -> decode_establish_primitive_local(reader, bytes),
-        operation_tag == 118u8 || operation_tag == 157u8 -> decode_store_structural_field(reader, bytes),
+        operation_tag == 118u8 || operation_tag == 157u8 -> decode_store_structural_field(reader, bytes, keys, sites),
         operation_tag == 119u8 -> decode_atomic_fence(reader, bytes),
-        operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes),
+        operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes, keys, sites),
         operation_tag == 121u8 -> decode_register_access(reader, bytes, true),
         operation_tag == 122u8 || operation_tag == 132u8 || operation_tag == 135u8 || operation_tag == 138u8 || operation_tag == 145u8 || operation_tag == 150u8 ->
             |wire|::read_id(reader, bytes).status,
-        operation_tag == 125u8 -> decode_transform_content(reader, bytes),
+        operation_tag == 125u8 -> decode_transform_content(reader, bytes, keys, sites),
         operation_tag == 126u8 -> decode_register_access(reader, bytes, false),
         operation_tag == 127u8 -> decode_establish_activation_claim(reader, bytes),
-        operation_tag == 128u8 -> decode_release_activation_claim(reader, bytes),
-        operation_tag == 129u8 -> decode_split_activation_claim(reader, bytes),
-        operation_tag == 130u8 -> decode_merge_activation_claim(reader, bytes),
-        operation_tag == 131u8 -> decode_atomic_access(reader, bytes, true),
-        operation_tag == 133u8 -> decode_global_descriptor_table(reader, bytes),
-        operation_tag == 134u8 -> decode_activate_task_register(reader, bytes),
-        operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes),
+        operation_tag == 128u8 -> decode_release_activation_claim(reader, bytes, keys, sites),
+        operation_tag == 129u8 -> decode_split_activation_claim(reader, bytes, keys, sites),
+        operation_tag == 130u8 -> decode_merge_activation_claim(reader, bytes, keys, sites),
+        operation_tag == 131u8 -> decode_atomic_access(reader, bytes, keys, sites, true),
+        operation_tag == 133u8 -> decode_global_descriptor_table(reader, bytes, keys, sites),
+        operation_tag == 134u8 -> decode_activate_task_register(reader, bytes, keys, sites),
+        operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes, keys, sites),
         operation_tag == 137u8 -> decode_read_segment_selector(reader, bytes),
-        operation_tag == 139u8 -> decode_call_machine(reader, bytes),
-        operation_tag == 142u8 -> decode_packed_integer_binary(reader, bytes),
-        operation_tag == 143u8 -> decode_packed_integer_unary(reader, bytes),
-        operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes),
-        operation_tag == 148u8 -> decode_packed_float_binary(reader, bytes),
-        operation_tag == 149u8 -> decode_packed_float_ternary(reader, bytes),
-        operation_tag == 151u8 -> decode_byte_sequence_read(reader, bytes),
-        operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes),
-        operation_tag == 153u8 -> decode_packed_float_unary(reader, bytes),
-        operation_tag == 154u8 -> decode_fx_state(reader, bytes),
+        operation_tag == 139u8 -> decode_call_machine(reader, bytes, keys, sites),
+        operation_tag == 142u8 -> decode_packed_integer_binary(reader, bytes, keys, sites),
+        operation_tag == 143u8 -> decode_packed_integer_unary(reader, bytes, keys, sites),
+        operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites),
+        operation_tag == 148u8 -> decode_packed_float_binary(reader, bytes, keys, sites),
+        operation_tag == 149u8 -> decode_packed_float_ternary(reader, bytes, keys, sites),
+        operation_tag == 151u8 -> decode_byte_sequence_read(reader, bytes, keys, sites),
+        operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes, keys, sites),
+        operation_tag == 153u8 -> decode_packed_float_unary(reader, bytes, keys, sites),
+        operation_tag == 154u8 -> decode_fx_state(reader, bytes, keys, sites),
         operation_tag == 155u8 -> decode_integer_bit_op(reader, bytes),
-        operation_tag == 156u8 -> decode_packed_integer_ternary(reader, bytes),
+        operation_tag == 156u8 -> decode_packed_integer_ternary(reader, bytes, keys, sites),
         operation_tag == 158u8 -> skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 159u8 -> skip_cpu_feature(reader, bytes),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -1286,29 +1371,35 @@ machine decode_scalar_call(
 
 machine decode_call_unit_or_structural_scalar(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let callee_status: u8 = |wire|::read_id(reader, bytes).status;
     match callee_status == |codec|::CODEC_OK {
-        true -> skip_full_call_arguments_and_routes(reader, bytes),
+        true -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
         false -> callee_status
     }
 }
 
 machine decode_call_machine(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let header_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     match header_status == |codec|::CODEC_OK {
-        true -> skip_full_call_arguments_and_routes(reader, bytes),
+        true -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
         false -> header_status
     }
 }
 
 machine skip_full_call_arguments_and_routes(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let arguments_status: u8 = skip_counted_ids(reader, bytes);
     let erased_scalars_status: u8 = match arguments_status == |codec|::CODEC_OK {
@@ -1320,11 +1411,11 @@ machine skip_full_call_arguments_and_routes(
         false -> erased_scalars_status
     };
     let structural_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
-        true -> skip_structural_arguments(reader, bytes),
+        true -> skip_structural_arguments(reader, bytes, keys, sites),
         false -> erased_proofs_status
     };
     let transfers_status: u8 = match structural_status == |codec|::CODEC_OK {
-        true -> skip_claim_transfers(reader, bytes),
+        true -> skip_claim_transfers(reader, bytes, keys, sites),
         false -> structural_status
     };
     let obligations_status: u8 = match transfers_status == |codec|::CODEC_OK {
@@ -1339,15 +1430,17 @@ machine skip_full_call_arguments_and_routes(
 
 machine decode_call_structural(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let callee_status: u8 = |wire|::read_id(reader, bytes).status;
     let structural_status: u8 = match callee_status == |codec|::CODEC_OK {
-        true -> skip_structural_arguments(reader, bytes),
+        true -> skip_structural_arguments(reader, bytes, keys, sites),
         false -> callee_status
     };
     let transfers_status: u8 = match structural_status == |codec|::CODEC_OK {
-        true -> skip_claim_transfers(reader, bytes),
+        true -> skip_claim_transfers(reader, bytes, keys, sites),
         false -> structural_status
     };
     let obligations_status: u8 = match transfers_status == |codec|::CODEC_OK {
@@ -1359,29 +1452,33 @@ machine decode_call_structural(
         false -> obligations_status
     };
     match routes_status == |codec|::CODEC_OK {
-        true -> skip_selected_evidence(reader, bytes),
+        true -> skip_selected_evidence(reader, bytes, keys, sites),
         false -> routes_status
     }
 }
 
 machine decode_call_structural_with_scalars(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let callee_status: u8 = |wire|::read_id(reader, bytes).status;
     let body_status: u8 = match callee_status == |codec|::CODEC_OK {
-        true -> skip_full_call_arguments_and_routes(reader, bytes),
+        true -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
         false -> callee_status
     };
     match body_status == |codec|::CODEC_OK {
-        true -> skip_selected_evidence(reader, bytes),
+        true -> skip_selected_evidence(reader, bytes, keys, sites),
         false -> body_status
     }
 }
 
 machine decode_boundary_call(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let boundary_status: u8 = |wire|::read_id(reader, bytes).status;
     let arguments_status: u8 = match boundary_status == |codec|::CODEC_OK {
@@ -1389,11 +1486,11 @@ machine decode_boundary_call(
         false -> boundary_status
     };
     let structural_status: u8 = match arguments_status == |codec|::CODEC_OK {
-        true -> skip_structural_arguments(reader, bytes),
+        true -> skip_structural_arguments(reader, bytes, keys, sites),
         false -> arguments_status
     };
     let receipts_status: u8 = match structural_status == |codec|::CODEC_OK {
-        true -> skip_claim_transfers(reader, bytes),
+        true -> skip_claim_transfers(reader, bytes, keys, sites),
         false -> structural_status
     };
     match receipts_status == |codec|::CODEC_OK {
@@ -1490,11 +1587,13 @@ machine skip_scalar_case_fields(
 machine decode_structural_scalar_field_store(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     has_range_obligation: bool
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     let trailing_count: u64 = match has_range_obligation {
@@ -1509,26 +1608,32 @@ machine decode_structural_scalar_field_store(
 
 machine decode_byte_sequence_field_four_ids(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    is_read: bool
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> place_status
     };
-    match path_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 4u64),
-        false -> path_status
+    transition {
+        path_status != |codec|::CODEC_OK -> path_status,
+        is_read -> read_safety_operands(reader, bytes, keys, sites, 3),
+        _ -> skip_fixed_ids(reader, bytes, 4u64)
     }
 }
 
 machine decode_byte_sequence_field_five_ids(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> place_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1539,11 +1644,13 @@ machine decode_byte_sequence_field_five_ids(
 
 machine decode_place_path_id(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> place_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1566,11 +1673,13 @@ machine decode_ieee_float_compare(
 
 machine decode_move_structural_field(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let source_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match source_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> source_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1581,11 +1690,13 @@ machine decode_move_structural_field(
 
 machine decode_store_structural_field(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     let field_status: u8 = match path_status == |codec|::CODEC_OK {
@@ -1593,18 +1704,20 @@ machine decode_store_structural_field(
         false -> path_status
     };
     match field_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> field_status
     }
 }
 
 machine decode_establish_element_view(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let source_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> destination_status
     };
     let element_status: u8 = match source_status == |codec|::CODEC_OK {
@@ -1619,7 +1732,7 @@ machine decode_establish_element_view(
                 region_tag.status != |codec|::CODEC_OK -> region_tag.status,
                 region_tag.value == 0u8 -> |codec|::CODEC_OK,
                 region_tag.value == 1u8 -> skip_fixed_ids(reader, bytes, 3u64),
-                region_tag.value == 2u8 -> skip_fixed_ids(reader, bytes, 2u64),
+                region_tag.value == 2u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
@@ -1629,28 +1742,32 @@ machine decode_establish_element_view(
 machine decode_element_view_read(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     projected_element: bool
 ) -> u8 {
     let first_word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let source_status: u8 = match {
         first_word.status != |codec|::CODEC_OK -> first_word.status,
         first_word.value != 0u64 -> |codec|::CODEC_OK,
-        _ -> decode_projected_element_view_descriptor(reader, bytes)
+        _ -> decode_projected_element_view_descriptor(reader, bytes, keys, sites)
     };
     let ids_status: u8 = match source_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 3u64),
+        true -> read_safety_operands(reader, bytes, keys, sites, 2),
         false -> source_status
     };
     transition {
         ids_status != |codec|::CODEC_OK -> ids_status,
-        projected_element -> skip_nonempty_structural_path(reader, bytes),
+        projected_element -> skip_nonempty_structural_path(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_OK
     }
 }
 
 machine decode_projected_element_view_descriptor(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let descriptor_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
@@ -1666,7 +1783,7 @@ machine decode_projected_element_view_descriptor(
                         access_tag.status != |codec|::CODEC_OK -> access_tag.status,
                         access_tag.value < 1u8 || access_tag.value > 4u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                         access_tag.value != 2u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> skip_nonempty_structural_path(reader, bytes)
+                        _ -> skip_nonempty_structural_path(reader, bytes, keys, sites)
                     }
                 }
             }
@@ -1676,44 +1793,52 @@ machine decode_projected_element_view_descriptor(
 
 machine decode_establish_structural_case(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let case_status: u8 = |wire|::read_id(reader, bytes).status;
     match case_status == |codec|::CODEC_OK {
-        true -> skip_record_fields(reader, bytes),
+        true -> skip_record_fields(reader, bytes, keys, sites),
         false -> case_status
     }
 }
 
 machine decode_structural_leaf_copy(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let source_status: u8 = |wire|::read_id(reader, bytes).status;
     match source_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> source_status
     }
 }
 
 machine decode_projected_place_only(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     match place_status == |codec|::CODEC_OK {
-        true -> skip_nonempty_structural_path(reader, bytes),
+        true -> skip_nonempty_structural_path(reader, bytes, keys, sites),
         false -> place_status
     }
 }
 
 machine decode_projected_primitive_store(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_nonempty_structural_path(reader, bytes),
+        true -> skip_nonempty_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1738,6 +1863,8 @@ machine decode_trapping_integer(
 machine decode_atomic_access(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     is_restricted: bool
 ) -> u8 {
     let obligation_status: u8 = match is_restricted {
@@ -1749,7 +1876,7 @@ machine decode_atomic_access(
         false -> obligation_status
     };
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> place_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1856,11 +1983,13 @@ machine skip_memory_ordering(
 
 machine decode_byte_sequence_concatenation(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let left_status: u8 = skip_byte_sequence_operand(reader, bytes);
+    let left_status: u8 = skip_byte_sequence_operand(reader, bytes, keys, sites);
     let right_status: u8 = match left_status == |codec|::CODEC_OK {
-        true -> skip_byte_sequence_operand(reader, bytes),
+        true -> skip_byte_sequence_operand(reader, bytes, keys, sites),
         false -> left_status
     };
     match right_status == |codec|::CODEC_OK {
@@ -1871,11 +2000,13 @@ machine decode_byte_sequence_concatenation(
 
 machine decode_element_view_write(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let destination_status: u8 = skip_structural_argument(reader, bytes);
+    let destination_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     match path_status == |codec|::CODEC_OK {
@@ -1900,11 +2031,13 @@ machine decode_float_result_policy(
 machine decode_byte_view_field_store(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     has_predicate_obligation: bool
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     let field_status: u8 = match path_status == |codec|::CODEC_OK {
@@ -1923,9 +2056,11 @@ machine decode_byte_view_field_store(
 
 machine decode_byte_sequence_predicate_op(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let operand_status: u8 = skip_byte_sequence_operand(reader, bytes);
+    let operand_status: u8 = skip_byte_sequence_operand(reader, bytes, keys, sites);
     match operand_status != |codec|::CODEC_OK {
         true -> operand_status,
         false -> skip_byte_sequence_predicate_tag(reader, bytes)
@@ -1934,20 +2069,24 @@ machine decode_byte_sequence_predicate_op(
 
 machine decode_byte_sequence_equal(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let left_status: u8 = skip_byte_sequence_operand(reader, bytes);
+    let left_status: u8 = skip_byte_sequence_operand(reader, bytes, keys, sites);
     match left_status == |codec|::CODEC_OK {
-        true -> skip_byte_sequence_operand(reader, bytes),
+        true -> skip_byte_sequence_operand(reader, bytes, keys, sites),
         false -> left_status
     }
 }
 
 machine decode_establish_reference_with_storage(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     let offset_status: u8 = match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -1960,7 +2099,7 @@ machine decode_establish_reference_with_storage(
                 storage_tag.status != |codec|::CODEC_OK -> storage_tag.status,
                 storage_tag.value == 0u8 -> |codec|::CODEC_OK,
                 storage_tag.value == 1u8 -> |places|::decode_scalar_type_wire(reader, bytes).status,
-                storage_tag.value == 2u8 -> skip_fixed_ids(reader, bytes, 2u64),
+                storage_tag.value == 2u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
                 _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
         }
@@ -1969,26 +2108,30 @@ machine decode_establish_reference_with_storage(
 
 machine decode_subslice_operation(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     match source_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 4u64),
+        true -> read_safety_operands(reader, bytes, keys, sites, 3),
         false -> source_status
     }
 }
 
 machine decode_restricted_primitive_store(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> destination_status
     };
     match path_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 2u64),
+        true -> read_safety_operands(reader, bytes, keys, sites, 1),
         false -> path_status
     }
 }
@@ -2018,9 +2161,11 @@ machine decode_atomic_fence(
 
 machine decode_establish_access_reference(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     match source_status != |codec|::CODEC_OK {
         true -> source_status,
         false -> {
@@ -2070,16 +2215,18 @@ machine decode_register_access(
 
 machine decode_transform_content(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let source_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
         source_count.status != |codec|::CODEC_OK -> source_count.status,
         source_count.value != 1u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let source_status: u8 = skip_structural_argument(reader, bytes);
+            let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
             let parents_status: u8 = match source_status == |codec|::CODEC_OK {
-                true -> skip_structural_arguments(reader, bytes),
+                true -> skip_structural_arguments(reader, bytes, keys, sites),
                 false -> source_status
             };
             match parents_status == |codec|::CODEC_OK {
@@ -2103,9 +2250,11 @@ machine decode_establish_activation_claim(
 
 machine decode_release_activation_claim(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -2114,9 +2263,11 @@ machine decode_release_activation_claim(
 
 machine decode_split_activation_claim(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     let claim_status: u8 = match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -2133,11 +2284,13 @@ machine decode_split_activation_claim(
 
 machine decode_merge_activation_claim(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let lower_status: u8 = skip_structural_argument(reader, bytes);
+    let lower_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     let upper_status: u8 = match lower_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> lower_status
     };
     match upper_status == |codec|::CODEC_OK {
@@ -2148,7 +2301,9 @@ machine decode_merge_activation_claim(
 
 machine decode_global_descriptor_table(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     match service_status != |codec|::CODEC_OK {
@@ -2158,7 +2313,7 @@ machine decode_global_descriptor_table(
             transition {
                 operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
                 operation_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> skip_structural_argument(reader, bytes)
+                _ -> skip_structural_argument(reader, bytes, keys, sites)
             }
         }
     }
@@ -2166,7 +2321,9 @@ machine decode_global_descriptor_table(
 
 machine decode_activate_task_register(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     let entries_status: u8 = match service_status == |codec|::CODEC_OK {
@@ -2174,11 +2331,11 @@ machine decode_activate_task_register(
         false -> service_status
     };
     let gdt_status: u8 = match entries_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> entries_status
     };
     let task_state_status: u8 = match gdt_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> gdt_status
     };
     let selector_status: u8 = match task_state_status == |codec|::CODEC_OK {
@@ -2186,14 +2343,16 @@ machine decode_activate_task_register(
         false -> task_state_status
     };
     match selector_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> selector_status
     }
 }
 
 machine decode_reload_segment_descriptors(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     let entries_status: u8 = match service_status == |codec|::CODEC_OK {
@@ -2208,13 +2367,13 @@ machine decode_reload_segment_descriptors(
                 reload_kind.status != |codec|::CODEC_OK -> reload_kind.status,
                 reload_kind.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    let gdt_status: u8 = skip_structural_argument(reader, bytes);
+                    let gdt_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
                     let selector_status: u8 = match gdt_status == |codec|::CODEC_OK {
                         true -> |wire|::read_id(reader, bytes).status,
                         false -> gdt_status
                     };
                     match selector_status == |codec|::CODEC_OK {
-                        true -> skip_structural_argument(reader, bytes),
+                        true -> skip_structural_argument(reader, bytes, keys, sites),
                         false -> selector_status
                     }
                 }
@@ -2243,9 +2402,11 @@ machine decode_read_segment_selector(
 
 machine decode_element_view_fixed_array(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     let length_status: u8 = match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -2255,42 +2416,48 @@ machine decode_element_view_fixed_array(
         false -> length_status
     };
     match extent_status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes).status,
+        true -> read_safety_operands(reader, bytes, keys, sites, 0),
         false -> extent_status
     }
 }
 
 machine decode_byte_sequence_read(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes);
+    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     match source_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 3u64),
+        true -> read_safety_operands(reader, bytes, keys, sites, 2),
         false -> source_status
     }
 }
 
 machine decode_byte_sequence_write(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let destination_status: u8 = skip_structural_argument(reader, bytes);
+    let destination_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     match destination_status == |codec|::CODEC_OK {
-        true -> skip_fixed_ids(reader, bytes, 4u64),
+        true -> read_safety_operands(reader, bytes, keys, sites, 3),
         false -> destination_status
     }
 }
 
 machine decode_fx_state(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
         operation_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> skip_structural_argument(reader, bytes)
+        _ -> skip_structural_argument(reader, bytes, keys, sites)
     }
 }
 
@@ -2312,7 +2479,9 @@ machine decode_integer_bit_op(
 
 machine decode_packed_integer_binary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let immediate_status: u8 = match {
@@ -2331,11 +2500,11 @@ machine decode_packed_integer_binary(
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     let left_status: u8 = match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> immediate_status
     };
     match left_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> left_status
     }
 }
@@ -2362,7 +2531,9 @@ machine skip_shuffle_lanes_u8(
 
 machine decode_packed_integer_unary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let immediate_status: u8 = match {
@@ -2378,7 +2549,7 @@ machine decode_packed_integer_unary(
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> immediate_status
     }
 }
@@ -2398,31 +2569,37 @@ machine skip_bounded_u8(
 
 machine decode_packed_integer_ternary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         selector.status != |codec|::CODEC_OK -> selector.status,
         selector.value > 9u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> skip_fixed_structural_arguments(reader, bytes, 3u64)
+        _ -> skip_fixed_structural_arguments(reader, bytes, keys, sites, 3u64)
     }
 }
 
 machine decode_packed_float_binary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         selector.status != |codec|::CODEC_OK -> selector.status,
         selector.value > 26u8 || selector.value == 3u8 || selector.value == 7u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> skip_fixed_structural_arguments(reader, bytes, 2u64)
+        _ -> skip_fixed_structural_arguments(reader, bytes, keys, sites, 2u64)
     }
 }
 
 machine decode_packed_float_unary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let immediate_status: u8 = match {
@@ -2432,20 +2609,22 @@ machine decode_packed_float_unary(
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes),
+        true -> skip_structural_argument(reader, bytes, keys, sites),
         false -> immediate_status
     }
 }
 
 machine decode_packed_float_ternary(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         selector.status != |codec|::CODEC_OK -> selector.status,
         selector.value == 0u8 || selector.value == 3u8 || selector.value == 5u8 || selector.value == 6u8 || selector.value == 7u8 ->
-            skip_fixed_structural_arguments(reader, bytes, 3u64),
+            skip_fixed_structural_arguments(reader, bytes, keys, sites, 3u64),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -2456,7 +2635,9 @@ machine decode_packed_float_ternary(
 
 machine decode_terminator(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
@@ -2464,17 +2645,17 @@ machine decode_terminator(
         false -> {
             let terminator_tag: u8 = tag_result.value;
             transition {
-                terminator_tag == 2u8 -> decode_terminator_return(reader, bytes),
+                terminator_tag == 2u8 -> decode_terminator_return(reader, bytes, keys, sites),
                 terminator_tag == 4u8 -> decode_terminator_crash(reader, bytes),
-                terminator_tag == 13u8 -> decode_terminator_return_unit(reader, bytes),
-                terminator_tag == 14u8 -> skip_successor_edge(reader, bytes),
-                terminator_tag == 15u8 -> decode_terminator_conditional(reader, bytes),
-                terminator_tag == 16u8 -> decode_terminator_structural_case(reader, bytes),
-                terminator_tag == 17u8 -> decode_terminator_external_completion(reader, bytes),
-                terminator_tag == 18u8 -> decode_terminator_return_structural(reader, bytes),
-                terminator_tag == 19u8 -> decode_terminator_invoke_no_normal(reader, bytes),
-                terminator_tag == 20u8 -> decode_terminator_eliminate_empty(reader, bytes),
-                terminator_tag == 21u8 -> decode_terminator_privilege_exit(reader, bytes),
+                terminator_tag == 13u8 -> decode_terminator_return_unit(reader, bytes, keys, sites),
+                terminator_tag == 14u8 -> skip_successor_edge(reader, bytes, keys, sites),
+                terminator_tag == 15u8 -> decode_terminator_conditional(reader, bytes, keys, sites),
+                terminator_tag == 16u8 -> decode_terminator_structural_case(reader, bytes, keys, sites),
+                terminator_tag == 17u8 -> decode_terminator_external_completion(reader, bytes, keys, sites),
+                terminator_tag == 18u8 -> decode_terminator_return_structural(reader, bytes, keys, sites),
+                terminator_tag == 19u8 -> decode_terminator_invoke_no_normal(reader, bytes, keys, sites),
+                terminator_tag == 20u8 -> decode_terminator_eliminate_empty(reader, bytes, keys, sites),
+                terminator_tag == 21u8 -> decode_terminator_privilege_exit(reader, bytes, keys, sites),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
@@ -2483,44 +2664,52 @@ machine decode_terminator(
 
 machine decode_terminator_return(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     match ids_status == |codec|::CODEC_OK {
-        true -> skip_cleanup_actions(reader, bytes),
+        true -> skip_cleanup_actions(reader, bytes, keys, sites),
         false -> ids_status
     }
 }
 
 machine decode_terminator_return_unit(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let edge_status: u8 = |wire|::read_id(reader, bytes).status;
     match edge_status == |codec|::CODEC_OK {
-        true -> skip_cleanup_actions(reader, bytes),
+        true -> skip_cleanup_actions(reader, bytes, keys, sites),
         false -> edge_status
     }
 }
 
 machine decode_terminator_return_structural(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     let claims_status: u8 = match ids_status == |codec|::CODEC_OK {
-        true -> skip_claim_bindings(reader, bytes),
+        true -> skip_claim_bindings(reader, bytes, keys, sites),
         false -> ids_status
     };
     match claims_status == |codec|::CODEC_OK {
-        true -> skip_cleanup_actions(reader, bytes),
+        true -> skip_cleanup_actions(reader, bytes, keys, sites),
         false -> claims_status
     }
 }
 
 machine skip_successor_edge(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     let arguments_status: u8 = match ids_status == |codec|::CODEC_OK {
@@ -2536,37 +2725,41 @@ machine skip_successor_edge(
         false -> erased_scalars_status
     };
     let structural_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
-        true -> skip_structural_arguments(reader, bytes),
+        true -> skip_structural_arguments(reader, bytes, keys, sites),
         false -> erased_proofs_status
     };
     match structural_status == |codec|::CODEC_OK {
-        true -> skip_cleanup_actions(reader, bytes),
+        true -> skip_cleanup_actions(reader, bytes, keys, sites),
         false -> structural_status
     }
 }
 
 machine decode_terminator_conditional(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let condition_status: u8 = |wire|::read_id(reader, bytes).status;
     let true_status: u8 = match condition_status == |codec|::CODEC_OK {
-        true -> skip_successor_edge(reader, bytes),
+        true -> skip_successor_edge(reader, bytes, keys, sites),
         false -> condition_status
     };
     match true_status == |codec|::CODEC_OK {
-        true -> skip_successor_edge(reader, bytes),
+        true -> skip_successor_edge(reader, bytes, keys, sites),
         false -> true_status
     }
 }
 
 machine decode_terminator_structural_case(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let source_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match source_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> source_status
     };
     match path_status != |codec|::CODEC_OK {
@@ -2575,7 +2768,7 @@ machine decode_terminator_structural_case(
             let case_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 36u64);
             match case_count.status != |codec|::CODEC_OK {
                 true -> case_count.status,
-                false -> skip_case_successors(reader, bytes, case_count.value)
+                false -> skip_case_successors(reader, bytes, keys, sites, case_count.value)
             }
         }
     }
@@ -2584,6 +2777,8 @@ machine decode_terminator_structural_case(
 machine skip_case_successors(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_cases: u64
 ) -> u8
     terminates by remaining_cases
@@ -2597,16 +2792,16 @@ machine skip_case_successors(
                 false -> ids_status
             };
             let structural_status: u8 = match payload_status == |codec|::CODEC_OK {
-                true -> skip_structural_arguments(reader, bytes),
+                true -> skip_structural_arguments(reader, bytes, keys, sites),
                 false -> payload_status
             };
             let cleanup_status: u8 = match structural_status == |codec|::CODEC_OK {
-                true -> skip_cleanup_actions(reader, bytes),
+                true -> skip_cleanup_actions(reader, bytes, keys, sites),
                 false -> structural_status
             };
             match cleanup_status != |codec|::CODEC_OK {
                 true -> cleanup_status,
-                false -> skip_case_successors(reader, bytes, remaining_cases - 1u64)
+                false -> skip_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64)
             }
         }
     }
@@ -2614,7 +2809,9 @@ machine skip_case_successors(
 
 machine decode_terminator_external_completion(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     match ids_status != |codec|::CODEC_OK {
@@ -2627,7 +2824,7 @@ machine decode_terminator_external_completion(
                 _ -> {
                     let arguments_status: u8 = skip_counted_ids(reader, bytes);
                     let structural_status: u8 = match arguments_status == |codec|::CODEC_OK {
-                        true -> skip_structural_arguments(reader, bytes),
+                        true -> skip_structural_arguments(reader, bytes, keys, sites),
                         false -> arguments_status
                     };
                     let obligations_status: u8 = match structural_status == |codec|::CODEC_OK {
@@ -2646,7 +2843,9 @@ machine decode_terminator_external_completion(
 
 machine decode_terminator_invoke_no_normal(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let edge_status: u8 = |wire|::read_id(reader, bytes).status;
     let reach_status: u8 = match edge_status == |codec|::CODEC_OK {
@@ -2662,18 +2861,20 @@ machine decode_terminator_invoke_no_normal(
         false -> contract_status
     };
     match callee_status == |codec|::CODEC_OK {
-        true -> skip_full_call_arguments_and_routes(reader, bytes),
+        true -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
         false -> callee_status
     }
 }
 
 machine decode_terminator_eliminate_empty(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
     match ids_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> ids_status
     }
 }
@@ -2708,7 +2909,9 @@ machine decode_terminator_crash(
 
 machine decode_terminator_privilege_exit(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let ids_status: u8 = skip_fixed_ids(reader, bytes, 3u64);
     match ids_status != |codec|::CODEC_OK {
@@ -2726,7 +2929,7 @@ machine decode_terminator_privilege_exit(
                             let has_registers: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                             transition {
                                 has_registers.status != |codec|::CODEC_OK -> has_registers.status,
-                                has_registers.value -> skip_structural_argument(reader, bytes),
+                                has_registers.value -> skip_structural_argument(reader, bytes, keys, sites),
                                 _ -> |codec|::CODEC_OK
                             }
                         }
@@ -2817,18 +3020,22 @@ machine skip_single_assembly_register_view(
 
 machine skip_cleanup_actions(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let action_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     match action_count.status != |codec|::CODEC_OK {
         true -> action_count.status,
-        false -> skip_cleanup_action_rows(reader, bytes, action_count.value)
+        false -> skip_cleanup_action_rows(reader, bytes, keys, sites, action_count.value)
     }
 }
 
 machine skip_cleanup_action_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_actions: u64
 ) -> u8
     terminates by remaining_actions
@@ -2836,10 +3043,10 @@ machine skip_cleanup_action_rows(
     match remaining_actions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let action_status: u8 = skip_single_cleanup_action(reader, bytes);
+            let action_status: u8 = skip_single_cleanup_action(reader, bytes, keys, sites);
             match action_status != |codec|::CODEC_OK {
                 true -> action_status,
-                false -> skip_cleanup_action_rows(reader, bytes, remaining_actions - 1u64)
+                false -> skip_cleanup_action_rows(reader, bytes, keys, sites, remaining_actions - 1u64)
             }
         }
     }
@@ -2847,7 +3054,9 @@ machine skip_cleanup_action_rows(
 
 machine skip_single_cleanup_action(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let action_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
@@ -2856,7 +3065,7 @@ machine skip_single_cleanup_action(
         action_tag.value == 2u8 -> {
             let place_status: u8 = |wire|::read_id(reader, bytes).status;
             let path_status: u8 = match place_status == |codec|::CODEC_OK {
-                true -> skip_structural_path(reader, bytes),
+                true -> skip_structural_path(reader, bytes, keys, sites),
                 false -> place_status
             };
             match path_status == |codec|::CODEC_OK {
@@ -2865,13 +3074,13 @@ machine skip_single_cleanup_action(
             }
         },
         action_tag.value == 6u8 -> {
-            let subject_status: u8 = skip_structural_argument(reader, bytes);
+            let subject_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
             let ids_status: u8 = match subject_status == |codec|::CODEC_OK {
                 true -> skip_fixed_ids(reader, bytes, 2u64),
                 false -> subject_status
             };
             let transfers_status: u8 = match ids_status == |codec|::CODEC_OK {
-                true -> skip_claim_transfers(reader, bytes),
+                true -> skip_claim_transfers(reader, bytes, keys, sites),
                 false -> ids_status
             };
             match transfers_status == |codec|::CODEC_OK {
@@ -2885,18 +3094,22 @@ machine skip_single_cleanup_action(
 
 machine skip_selected_evidence(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let evidence_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 64u64);
     match evidence_count.status != |codec|::CODEC_OK {
         true -> evidence_count.status,
-        false -> skip_selected_evidence_rows(reader, bytes, evidence_count.value)
+        false -> skip_selected_evidence_rows(reader, bytes, keys, sites, evidence_count.value)
     }
 }
 
 machine skip_selected_evidence_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_rows: u64
 ) -> u8
     terminates by remaining_rows
@@ -2904,10 +3117,10 @@ machine skip_selected_evidence_rows(
     match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let row_status: u8 = skip_single_selected_evidence(reader, bytes);
+            let row_status: u8 = skip_single_selected_evidence(reader, bytes, keys, sites);
             match row_status != |codec|::CODEC_OK {
                 true -> row_status,
-                false -> skip_selected_evidence_rows(reader, bytes, remaining_rows - 1u64)
+                false -> skip_selected_evidence_rows(reader, bytes, keys, sites, remaining_rows - 1u64)
             }
         }
     }
@@ -2915,7 +3128,9 @@ machine skip_selected_evidence_rows(
 
 machine skip_single_selected_evidence(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     // guard (result_type, result_case), position, callee_obligation, callee_term
     let guard_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
@@ -2940,7 +3155,7 @@ machine skip_single_selected_evidence(
         false -> prop_ids_status
     };
     let arg_subs_status: u8 = match result_sub_status == |codec|::CODEC_OK {
-        true -> skip_argument_substitutions(reader, bytes),
+        true -> skip_argument_substitutions(reader, bytes, keys, sites),
         false -> result_sub_status
     };
     let validity_status: u8 = match arg_subs_status == |codec|::CODEC_OK {
@@ -2977,18 +3192,22 @@ machine skip_optional_result_substitution(
 
 machine skip_argument_substitutions(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let substitution_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     match substitution_count.status != |codec|::CODEC_OK {
         true -> substitution_count.status,
-        false -> skip_argument_substitution_rows(reader, bytes, substitution_count.value)
+        false -> skip_argument_substitution_rows(reader, bytes, keys, sites, substitution_count.value)
     }
 }
 
 machine skip_argument_substitution_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_substitutions: u64
 ) -> u8
     terminates by remaining_substitutions
@@ -3003,12 +3222,12 @@ machine skip_argument_substitution_rows(
                     let has_path: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let path_status: u8 = match {
                         has_path.status != |codec|::CODEC_OK -> has_path.status,
-                        has_path.value -> skip_structural_path(reader, bytes),
+                        has_path.value -> skip_structural_path(reader, bytes, keys, sites),
                         _ -> |codec|::CODEC_OK
                     };
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
-                        false -> skip_argument_substitution_rows(reader, bytes, remaining_substitutions - 1u64)
+                        false -> skip_argument_substitution_rows(reader, bytes, keys, sites, remaining_substitutions - 1u64)
                     }
                 }
             }
@@ -5171,41 +5390,49 @@ machine skip_cpu_feature(
 
 machine skip_structural_path(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     match segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
-        false -> skip_path_segments(reader, bytes, segment_count.value, true)
+        false -> skip_path_segments(reader, bytes, keys, sites, segment_count.value, true)
     }
 }
 
 machine skip_nonempty_structural_path(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition {
         segment_count.status != |codec|::CODEC_OK -> segment_count.status,
         segment_count.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> skip_path_segments(reader, bytes, segment_count.value, true)
+        _ -> skip_path_segments(reader, bytes, keys, sites, segment_count.value, true)
     }
 }
 
 machine skip_qualification_path(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     match segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
-        false -> skip_path_segments(reader, bytes, segment_count.value, false)
+        false -> skip_path_segments(reader, bytes, keys, sites, segment_count.value, false)
     }
 }
 
 machine skip_path_segments(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_segments: u64,
     operand_only: bool
 ) -> u8
@@ -5223,7 +5450,15 @@ machine skip_path_segments(
                         segment_result.status != |codec|::CODEC_OK -> segment_result.status,
                         operand_only && (tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS) ->
                             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> skip_path_segments(reader, bytes, remaining_segments - 1u64, operand_only)
+                        _ -> {
+                            match operand_only && tag_result.value == |places|::SEG_RUNTIME_INDEX {
+                                true -> {
+                                    |evidence|::observe(keys, sites, segment_result.value.u64_b);
+                                },
+                                false -> {}
+                            };
+                            skip_path_segments(reader, bytes, keys, sites, remaining_segments - 1u64, operand_only)
+                        }
                     }
                 }
             }
@@ -5281,18 +5516,22 @@ machine skip_canonical_field_segments(
 
 machine skip_path_qualifications(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let qualification_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
     match qualification_count.status != |codec|::CODEC_OK {
         true -> qualification_count.status,
-        false -> skip_path_qualification_rows(reader, bytes, qualification_count.value)
+        false -> skip_path_qualification_rows(reader, bytes, keys, sites, qualification_count.value)
     }
 }
 
 machine skip_path_qualification_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_rows: u64
 ) -> u8
     terminates by remaining_rows
@@ -5300,14 +5539,14 @@ machine skip_path_qualification_rows(
     match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let path_status: u8 = skip_qualification_path(reader, bytes);
+            let path_status: u8 = skip_qualification_path(reader, bytes, keys, sites);
             let domain_status: u8 = match path_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, bytes).status,
                 false -> path_status
             };
             match domain_status != |codec|::CODEC_OK {
                 true -> domain_status,
-                false -> skip_path_qualification_rows(reader, bytes, remaining_rows - 1u64)
+                false -> skip_path_qualification_rows(reader, bytes, keys, sites, remaining_rows - 1u64)
             }
         }
     }
@@ -5315,7 +5554,9 @@ machine skip_path_qualification_rows(
 
 machine skip_structural_argument(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let access_status: u8 = match place_status == |codec|::CODEC_OK {
@@ -5323,7 +5564,7 @@ machine skip_structural_argument(
         false -> place_status
     };
     match access_status == |codec|::CODEC_OK {
-        true -> skip_structural_path(reader, bytes),
+        true -> skip_structural_path(reader, bytes, keys, sites),
         false -> access_status
     }
 }
@@ -5331,6 +5572,8 @@ machine skip_structural_argument(
 machine skip_fixed_structural_arguments(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_arguments: u64
 ) -> u8
     terminates by remaining_arguments
@@ -5338,10 +5581,10 @@ machine skip_fixed_structural_arguments(
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let argument_status: u8 = skip_structural_argument(reader, bytes);
+            let argument_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
             match argument_status != |codec|::CODEC_OK {
                 true -> argument_status,
-                false -> skip_fixed_structural_arguments(reader, bytes, remaining_arguments - 1u64)
+                false -> skip_fixed_structural_arguments(reader, bytes, keys, sites, remaining_arguments - 1u64)
             }
         }
     }
@@ -5349,29 +5592,35 @@ machine skip_fixed_structural_arguments(
 
 machine skip_structural_arguments(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let argument_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 13u64);
     match argument_count.status != |codec|::CODEC_OK {
         true -> argument_count.status,
-        false -> skip_fixed_structural_arguments(reader, bytes, argument_count.value)
+        false -> skip_fixed_structural_arguments(reader, bytes, keys, sites, argument_count.value)
     }
 }
 
 machine skip_claim_bindings(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let binding_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
     match binding_count.status != |codec|::CODEC_OK {
         true -> binding_count.status,
-        false -> skip_claim_binding_rows(reader, bytes, binding_count.value)
+        false -> skip_claim_binding_rows(reader, bytes, keys, sites, binding_count.value)
     }
 }
 
 machine skip_claim_binding_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_bindings: u64
 ) -> u8
     terminates by remaining_bindings
@@ -5381,12 +5630,12 @@ machine skip_claim_binding_rows(
         false -> {
             let claim_status: u8 = |wire|::read_id(reader, bytes).status;
             let path_status: u8 = match claim_status == |codec|::CODEC_OK {
-                true -> skip_structural_path(reader, bytes),
+                true -> skip_structural_path(reader, bytes, keys, sites),
                 false -> claim_status
             };
             match path_status != |codec|::CODEC_OK {
                 true -> path_status,
-                false -> skip_claim_binding_rows(reader, bytes, remaining_bindings - 1u64)
+                false -> skip_claim_binding_rows(reader, bytes, keys, sites, remaining_bindings - 1u64)
             }
         }
     }
@@ -5394,18 +5643,22 @@ machine skip_claim_binding_rows(
 
 machine skip_claim_transfers(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let transfer_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
     match transfer_count.status != |codec|::CODEC_OK {
         true -> transfer_count.status,
-        false -> skip_claim_transfer_rows(reader, bytes, transfer_count.value)
+        false -> skip_claim_transfer_rows(reader, bytes, keys, sites, transfer_count.value)
     }
 }
 
 machine skip_claim_transfer_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_transfers: u64
 ) -> u8
     terminates by remaining_transfers
@@ -5419,12 +5672,12 @@ machine skip_claim_transfer_rows(
                 false -> claim_status
             };
             let path_status: u8 = match index_status == |codec|::CODEC_OK {
-                true -> skip_structural_path(reader, bytes),
+                true -> skip_structural_path(reader, bytes, keys, sites),
                 false -> index_status
             };
             match path_status != |codec|::CODEC_OK {
                 true -> path_status,
-                false -> skip_claim_transfer_rows(reader, bytes, remaining_transfers - 1u64)
+                false -> skip_claim_transfer_rows(reader, bytes, keys, sites, remaining_transfers - 1u64)
             }
         }
     }
@@ -5432,18 +5685,22 @@ machine skip_claim_transfer_rows(
 
 machine skip_record_fields(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     match field_count.status != |codec|::CODEC_OK {
         true -> field_count.status,
-        false -> skip_record_field_rows(reader, bytes, field_count.value)
+        false -> skip_record_field_rows(reader, bytes, keys, sites, field_count.value)
     }
 }
 
 machine skip_record_field_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
     remaining_fields: u64
 ) -> u8
     terminates by remaining_fields
@@ -5465,14 +5722,14 @@ machine skip_record_field_rows(
                                 false -> scalar_status
                             }
                         },
-                        value_tag.value == 2u8 -> skip_structural_argument(reader, bytes),
+                        value_tag.value == 2u8 -> skip_structural_argument(reader, bytes, keys, sites),
                         value_tag.value == 3u8 -> |codec|::CODEC_OK,
                         value_tag.value == 4u8 -> |wire|::read_id(reader, bytes).status,
                         _ -> |codec|::CODEC_ERR_INVALID_TAG
                     };
                     match value_status != |codec|::CODEC_OK {
                         true -> value_status,
-                        false -> skip_record_field_rows(reader, bytes, remaining_fields - 1u64)
+                        false -> skip_record_field_rows(reader, bytes, keys, sites, remaining_fields - 1u64)
                     }
                 }
             }
@@ -5482,20 +5739,22 @@ machine skip_record_field_rows(
 
 machine skip_byte_sequence_operand(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let operand_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         operand_tag.status != |codec|::CODEC_OK -> operand_tag.status,
         operand_tag.value == 1u8 -> {
-            let source_status: u8 = skip_structural_argument(reader, bytes);
+            let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
             match source_status == |codec|::CODEC_OK {
                 true -> skip_fixed_ids(reader, bytes, 2u64),
                 false -> source_status
             }
         },
         operand_tag.value == 2u8 -> {
-            let source_status: u8 = skip_structural_argument(reader, bytes);
+            let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
             match source_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, bytes).status,
                 false -> source_status

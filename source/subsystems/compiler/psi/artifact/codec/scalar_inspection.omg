@@ -68,7 +68,17 @@ public machine read_with_arguments(
                 _ ->
                     match layout.entry {
                         |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
-                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], @metadata, parameters, operations, arguments)
+                        _ -> {
+                            // Ordered name spans and evidence keys share the front of ids.
+                            // Keep the final count slots disjoint for catalog decoding.
+                            let count: u64 = layout.identity_count;
+                            let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
+                            transition {
+                                size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
+                                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, parameters, operations, arguments)
+                            }
+                        }
                     }
             }
         },
@@ -80,23 +90,25 @@ machine close_scalar(
     bytes: @[u8],
     layout: |records|::RecordLayout,
     ids: @mutable [|prefix|::IdentitySlot],
+    size: u64,
     metadata: @|publication|::PublishedEntryMetadata,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection
-    requires layout.identity_count <= 4096 && ids.length == 8192
+    requires layout.identity_count <= 4096 && ids.length == 8192 && size <= 8192 - layout.identity_count - layout.identity_count
 {
     mutable tables: |catalog|::ModuleCatalogTables;
     let count: u64 = layout.identity_count;
-    // The ordered names and seal keys occupy the front of ids. Decode
-    // with the final count slots, then require all three ranges to be disjoint.
-    let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
-    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+    mutable sites: |evidence|::SiteMatches;
+    sites.work = layout.work;
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites(
         bytes,
         layout.next_semantic_table,
         @mutable ids[8192 - count..],
-        @mutable tables
+        @mutable tables,
+        @ids[count..count + size],
+        @mutable sites
     );
     let identities: @[|prefix|::IdentitySlot] = @ids[..count];
     mutable types: [u32; 1024];
@@ -107,17 +119,11 @@ machine close_scalar(
     mutable known: [u64; 128];
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
-        layout.seal_count != 0 -> {
-            let machines: u64 = module.counts.machine_count;
-            transition {
-                size == 0 || size > 8192 || size > 8192 - count - count || machines > tables.machines.length ->
-                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                !known_owners(@ids[count..count + size], @tables.machines[..machines], 0) ->
-                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
-                // Ownership of the execution site and goal equality remain unchecked.
-                _ -> Inspection::UnsupportedShape
-            }
-        },
+        sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        // A matching operand alone cannot prove site uniqueness, types or goal equality.
+        layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
@@ -136,53 +142,6 @@ machine close_scalar(
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                 _ -> Inspection::Program { summary: move summary }
             }
-        }
-    }
-}
-
-// The catalog guarantees strictly increasing machine IDs. A seal names
-// a machine even when no declaration metadata was exported for that body.
-machine known_owners(
-    keys: @[|prefix|::IdentitySlot],
-    machines: @[|catalog|::MachineEntryRow],
-    index: u64
-) -> bool
-    requires index <= keys.length
-    terminates by keys.length - index
-{
-    transition {
-        index == keys.length -> true,
-        keys[index].start != 0 && !contains_owner(machines, keys[index].start, 0, machines.length) -> false,
-        _ -> known_owners(keys, machines, index + 1)
-    }
-
-    machine contains_owner(
-        machines: @[|catalog|::MachineEntryRow],
-        owner: u64,
-        start: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        let half: u64 = remaining / 2;
-        let mid: u64 = start +% half;
-        transition half < remaining && mid >= start && mid < machines.length {
-            true -> {
-                let candidate: u64 = machines[mid].body.machine_id;
-                let consumed: u64 = half + 1;
-                let next: u64 = mid +% 1;
-                transition {
-                    candidate == owner -> true,
-                    candidate > owner -> contains_owner(machines, owner, start, half),
-                    _ -> {
-                        transition consumed <= remaining && next > mid {
-                            true -> contains_owner(machines, owner, next, remaining - consumed),
-                            false -> false
-                        }
-                    }
-                }
-            },
-            false -> false
         }
     }
 }

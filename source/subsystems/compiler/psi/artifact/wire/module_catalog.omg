@@ -26,6 +26,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
 use loading_and_sections.omg as loading;
 use semantic_prefix.omg as prefix;
+use operation_evidence.omg as evidence;
 use prelude_and_proof_scope_catalog.omg as prelude;
 use structural_catalog.omg as structural;
 use structural_type_wire/structural_type_wire.omg as types;
@@ -391,7 +392,9 @@ machine decode_machines_loop(
     machine_index: u64,
     machine_count: u64,
     has_previous: bool,
-    previous_machine_id: u64
+    previous_machine_id: u64,
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> u8
     requires machine_index <= machine_count && machine_count <= out_machines.length
     terminates by machine_count - machine_index
@@ -401,7 +404,7 @@ machine decode_machines_loop(
         false -> {
             let start_offset: u64 = reader.offset;
             out_machines[machine_index] = zero_machine_entry_row();
-            let body_status: u8 = |machine_body|::decode_machine_body_prefix_reader(reader, bytes, @mutable out_machines[machine_index].body);
+            let body_status: u8 = |machine_body|::decode_body_with_sites(reader, bytes, @mutable out_machines[machine_index].body, keys, sites);
             match body_status != |codec|::CODEC_OK {
                 true -> {
                     out_machines[machine_index] = zero_machine_entry_row();
@@ -423,7 +426,7 @@ machine decode_machines_loop(
                         _ -> {
                             out_machines[machine_index].start = start_offset;
                             out_machines[machine_index].end = end_offset;
-                            decode_machines_loop(reader, bytes, out_machines, machine_index + 1u64, machine_count, true, current_machine_id)
+                            decode_machines_loop(reader, bytes, out_machines, machine_index + 1u64, machine_count, true, current_machine_id, keys, sites)
                         }
                     }
                 }
@@ -441,6 +444,18 @@ public machine decode_machines_catalog(
     offset: u64,
     out_machines: @mutable [MachineEntryRow]
 ) -> MachinesCatalogResult {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    decode_machines_catalog_with_sites(bytes, offset, out_machines, @empty[..0], @mutable sites)
+}
+
+public machine decode_machines_catalog_with_sites(
+    bytes: @[u8],
+    offset: u64,
+    out_machines: @mutable [MachineEntryRow],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> MachinesCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     transition {
@@ -455,7 +470,7 @@ public machine decode_machines_catalog(
                 next: offset
             },
         _ -> {
-            let status: u8 = decode_machines_loop(@mutable reader, bytes, out_machines, 0u64, count_result.value, false, 0u64);
+            let status: u8 = decode_machines_loop(@mutable reader, bytes, out_machines, 0u64, count_result.value, false, 0u64, keys, sites);
             match status == |codec|::CODEC_OK {
                 true -> MachinesCatalogResult {
                         status: |codec|::CODEC_OK,
@@ -477,7 +492,9 @@ machine decode_module_tail_stages(
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
-    counts: @mutable ModuleSectionCounts
+    counts: @mutable ModuleSectionCounts,
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> ModuleCatalogResult {
     // Stage 11: declaration_contracts (line 233)
     let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
@@ -491,7 +508,7 @@ machine decode_module_tail_stages(
             counts.declaration_contract_count = decl_contracts_result.contract_count;
             let machines_offset: u64 = decl_contracts_result.next;
             // Stage 12: machines (line 234)
-            let machines_result: MachinesCatalogResult = decode_machines_catalog(bytes, machines_offset, @mutable tables.machines[..]);
+            let machines_result: MachinesCatalogResult = decode_machines_catalog_with_sites(bytes, machines_offset, @mutable tables.machines[..], keys, sites);
             match machines_result.status != |codec|::CODEC_OK {
                 true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, machines_offset, origin_offset),
                 false -> {
@@ -555,7 +572,9 @@ machine decode_module_middle_stages(
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
-    counts: @mutable ModuleSectionCounts
+    counts: @mutable ModuleSectionCounts,
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
 ) -> ModuleCatalogResult {
     // Stage 7: access_and_calling (lines 200-207)
     let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
@@ -653,7 +672,7 @@ machine decode_module_middle_stages(
                                     counts.suspension_call_plan_count = proof_result.suspension_call_plan_count;
                                     counts.scalar_block_invariant_count = proof_result.scalar_block_invariant_count;
                                     counts.operation_crash_contract_count = proof_result.operation_crash_contract_count;
-                                    decode_module_tail_stages(bytes, origin_offset, proof_result.next_offset, tables, counts)
+                                    decode_module_tail_stages(bytes, origin_offset, proof_result.next_offset, tables, counts, keys, sites)
                                 }
                             }
                         }
@@ -841,6 +860,19 @@ public machine decode_module_catalog(
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables
 ) -> ModuleCatalogResult {
+    mutable sites: |evidence|::SiteMatches;
+    mutable empty: [|prefix|::IdentitySlot; 1];
+    decode_module_catalog_with_sites(bytes, first_table_offset, identity_scratch, tables, @empty[..0], @mutable sites)
+}
+
+public machine decode_module_catalog_with_sites(
+    bytes: @[u8],
+    first_table_offset: u64,
+    identity_scratch: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable ModuleCatalogTables,
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> ModuleCatalogResult {
     let identity_count: u64 = identity_scratch.length;
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     match first_table_offset > bytes.length {
@@ -972,7 +1004,15 @@ public machine decode_module_catalog(
                                                     counts.concrete_reach_count = reach_result.concrete_reach_count;
                                                     counts.reach_dependency_count = reach_result.reach_dependency_count;
                                                     counts.reach_upper_bound_count = reach_result.reach_upper_bound_count;
-                                                    decode_module_middle_stages(bytes, first_table_offset, reach_result.next, tables, @mutable counts)
+                                                    decode_module_middle_stages(
+                                                        bytes,
+                                                        first_table_offset,
+                                                        reach_result.next,
+                                                        tables,
+                                                        @mutable counts,
+                                                        keys,
+                                                        sites
+                                                    )
                                                 }
                                             }
                                         }

@@ -993,13 +993,12 @@ machine check_independent_bodies(
 }
 
 // Append a single intact Truth seal to the named two-machine artifact.
-// Neither body has a matching obligation. Even an existing owner cannot
-// admit a program until its execution site and proof goal are checked.
-machine check_seal_owner(
+// Neither body contains an obligation. A fingerprinted proof must be
+// refused for a missing obligation even when its machine is declared.
+machine check_unowned_seal(
     bufs: @mutable PublishTestBufs,
     size: u64,
-    owner: u64,
-    present: bool
+    owner: u64
 )
     requires size >= 48 && size <= 8110
     crashes? Trap
@@ -1031,10 +1030,9 @@ machine check_seal_owner(
             );
             require_ok(
                 match result {
-                    |si|::Inspection::UnsupportedShape -> present,
                     |si|::Inspection::RecordRefusal { reason } ->
                         match reason {
-                            |records|::InspectionRecords::InvalidEvidence -> !present,
+                            |records|::InspectionRecords::InvalidEvidence -> true,
                             _ -> false
                         },
                     _ -> false
@@ -1180,9 +1178,9 @@ public machine test_canonical_publish_roundtrip(
 
     match art_len >= 48 && art_len <= 8110 {
         true -> {
-            check_seal_owner(bufs, art_len, 1, true);
-            check_seal_owner(bufs, art_len, 2, true);
-            check_seal_owner(bufs, art_len, 3, false);
+            check_unowned_seal(bufs, art_len, 1);
+            check_unowned_seal(bufs, art_len, 2);
+            check_unowned_seal(bufs, art_len, 3);
         },
         false -> require_ok(false)
     };

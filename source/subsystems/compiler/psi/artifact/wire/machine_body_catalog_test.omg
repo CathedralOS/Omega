@@ -1,4 +1,6 @@
 use machine_body_catalog.omg as catalog;
+use operation_evidence.omg as evidence;
+use semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
@@ -517,7 +519,12 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
     // structural_arguments (1)
     require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
-    write_structural_argument(@mutable writer, buffer, 1u64, 2u8);
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_RUNTIME_INDEX));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4294967397u64));
     // claim_transfers (1)
     require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
     require_ok(|wire|::write_id(@mutable writer, buffer, 50u64));
@@ -664,6 +671,77 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8));
 
     writer.offset
+}
+
+public machine test_operation_obligation_candidates()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 2048];
+    let length: u64 = build_rich_structural_machine(@mutable buffer[..]);
+    match length <= buffer.length {
+        true -> {
+            check_candidates(@buffer[0u64..length]);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine check_candidates(
+    body: @[u8]
+)
+    crashes? Trap
+{
+    // A single full bucket exercises misses on unrelated operations.
+    check_candidate(body, 7, 101, 1); // Exact addition
+    check_candidate(body, 7, 104, 1); // Reference window
+    check_candidate(body, 7, 4294967397, 1); // Runtime index on a call argument
+    check_candidate(body, 7, 102, 0); // Receiving field range
+    check_candidate(body, 7, 105, 0); // Call requirement
+    check_candidate(body, 4294967303, 101, 0); // Same low machine bits
+    check_candidate(body, 7, 4294967400, 0); // Same low window obligation bits
+    check_candidate(body, 7, 1, 0); // Operand ID
+    mutable sites: |evidence|::SiteMatches;
+    mutable keys: [|prefix|::IdentitySlot; 1];
+    keys[0] = |prefix|::IdentitySlot { start: 7, end: 101 };
+    mutable reader: |wire|::WireReader;
+    mutable row: |catalog|::MachineBodyRow;
+    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
+    require_true(sites.exhausted && sites.matched == 0);
+
+    // Two mentions of the same key cannot account for two distinct seals.
+    mutable index: [|prefix|::IdentitySlot; 2];
+    index[0] = keys[0];
+    index[1] = |prefix|::IdentitySlot { start: 8, end: 101 };
+    mutable repeated: |evidence|::SiteMatches;
+    repeated.work.limit = 16;
+    repeated.owner = 7;
+    |evidence|::observe(@index[..], @mutable repeated, 101);
+    |evidence|::observe(@index[..], @mutable repeated, 101);
+    require_true(repeated.matched == 1 && !repeated.exhausted);
+    repeated.owner = 8;
+    |evidence|::observe(@index[..], @mutable repeated, 101);
+    require_true(repeated.matched == 2 && !repeated.exhausted);
+}
+
+machine check_candidate(
+    body: @[u8],
+    owner: u64,
+    obligation: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    mutable sites: |evidence|::SiteMatches;
+    sites.work.limit = 128;
+    mutable keys: [|prefix|::IdentitySlot; 1];
+    keys[0] = |prefix|::IdentitySlot { start: owner, end: obligation };
+    mutable reader: |wire|::WireReader;
+    mutable row: |catalog|::MachineBodyRow;
+    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
+    require_true(reader.offset == body.length && !sites.exhausted && sites.matched == expected);
 }
 
 public machine test_rich_structural_machine_and_all_truncations()
