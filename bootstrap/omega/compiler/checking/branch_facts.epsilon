@@ -119,9 +119,16 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
     }
     machine shape() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> observation()
             OmegaCheckedValueKind::Place -> snapshot()
             OmegaCheckedValueKind::LogicalNot -> negated()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return
+        }
+    }
+    machine observation() {
+        transition self.no_nul_input(state, expression) >= 0 {
+            true -> retain(self.operand_fact_count)
             _ -> return
         }
     }

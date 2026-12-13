@@ -1,0 +1,13 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+
+machine consume(path: @[u8]) -> u8 requires |obs|::no_nul(path) { 42 }
+
+machine send(path: @[u8]) -> u8 {
+    let saved: @[u8] = path;
+    transition |obs|::no_nul(path) {
+        true -> consume(saved),
+        _ -> 9
+    }
+}
+
+machine main() -> u8 { send("ok") }

@@ -1059,12 +1059,19 @@ use zero-initialized storage and the same checked selectors and element stride
 as a record field. Shared and mutable array parameters retain the declaring
 identity of a record element across package boundaries.
 
-The toolchain's `byte_observation/byte_observation.omg` supplies four bodyless
+The toolchain's `collections/byte_observation.omg` supplies four bodyless
 machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
 `non_empty` inspect the selected range. Resolution verifies the toolchain
 package role, logical file path and complete source contents before selecting
 an implementation. An authored machine with a body and the same name follows
 ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/byte_observations.py)
+
+A machine can require `|bytes|::no_nul(path)` on a shared byte parameter.
+The caller must prove this for the actual view. A positive observation or
+an inherited requirement on the same immutable input provides that proof.
+For a quoted argument the checker inspects the decoded bytes, so both
+`\0` and `\x00` fail the requirement.
+[Byte view contracts](../../../tests/fixtures/bootstrap/compiler_cases/byte_view_contracts/cases.tsv)
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index

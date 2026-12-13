@@ -1,0 +1,12 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+
+machine consume(path: @[u8]) -> u8 requires |obs|::no_nul(path) { 42 }
+
+machine send(path: @mutable [u8]) -> u8 requires path.length > 0 {
+    transition |obs|::no_nul(path) {
+        true -> { path[0] = 0; consume(path) },
+        _ -> 9
+    }
+}
+
+machine main() -> u8 { mutable a: [u8; 1]; a[0] = 7; send(@mutable a[..]) }
