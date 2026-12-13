@@ -291,6 +291,29 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
         extend_sorted_dedup(&mut self.parameters, &other.parameters);
     }
 
+    /// Join a callee's reach into the caller. Bindings are sorted by callee
+    /// binder. Borrow selected services only for binders that are not forwarded.
+    /// Discard the partial union if selection fails.
+    pub fn join_forwarded<'a, E>(
+        &mut self,
+        callee: &Self,
+        bindings: &[(Parameter, Parameter)],
+        mut selected: impl FnMut(Parameter) -> Result<&'a [Item], E>,
+    ) -> Result<(), E>
+    where
+        Item: 'a,
+    {
+        self.normalize();
+        merge_into_sorted_set(&mut self.concrete, &callee.concrete);
+        for &binder in &callee.parameters {
+            match bindings.binary_search_by_key(&binder, |&(source, _)| source) {
+                Ok(position) => self.insert_parameter(bindings[position].1),
+                Err(_) => merge_into_sorted_set(&mut self.concrete, selected(binder)?),
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate the union against each binder's selected concrete set.
     pub fn evaluate<'a, E>(
         &self,

@@ -723,6 +723,42 @@ fn dependency_join_matches_every_pair_of_small_sets() {
 }
 
 #[test]
+fn forwarded_reach_reuses_the_caller_rows() {
+    use super::ContractDependency;
+
+    let callee = ContractDependency {
+        concrete: vec![1u32, 2],
+        parameters: vec![0u32, 1, 2, 3],
+    };
+    let bindings = [(0, 4), (2, 0), (3, 4)];
+    let selected = [2u32, 3, 3];
+    let mut caller = ContractDependency {
+        concrete: Vec::with_capacity(4),
+        parameters: Vec::with_capacity(2),
+    };
+    caller.concrete.extend([0, 1]);
+    caller.parameters.push(4);
+    let concrete_storage = caller.concrete.as_ptr();
+    let parameter_storage = caller.parameters.as_ptr();
+    let mut reads = 0;
+    for _ in 0..2 {
+        caller
+            .join_forwarded(&callee, &bindings, |binder| {
+                assert_eq!(binder, 1);
+                reads += 1;
+                Ok::<_, ()>(&selected[..])
+            })
+            .unwrap();
+    }
+    assert_eq!(reads, 2);
+    assert_eq!(caller.concrete, [0, 1, 2, 3]);
+    assert_eq!(caller.parameters, [0, 4]);
+    assert_eq!(caller.concrete.as_ptr(), concrete_storage);
+    assert_eq!(caller.parameters.as_ptr(), parameter_storage);
+    assert_eq!(caller.join_forwarded(&callee, &bindings, Err), Err(1));
+}
+
+#[test]
 fn set_evaluation_keeps_only_distinct_entries() {
     use super::ContractDependency;
 
