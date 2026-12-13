@@ -385,8 +385,131 @@ pub(super) struct ReachingKey {
     pub(super) window: Option<Box<DescriptorCallOrigin>>,
 }
 
+#[inline]
+fn mix_reaching_u64(hash: u64, value: u64) -> u64 {
+    let low = value & 0xFFFF_FFFF;
+    let high = value >> 32;
+    let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7)
+        ^ (hash >> 11)
+        ^ (low << 13)
+        ^ (high << 23)
+        ^ low
+        ^ high;
+    mixed ^ (mixed >> 31)
+}
+
+fn reaching_key_hash(
+    point: (BlockId, usize),
+    place: &Lineage,
+    query: QueryKind,
+    window: Option<&DescriptorCallOrigin>,
+) -> u64 {
+    let mut hash = mix_reaching_u64(point.0.get(), point.1 as u64);
+    hash = mix_reaching_u64(hash, place.root.get());
+    hash = mix_reaching_u64(hash, place.segments.len() as u64);
+    for &segment in &place.segments {
+        let (tag, payload) = match segment {
+            Segment::Field(id) => (1u64, id.get()),
+            Segment::Case(id) => (2u64, id.get()),
+            Segment::FixedIndex(index) => (3u64, index),
+            Segment::RuntimeIndex { selector } => (4u64, selector.get()),
+            Segment::Referent => (5u64, 0u64),
+            Segment::Extent => (6u64, 0u64),
+            Segment::FixedRange { start, end } => (7u64, start ^ end.rotate_left(17)),
+            Segment::RepresentationView { .. } => (8u64, 0u64),
+            Segment::AnyElement => (9u64, 0u64),
+            Segment::UnknownContents => (10u64, 0u64),
+        };
+        hash = mix_reaching_u64(hash, (tag << 56) ^ payload);
+    }
+    let query_tag = match query {
+        QueryKind::Contents => 1u64,
+        QueryKind::Case(None) => 2u64,
+        QueryKind::Case(Some(case)) => (3u64 << 56) ^ case.get(),
+    };
+    hash = mix_reaching_u64(hash, query_tag);
+    if window.is_some() {
+        hash = mix_reaching_u64(hash, 0xA5A5_5A5A);
+    }
+    hash ^ (hash >> 33) ^ (hash >> 16)
+}
+
+/// Open-addressed power-of-two linear-probing equation key index for reaching
+/// walks. Probes by borrowed `(point, place, query, window)` so repeated visits
+/// avoid cloning `Lineage` or `DescriptorCallOrigin`, and inserts in O(1)
+/// amortized time without O(K^2) `Vec::insert` shifts.
+#[derive(Default)]
+pub(super) struct ReachingKeyTable {
+    entries: Vec<(u64, ReachingKey, usize)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ReachingKeyTable {
+    pub(super) fn lookup(
+        &self,
+        point: (BlockId, usize),
+        place: &Lineage,
+        query: QueryKind,
+        window: Option<&DescriptorCallOrigin>,
+    ) -> Result<usize, u64> {
+        let key_hash = reaching_key_hash(point, place, query, window);
+        if self.slots.is_empty() {
+            return Err(key_hash);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => return Err(key_hash),
+                Some(entry_index) => {
+                    let (existing_hash, existing_key, address) = &self.entries[entry_index];
+                    if *existing_hash == key_hash
+                        && existing_key.point == point
+                        && existing_key.query == query
+                        && existing_key.place == *place
+                        && existing_key.window.as_deref() == window
+                    {
+                        return Ok(*address);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    pub(super) fn insert_with_hash(&mut self, key_hash: u64, key: ReachingKey, address: usize) {
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, address));
+        if self.slots.is_empty() {
+            self.rehash(8);
+        } else if self.entries.len() * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some(entry_index);
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.slots.drain(..).flatten() {
+            let key_hash = self.entries[entry_index].0;
+            let mut slot_index = (key_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+}
+
 pub(crate) struct Reaching {
-    pub(super) keys: Vec<(ReachingKey, usize)>,
+    pub(super) keys: ReachingKeyTable,
     pub(super) equations: Vec<ReachingEquation>,
     pub(super) fallbacks: Vec<EntryFallback>,
     pub(super) boundary: BoundaryDepth,
@@ -729,5 +852,60 @@ mod block_observations_csr_tests {
             vec![1, 5]
         );
         assert!(lookup_sorted_csr(&cells, &offsets, &entries, &9u64).is_none());
+    }
+
+    #[test]
+    fn reaching_key_table_probes_by_borrow_and_rehashes_cleanly() {
+        use super::{QueryKind, ReachingKey, ReachingKeyTable};
+        use semantic_vocabulary::{BlockId, StructuralCaseId};
+
+        let mut table = ReachingKeyTable::default();
+        let b1 = BlockId::new(1).expect("b1");
+        let b2 = BlockId::new(2).expect("b2");
+        let c1 = StructuralCaseId::new(3).expect("c1");
+        let p1 = root_lineage(10);
+        let p2 = root_lineage(20);
+
+        let h1 = table
+            .lookup((b1, 0), &p1, QueryKind::Contents, None)
+            .unwrap_err();
+        table.insert_with_hash(
+            h1,
+            ReachingKey {
+                point: (b1, 0),
+                place: p1.clone(),
+                query: QueryKind::Contents,
+                window: None,
+            },
+            0,
+        );
+        assert_eq!(table.lookup((b1, 0), &p1, QueryKind::Contents, None), Ok(0));
+        assert!(
+            table
+                .lookup((b1, 0), &p1, QueryKind::Case(Some(c1)), None)
+                .is_err()
+        );
+
+        for step in 1..25usize {
+            let h = table
+                .lookup((b2, step), &p2, QueryKind::Case(None), None)
+                .unwrap_err();
+            table.insert_with_hash(
+                h,
+                ReachingKey {
+                    point: (b2, step),
+                    place: p2.clone(),
+                    query: QueryKind::Case(None),
+                    window: None,
+                },
+                step,
+            );
+            assert_eq!(
+                table.lookup((b2, step), &p2, QueryKind::Case(None), None),
+                Ok(step)
+            );
+        }
+        assert!(table.slots.len() >= 64);
+        assert_eq!(table.lookup((b1, 0), &p1, QueryKind::Contents, None), Ok(0));
     }
 }

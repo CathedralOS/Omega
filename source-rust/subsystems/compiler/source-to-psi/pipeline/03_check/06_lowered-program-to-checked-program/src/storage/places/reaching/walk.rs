@@ -515,24 +515,20 @@ impl<'a> Storage<'a> {
             Asked::Case(_, excluded) => Some(QueryKind::Case(excluded)),
             Asked::Window { .. } => None,
         };
-        let key = query.map(|query| ReachingKey {
-            point: (block, up_to),
-            place: resolved.place.clone(),
-            query,
-            window: resolved.single_window().cloned().map(Box::new),
-        });
         let projection = if original == &resolved.place {
             usize::MAX
         } else {
             rebase_depth
         };
-        let key_slot = match &key {
-            Some(key) => match budget
-                .keys
-                .binary_search_by(|(existing, _)| existing.cmp(key))
-            {
-                Ok(pos) => return Ok(Supply::transfer(budget.keys[pos].1).within(projection)),
-                Err(pos) => Some(pos),
+        let key_miss = match query {
+            Some(query) => match budget.keys.lookup(
+                (block, up_to),
+                &resolved.place,
+                query,
+                resolved.single_window(),
+            ) {
+                Ok(address) => return Ok(Supply::transfer(address).within(projection)),
+                Err(key_hash) => Some((query, key_hash)),
             },
             None => None,
         };
@@ -544,8 +540,17 @@ impl<'a> Storage<'a> {
             budget.add_supply(address, Supply::Direct(Reached::Unestablished));
             return Ok(Supply::transfer(address));
         }
-        if let (Some(key), Some(pos)) = (key, key_slot) {
-            budget.keys.insert(pos, (key, address));
+        if let Some((query, key_hash)) = key_miss {
+            budget.keys.insert_with_hash(
+                key_hash,
+                ReachingKey {
+                    point: (block, up_to),
+                    place: resolved.place.clone(),
+                    query,
+                    window: resolved.single_window().cloned().map(Box::new),
+                },
+                address,
+            );
         }
         // A real cleanup epoch can end this observation before operation
         // stores do. Feed that result into the same equation graph so shared
