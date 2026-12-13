@@ -432,9 +432,9 @@ pub(crate) struct StoragePlan {
     log: Vec<Logged>,
     /// Captured write selectors whose SSA definitions identify one fixed cell.
     fixed_write_indices: IdTable<ValueId, Option<u64>>,
-    /// Per-block write indices grouped by physical root (sorted by `PlaceId`
-    /// within each block) so `reaching_writes_rev` indexes by block in O(1).
-    writes_by_block: Vec<Vec<(PlaceId, Vec<usize>)>>,
+    /// Per-block write indices grouped by physical root in a flat two-level CSR
+    /// so `reaching_writes_rev` indexes by block and root in O(1)/O(log R).
+    writes_by_block: log::BlockWriteIndex,
     /// Per-block `[begin..end)` ranges in `self.log` for multi-root queries.
     block_log_ranges: Vec<std::ops::Range<usize>>,
     cleanup_writes: Vec<crate::owned_cleanup::Write>,
@@ -619,7 +619,7 @@ impl<'a> Storage<'a> {
             boundaries,
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),
-            writes_by_block: Vec::new(),
+            writes_by_block: log::BlockWriteIndex::default(),
             block_log_ranges: Vec::new(),
             cleanup_writes: Vec::new(),
             observations: (0..graph.block_count())
