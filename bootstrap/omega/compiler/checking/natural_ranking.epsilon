@@ -440,8 +440,22 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     }
     machine difference_integer(slot: i32, kind: i32, lhs: OmegaExpressionSyntax, scale: i32, acc_offset: i32) {
         self.scan_integer(source, lhs, kind);
-        transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= 0) {
-            true -> remember(slot, 3, self.literal_value, scale, acc_offset)
+        transition (self.literal_status == 1) || (self.literal_status == 5) {
+            true -> difference_bound(slot, kind, self.literal_value, self.literal_high, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_bound(slot: i32, kind: i32, low: i32, high: i32, scale: i32, acc_offset: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> remember(slot, 3, low, scale, acc_offset)
+            _ -> full_bound(slot, omega_unsigned_width(kind), low, high, scale, acc_offset)
+        }
+    }
+    // The unsigned maximum minus the counter fits for every entry value.
+    // Keep the width instead of narrowing that maximum into a signed limit.
+    machine full_bound(slot: i32, width: i32, low: i32, high: i32, scale: i32, acc_offset: i32) {
+        transition (scale == 1) && (acc_offset == 0) && (omega_unsigned_max_word(width, low, high) == 1) {
+            true -> remember(slot, 11, width, 1, 0)
             _ -> unsupported()
         }
     }
@@ -477,9 +491,8 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         }
     }
     machine difference_const(slot: i32, kind: i32, shadow: i32, const_idx: i32, scale: i32, acc_offset: i32) {
-        transition (shadow < 0) && (const_idx >= 0) && (self.const_types[const_idx] == kind) &&
-            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
-            true -> remember(slot, 3, self.const_lows[const_idx], scale, acc_offset)
+        transition (shadow < 0) && (const_idx >= 0) && (self.const_types[const_idx] == kind) {
+            true -> difference_bound(slot, kind, self.const_lows[const_idx], self.const_highs[const_idx], scale, acc_offset)
             _ -> unsupported()
         }
     }
@@ -918,7 +931,15 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             8 -> check_weighted_pair(slot, limit, scale, offset)
             9 -> check_diff_pair(slot, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], offset)
             10 -> check_weighted_const_diff(slot, limit, scale, offset)
+            11 -> full_bound(slot, limit, scale, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine full_bound(slot: i32, width: i32, scale: i32, offset: i32) {
+        transition ((width == 32) || (width == 64)) && (omega_unsigned_width(self.parameter_types[slot]) == width) &&
+            (scale == 1) && (offset == 0) {
+            true -> return 1
+            _ -> reject()
         }
     }
     machine check_weighted_const_diff(slot: i32, b_slot: i32, weight: i32, offset: i32) {
@@ -1207,7 +1228,28 @@ machine OmegaScalarCompiler::base_rank_change(
         10 -> weighted_const_diff(arg_value, entry_slot, self.rank_limits[caller], self.rank_scales[caller],
             self.rank_limit_offsets[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
+        11 -> full_bound(arg_value, entry_slot)
         _ -> return OmegaRankChange::Unknown
+    }
+    // Only a checked increase in the same unsigned carrier shrinks the
+    // distance. Forwarding the entry value still needs progress elsewhere.
+    machine full_bound(arg: i32, slot: i32) {
+        transition self.rank_limits[caller] == self.rank_limits[target] {
+            true -> advance_full(arg, slot)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine advance_full(arg: i32, slot: i32) {
+        transition self.entry_rank_operand(self.immutable_value_source(arg), slot) {
+            1 -> return OmegaRankChange::Equal
+            _ -> strict_full(arg, slot)
+        }
+    }
+    machine strict_full(arg: i32, slot: i32) {
+        transition self.rank_at_least_entry(source, caller, before, arg, slot, guard, truth, 1, 0) {
+            1 -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine weighted_const_diff(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, target_b_offset: i32) {
         transition (caller_b >= 0) && (weight >= 2) && (c_lim >= 1) &&
@@ -1783,7 +1825,7 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
     // require the helper's own entry to prove counter <= limit. Inference
     // only selects slots. terminal_rank_change still proves the edge.
     machine try_descent(cur: i32, rkind: i32, clim: i32, tf: i32) {
-        transition (rkind == 0) || (rkind == 3) || (rkind == 4) {
+        transition (rkind == 0) || (rkind == 3) || (rkind == 4) || (rkind == 11) {
             true -> candidate(cur, rkind, clim, tf, 0)
             _ -> return 0
         }
@@ -1833,6 +1875,7 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
             2 -> check_param_limit_preserved(rkind, clim, tf, subj_off)
             4 -> check_param_limit_preserved(rkind, clim, tf, subj_off)
             5 -> check_slice_preserved(clim, tf, subj_off)
+            11 -> commit(tf + subj_off, 11, clim)
             _ -> return 0
         }
     }

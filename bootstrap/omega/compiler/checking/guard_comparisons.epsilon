@@ -402,13 +402,17 @@ machine OmegaScalarCompiler::is_unsigned_max_literal(@mutable self, expression: 
         _ -> return 0
     }
     machine check(low: i32, high: i32) {
-        transition width {
-            8 -> return (low == 255) && (high == 0)
-            16 -> return (low == 65535) && (high == 0)
-            32 -> return (low == -1) && (high == 0)
-            64 -> return (low == -1) && (high == -1)
-            _ -> return 0
-        }
+        return omega_unsigned_max_word(width, low, high);
+    }
+}
+
+machine omega_unsigned_max_word(width: i32, low: i32, high: i32) -> i32 {
+    transition width {
+        8 -> return (low == 255) && (high == 0)
+        16 -> return (low == 65535) && (high == 0)
+        32 -> return (low == -1) && (high == 0)
+        64 -> return (low == -1) && (high == -1)
+        _ -> return 0
     }
 }
 

@@ -50,3 +50,24 @@ difference-stale	refuse	2	0	walk(remaining - count)
 difference-inline	exit	42
 difference-contract	exit	42
 difference-ceiling	refuse	2	0	use_count(end - start)
+max-distance-word	exit	42
+max-distance-wide	exit	42
+max-distance-hex	exit	42
+max-distance-same	refuse	2
+max-distance-stall	refuse	2
+max-distance-overflow	refuse	2
+max-distance-twice	refuse	2
+max-distance-wrong	refuse	2
+max-distance-unsuffixed	exit	42
+max-distance-symbol	exit	42
+max-distance-extra	refuse	2
+max-distance-decrement	refuse	2
+max-distance-helper	exit	42
+max-distance-near	refuse	2
+max-distance-wronghigh	refuse	2
+max-distance-multiple	refuse	2
+max-distance-stale	refuse	2
+max-distance-hexwide	exit	42
+max-distance-widesymbol	exit	42
+max-distance-forward	exit	42
+max-distance-loop	refuse	2

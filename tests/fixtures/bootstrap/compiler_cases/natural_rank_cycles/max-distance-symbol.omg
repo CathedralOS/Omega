@@ -1,0 +1,7 @@
+const MAX: u32 = 4294967295;
+machine walk(pos: u32, end: u32) -> u8
+    terminates by MAX - pos
+{
+    transition pos < end { true -> walk(pos + 1, end), _ -> 42 }
+}
+machine main() -> u8 { walk(4294967293, 4294967295) }
