@@ -9,6 +9,7 @@ use flow_dominance.omg as fd;
 use shift_catalog_and_call_literal.omg as sc;
 use replay_audit.omg as ra;
 use shared_literal_group.omg as slg;
+use copy_transfer_replay.omg as ctr;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -16,6 +17,7 @@ public data TestBufs {
     shift_ws: |sc|::ShiftWorkspace;
     replay_ws: |ra|::ReplayAuditWorkspace;
     group_ws: |slg|::GroupWorkspace;
+    xfer_ws: |ctr|::TransferWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -2204,4 +2206,129 @@ public machine test_shared_literal_group_witness_and_placement(
     mutable sub_valid: [|slg|::GroupInstRow; 3] = sub_forged;
     sub_valid[0u64].clobbers_flags = true;
     require_true(|slg|::prove_shared_literal_group(true, @sub_valid[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_OK);
+}
+
+machine mk_xfer_inst(
+    instruction_id: u32,
+    inst_kind: u8,
+    read_count: u8,
+    read0: u32,
+    read1: u32,
+    destination: u32,
+    uses: u32,
+    imm_value: u64,
+    mask_width: u8,
+    encoded_bytes: u32,
+    clobbers_flags: bool
+) -> |ctr|::TransferInstRow {
+    |ctr|::TransferInstRow {
+        instruction_id: instruction_id,
+        inst_kind: inst_kind,
+        read_count: read_count,
+        read0: read0,
+        read1: read1,
+        destination: destination,
+        uses: uses,
+        imm_value: imm_value,
+        mask_width: mask_width,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: clobbers_flags
+    }
+}
+
+public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Mixed transfer pricing on x86_64 (masks 1..=7 -> 5B, 8..=31 -> 8B, u32 -> 5B)
+    //    and AArch64 (2-halfword 0x0000_1234_0000_5678 -> 8B, rejecting repeated halfwords).
+    let x86_mixed: [|ctr|::TransferInstRow; 3] = [
+        mk_xfer_inst(1u32, |ctr|::XINST_BITWISE_AND_MASK, 1u8, 1u32, 0u32, 2u32, 1u32, 0u64, 5u8, 5u32, true),
+        mk_xfer_inst(2u32, |ctr|::XINST_BITWISE_AND_MASK, 1u8, 1u32, 0u32, 3u32, 1u32, 0u64, 16u8, 8u32, true),
+        mk_xfer_inst(3u32, |ctr|::XINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 4u32, 1u32, 100u64, 0u8, 5u32, false)
+    ];
+    let p_x86: |ctr|::TransferPriceResult = |ctr|::transfer_mixed_price(@x86_mixed[..], true);
+    require_true(p_x86.status == |ctr|::XFER_STATUS_OK && p_x86.total_bytes == 18u32);
+
+    // 0x0000_1234_0000_5678 -> valid 8B MOVZ/MOVK on AArch64.
+    let arm_two_hw: [|ctr|::TransferInstRow; 1] = [mk_xfer_inst(1u32, |ctr|::XINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 2u32, 1u32, 0x0000123400005678u64, 0u8, 8u32, false)];
+    let p_arm: |ctr|::TransferPriceResult = |ctr|::transfer_mixed_price(@arm_two_hw[..], false);
+    require_true(p_arm.status == |ctr|::XFER_STATUS_OK && p_arm.total_bytes == 8u32);
+    // Repeated halfwords 0x0000_1234_0000_1234 must be rejected.
+    let arm_rep_hw: [|ctr|::TransferInstRow; 1] = [mk_xfer_inst(1u32, |ctr|::XINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 2u32, 1u32, 0x0000123400001234u64, 0u8, 8u32, false)];
+    require_true(|ctr|::transfer_mixed_price(@arm_rep_hw[..], false).status == |ctr|::XFER_STATUS_WRONG_PRICE);
+
+    // 2. Tied equal-literal single select -> first-arm copy (x86_64: 7B -> 3B).
+    let sel_prems: [|ctr|::TransferPremiseLiteral; 2] = [
+        |ctr|::TransferPremiseLiteral { register_id: 1u32, bits: 77u64 },
+        |ctr|::TransferPremiseLiteral { register_id: 2u32, bits: 77u64 }
+    ];
+    let sel_row: |ctr|::TransferInstRow = mk_xfer_inst(10u32, |ctr|::XINST_SELECT_EQ, 2u8, 1u32, 2u32, 5u32, 1u32, 0u64, 0u8, 7u32, false);
+    let sel_placed: |ctr|::TransferInstRow = mk_xfer_inst(10u32, |ctr|::XINST_COPY_I64, 1u8, 1u32, 0u32, 5u32, 0u32, 0u64, 0u8, 3u32, false);
+    require_true(|ctr|::verify_single_select_transfer(sel_row, sel_placed, @sel_prems[..], true, 7u32, 3u32) == |ctr|::XFER_STATUS_OK);
+    // Selecting second arm r2 instead of first arm r1 rejects.
+    mutable sel_bad_arm: |ctr|::TransferInstRow = sel_placed;
+    sel_bad_arm.read0 = 2u32;
+    require_true(|ctr|::verify_single_select_transfer(sel_row, sel_bad_arm, @sel_prems[..], true, 7u32, 3u32) == |ctr|::XFER_STATUS_WRONG_SELECT_TRANSFER);
+
+    // 3. Full copy-propagation transfer (`transfers.rs::verify`):
+    //    orig (x86):
+    //      id 1: r3 = Materialize(0) (5B, uses 1)
+    //      id 2: r4 = Copy(r1) (3B, uses 1)
+    //      id 3: r5 = Copy(r2) (3B, uses 1)
+    //      id 4: r6 = Copy(r9) (3B, uses 0 -> dead copy! prunes r9 from sources!)
+    //    premises: r1=0, r2=0. Total original = 14B.
+    //    retained (x86):
+    //      id 1: r3 = Copy(r2) (3B, uses 0) -- primary output copies latest surviving leaf r2
+    //      id 2: r4 = Copy(r3) (3B, uses 0) -- secondary output copies primary r3
+    //      id 3: r5 = Copy(r3) (3B, uses 0) -- secondary output copies primary r3
+    //    Total retained = 9B < 14B.
+    let cp_prems: [|ctr|::TransferPremiseLiteral; 2] = [
+        |ctr|::TransferPremiseLiteral { register_id: 1u32, bits: 0u64 },
+        |ctr|::TransferPremiseLiteral { register_id: 2u32, bits: 0u64 }
+    ];
+    let cp_orig: [|ctr|::TransferInstRow; 4] = [
+        mk_xfer_inst(1u32, |ctr|::XINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 3u32, 1u32, 0u64, 0u8, 5u32, false),
+        mk_xfer_inst(2u32, |ctr|::XINST_COPY_I64, 1u8, 1u32, 0u32, 4u32, 1u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(3u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, 5u32, 1u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(4u32, |ctr|::XINST_COPY_I64, 1u8, 9u32, 0u32, 6u32, 0u32, 0u64, 0u8, 3u32, false)
+    ];
+    let cp_ret: [|ctr|::TransferInstRow; 3] = [
+        mk_xfer_inst(1u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, 3u32, 0u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(2u32, |ctr|::XINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(3u32, |ctr|::XINST_COPY_I64, 1u8, 3u32, 0u32, 5u32, 0u32, 0u64, 0u8, 3u32, false)
+    ];
+    let r_cp: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer(
+        @cp_orig[..],
+        @cp_ret[..],
+        @cp_prems[..],
+        true,
+        14u32,
+        9u32,
+        @mutable bufs.xfer_ws
+    );
+    require_true(r_cp.status == |ctr|::XFER_STATUS_OK && r_cp.initial_bytes == 14u32 && r_cp.retained_bytes == 9u32 && r_cp.output_count == 3u64);
+
+    // Use-before-def (placing r4 = Copy(r3) before r3 = Copy(r2)) rejects (`PRECEDES_DEFINITION`).
+    let cp_pre_def: [|ctr|::TransferInstRow; 3] = [cp_ret[1u64], cp_ret[0u64], cp_ret[2u64]];
+    require_true(|ctr|::verify_copy_propagation_transfer(@cp_orig[..], @cp_pre_def[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_PRECEDES_DEFINITION);
+
+    // Wrong output instruction ID rejects (`WRONG_OUTPUT_IDENTITY`).
+    mutable cp_bad_id: [|ctr|::TransferInstRow; 3] = cp_ret;
+    cp_bad_id[0u64].instruction_id = 99u32;
+    require_true(|ctr|::verify_copy_propagation_transfer(@cp_orig[..], @cp_bad_id[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_WRONG_OUTPUT_IDENTITY);
+
+    // 4. `verify_transfer_identities`: fresh scratch ID read by later instruction succeeds;
+    //    reusing an original instruction ID for scratch rejects (`REUSED_SCRATCH_IDENTITY`).
+    let id_ret_ok: [|ctr|::TransferInstRow; 2] = [
+        mk_xfer_inst(50u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, 99u32, 0u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(1u32, |ctr|::XINST_COPY_I64, 1u8, 99u32, 0u32, 3u32, 0u32, 0u64, 0u8, 3u32, false)
+    ];
+    require_true(|ctr|::verify_transfer_identities(@cp_orig[..], @id_ret_ok[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_OK);
+    mutable id_ret_bad_scratch: [|ctr|::TransferInstRow; 2] = id_ret_ok;
+    id_ret_bad_scratch[0u64].instruction_id = 4u32;
+    require_true(|ctr|::verify_transfer_identities(@cp_orig[..], @id_ret_bad_scratch[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_REUSED_SCRATCH_IDENTITY);
 }

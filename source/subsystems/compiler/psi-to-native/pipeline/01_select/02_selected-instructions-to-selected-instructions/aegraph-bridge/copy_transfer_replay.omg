@@ -1,0 +1,1361 @@
+// Restricted copy-propagation transfer replay, mixed transfer pricing, and
+// instruction-identity preservation verifier.
+//
+// 1:1 port of `aegraph/byte_replay/correspondence/transfers.rs`:
+//   - `transfer_price_row` (`price`) and `transfer_mixed_price` (`mixed_price`),
+//     including x86-64 low-mask and ARM64 2-halfword MOVZ/MOVK byte pricing.
+//   - `check_transfer_effects`: x86-64 flags-clobber discipline across simple
+//     and mixed transfer regions.
+//   - `verify_transfer_identities` (`identities`): unique retained instruction
+//     IDs, original-output ID preservation, and non-dead fresh scratch IDs.
+//   - `verify_single_select_transfer`: tied equal-literal select -> first-arm copy.
+//   - `verify_copy_propagation_transfer`: expression-class reconstruction, dead-copy
+//     source pruning, unique latest surviving input per class, placed dataflow
+//     order (no use-before-def, no overwritten raw input), and strict byte saving.
+
+public const XFER_MAX_ITEMS: u64 = 64u64;
+
+public const XINST_COPY_I64: u8 = 0u8;
+public const XINST_WRAPPING_SUB: u8 = 1u8;
+public const XINST_MATERIALIZE_U64: u8 = 2u8;
+public const XINST_SELECT_EQ: u8 = 3u8;
+public const XINST_SELECT_NE: u8 = 4u8;
+public const XINST_BITWISE_XOR: u8 = 5u8;
+public const XINST_WRAPPING_MUL: u8 = 6u8;
+public const XINST_BITWISE_AND_MASK: u8 = 7u8;
+
+public const EXPR_INPUT: u8 = 0u8;
+public const EXPR_LITERAL: u8 = 1u8;
+public const EXPR_SUBTRACT: u8 = 2u8;
+
+public const XFER_STATUS_OK: u8 = 0u8;
+public const XFER_STATUS_CAPACITY_EXCEEDED: u8 = 1u8;
+public const XFER_STATUS_INVALID_SPAN: u8 = 2u8;
+public const XFER_STATUS_RETAINED_HAS_USES: u8 = 3u8;
+public const XFER_STATUS_WRONG_EFFECTS: u8 = 4u8;
+public const XFER_STATUS_WRONG_PRICE: u8 = 5u8;
+public const XFER_STATUS_WRONG_SELECT_TRANSFER: u8 = 6u8;
+public const XFER_STATUS_REDEFINED_REG: u8 = 7u8;
+public const XFER_STATUS_MISSING_READS: u8 = 8u8;
+public const XFER_STATUS_INCOMPLETE_ROOTS: u8 = 9u8;
+public const XFER_STATUS_AMBIGUOUS_SURVIVOR: u8 = 10u8;
+public const XFER_STATUS_UNBOUND_SUB_OPERAND: u8 = 11u8;
+public const XFER_STATUS_UNSUPPORTED_LITERAL_COST: u8 = 12u8;
+public const XFER_STATUS_MISSING_RAW_INPUT: u8 = 13u8;
+public const XFER_STATUS_NO_MERGED_LITERAL: u8 = 14u8;
+public const XFER_STATUS_UNKNOWN_OUTPUT: u8 = 15u8;
+public const XFER_STATUS_WRONG_OUTPUT_IDENTITY: u8 = 16u8;
+public const XFER_STATUS_UNAUTHORIZED_TRANSFER: u8 = 17u8;
+public const XFER_STATUS_PRECEDES_DEFINITION: u8 = 18u8;
+public const XFER_STATUS_OVERWRITTEN_SOURCE: u8 = 19u8;
+public const XFER_STATUS_UNPROVED_SAVING: u8 = 20u8;
+public const XFER_STATUS_AMBIGUOUS_IDENTITY: u8 = 21u8;
+public const XFER_STATUS_REUSED_SCRATCH_IDENTITY: u8 = 22u8;
+
+public data TransferInstRow [copy] {
+    instruction_id: u32;
+    inst_kind: u8;
+    read_count: u8;
+    read0: u32;
+    read1: u32;
+    destination: u32;
+    uses: u32;
+    imm_value: u64;
+    mask_width: u8;
+    has_bytes: bool;
+    encoded_bytes: u32;
+    clobbers_flags: bool;
+}
+
+public data TransferPremiseLiteral [copy] {
+    register_id: u32;
+    bits: u64;
+}
+
+public data TransferExpr [copy] {
+    kind: u8;
+    val0: u64;
+    val1: u32;
+}
+
+public data TransferExpectedAction [copy] {
+    inst_kind: u8;
+    read_count: u8;
+    read0: u32;
+    read1: u32;
+}
+
+public data TransferPriceResult [copy] {
+    status: u8;
+    total_bytes: u32;
+}
+
+public data TransferVerifyResult [copy] {
+    status: u8;
+    initial_bytes: u32;
+    retained_bytes: u32;
+    output_count: u64;
+}
+
+public data TransferWorkspace {
+    state_regs: [u32; 64];
+    state_exprs: [TransferExpr; 64];
+    state_count: u64;
+    source_regs: [u32; 64];
+    source_exprs: [TransferExpr; 64];
+    source_count: u64;
+    output_regs: [u32; 64];
+    output_positions: [u64; 64];
+    output_roots: [u64; 64];
+    output_count: u64;
+    classes: [TransferExpr; 64];
+    class_count: u64;
+    expected_actions: [TransferExpectedAction; 64];
+    written_mask: [bool; 64];
+    seen_ids: [u32; 64];
+}
+
+machine expr_equal(
+    left: TransferExpr,
+    right: TransferExpr
+) -> bool {
+    left.kind == right.kind && left.val0 == right.val0 && left.val1 == right.val1
+}
+
+machine row_reads_reg(
+    row: TransferInstRow,
+    reg: u32
+) -> bool {
+    (row.read_count >= 1u8 && row.read0 == reg) || (row.read_count >= 2u8 && row.read1 == reg)
+}
+
+machine copy_cost_for_target(
+    target_is_x86: bool
+) -> u32 {
+    match target_is_x86 {
+        true -> 3u32,
+        false -> 4u32
+    }
+}
+
+// 1:1 port of `transfers.rs::price`.
+public machine transfer_price_row(
+    row: TransferInstRow,
+    target_is_x86: bool
+) -> TransferPriceResult {
+    let copy_cost: u32 = copy_cost_for_target(target_is_x86);
+    let expected_cost: u32 = match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
+        true -> copy_cost,
+        false ->
+            match row.inst_kind == XINST_WRAPPING_SUB && row.read_count == 2u8 {
+                true ->
+                    match target_is_x86 {
+                        true -> 6u32,
+                        false -> 4u32
+                    },
+                false ->
+                    match row.inst_kind == XINST_MATERIALIZE_U64 && row.read_count == 0u8 && row.imm_value == 0u64 {
+                        true ->
+                            match target_is_x86 {
+                                true -> 5u32,
+                                false -> 4u32
+                            },
+                        false -> 0u32
+                    }
+            }
+    };
+    match expected_cost == 0u32 || !row.has_bytes || row.encoded_bytes != expected_cost {
+        true -> TransferPriceResult { status: XFER_STATUS_WRONG_PRICE, total_bytes: 0u32 },
+        false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: expected_cost }
+    }
+}
+
+machine arm64_two_halfword_literal(
+    bits: u64
+) -> bool {
+    let hi48: u64 = bits >> 48u64;
+    let hi32: u64 = bits >> 32u64;
+    let mid16: u64 = (bits >> 16u64) & 65535u64;
+    let lo16: u64 = bits & 65535u64;
+    hi48 == 0u64 && hi32 != 0u64 && mid16 == 0u64 && lo16 != 0u64 && lo16 != hi32 && lo16 != 65535u64 && hi32 != 65535u64
+}
+
+machine mixed_row_price(
+    row: TransferInstRow,
+    target_is_x86: bool
+) -> u32 {
+    let copy_cost: u32 = copy_cost_for_target(target_is_x86);
+    match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
+        true -> copy_cost,
+        false ->
+            match (row.inst_kind == XINST_SELECT_EQ || row.inst_kind == XINST_SELECT_NE) && row.read_count == 2u8 {
+                true ->
+                    match target_is_x86 {
+                        true -> 7u32,
+                        false -> 4u32
+                    },
+                false ->
+                    match row.inst_kind == XINST_BITWISE_XOR && row.read_count == 2u8 {
+                        true ->
+                            match target_is_x86 {
+                                true -> 6u32,
+                                false -> 4u32
+                            },
+                        false ->
+                            match row.inst_kind == XINST_WRAPPING_MUL && row.read_count == 2u8 {
+                                true ->
+                                    match target_is_x86 {
+                                        true -> 7u32,
+                                        false -> 4u32
+                                    },
+                                false ->
+                                    match row.inst_kind == XINST_BITWISE_AND_MASK && row.read_count == 1u8 {
+                                        true ->
+                                            match target_is_x86 {
+                                                true ->
+                                                    match row.mask_width >= 1u8 && row.mask_width <= 7u8 {
+                                                        true -> 5u32,
+                                                        false ->
+                                                            match row.mask_width >= 8u8 && row.mask_width <= 31u8 {
+                                                                true -> 8u32,
+                                                                false -> 0u32
+                                                            }
+                                                    },
+                                                false ->
+                                                    match row.mask_width >= 1u8 && row.mask_width <= 63u8 {
+                                                        true -> 4u32,
+                                                        false -> 0u32
+                                                    }
+                                            },
+                                        false ->
+                                            match row.inst_kind == XINST_MATERIALIZE_U64 && row.read_count == 0u8 {
+                                                true ->
+                                                    match target_is_x86 {
+                                                        true ->
+                                                            match row.imm_value <= 4294967295u64 {
+                                                                true -> 5u32,
+                                                                false ->
+                                                                    match row.imm_value < 18446744071562067968u64 {
+                                                                        true -> 10u32,
+                                                                        false -> 0u32
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match row.imm_value <= 65535u64 {
+                                                                true -> 4u32,
+                                                                false ->
+                                                                    match arm64_two_halfword_literal(row.imm_value) {
+                                                                        true -> 8u32,
+                                                                        false -> 0u32
+                                                                    }
+                                                            }
+                                                    },
+                                                false -> 0u32
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine transfer_mixed_price_loop(
+    instructions: @[TransferInstRow],
+    target_is_x86: bool,
+    inst_index: u64,
+    acc: u32
+) -> TransferPriceResult
+    requires inst_index <= instructions.length
+    terminates by instructions.length - inst_index
+{
+    match inst_index < instructions.length {
+        false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: acc },
+        true -> {
+            let row: TransferInstRow = instructions[inst_index];
+            let cost: u32 = mixed_row_price(row, target_is_x86);
+            match cost == 0u32 || !row.has_bytes || row.encoded_bytes != cost || acc > 4294967295u32 - cost {
+                true -> TransferPriceResult { status: XFER_STATUS_WRONG_PRICE, total_bytes: 0u32 },
+                false -> transfer_mixed_price_loop(instructions, target_is_x86, inst_index + 1u64, acc + cost)
+            }
+        }
+    }
+}
+
+// 1:1 port of `transfers.rs::mixed_price`.
+public machine transfer_mixed_price(
+    instructions: @[TransferInstRow],
+    target_is_x86: bool
+) -> TransferPriceResult {
+    transfer_mixed_price_loop(instructions, target_is_x86, 0u64, 0u32)
+}
+
+machine check_effects_slice_loop(
+    rows: @[TransferInstRow],
+    target_is_x86: bool,
+    mixed: bool,
+    inst_index: u64
+) -> u8
+    requires inst_index <= rows.length
+    terminates by rows.length - inst_index
+{
+    match inst_index < rows.length {
+        false -> XFER_STATUS_OK,
+        true -> {
+            let row: TransferInstRow = rows[inst_index];
+            let expect_clobber: bool = target_is_x86 && (row.inst_kind == XINST_WRAPPING_SUB || (mixed && (row.inst_kind == XINST_BITWISE_XOR
+                || row.inst_kind == XINST_WRAPPING_MUL || row.inst_kind == XINST_BITWISE_AND_MASK)));
+            match row.clobbers_flags != expect_clobber {
+                true -> XFER_STATUS_WRONG_EFFECTS,
+                false -> check_effects_slice_loop(rows, target_is_x86, mixed, inst_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine check_transfer_effects(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    target_is_x86: bool,
+    mixed: bool
+) -> u8 {
+    let s0: u8 = check_effects_slice_loop(original, target_is_x86, mixed, 0u64);
+    match s0 != XFER_STATUS_OK {
+        true -> s0,
+        false -> check_effects_slice_loop(retained, target_is_x86, mixed, 0u64)
+    }
+}
+
+// ---------- `transfers.rs::identities` ----------
+
+machine u32_in_prefix_loop(
+    values: @[u32],
+    count: u64,
+    target: u32,
+    slot_index: u64
+) -> bool
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    match slot_index < count && slot_index < values.length {
+        false -> false,
+        true ->
+            match values[slot_index] == target {
+                true -> true,
+                false -> u32_in_prefix_loop(values, count, target, slot_index + 1u64)
+            }
+    }
+}
+
+machine find_orig_by_dest_loop(
+    original: @[TransferInstRow],
+    destination: u32,
+    inst_index: u64
+) -> u64
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> original.length,
+        true ->
+            match original[inst_index].destination == destination {
+                true -> inst_index,
+                false -> find_orig_by_dest_loop(original, destination, inst_index + 1u64)
+            }
+    }
+}
+
+machine any_later_reads_reg_loop(
+    retained: @[TransferInstRow],
+    reg: u32,
+    inst_index: u64
+) -> bool
+    requires inst_index <= retained.length
+    terminates by retained.length - inst_index
+{
+    match inst_index < retained.length {
+        false -> false,
+        true ->
+            match row_reads_reg(retained[inst_index], reg) {
+                true -> true,
+                false -> any_later_reads_reg_loop(retained, reg, inst_index + 1u64)
+            }
+    }
+}
+
+machine orig_has_inst_id_loop(
+    original: @[TransferInstRow],
+    target_id: u32,
+    inst_index: u64
+) -> bool
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> false,
+        true ->
+            match original[inst_index].instruction_id == target_id {
+                true -> true,
+                false -> orig_has_inst_id_loop(original, target_id, inst_index + 1u64)
+            }
+    }
+}
+
+machine verify_identities_loop(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    inst_index: u64,
+    ws: @mutable TransferWorkspace
+) -> u8
+    requires inst_index <= retained.length
+    terminates by retained.length - inst_index
+{
+    match inst_index < retained.length {
+        false -> XFER_STATUS_OK,
+        true -> {
+            let row: TransferInstRow = retained[inst_index];
+            match u32_in_prefix_loop(@ws.seen_ids[..], inst_index, row.instruction_id, 0u64) {
+                true -> XFER_STATUS_AMBIGUOUS_IDENTITY,
+                false ->
+                    match inst_index < XFER_MAX_ITEMS {
+                        false -> XFER_STATUS_CAPACITY_EXCEEDED,
+                        true -> {
+                            ws.seen_ids[inst_index] = row.instruction_id;
+                            let orig_pos: u64 = find_orig_by_dest_loop(original, row.destination, 0u64);
+                            match orig_pos < original.length {
+                                true ->
+                                    match original[orig_pos].instruction_id != row.instruction_id {
+                                        true -> XFER_STATUS_WRONG_OUTPUT_IDENTITY,
+                                        false -> verify_identities_loop(original, retained, inst_index + 1u64, ws)
+                                    },
+                                false ->
+                                    match !any_later_reads_reg_loop(retained, row.destination, inst_index + 1u64) || orig_has_inst_id_loop(
+                                            original,
+                                            row.instruction_id,
+                                            0u64
+                                        ) {
+                                        true -> XFER_STATUS_REUSED_SCRATCH_IDENTITY,
+                                        false -> verify_identities_loop(original, retained, inst_index + 1u64, ws)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `transfers.rs::identities`.
+public machine verify_transfer_identities(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    ws: @mutable TransferWorkspace
+) -> u8 {
+    match retained.length > XFER_MAX_ITEMS {
+        true -> XFER_STATUS_CAPACITY_EXCEEDED,
+        false -> verify_identities_loop(original, retained, 0u64, ws)
+    }
+}
+
+// ---------- `transfers.rs::verify` (select fast path + copy-propagation core) ----------
+
+machine find_premise_bits_loop(
+    premises: @[TransferPremiseLiteral],
+    reg: u32,
+    slot_index: u64,
+    out_bits: @mutable u64
+) -> bool
+    requires slot_index <= premises.length
+    terminates by premises.length - slot_index
+{
+    match slot_index < premises.length {
+        false -> false,
+        true ->
+            match premises[slot_index].register_id == reg {
+                true -> {
+                    $out_bits = premises[slot_index].bits;
+                    true
+                },
+                false -> find_premise_bits_loop(premises, reg, slot_index + 1u64, out_bits)
+            }
+    }
+}
+
+// 1:1 port of `transfers.rs:399-436` (tied equal-literal select -> first-arm copy).
+public machine verify_single_select_transfer(
+    select_row: TransferInstRow,
+    placed_row: TransferInstRow,
+    premises: @[TransferPremiseLiteral],
+    target_is_x86: bool,
+    before_bytes: u32,
+    after_bytes: u32
+) -> u8 {
+    let copy_cost: u32 = copy_cost_for_target(target_is_x86);
+    let select_cost: u32 = match target_is_x86 {
+        true -> 7u32,
+        false -> 4u32
+    };
+    let max_bits: u64 = match target_is_x86 {
+        true -> 4294967295u64,
+        false -> 65535u64
+    };
+    let kind_ok: bool = (select_row.inst_kind == XINST_SELECT_EQ || select_row.inst_kind == XINST_SELECT_NE) && select_row.read_count == 2u8 && select_row.read0 != select_row.read1
+        && select_row.uses > 0u32;
+    match !kind_ok {
+        true -> XFER_STATUS_WRONG_SELECT_TRANSFER,
+        false -> {
+            mutable left_bits: u64 = 0u64;
+            mutable right_bits: u64 = 0u64;
+            let has_left: bool = find_premise_bits_loop(premises, select_row.read0, 0u64, @mutable left_bits);
+            let has_right: bool = find_premise_bits_loop(premises, select_row.read1, 0u64, @mutable right_bits);
+            let placed_price: TransferPriceResult = transfer_price_row(placed_row, target_is_x86);
+            let valid: bool = has_left && has_right && left_bits == right_bits && left_bits <= max_bits && select_row.has_bytes && select_row.encoded_bytes == select_cost
+                && before_bytes == select_cost && after_bytes == copy_cost && placed_row.inst_kind == XINST_COPY_I64 && placed_price.status == XFER_STATUS_OK
+                && placed_price.total_bytes == copy_cost && placed_row.destination == select_row.destination && placed_row.read_count == 1u8 && placed_row.read0 == select_row.read0
+                && placed_row.instruction_id == select_row.instruction_id && placed_row.uses == 0u32;
+            match valid {
+                true -> XFER_STATUS_OK,
+                false -> XFER_STATUS_WRONG_SELECT_TRANSFER
+            }
+        }
+    }
+}
+
+machine find_reg_in_slice_loop(
+    regs: @[u32],
+    count: u64,
+    target_reg: u32,
+    slot_index: u64
+) -> u64
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    match slot_index < count && slot_index < regs.length {
+        false -> count,
+        true ->
+            match regs[slot_index] == target_reg {
+                true -> slot_index,
+                false -> find_reg_in_slice_loop(regs, count, target_reg, slot_index + 1u64)
+            }
+    }
+}
+
+machine find_expr_in_slice_loop(
+    exprs: @[TransferExpr],
+    count: u64,
+    target_expr: TransferExpr,
+    slot_index: u64
+) -> u64
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    match slot_index < count && slot_index < exprs.length {
+        false -> count,
+        true ->
+            match expr_equal(exprs[slot_index], target_expr) {
+                true -> slot_index,
+                false -> find_expr_in_slice_loop(exprs, count, target_expr, slot_index + 1u64)
+            }
+    }
+}
+
+machine record_source_if_new(
+    premises: @[TransferPremiseLiteral],
+    source_reg: u32,
+    ws: @mutable TransferWorkspace
+) -> u8 {
+    match find_reg_in_slice_loop(@ws.state_regs[..], ws.state_count, source_reg, 0u64) < ws.state_count {
+        true -> XFER_STATUS_OK,
+        false ->
+            match ws.state_count < XFER_MAX_ITEMS && ws.source_count < XFER_MAX_ITEMS {
+                false -> XFER_STATUS_CAPACITY_EXCEEDED,
+                true -> {
+                    mutable bits: u64 = 0u64;
+                    let expr: TransferExpr = match find_premise_bits_loop(premises, source_reg, 0u64, @mutable bits) {
+                        true -> TransferExpr { kind: EXPR_LITERAL, val0: bits, val1: 0u32 },
+                        false -> TransferExpr { kind: EXPR_INPUT, val0: source_reg as u64, val1: 0u32 }
+                    };
+                    let st_pos: u64 = ws.state_count;
+                    ws.state_regs[st_pos] = source_reg;
+                    ws.state_exprs[st_pos] = expr;
+                    ws.state_count = st_pos + 1u64;
+                    let sr_pos: u64 = ws.source_count;
+                    ws.source_regs[sr_pos] = source_reg;
+                    ws.source_exprs[sr_pos] = expr;
+                    ws.source_count = sr_pos + 1u64;
+                    XFER_STATUS_OK
+                }
+            }
+    }
+}
+
+machine count_internal_reads_loop(
+    original: @[TransferInstRow],
+    reg: u32,
+    inst_index: u64,
+    acc: u32
+) -> u32
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> acc,
+        true -> {
+            let row: TransferInstRow = original[inst_index];
+            let a0: u32 = match row.read_count >= 1u8 && row.read0 == reg && acc < 4294967294u32 {
+                true -> acc + 1u32,
+                false -> acc
+            };
+            let a1: u32 = match row.read_count >= 2u8 && row.read1 == reg && a0 < 4294967294u32 {
+                true -> a0 + 1u32,
+                false -> a0
+            };
+            count_internal_reads_loop(original, reg, inst_index + 1u64, a1)
+        }
+    }
+}
+
+machine build_original_classes_loop(
+    original: @[TransferInstRow],
+    premises: @[TransferPremiseLiteral],
+    target_is_x86: bool,
+    inst_index: u64,
+    initial_bytes: @mutable u32,
+    ws: @mutable TransferWorkspace
+) -> u8
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> XFER_STATUS_OK,
+        true -> {
+            let row: TransferInstRow = original[inst_index];
+            let pr: TransferPriceResult = transfer_price_row(row, target_is_x86);
+            match pr.status != XFER_STATUS_OK {
+                true -> pr.status,
+                false -> {
+                    let cur_init: u32 = $initial_bytes;
+                    match cur_init > 4294967295u32 - pr.total_bytes {
+                        true -> XFER_STATUS_WRONG_PRICE,
+                        false -> {
+                            $initial_bytes = cur_init + pr.total_bytes;
+                            let s0: u8 = match row.read_count >= 1u8 {
+                                true -> record_source_if_new(premises, row.read0, ws),
+                                false -> XFER_STATUS_OK
+                            };
+                            match s0 != XFER_STATUS_OK {
+                                true -> s0,
+                                false -> {
+                                    let s1: u8 = match row.read_count >= 2u8 {
+                                        true -> record_source_if_new(premises, row.read1, ws),
+                                        false -> XFER_STATUS_OK
+                                    };
+                                    match s1 != XFER_STATUS_OK {
+                                        true -> s1,
+                                        false -> {
+                                            let expr: TransferExpr = match row.read_count == 0u8 {
+                                                true -> TransferExpr { kind: EXPR_LITERAL, val0: 0u64, val1: 0u32 },
+                                                false ->
+                                                    match row.read_count == 1u8 {
+                                                        true -> {
+                                                            let pos: u64 = find_reg_in_slice_loop(@ws.state_regs[..], ws.state_count, row.read0, 0u64);
+                                                            match pos < ws.state_count && pos < XFER_MAX_ITEMS {
+                                                                true -> ws.state_exprs[pos],
+                                                                false -> TransferExpr { kind: EXPR_LITERAL, val0: 0u64, val1: 0u32 }
+                                                            }
+                                                        },
+                                                        false -> TransferExpr { kind: EXPR_SUBTRACT, val0: row.read0 as u64, val1: row.read1 }
+                                                    }
+                                            };
+                                            match find_reg_in_slice_loop(@ws.state_regs[..], ws.state_count, row.destination, 0u64) < ws.state_count {
+                                                true -> XFER_STATUS_REDEFINED_REG,
+                                                false ->
+                                                    match ws.state_count < XFER_MAX_ITEMS {
+                                                        false -> XFER_STATUS_CAPACITY_EXCEEDED,
+                                                        true -> {
+                                                            let st_pos: u64 = ws.state_count;
+                                                            ws.state_regs[st_pos] = row.destination;
+                                                            ws.state_exprs[st_pos] = expr;
+                                                            ws.state_count = st_pos + 1u64;
+                                                            let internal_reads: u32 = count_internal_reads_loop(original, row.destination, 0u64, 0u32);
+                                                            match row.uses < internal_reads {
+                                                                true -> XFER_STATUS_MISSING_READS,
+                                                                false -> {
+                                                                    let out_status: u8 = match row.uses > internal_reads {
+                                                                        false -> XFER_STATUS_OK,
+                                                                        true -> {
+                                                                            let existing_root: u64 = find_expr_in_slice_loop(
+                                                                                @ws.classes[..],
+                                                                                ws.class_count,
+                                                                                expr,
+                                                                                0u64
+                                                                            );
+                                                                            let root_idx: u64 = match existing_root < ws.class_count {
+                                                                                true -> existing_root,
+                                                                                false ->
+                                                                                    match ws.class_count < XFER_MAX_ITEMS {
+                                                                                        true -> {
+                                                                                            let c_pos: u64 = ws.class_count;
+                                                                                            ws.classes[c_pos] = expr;
+                                                                                            ws.class_count = c_pos + 1u64;
+                                                                                            c_pos
+                                                                                        },
+                                                                                        false -> XFER_MAX_ITEMS
+                                                                                    }
+                                                                            };
+                                                                            match root_idx >= XFER_MAX_ITEMS || ws.output_count >= XFER_MAX_ITEMS {
+                                                                                true -> XFER_STATUS_CAPACITY_EXCEEDED,
+                                                                                false -> {
+                                                                                    let o_pos: u64 = ws.output_count;
+                                                                                    ws.output_regs[o_pos] = row.destination;
+                                                                                    ws.output_positions[o_pos] = inst_index;
+                                                                                    ws.output_roots[o_pos] = root_idx;
+                                                                                    ws.output_count = o_pos + 1u64;
+                                                                                    XFER_STATUS_OK
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    };
+                                                                    match out_status != XFER_STATUS_OK {
+                                                                        true -> out_status,
+                                                                        false ->
+                                                                            build_original_classes_loop(
+                                                                                original,
+                                                                                premises,
+                                                                                target_is_x86,
+                                                                                inst_index + 1u64,
+                                                                                initial_bytes,
+                                                                                ws
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_uses_are_dead_copies_loop(
+    original: @[TransferInstRow],
+    source_reg: u32,
+    inst_index: u64
+) -> bool
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> true,
+        true -> {
+            let row: TransferInstRow = original[inst_index];
+            match row_reads_reg(row, source_reg) {
+                false -> all_uses_are_dead_copies_loop(original, source_reg, inst_index + 1u64),
+                true ->
+                    match row.inst_kind == XINST_COPY_I64 && row.uses == 0u32 {
+                        true -> all_uses_are_dead_copies_loop(original, source_reg, inst_index + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine prune_dead_copy_sources_loop(
+    original: @[TransferInstRow],
+    ws: @mutable TransferWorkspace,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires read_index <= ws.source_count && write_index <= read_index
+    terminates by ws.source_count - read_index
+{
+    match read_index < ws.source_count && read_index < XFER_MAX_ITEMS {
+        false -> write_index,
+        true -> {
+            let reg: u32 = ws.source_regs[read_index];
+            let expr: TransferExpr = ws.source_exprs[read_index];
+            match all_uses_are_dead_copies_loop(original, reg, 0u64) {
+                true -> prune_dead_copy_sources_loop(original, ws, read_index + 1u64, write_index),
+                false -> {
+                    ws.source_regs[write_index] = reg;
+                    ws.source_exprs[write_index] = expr;
+                    prune_dead_copy_sources_loop(original, ws, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine all_sources_in_classes_loop(
+    ws: @mutable TransferWorkspace,
+    slot_index: u64
+) -> bool
+    requires slot_index <= ws.source_count
+    terminates by ws.source_count - slot_index
+{
+    match slot_index < ws.source_count && slot_index < XFER_MAX_ITEMS {
+        false -> true,
+        true ->
+            match find_expr_in_slice_loop(@ws.classes[..], ws.class_count, ws.source_exprs[slot_index], 0u64) < ws.class_count {
+                true -> all_sources_in_classes_loop(ws, slot_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine find_first_output_for_root_loop(
+    output_roots: @[u64],
+    output_count: u64,
+    root_index: u64,
+    slot_index: u64
+) -> u64
+    requires slot_index <= output_count
+    terminates by output_count - slot_index
+{
+    match slot_index < output_count && slot_index < output_roots.length {
+        false -> output_count,
+        true ->
+            match output_roots[slot_index] == root_index {
+                true -> slot_index,
+                false -> find_first_output_for_root_loop(output_roots, output_count, root_index, slot_index + 1u64)
+            }
+    }
+}
+
+machine last_read_in_original_loop(
+    original: @[TransferInstRow],
+    reg: u32,
+    inst_index: u64,
+    found: bool,
+    best_pos: u64,
+    out_pos: @mutable u64
+) -> bool
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> {
+            $out_pos = best_pos;
+            found
+        },
+        true ->
+            match row_reads_reg(original[inst_index], reg) {
+                true -> last_read_in_original_loop(original, reg, inst_index + 1u64, true, inst_index, out_pos),
+                false -> last_read_in_original_loop(original, reg, inst_index + 1u64, found, best_pos, out_pos)
+            }
+    }
+}
+
+machine count_outputs_before_pos_loop(
+    output_positions: @[u64],
+    output_count: u64,
+    pos_limit: u64,
+    slot_index: u64
+) -> u64
+    requires slot_index <= output_count
+    terminates by output_count - slot_index
+{
+    match slot_index < output_count && slot_index < output_positions.length {
+        false -> slot_index,
+        true ->
+            match output_positions[slot_index] < pos_limit {
+                true -> count_outputs_before_pos_loop(output_positions, output_count, pos_limit, slot_index + 1u64),
+                false -> slot_index
+            }
+    }
+}
+
+machine scan_class_sources_loop(
+    original: @[TransferInstRow],
+    class_expr: TransferExpr,
+    ws: @mutable TransferWorkspace,
+    source_index: u64,
+    alt_count: @mutable u64,
+    has_latest: @mutable bool,
+    latest_limit: @mutable u64,
+    latest_reg: @mutable u32,
+    tied: @mutable bool
+)
+    requires source_index <= ws.source_count
+    terminates by ws.source_count - source_index
+{
+    transition source_index < ws.source_count && source_index < XFER_MAX_ITEMS {
+        true -> {
+            match expr_equal(ws.source_exprs[source_index], class_expr) {
+                true -> {
+                    let reg: u32 = ws.source_regs[source_index];
+                    mutable last_pos: u64 = 0u64;
+                    _ = last_read_in_original_loop(original, reg, 0u64, false, 0u64, @mutable last_pos);
+                    let limit: u64 = count_outputs_before_pos_loop(@ws.output_positions[..], ws.output_count, last_pos, 0u64);
+                    let cur_alts: u64 = $alt_count;
+                    match cur_alts < XFER_MAX_ITEMS {
+                        true -> {
+                            $alt_count = cur_alts + 1u64;
+                        },
+                        _ -> {}
+                    };
+                    match !$has_latest || $latest_limit < limit {
+                        true -> {
+                            $has_latest = true;
+                            $latest_limit = limit;
+                            $latest_reg = reg;
+                            $tied = false;
+                        },
+                        false ->
+                            match $latest_limit == limit {
+                                true -> {
+                                    $tied = true;
+                                },
+                                _ -> {}
+                            }
+                    };
+                },
+                _ -> {}
+            };
+            scan_class_sources_loop(original, class_expr, ws, source_index + 1u64, alt_count, has_latest, latest_limit, latest_reg, tied)
+        },
+        _ -> {}
+    }
+}
+
+machine any_original_zero_materialize_loop(
+    original: @[TransferInstRow],
+    inst_index: u64
+) -> bool
+    requires inst_index <= original.length
+    terminates by original.length - inst_index
+{
+    match inst_index < original.length {
+        false -> false,
+        true ->
+            match original[inst_index].read_count == 0u8 {
+                true -> true,
+                false -> any_original_zero_materialize_loop(original, inst_index + 1u64)
+            }
+    }
+}
+
+machine build_expected_actions_loop(
+    original: @[TransferInstRow],
+    target_is_x86: bool,
+    class_index: u64,
+    merged: @mutable bool,
+    ws: @mutable TransferWorkspace
+) -> u8
+    requires class_index <= ws.class_count
+    terminates by ws.class_count - class_index
+{
+    match class_index < ws.class_count && class_index < XFER_MAX_ITEMS {
+        false -> XFER_STATUS_OK,
+        true -> {
+            let class_expr: TransferExpr = ws.classes[class_index];
+            mutable alt_count: u64 = 0u64;
+            mutable has_latest: bool = false;
+            mutable latest_limit: u64 = 0u64;
+            mutable latest_reg: u32 = 0u32;
+            mutable tied: bool = false;
+            scan_class_sources_loop(
+                original,
+                class_expr,
+                ws,
+                0u64,
+                @mutable alt_count,
+                @mutable has_latest,
+                @mutable latest_limit,
+                @mutable latest_reg,
+                @mutable tied
+            );
+            match tied {
+                true -> XFER_STATUS_AMBIGUOUS_SURVIVOR,
+                false ->
+                    match class_expr.kind == EXPR_SUBTRACT {
+                        true ->
+                            match class_expr.val0 <= 4294967295u64 {
+                                false -> XFER_STATUS_UNBOUND_SUB_OPERAND,
+                                true -> {
+                                    let l_reg: u32 = class_expr.val0 as u32;
+                                    let r_reg: u32 = class_expr.val1;
+                                    let l_src: u64 = find_reg_in_slice_loop(@ws.source_regs[..], ws.source_count, l_reg, 0u64);
+                                    let r_src: u64 = find_reg_in_slice_loop(@ws.source_regs[..], ws.source_count, r_reg, 0u64);
+                                    match l_src < ws.source_count && l_src < XFER_MAX_ITEMS && r_src < ws.source_count && r_src < XFER_MAX_ITEMS {
+                                        false -> XFER_STATUS_UNBOUND_SUB_OPERAND,
+                                        true -> {
+                                            let l_cls: u64 = find_expr_in_slice_loop(@ws.classes[..], ws.class_count, ws.source_exprs[l_src], 0u64);
+                                            let r_cls: u64 = find_expr_in_slice_loop(@ws.classes[..], ws.class_count, ws.source_exprs[r_src], 0u64);
+                                            match l_cls < ws.class_count && r_cls < ws.class_count {
+                                                false -> XFER_STATUS_UNBOUND_SUB_OPERAND,
+                                                true -> {
+                                                    let l_out: u64 = find_first_output_for_root_loop(@ws.output_roots[..], ws.output_count, l_cls, 0u64);
+                                                    let r_out: u64 = find_first_output_for_root_loop(@ws.output_roots[..], ws.output_count, r_cls, 0u64);
+                                                    match l_out < ws.output_count && l_out < XFER_MAX_ITEMS && r_out < ws.output_count && r_out < XFER_MAX_ITEMS {
+                                                        false -> XFER_STATUS_UNBOUND_SUB_OPERAND,
+                                                        true -> {
+                                                            ws.expected_actions[class_index] = TransferExpectedAction {
+                                                                inst_kind: XINST_WRAPPING_SUB,
+                                                                read_count: 2u8,
+                                                                read0: ws.output_regs[l_out],
+                                                                read1: ws.output_regs[r_out]
+                                                            };
+                                                            build_expected_actions_loop(original, target_is_x86, class_index + 1u64, merged, ws)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false -> {
+                            let lit_ok: bool = match class_expr.kind == EXPR_LITERAL {
+                                false -> true,
+                                true -> {
+                                    match alt_count > 1u64 {
+                                        true -> {
+                                            $merged = true;
+                                        },
+                                        _ -> {}
+                                    };
+                                    match target_is_x86 {
+                                        true -> class_expr.val0 <= 4294967295u64,
+                                        false -> class_expr.val0 <= 65535u64
+                                    }
+                                }
+                            };
+                            match !lit_ok {
+                                true -> XFER_STATUS_UNSUPPORTED_LITERAL_COST,
+                                false ->
+                                    match has_latest {
+                                        true -> {
+                                            ws.expected_actions[class_index] = TransferExpectedAction {
+                                                inst_kind: XINST_COPY_I64,
+                                                read_count: 1u8,
+                                                read0: latest_reg,
+                                                read1: 0u32
+                                            };
+                                            build_expected_actions_loop(original, target_is_x86, class_index + 1u64, merged, ws)
+                                        },
+                                        false ->
+                                            match class_expr.kind == EXPR_LITERAL && class_expr.val0 == 0u64 && any_original_zero_materialize_loop(
+                                                    original,
+                                                    0u64
+                                                ) {
+                                                true -> {
+                                                    ws.expected_actions[class_index] = TransferExpectedAction {
+                                                        inst_kind: XINST_MATERIALIZE_U64,
+                                                        read_count: 0u8,
+                                                        read0: 0u32,
+                                                        read1: 0u32
+                                                    };
+                                                    build_expected_actions_loop(original, target_is_x86, class_index + 1u64, merged, ws)
+                                                },
+                                                false -> XFER_STATUS_MISSING_RAW_INPUT
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine clear_written_mask_loop(
+    mask: @mutable [bool],
+    count: u64,
+    slot_index: u64
+)
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count && slot_index < mask.length {
+        true -> {
+            mask[slot_index] = false;
+            clear_written_mask_loop(mask, count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine any_written_output_at_or_after_loop(
+    written_mask: @[bool],
+    output_positions: @[u64],
+    output_count: u64,
+    pos_limit: u64,
+    slot_index: u64
+) -> bool
+    requires slot_index <= output_count
+    terminates by output_count - slot_index
+{
+    match slot_index < output_count && slot_index < written_mask.length && slot_index < output_positions.length {
+        false -> false,
+        true ->
+            match written_mask[slot_index] && output_positions[slot_index] >= pos_limit {
+                true -> true,
+                false -> any_written_output_at_or_after_loop(written_mask, output_positions, output_count, pos_limit, slot_index + 1u64)
+            }
+    }
+}
+
+machine check_retained_read_order(
+    original: @[TransferInstRow],
+    source_reg: u32,
+    ws: @mutable TransferWorkspace
+) -> u8 {
+    let prod: u64 = find_reg_in_slice_loop(@ws.output_regs[..], ws.output_count, source_reg, 0u64);
+    match prod < ws.output_count && prod < XFER_MAX_ITEMS {
+        true ->
+            match !ws.written_mask[prod] {
+                true -> XFER_STATUS_PRECEDES_DEFINITION,
+                false -> XFER_STATUS_OK
+            },
+        false -> {
+            mutable last_pos: u64 = 0u64;
+            let found: bool = last_read_in_original_loop(original, source_reg, 0u64, false, 0u64, @mutable last_pos);
+            match !found {
+                true -> XFER_STATUS_MISSING_RAW_INPUT,
+                false ->
+                    match any_written_output_at_or_after_loop(@ws.written_mask[..], @ws.output_positions[..], ws.output_count, last_pos, 0u64) {
+                        true -> XFER_STATUS_OVERWRITTEN_SOURCE,
+                        false -> XFER_STATUS_OK
+                    }
+            }
+        }
+    }
+}
+
+machine verify_retained_dataflow_loop(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    target_is_x86: bool,
+    inst_index: u64,
+    retained_bytes: @mutable u32,
+    ws: @mutable TransferWorkspace
+) -> u8
+    requires inst_index <= retained.length
+    terminates by retained.length - inst_index
+{
+    match inst_index < retained.length {
+        false -> XFER_STATUS_OK,
+        true -> {
+            let row: TransferInstRow = retained[inst_index];
+            let pr: TransferPriceResult = transfer_price_row(row, target_is_x86);
+            match pr.status != XFER_STATUS_OK {
+                true -> pr.status,
+                false -> {
+                    let cur_ret: u32 = $retained_bytes;
+                    match cur_ret > 4294967295u32 - pr.total_bytes {
+                        true -> XFER_STATUS_WRONG_PRICE,
+                        false -> {
+                            $retained_bytes = cur_ret + pr.total_bytes;
+                            let out_idx: u64 = find_reg_in_slice_loop(@ws.output_regs[..], ws.output_count, row.destination, 0u64);
+                            match out_idx < ws.output_count && out_idx < XFER_MAX_ITEMS {
+                                false -> XFER_STATUS_UNKNOWN_OUTPUT,
+                                true -> {
+                                    let orig_pos: u64 = ws.output_positions[out_idx];
+                                    match orig_pos >= original.length || original[orig_pos].instruction_id != row.instruction_id {
+                                        true -> XFER_STATUS_WRONG_OUTPUT_IDENTITY,
+                                        false -> {
+                                            let root: u64 = ws.output_roots[out_idx];
+                                            let primary: u64 = find_first_output_for_root_loop(@ws.output_roots[..], ws.output_count, root, 0u64);
+                                            let expected: TransferExpectedAction = match primary == out_idx && root < XFER_MAX_ITEMS {
+                                                true -> ws.expected_actions[root],
+                                                false ->
+                                                    match primary < ws.output_count && primary < XFER_MAX_ITEMS {
+                                                        true ->
+                                                            TransferExpectedAction {
+                                                                inst_kind: XINST_COPY_I64,
+                                                                read_count: 1u8,
+                                                                read0: ws.output_regs[primary],
+                                                                read1: 0u32
+                                                            },
+                                                        false -> TransferExpectedAction { inst_kind: 255u8, read_count: 0u8, read0: 0u32, read1: 0u32 }
+                                                    }
+                                            };
+                                            let reads_match: bool = row.read_count == expected.read_count && (row.read_count < 1u8 || row.read0 == expected.read0)
+                                                && (row.read_count < 2u8 || row.read1 == expected.read1);
+                                            match row.inst_kind != expected.inst_kind || !reads_match || ws.written_mask[out_idx] {
+                                                true -> XFER_STATUS_UNAUTHORIZED_TRANSFER,
+                                                false -> {
+                                                    let r0_st: u8 = match row.read_count >= 1u8 {
+                                                        true -> check_retained_read_order(original, row.read0, ws),
+                                                        false -> XFER_STATUS_OK
+                                                    };
+                                                    match r0_st != XFER_STATUS_OK {
+                                                        true -> r0_st,
+                                                        false -> {
+                                                            let r1_st: u8 = match row.read_count >= 2u8 {
+                                                                true -> check_retained_read_order(original, row.read1, ws),
+                                                                false -> XFER_STATUS_OK
+                                                            };
+                                                            match r1_st != XFER_STATUS_OK {
+                                                                true -> r1_st,
+                                                                false -> {
+                                                                    ws.written_mask[out_idx] = true;
+                                                                    verify_retained_dataflow_loop(
+                                                                        original,
+                                                                        retained,
+                                                                        target_is_x86,
+                                                                        inst_index + 1u64,
+                                                                        retained_bytes,
+                                                                        ws
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_retained_uses_loop(
+    retained: @[TransferInstRow],
+    inst_index: u64
+) -> bool
+    requires inst_index <= retained.length
+    terminates by retained.length - inst_index
+{
+    match inst_index < retained.length {
+        false -> false,
+        true ->
+            match retained[inst_index].uses != 0u32 {
+                true -> true,
+                false -> any_retained_uses_loop(retained, inst_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `transfers.rs::verify` non-mixed copy-propagation verifier.
+public machine verify_copy_propagation_transfer(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    premises: @[TransferPremiseLiteral],
+    target_is_x86: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    ws: @mutable TransferWorkspace
+) -> TransferVerifyResult {
+    ws.state_count = 0u64;
+    ws.source_count = 0u64;
+    ws.output_count = 0u64;
+    ws.class_count = 0u64;
+    match original.length == 0u64 || original.length > XFER_MAX_ITEMS || retained.length > original.length {
+        true -> TransferVerifyResult {
+                status: XFER_STATUS_INVALID_SPAN,
+                initial_bytes: 0u32,
+                retained_bytes: 0u32,
+                output_count: 0u64
+            },
+        false ->
+            match any_retained_uses_loop(retained, 0u64) {
+                true -> TransferVerifyResult {
+                        status: XFER_STATUS_RETAINED_HAS_USES,
+                        initial_bytes: 0u32,
+                        retained_bytes: 0u32,
+                        output_count: 0u64
+                    },
+                false -> {
+                    let eff_status: u8 = check_transfer_effects(original, retained, target_is_x86, false);
+                    match eff_status != XFER_STATUS_OK {
+                        true -> TransferVerifyResult {
+                                status: eff_status,
+                                initial_bytes: 0u32,
+                                retained_bytes: 0u32,
+                                output_count: 0u64
+                            },
+                        false -> {
+                            mutable initial_bytes: u32 = 0u32;
+                            let build_status: u8 = build_original_classes_loop(original, premises, target_is_x86, 0u64, @mutable initial_bytes, ws);
+                            match build_status != XFER_STATUS_OK {
+                                true ->
+                                    TransferVerifyResult {
+                                        status: build_status,
+                                        initial_bytes: initial_bytes,
+                                        retained_bytes: 0u32,
+                                        output_count: ws.output_count
+                                    },
+                                false -> {
+                                    ws.source_count = prune_dead_copy_sources_loop(original, ws, 0u64, 0u64);
+                                    match ws.output_count != retained.length || !all_sources_in_classes_loop(ws, 0u64) {
+                                        true ->
+                                            TransferVerifyResult {
+                                                status: XFER_STATUS_INCOMPLETE_ROOTS,
+                                                initial_bytes: initial_bytes,
+                                                retained_bytes: 0u32,
+                                                output_count: ws.output_count
+                                            },
+                                        false -> {
+                                            mutable merged: bool = false;
+                                            let act_status: u8 = build_expected_actions_loop(original, target_is_x86, 0u64, @mutable merged, ws);
+                                            match act_status != XFER_STATUS_OK {
+                                                true ->
+                                                    TransferVerifyResult {
+                                                        status: act_status,
+                                                        initial_bytes: initial_bytes,
+                                                        retained_bytes: 0u32,
+                                                        output_count: ws.output_count
+                                                    },
+                                                false ->
+                                                    match !merged {
+                                                        true ->
+                                                            TransferVerifyResult {
+                                                                status: XFER_STATUS_NO_MERGED_LITERAL,
+                                                                initial_bytes: initial_bytes,
+                                                                retained_bytes: 0u32,
+                                                                output_count: ws.output_count
+                                                            },
+                                                        false -> {
+                                                            clear_written_mask_loop(@mutable ws.written_mask[..], ws.output_count, 0u64);
+                                                            mutable retained_bytes: u32 = 0u32;
+                                                            let df_status: u8 = verify_retained_dataflow_loop(
+                                                                original,
+                                                                retained,
+                                                                target_is_x86,
+                                                                0u64,
+                                                                @mutable retained_bytes,
+                                                                ws
+                                                            );
+                                                            let final_status: u8 = match df_status != XFER_STATUS_OK {
+                                                                true -> df_status,
+                                                                false ->
+                                                                    match retained_bytes >= initial_bytes || before_bytes != initial_bytes || after_bytes != retained_bytes {
+                                                                        true -> XFER_STATUS_UNPROVED_SAVING,
+                                                                        false -> XFER_STATUS_OK
+                                                                    }
+                                                            };
+                                                            TransferVerifyResult {
+                                                                status: final_status,
+                                                                initial_bytes: initial_bytes,
+                                                                retained_bytes: retained_bytes,
+                                                                output_count: ws.output_count
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
