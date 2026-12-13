@@ -2015,16 +2015,20 @@ public machine os_publish_loaded_psi(
     };
     let ok: bool = ok0 && excl_rc == 0;
     transition {
+        ir.ok && cs.ok && pool.root_owner.status != |owner|::ANON_OWNER_OK -> {
+            let reason: @[u8] = match pool.root_owner.status == |owner|::ANON_OWNER_NOT_SELECTED {
+                true -> "Psi publication requires a default Build with root-package sources and the compiler library",
+                _ -> "cannot capture the default Build inputs for Psi publication"
+            };
+            |lr_hlp|::report_err_simple(command, path, reason);
+            1
+        },
         !ok && ir.ok && cs.ok && !publication.canonical.ok -> {
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
         !ok -> {
             |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs);
-            1
-        },
-        pool.root_owner.status != |owner|::ANON_OWNER_OK && pool.root_owner.status != |owner|::ANON_OWNER_NOT_SELECTED -> {
-            |lr_hlp|::report_err_simple(command, path, "cannot capture the default Build inputs for Psi publication");
             1
         },
         has_max_out && publication.bytes.len > max_out -> {

@@ -34,14 +34,14 @@ machine retain_core(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    mutable data_set: Capture;
-    data_set.count = 0;
-    data_set.used = 0;
-    let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", @mutable data_set) && blocks? capture_entries(root, @mutable data_set, 0);
-    transition ok && data_set.used <= MAX_BYTES && data_set.count <= MAX_FILES {
+    mutable snapshot: Capture;
+    snapshot.count = 0;
+    snapshot.used = 0;
+    let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", @mutable snapshot) && blocks? capture_entries(root, @mutable snapshot, 0);
+    transition ok && snapshot.used <= MAX_BYTES && snapshot.count <= MAX_FILES {
         true -> {
-            sort_entries(@data_set.pool[..], @mutable data_set.rows[0..data_set.count], 0);
-            retain_snapshot(inputs, @data_set.pool[0..data_set.used], @data_set.rows[0..data_set.count])
+            sort_entries(@snapshot.pool[..], @mutable snapshot.rows[0..snapshot.count], 0);
+            retain_snapshot(inputs, @snapshot.pool[0..snapshot.used], @snapshot.rows[0..snapshot.count])
         },
         _ -> false
     }
@@ -106,9 +106,12 @@ machine enumerate(
         transition next {
             |fs|::DirEntryResult::End -> true,
             |fs|::DirEntryResult::Ok { entry } -> {
-                let n: u64 = entry.name_len;
-                transition n > 0 && n <= 765 && (|policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, relative.length, @entry.name[0..n])
-                        || enqueue(capture, relative, @entry.name[0..n])) {
+                let name_length: u64 = entry.name_len;
+                transition name_length > 0 && name_length <= 765 && (|policy|::excluded_from_capture(
+                        |policy|::POLICY_LOCAL_PACKAGE,
+                        relative.length,
+                        @entry.name[0..name_length]
+                    ) || enqueue(capture, relative, @entry.name[0..name_length])) {
                     true -> blocks? drain(cursor, relative, capture),
                     _ -> false
                 }
@@ -125,20 +128,20 @@ machine enqueue(
 ) -> bool {
     let start: u64 = capture.used;
     let at: u64 = capture.count;
-    let a: |bytes|::WriteResult = |bytes|::write_bytes(@mutable capture.pool[..], start, parent);
-    let b: |bytes|::WriteResult = match a.ok && parent.length != 0 {
-        true -> |bytes|::write_byte(@mutable capture.pool[..], a.next_pos, 47),
-        _ -> a
+    let directory: |bytes|::WriteResult = |bytes|::write_bytes(@mutable capture.pool[..], start, parent);
+    let separator: |bytes|::WriteResult = match directory.ok && parent.length != 0 {
+        true -> |bytes|::write_byte(@mutable capture.pool[..], directory.next_pos, 47),
+        _ -> directory
     };
-    let c: |bytes|::WriteResult = match b.ok {
-        true -> |bytes|::write_bytes(@mutable capture.pool[..], b.next_pos, name),
-        _ -> b
+    let written: |bytes|::WriteResult = match separator.ok {
+        true -> |bytes|::write_bytes(@mutable capture.pool[..], separator.next_pos, name),
+        _ -> separator
     };
-    transition c.ok && c.next_pos > start && c.next_pos <= MAX_BYTES && at < MAX_FILES {
+    transition written.ok && written.next_pos > start && written.next_pos <= MAX_BYTES && at < MAX_FILES {
         true -> {
-            capture.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: c.next_pos - start, .. };
+            capture.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
             capture.count = at + 1;
-            capture.used = c.next_pos;
+            capture.used = written.next_pos;
             true
         },
         _ -> false
@@ -172,20 +175,20 @@ machine capture_entry(
     terminates?
 {
     let row: |tree|::TreeEntryRef = capture.rows[at];
-    let s: u64 = row.path_start;
-    let n: u64 = row.path_len;
+    let path_start: u64 = row.path_start;
+    let path_length: u64 = row.path_len;
     mutable path: [u8; 1024];
-    let a: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, root);
-    let b: |bytes|::WriteResult = match a.ok {
-        true -> |bytes|::write_byte(@mutable path[..], a.next_pos, 47),
-        _ -> a
+    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, root);
+    let separator: |bytes|::WriteResult = match base.ok {
+        true -> |bytes|::write_byte(@mutable path[..], base.next_pos, 47),
+        _ -> base
     };
-    let c: |bytes|::WriteResult = match b.ok && s <= MAX_BYTES && n <= MAX_BYTES - s {
-        true -> |bytes|::write_bytes(@mutable path[..], b.next_pos, @capture.pool[s..s + n]),
+    let written: |bytes|::WriteResult = match separator.ok && path_start <= MAX_BYTES && path_length <= MAX_BYTES - path_start {
+        true -> |bytes|::write_bytes(@mutable path[..], separator.next_pos, @capture.pool[path_start..path_start + path_length]),
         _ -> |bytes|::WriteResult { ok: false, next_pos: 0 }
     };
-    transition c.ok && b.next_pos <= c.next_pos && c.next_pos <= MAX_PATH {
-        true -> blocks? inspect_entry(@path[0..c.next_pos], @path[b.next_pos..c.next_pos], capture, at),
+    transition written.ok && separator.next_pos <= written.next_pos && written.next_pos <= MAX_PATH {
+        true -> blocks? inspect_entry(@path[0..written.next_pos], @path[separator.next_pos..written.next_pos], capture, at),
         _ -> false
     }
 }
@@ -282,15 +285,15 @@ machine capture_file(
 machine sort_entries(
     pool: @[u8],
     rows: @mutable [|tree|::TreeEntryRef],
-    i: u64
+    index: u64
 )
-    requires i <= rows.length
-    terminates by rows.length - i
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    transition i < rows.length {
+    transition index < rows.length {
         true -> {
-            insert(pool, rows, i);
-            sort_entries(pool, rows, i + 1)
+            insert(pool, rows, index);
+            sort_entries(pool, rows, index + 1)
         },
         _ -> {
         }
@@ -299,17 +302,17 @@ machine sort_entries(
     machine insert(
         pool: @[u8],
         rows: @mutable [|tree|::TreeEntryRef],
-        i: u64
+        index: u64
     )
-        requires i < rows.length
-        terminates by i
+        requires index < rows.length
+        terminates by index
     {
-        transition i > 0 && before(pool, rows[i], rows[i - 1]) {
+        transition index > 0 && before(pool, rows[index], rows[index - 1]) {
             true -> {
-                let current: |tree|::TreeEntryRef = rows[i];
-                rows[i] = rows[i - 1];
-                rows[i - 1] = current;
-                insert(pool, rows, i - 1)
+                let current: |tree|::TreeEntryRef = rows[index];
+                rows[index] = rows[index - 1];
+                rows[index - 1] = current;
+                insert(pool, rows, index - 1)
             },
             _ -> {
             }
@@ -318,15 +321,13 @@ machine sort_entries(
 
     machine before(
         pool: @[u8],
-        a: |tree|::TreeEntryRef,
-        b: |tree|::TreeEntryRef
+        left: |tree|::TreeEntryRef,
+        right: |tree|::TreeEntryRef
     ) -> bool {
-        let x: u64 = a.path_start;
-        let y: u64 = b.path_start;
-        x <= pool.length && y <= pool.length && a.path_len <= pool.length - x && b.path_len <= pool.length - y && |tree|::cmp_bytes(
-            @pool[x..x + a.path_len],
-            @pool[y..y + b.path_len]
-        ) < 0
+        let left_start: u64 = left.path_start;
+        let right_start: u64 = right.path_start;
+        left_start <= pool.length && right_start <= pool.length && left.path_len <= pool.length - left_start && right.path_len <= pool.length - right_start
+            && |tree|::cmp_bytes(@pool[left_start..left_start + left.path_len], @pool[right_start..right_start + right.path_len]) < 0
     }
 }
 
@@ -407,15 +408,15 @@ public machine retain_file(
         source: @[u8],
         start: u64,
         len: u64,
-        i: u64
+        offset: u64
     ) -> bool
-        requires start <= source.length, len <= source.length - start, i <= len
-        terminates by len - i
+        requires start <= source.length, len <= source.length - start, offset <= len
+        terminates by len - offset
     {
         transition {
-            i == len -> true,
-            source[start + i] == 47 && !(i <= source.length - start && directory(selected, source, start, i, 0)) -> false,
-            _ -> parents(selected, source, start, len, i + 1)
+            offset == len -> true,
+            source[start + offset] == 47 && !(offset <= source.length - start && directory(selected, source, start, offset, 0)) -> false,
+            _ -> parents(selected, source, start, len, offset + 1)
         }
     }
 
@@ -424,32 +425,30 @@ public machine retain_file(
         source: @[u8],
         start: u64,
         len: u64,
-        i: u64
+        index: u64
     ) -> bool
-        requires start <= source.length, len <= source.length - start, i <= MAX_FILES
-        terminates by MAX_FILES - i
+        requires start <= source.length, len <= source.length - start, index <= MAX_FILES
+        terminates by MAX_FILES - index
     {
         transition {
-            i >= MAX_FILES || len == 0 -> false,
-            i == selected.count -> {
-                selected.rows[i] = |tree|::TreeEntryRef {
+            index >= MAX_FILES || len == 0 -> false,
+            index == selected.count -> {
+                selected.rows[index] = |tree|::TreeEntryRef {
                     path_start: start,
                     path_len: len,
                     kind: |tree|::ENTRY_DIRECTORY,
                     ..
                 };
-                selected.count = i + 1;
+                selected.count = index + 1;
                 true
             },
             _ -> {
-                let row: |tree|::TreeEntryRef = selected.rows[i];
-                let s: u64 = row.path_start;
-                transition row.kind == |tree|::ENTRY_DIRECTORY && row.path_len == len && s <= source.length && len <= source.length - s && |tree|::cmp_bytes(
-                        @source[start..start + len],
-                        @source[s..s + len]
-                    ) == 0 {
+                let row: |tree|::TreeEntryRef = selected.rows[index];
+                let path_start: u64 = row.path_start;
+                transition row.kind == |tree|::ENTRY_DIRECTORY && row.path_len == len && path_start <= source.length && len <= source.length - path_start
+                        && |tree|::cmp_bytes(@source[start..start + len], @source[path_start..path_start + len]) == 0 {
                     true -> true,
-                    _ -> directory(selected, source, start, len, i + 1)
+                    _ -> directory(selected, source, start, len, index + 1)
                 }
             }
         }
@@ -466,21 +465,21 @@ machine retain_source(
     content: @[u8]
 ) -> bool {
     mutable unit: [u8; 131072];
-    let p: |bytes|::WriteResult = |bytes|::write_bytes(@mutable unit[..], 0, path);
-    let r: |bytes|::WriteResult = match p.ok {
-        true -> |bytes|::write_bytes(@mutable unit[..], p.next_pos, root),
-        _ -> p
+    let path_end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable unit[..], 0, path);
+    let root_end: |bytes|::WriteResult = match path_end.ok {
+        true -> |bytes|::write_bytes(@mutable unit[..], path_end.next_pos, root),
+        _ -> path_end
     };
-    let c: |bytes|::WriteResult = match r.ok {
-        true -> |bytes|::write_bytes(@mutable unit[..], r.next_pos, content),
-        _ -> r
+    let content_end: |bytes|::WriteResult = match root_end.ok {
+        true -> |bytes|::write_bytes(@mutable unit[..], root_end.next_pos, content),
+        _ -> root_end
     };
-    transition c.ok && c.next_pos <= 131072 {
+    transition content_end.ok && content_end.next_pos <= 131072 {
         true -> {
             let file: |admit|::SourceFile = |admit|::SourceFile {
                 path: |admit|::TextSpan { start: 0, len: path.length },
-                package_root: |admit|::TextSpan { start: p.next_pos, len: root.length },
-                source: |admit|::TextSpan { start: r.next_pos, len: content.length },
+                package_root: |admit|::TextSpan { start: path_end.next_pos, len: root.length },
+                source: |admit|::TextSpan { start: root_end.next_pos, len: content.length },
                 origin: origin,
                 ..
             };
@@ -491,7 +490,7 @@ machine retain_source(
             let result: |admit|::DigestResult = |admit|::toolchain_source_identity_digest(
                 @mutable enc,
                 file,
-                @unit[0..c.next_pos],
+                @unit[0..content_end.next_pos],
                 @mutable entry[..],
                 @mutable starts[..],
                 @mutable lengths[..]
@@ -520,19 +519,23 @@ machine retain_contracts(
         inputs: @mutable |owner|::SemanticInputs,
         root: @[u8],
         contracts: @mutable Capture,
-        i: u64
+        index: u64
     ) -> bool
         blocks?
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
         terminates?
     {
-        transition i < |entry_contract|::CONTRACT_SOURCE_COUNT {
+        transition index < |entry_contract|::CONTRACT_SOURCE_COUNT {
             true -> {
-                let rel: @[u8] = |entry_contract|::contract_source(i);
+                let relative: @[u8] = |entry_contract|::contract_source(index);
                 contracts.used = 0;
                 contracts.count = 0;
-                transition rel.length > 0 && enqueue(contracts, "", rel) && blocks? capture_entry(root, contracts, 0) && admit_contract(inputs, contracts, rel) {
-                    true -> blocks? walk(inputs, root, contracts, i + 1),
+                transition relative.length > 0 && enqueue(contracts, "", relative) && blocks? capture_entry(root, contracts, 0) && admit_contract(
+                        inputs,
+                        contracts,
+                        relative
+                    ) {
+                    true -> blocks? walk(inputs, root, contracts, index + 1),
                     _ -> false
                 }
             },
@@ -543,20 +546,20 @@ machine retain_contracts(
     machine admit_contract(
         inputs: @mutable |owner|::SemanticInputs,
         contracts: @Capture,
-        rel: @[u8]
+        relative: @[u8]
     ) -> bool {
         let row: |tree|::TreeEntryRef = contracts.rows[0];
-        let s: u64 = row.payload_start;
-        let n: u64 = row.payload_len;
+        let start: u64 = row.payload_start;
+        let length: u64 = row.payload_len;
         mutable path: [u8; 1024];
         let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, ".target-entry-contracts/");
-        let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], base.next_pos, rel);
-        row.kind == |tree|::ENTRY_FILE && s <= MAX_BYTES && n <= MAX_BYTES - s && base.ok && end.ok && end.next_pos <= MAX_PATH && retain_source(
+        let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], base.next_pos, relative);
+        row.kind == |tree|::ENTRY_FILE && start <= MAX_BYTES && length <= MAX_BYTES - start && base.ok && end.ok && end.next_pos <= MAX_PATH && retain_source(
             inputs,
             @path[0..end.next_pos],
             ".target-entry-contracts",
             |admit|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
-            @contracts.pool[s..s + n]
+            @contracts.pool[start..start + length]
         )
     }
 }
@@ -595,13 +598,13 @@ machine selected_owner(
     source: @[u8],
     semantic_inputs: @[[u8; 32]]
 ) -> |owner|::OwnerDigestResult {
-    let n: u64 = selected.count;
-    transition n > 0 && n <= MAX_FILES {
+    let count: u64 = selected.count;
+    transition count > 0 && count <= MAX_FILES {
         true -> {
-            sort_entries(source, @mutable selected.rows[0..n], 0);
+            sort_entries(source, @mutable selected.rows[0..count], 0);
             mutable enc: |digest|::DomainDigestEncoder;
             let edges: [|owner|::ResolvedDependencyEdgeRow; 0] = [];
-            |owner|::derive_anonymous_content_owner(@mutable enc, source, @selected.rows[0..n], @edges[..], semantic_inputs)
+            |owner|::derive_anonymous_content_owner(@mutable enc, source, @selected.rows[0..count], @edges[..], semantic_inputs)
         },
         _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_ERR_INVALID_SPAN, .. }
     }

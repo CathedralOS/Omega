@@ -1550,39 +1550,14 @@ public machine build_provider_table(
     }
 }
 
+public data ProjectLoad [copy] {
+    target: u8;
+    capture_owner: bool;
+}
+
 public machine load_project_from_disk(
     root_path: @[u8],
-    pool: @mutable |pl_pool|::ProjectPool,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    sidx: @mutable |pops|::StreamDeclIndex
-) -> bool
-    blocks?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    terminates?
-{
-    blocks? load_project_from_disk_mode(root_path, false, pool, ts, prog, sidx)
-}
-
-public machine load_project_from_disk_mode(
-    root_path: @[u8],
-    force_stream: bool,
-    pool: @mutable |pl_pool|::ProjectPool,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    sidx: @mutable |pops|::StreamDeclIndex
-) -> bool
-    blocks?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    terminates?
-{
-    blocks? load_project_from_disk_for_target(root_path, |cli|::TGT_NONE, force_stream, pool, ts, prog, sidx)
-}
-
-public machine load_project_from_disk_for_target(
-    root_path: @[u8],
-    target: u8,
-    force_stream: bool,
+    request: ProjectLoad,
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -1593,8 +1568,7 @@ public machine load_project_from_disk_for_target(
     terminates?
 {
     |pl_pool|::project_pool_init(pool);
-    pool.requested_target = target;
-    pool.streaming_mode = force_stream;
+    pool.requested_target = request.target;
     |arena|::reset_program(prog);
     |arena|::reset_stream_decl_index(sidx);
     blocks? |pl_stm|::find_library_root(pool);
@@ -1604,7 +1578,7 @@ public machine load_project_from_disk_for_target(
         true -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
         _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
     };
-    match loaded && !pool.is_build && !pool.has_sibling_build && !pool.streaming_mode && pool.has_lib_root && pool.len <= |pl_pool|::POOL_CAP {
+    match request.capture_owner && loaded && !pool.is_build && !pool.has_sibling_build && !pool.streaming_mode && pool.has_lib_root && pool.len <= |pl_pool|::POOL_CAP {
         true -> {
             let identity: |owner|::OwnerDigestResult = blocks? default_root_owner(pool);
             pool.root_owner = identity;
@@ -1627,9 +1601,9 @@ public machine load_project_from_disk_for_target(
         mutable selected: |capture|::Selection;
         selected.count = 0;
         let base: u64 = pool.lib_prefix_start;
-        let n: u64 = pool.lib_prefix_len;
-        transition base <= |pl_pool|::POOL_CAP && n <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) {
-            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[0..pool.len], @pool.buf[base..base + n]),
+        let prefix_len: u64 = pool.lib_prefix_len;
+        transition base <= |pl_pool|::POOL_CAP && prefix_len <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) {
+            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[0..pool.len], @pool.buf[base..base + prefix_len]),
             _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_NOT_SELECTED, .. }
         }
     }
@@ -1637,7 +1611,7 @@ public machine load_project_from_disk_for_target(
     machine retain_selected(
         pool: @|pl_pool|::ProjectPool,
         selected: @mutable |capture|::Selection,
-        i: u64
+        file_index: u64
     ) -> bool
         requires pool.len <= |pl_pool|::POOL_CAP
         blocks?
@@ -1645,10 +1619,10 @@ public machine load_project_from_disk_for_target(
         terminates?
     {
         transition {
-            i == pool.file_count -> true,
-            i < pool.file_count && i < |pl_pool|::MAX_LOADED_FILES && pool.file_pkg[i] == |arena|::PKG_ROOT -> {
-                let start: u64 = pool.file_path_start[i];
-                let len: u64 = pool.file_path_len[i];
+            file_index == pool.file_count -> true,
+            file_index < pool.file_count && file_index < |pl_pool|::MAX_LOADED_FILES && pool.file_pkg[file_index] == |arena|::PKG_ROOT -> {
+                let start: u64 = pool.file_path_start[file_index];
+                let len: u64 = pool.file_path_len[file_index];
                 mutable disk: [u8; 512];
                 let used: u64 = |pl_stm|::resolve_file_disk_path(pool, |arena|::PKG_ROOT, start, len, @mutable disk[..]);
                 transition used > 0 && used <= |pl_pool|::PATH_BUF_CAP && blocks? |capture|::retain_file(
@@ -1657,10 +1631,10 @@ public machine load_project_from_disk_for_target(
                         @disk[0..used],
                         start,
                         len,
-                        pool.file_src_start[i],
-                        pool.file_src_len[i]
+                        pool.file_src_start[file_index],
+                        pool.file_src_len[file_index]
                     ) {
-                    true -> blocks? retain_selected(pool, selected, i + 1),
+                    true -> blocks? retain_selected(pool, selected, file_index + 1),
                     _ -> false
                 }
             },

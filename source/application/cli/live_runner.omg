@@ -372,10 +372,12 @@ machine run_project(
             true -> |cli|::TGT_NONE,
             _ -> plan.target
         };
-        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
+        let loaded: bool = blocks? |loader|::load_project_from_disk(
             path,
-            load_tgt,
-            false,
+            |loader|::ProjectLoad {
+                target: load_tgt,
+                capture_owner: plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT
+            },
             pool,
             ts,
             @mutable project.program,
