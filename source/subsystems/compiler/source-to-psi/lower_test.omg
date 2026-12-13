@@ -713,6 +713,32 @@ machine lower_params_locals_assign(
     require_true(test_lower_params_locals_assign(ts, prog, mono, ir));
 }
 
+machine lower_contextual_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine read(x: u32) -> u32 { x } machine sample(domain: u32) -> u32 { let block: u32 = domain; read(block) } machine moved(block: u32) -> u32 { read(move block) } machine direct(case: u32) -> u32 { read(case) }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(lower_plain(source, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(lower_plain(source, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok);
+    let missing: @[u8] = "machine read(x: u32) -> u32 { x } machine sample() -> u32 { read(block) }";
+    require_true(|index|::scan_file(missing, ts, prog));
+    require_true(!lower_plain(missing, prog, mono, 2, ts, ir) && ir.err_diag == 214);
+    let wrong: @[u8] = "machine read(x: u32) -> u32 { x } machine sample(domain: bool) -> u32 { read(domain) }";
+    require_true(|index|::scan_file(wrong, ts, prog));
+    require_true(!lower_plain(wrong, prog, mono, 2, ts, ir));
+    let literal: @[u8] = "machine sample(true: u32) -> u32 { true }";
+    require_true(|index|::scan_file(literal, ts, prog));
+    require_true(!lower_plain(literal, prog, mono, 1, ts, ir));
+}
+
 machine lower_void_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

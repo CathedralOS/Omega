@@ -5086,7 +5086,7 @@ public machine local_name_token(
 ) -> bool
     terminates?
 {
-    k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA || k == |lex|::TOK_WRITE || k == |lex|::TOK_MUTABLE || k == |lex|::TOK_BLOCKS
+    |lex|::is_word_token(k)
 }
 
 // An assignment names the binding. Only a projection or an explicit dereference writes through it.
