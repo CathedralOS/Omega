@@ -1,0 +1,8 @@
+use pressure_order_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pressure_order" };
+    _ = builder.tests.group::<|test|::PressureOrderTests::run>();
+}
