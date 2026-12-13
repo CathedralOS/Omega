@@ -10,6 +10,8 @@ public const FLOW_DERIVES: u8 = 4u8;
 public const EC_OK: u8 = 0u8;
 public const EC_ERR_NOT_NORMALIZED: u8 = 1u8;
 public const EC_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
+public const EC_ERR_SELECTION: u8 = 3u8;
+public const EC_ERR_CAPACITY: u8 = 4u8;
 
 // Overflow marks an incomplete union. A join can already have normalized
 // or extended a prefix when it runs out of space. Only use the result as
@@ -373,6 +375,19 @@ machine extend_sorted_dedup_u32(
     ensures result.count <= destination.length
 {
     let count: u64 = sort_and_dedup_u32(destination, destination_count);
+    merge_into_sorted_set(destination, count, @source[..source_count])
+}
+
+// Repeated unions keep the destination sorted between rows.
+machine merge_into_sorted_set(
+    destination: @mutable [u32],
+    count: u64,
+    source: @[u32]
+) -> UnionSize
+    requires count <= destination.length
+    ensures result.count <= destination.length
+{
+    let source_count: u64 = source.length;
     transition {
         source_count == 0u64 -> UnionSize { count: count, .. },
         source_count == 1u64 -> insert_unique_sorted_u32(destination, count, source[0u64]),
@@ -380,7 +395,7 @@ machine extend_sorted_dedup_u32(
         _ -> {
             let missing: u64 = match count == 0u64 || destination[count - 1u64] < source[0u64] {
                 true -> source_count,
-                false -> missing_entry_count(@destination[..count], @source[..source_count], 0u64, 0u64, 0u64)
+                false -> missing_entry_count(@destination[..count], source, 0u64, 0u64, 0u64)
             };
             transition {
                 missing == 0u64 -> UnionSize { count: count, .. },
@@ -534,6 +549,68 @@ public machine set_dep_join(
         param_count: parameters.count,
         overflow: concrete.overflow || parameters.overflow
     }
+}
+
+// Binder positions index these spans in a shared item pool. A zero first
+// slot means the selection is missing. A present empty row has count zero
+// and a one-based first slot, which may be just past the end of the pool.
+public data SetSelection [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data SetEvaluation [copy] {
+    count: u64;
+    status: u8;
+}
+
+machine evaluate_set_rows(
+    parameters: @[u32],
+    position: u64,
+    selections: @[SetSelection],
+    items: @[u32],
+    output: @mutable [u32],
+    accumulated: UnionSize
+) -> SetEvaluation
+    requires position <= parameters.length && accumulated.count <= output.length
+    ensures result.count <= output.length
+    terminates by parameters.length - position
+{
+    transition {
+        accumulated.overflow -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
+        position >= parameters.length -> SetEvaluation { count: accumulated.count, status: EC_OK },
+        parameters[position] as u64 >= selections.length -> SetEvaluation { status: EC_ERR_OUT_OF_TELESCOPE, .. },
+        _ -> {
+            let selection: SetSelection = selections[parameters[position] as u64];
+            transition selection.first == 0u64 || selection.first - 1u64 > items.length {
+                true -> SetEvaluation { status: EC_ERR_SELECTION, .. },
+                false -> {
+                    let remaining: @[u32] = @items[(selection.first - 1u64)..];
+                    transition selection.count <= remaining.length {
+                        false -> SetEvaluation { status: EC_ERR_SELECTION, .. },
+                        true -> {
+                            let merged: UnionSize = merge_into_sorted_set(output, accumulated.count, @remaining[..selection.count]);
+                            evaluate_set_rows(parameters, position + 1u64, selections, items, output, merged)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only a successful result exposes a usable output prefix.
+public machine set_dep_evaluate(
+    concrete: @[u32],
+    parameters: @[u32],
+    selections: @[SetSelection],
+    items: @[u32],
+    output: @mutable [u32]
+) -> SetEvaluation
+    ensures result.count <= output.length
+{
+    let initial: UnionSize = merge_into_sorted_set(output, 0u64, concrete);
+    evaluate_set_rows(parameters, 0u64, selections, items, output, initial)
 }
 
 public machine validate_published_set_dep(

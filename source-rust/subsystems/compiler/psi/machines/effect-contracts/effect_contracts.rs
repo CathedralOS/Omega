@@ -181,6 +181,11 @@ fn union_sorted_rows<T: Ord + Clone>(
 
 fn extend_sorted_dedup<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) {
     sort_and_dedup(destination);
+    merge_into_sorted_set(destination, source);
+}
+
+// The destination is already canonical. Only check the incoming row.
+fn merge_into_sorted_set<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) {
     if let &[item] = source {
         insert_unique_sorted(destination, item);
     } else if is_strictly_increasing(source) {
@@ -294,11 +299,13 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
     where
         Item: 'a,
     {
+        // Keep only the union as we go. Resolve each binder in order even
+        // when every contribution so far was already present.
         let mut union = self.concrete.clone();
-        for &parameter in &self.parameters {
-            union.extend_from_slice(selected(parameter)?);
-        }
         sort_and_dedup(&mut union);
+        for &parameter in &self.parameters {
+            merge_into_sorted_set(&mut union, selected(parameter)?);
+        }
         Ok(union)
     }
 
