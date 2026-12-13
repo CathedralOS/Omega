@@ -532,7 +532,7 @@ pub fn publication_synchronizes_with(
         return false;
     };
     let mut visited_low = 0u128;
-    let mut visited_high: Vec<usize> = Vec::new();
+    let mut visited_high: Vec<u64> = Vec::new();
     let mut current = obs.reads_from;
     while let Some(write_id) = current {
         let Some(entry_index) = find_index(write_id) else {
@@ -545,10 +545,16 @@ pub fn publication_synchronizes_with(
             }
             visited_low |= bit;
         } else {
-            match visited_high.binary_search(&entry_index) {
-                Ok(_) => return false,
-                Err(insert_index) => visited_high.insert(insert_index, entry_index),
+            let high_offset = entry_index - 128;
+            let word_index = high_offset >> 6;
+            let bit_mask = 1u64 << (high_offset & 63);
+            if visited_high.is_empty() {
+                visited_high.resize((trace.len() - 128).div_ceil(64), 0);
             }
+            if (visited_high[word_index] & bit_mask) != 0 {
+                return false;
+            }
+            visited_high[word_index] |= bit_mask;
         }
         let entry = &trace[entry_index];
         if entry.event.location() != Some(location) || !entry.event.joins_modification_order() {
@@ -1094,3 +1100,77 @@ fn residency_edge_violation(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod high_index_trace_tests {
+    use super::{
+        AbstractAtomicEvent, AbstractAtomicLocation, AbstractAtomicReadModifyWrite, AbstractResult,
+        MemoryOrdering, PublicationTraceEvent, publication_synchronizes_with,
+    };
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, ValueId,
+    };
+
+    #[test]
+    fn publication_synchronizes_with_tracks_high_trace_indices_and_rejects_cycles() {
+        let loc = AbstractAtomicLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: Vec::new(),
+        };
+        let op = |raw| OperationId::new(raw).unwrap();
+        let val = ValueId::new(1).unwrap();
+        let res = AbstractResult {
+            value: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::Store {
+            location: loc.clone(),
+            ordering: MemoryOrdering::Publish,
+            value: val,
+        };
+        let plain_store = AbstractAtomicEvent::Store {
+            location: loc.clone(),
+            ordering: MemoryOrdering::NoOrdering,
+            value: val,
+        };
+        let relaxed_rmw = AbstractAtomicEvent::ReadModifyWrite {
+            location: loc.clone(),
+            operation: AbstractAtomicReadModifyWrite::FetchAdd,
+            ordering: MemoryOrdering::NoOrdering,
+            operand: val,
+            prior: res,
+        };
+        let receive_load = AbstractAtomicEvent::Load {
+            location: loc,
+            ordering: MemoryOrdering::Receive,
+            result: res,
+        };
+
+        let mut trace = Vec::with_capacity(140);
+        for raw in 1..=140u64 {
+            let (event, reads_from) = if raw == 130 {
+                (&publish_store, None)
+            } else if raw == 135 {
+                (&relaxed_rmw, Some(op(130)))
+            } else if raw == 140 {
+                (&receive_load, Some(op(135)))
+            } else {
+                (&plain_store, None)
+            };
+            trace.push(PublicationTraceEvent {
+                id: op(raw),
+                event,
+                reads_from,
+                preceded_by_publish_fence: false,
+                followed_by_receive_fence: false,
+            });
+        }
+        assert!(publication_synchronizes_with(&trace, op(130), op(140)));
+
+        // Introduce a cycle among high-index entries (135 -> 136 -> 135).
+        trace[135].event = &relaxed_rmw;
+        trace[134].reads_from = Some(op(136));
+        trace[135].reads_from = Some(op(135));
+        assert!(!publication_synchronizes_with(&trace, op(130), op(140)));
+    }
+}

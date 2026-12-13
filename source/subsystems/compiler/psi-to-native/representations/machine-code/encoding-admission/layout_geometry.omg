@@ -497,3 +497,140 @@ public machine lookup_block_offset(
         }
     }
 }
+
+// Inline 256-bit bitset plus open-addressed overflow set mirroring
+// `encoding-admission/src/layout/geometry.rs::WidenedBranches`.
+public data WidenedBranchSet [copy] {
+    inline_words: [u64; 4];
+}
+
+public machine widened_branch_set_new(
+) -> WidenedBranchSet {
+    WidenedBranchSet { inline_words: [0u64, 0u64, 0u64, 0u64] }
+}
+
+machine hash_overflow_instruction_id(
+    instruction_id: u32
+) -> u64 {
+    let raw: u64 = instruction_id as u64;
+    let mixed: u64 = (raw ^ (raw >> 16u64)) & 4294967295u64;
+    mixed * 16777619u64
+}
+
+machine probe_widened_overflow_contains(
+    overflow_slots: @[u32],
+    instruction_id: u32,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires instruction_id >= 256u32
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    transition (probe_step < overflow_slots.length) {
+        false -> false,
+        true -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u32 = overflow_slots[slot_position];
+            match existing == 0u32 {
+                true -> false,
+                false ->
+                    match existing == instruction_id {
+                        true -> true,
+                        false -> probe_widened_overflow_contains(overflow_slots, instruction_id, start_slot, probe_step + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine probe_widened_overflow_insert(
+    overflow_slots: @mutable [u32],
+    instruction_id: u32,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires instruction_id >= 256u32
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    transition (probe_step < overflow_slots.length) {
+        false -> false,
+        true -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u32 = overflow_slots[slot_position];
+            match existing == 0u32 {
+                true -> {
+                    overflow_slots[slot_position] = instruction_id;
+                    true
+                },
+                false ->
+                    match existing == instruction_id {
+                        true -> true,
+                        false -> probe_widened_overflow_insert(overflow_slots, instruction_id, start_slot, probe_step + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine widened_branch_insert(
+    branches: @mutable WidenedBranchSet,
+    overflow_slots: @mutable [u32],
+    instruction_id: u32
+) -> bool {
+    match instruction_id < 256u32 {
+        true -> {
+            let raw: u64 = instruction_id as u64;
+            let word_index: u64 = raw >> 6u64;
+            let bit_mask: u64 = 1u64 << (raw & 63u64);
+            branches.inline_words[word_index] = branches.inline_words[word_index] | bit_mask;
+            true
+        },
+        false ->
+            match overflow_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    let start_slot: u64 = hash_overflow_instruction_id(instruction_id) % overflow_slots.length;
+                    probe_widened_overflow_insert(overflow_slots, instruction_id, start_slot, 0u64)
+                }
+            }
+    }
+}
+
+public machine widened_branch_contains(
+    branches: @WidenedBranchSet,
+    overflow_slots: @[u32],
+    instruction_id: u32
+) -> bool {
+    match instruction_id < 256u32 {
+        true -> {
+            let raw: u64 = instruction_id as u64;
+            let word_index: u64 = raw >> 6u64;
+            let bit_mask: u64 = 1u64 << (raw & 63u64);
+            (branches.inline_words[word_index] & bit_mask) != 0u64
+        },
+        false ->
+            match overflow_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    let start_slot: u64 = hash_overflow_instruction_id(instruction_id) % overflow_slots.length;
+                    probe_widened_overflow_contains(overflow_slots, instruction_id, start_slot, 0u64)
+                }
+            }
+    }
+}

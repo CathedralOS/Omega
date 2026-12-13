@@ -155,6 +155,23 @@ public machine test_layout_geometry_and_trampolines(
     let f20: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 20u32);
     let f99: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 99u32);
     require_ok(f20.some && f20.value == 24u64 && !f99.some);
+
+    // Inline 256-bit bitset + open-addressed overflow WidenedBranchSet (mirrors WidenedBranches).
+    mutable widened: |lg|::WidenedBranchSet = |lg|::widened_branch_set_new();
+    mutable widened_overflow: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 0u32));
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 128u32));
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 255u32));
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 1000u32));
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 1011u32));
+    require_ok(|lg|::widened_branch_insert(@mutable widened, @mutable widened_overflow[..], 1000u32));
+    require_ok(|lg|::widened_branch_contains(@widened, @widened_overflow[..], 0u32));
+    require_ok(|lg|::widened_branch_contains(@widened, @widened_overflow[..], 128u32));
+    require_ok(|lg|::widened_branch_contains(@widened, @widened_overflow[..], 255u32));
+    require_ok(|lg|::widened_branch_contains(@widened, @widened_overflow[..], 1000u32));
+    require_ok(|lg|::widened_branch_contains(@widened, @widened_overflow[..], 1011u32));
+    require_ok(!|lg|::widened_branch_contains(@widened, @widened_overflow[..], 64u32));
+    require_ok(!|lg|::widened_branch_contains(@widened, @widened_overflow[..], 9999u32));
 }
 
 public machine test_frame_layout_validation(
