@@ -1,6 +1,7 @@
 use enode.omg as en;
 use egraph.omg as eg;
 use known_bits.omg as kb;
+use entry_ranges.omg as er;
 
 public data TestBufs {
     nodes: [|en|::ENode; 32];
@@ -700,4 +701,236 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
     );
     require_true(merge_ok.changed);
     require_true(|eg|::uf_find_const(@bufs.parent[..], rother.class_id) == |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
+}
+
+public machine test_extract_bits_periodic_ranges_and_entry_ranges(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    // 1. ENODE_MUL_IMM and ENODE_EXTRACT_BITS metadata + valid_extract bounds.
+    require_true(|en|::enode_reg_class(|en|::ENODE_MUL_IMM) == |en|::REG_FILE_GPR);
+    require_true(|en|::enode_reg_class(|en|::ENODE_EXTRACT_BITS) == |en|::REG_FILE_GPR);
+    require_true(|en|::enode_arity(|en|::ENODE_MUL_IMM) == 1u8);
+    require_true(|en|::enode_arity(|en|::ENODE_EXTRACT_BITS) == 1u8);
+    require_true(|en|::valid_extract(8u8, 8u8));
+    require_true(|en|::valid_extract(1u8, 63u8));
+    require_true(!|en|::valid_extract(0u8, 8u8));
+    require_true(!|en|::valid_extract(8u8, 0u8));
+    require_true(!|en|::valid_extract(60u8, 8u8));
+
+    // 2. Periodic unsigned_field_range: same period tightens, crossing boundary widens.
+    let same_period: |eg|::ValueRange = |eg|::low_bits_range(|eg|::range_new(260i64, 270i64), 8u8);
+    require_true(same_period.has && same_period.min_v == 4i64 && same_period.max_v == 14i64);
+
+    let cross_boundary: |eg|::ValueRange = |eg|::low_bits_range(|eg|::range_new(128i64, 300i64), 8u8);
+    require_true(cross_boundary.has && cross_boundary.min_v == 0i64 && cross_boundary.max_v == 255i64);
+
+    let neg_same_period: |eg|::ValueRange = |eg|::low_bits_range(|eg|::range_new(-10i64, -2i64), 8u8);
+    require_true(neg_same_period.has && neg_same_period.min_v == 246i64 && neg_same_period.max_v == 254i64);
+
+    let ext_range: |eg|::ValueRange = |eg|::extracted_range(|eg|::range_new(512i64, 1023i64), 8u8, 8u8);
+    require_true(ext_range.has && ext_range.min_v == 2i64 && ext_range.max_v == 3i64);
+
+    // 3. KnownBits transfer for ENODE_EXTRACT_BITS.
+    let input_bits: |kb|::KnownBits = |kb|::constant(4660u64);
+    let ext_node: |en|::ENode = |en|::enode_extract_bits(0u64, 4u8, 8u8);
+    let ext_bits: |kb|::KnownBits = |kb|::transfer(ext_node, input_bits, |kb|::unknown());
+    // 0x1234 >> 4 & 0xff == 0x23 == 35
+    require_true(ext_bits.known_ones == 35u64 && ext_bits.known_zeros == (35u64 ^ |kb|::ALL_BITS));
+
+    // 4. EntryRanges::incoming and EntryRanges::normalized parity.
+    let checked_params: [|er|::CheckedParameterRange; 2] = [
+        |er|::CheckedParameterRange { source_value_id: 10u64, range: |eg|::range_new(0i64, 100i64) },
+        |er|::CheckedParameterRange {
+            source_value_id: 20u64,
+            range: |eg|::range_new(-50i64, 50i64)
+        }
+    ];
+    let vreg_u8_raw: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 0u32,
+        origin_kind: |er|::VREG_ORIGIN_ENTRY_PARAMETER,
+        origin_instruction_id: 0u32,
+        source_value_id: 10u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 8u16,
+        register_class_id: 1u16
+    };
+    let vreg_u8_norm: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 1u32,
+        origin_kind: |er|::VREG_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction_id: 100u32,
+        source_value_id: 10u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 8u16,
+        register_class_id: 1u16
+    };
+    let vreg_i16_raw: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 2u32,
+        origin_kind: |er|::VREG_ORIGIN_ENTRY_PARAMETER,
+        origin_instruction_id: 0u32,
+        source_value_id: 20u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_SIGNED,
+        integer_bits: 16u16,
+        register_class_id: 1u16
+    };
+    let vreg_i16_norm: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 3u32,
+        origin_kind: |er|::VREG_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction_id: 101u32,
+        source_value_id: 20u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_SIGNED,
+        integer_bits: 16u16,
+        register_class_id: 1u16
+    };
+    let vreg_u64_raw: |er|::VirtualRegisterSummary = |er|::VirtualRegisterSummary {
+        vreg_id: 4u32,
+        origin_kind: |er|::VREG_ORIGIN_ENTRY_PARAMETER,
+        origin_instruction_id: 0u32,
+        source_value_id: 10u64,
+        scalar_kind: |er|::SCALAR_KIND_INTEGER,
+        integer_sign: |er|::INT_SIGN_UNSIGNED,
+        integer_bits: 64u16,
+        register_class_id: 1u16
+    };
+
+    // Normalized entry rejects sub-64 incoming raw param, accepts 64-bit; direct entry accepts sub-64.
+    require_true(!|er|::entry_range_incoming(true, @checked_params[..], 2u64, vreg_u8_raw).has);
+    require_true(|er|::entry_range_incoming(false, @checked_params[..], 2u64, vreg_u8_raw).has);
+    require_true(|er|::entry_range_incoming(true, @checked_params[..], 2u64, vreg_u64_raw).has);
+
+    let vregs: [|er|::VirtualRegisterSummary; 5] = [
+        vreg_u8_raw,
+        vreg_u8_norm,
+        vreg_i16_raw,
+        vreg_i16_norm,
+        vreg_u64_raw
+    ];
+    let entry_insts: [|er|::EntryInstructionSummary; 3] = [
+        |er|::EntryInstructionSummary {
+            instruction_id: 100u32,
+            kind: |er|::INST_KIND_ZERO_EXTEND_U8,
+            extension_signed: false,
+            extension_bits: 0u8,
+            operand_count: 2u8,
+            read_vreg_id: 0u32,
+            read_reads: true,
+            read_writes: false,
+            write_vreg_id: 1u32,
+            write_reads: false,
+            write_writes: true
+        },
+        |er|::EntryInstructionSummary {
+            instruction_id: 101u32,
+            kind: |er|::INST_KIND_EXTEND_INTEGER_WORD,
+            extension_signed: true,
+            extension_bits: 16u8,
+            operand_count: 2u8,
+            read_vreg_id: 2u32,
+            read_reads: true,
+            read_writes: false,
+            write_vreg_id: 3u32,
+            write_reads: false,
+            write_writes: true
+        },
+        |er|::EntryInstructionSummary {
+            instruction_id: 102u32,
+            kind: |er|::INST_KIND_OTHER,
+            extension_signed: false,
+            extension_bits: 0u8,
+            operand_count: 2u8,
+            read_vreg_id: 0u32,
+            read_reads: true,
+            read_writes: false,
+            write_vreg_id: 1u32,
+            write_reads: false,
+            write_writes: true
+        }
+    ];
+    mutable bindings: [|er|::NormalizedEntryRangeBinding; 4] = [
+        |er|::NormalizedEntryRangeBinding {
+            source_vreg_id: 0u32,
+            destination_vreg_id: 0u32,
+            range: |eg|::range_none()
+        },
+        |er|::NormalizedEntryRangeBinding {
+            source_vreg_id: 0u32,
+            destination_vreg_id: 0u32,
+            range: |eg|::range_none()
+        },
+        |er|::NormalizedEntryRangeBinding {
+            source_vreg_id: 0u32,
+            destination_vreg_id: 0u32,
+            range: |eg|::range_none()
+        },
+        |er|::NormalizedEntryRangeBinding {
+            source_vreg_id: 0u32,
+            destination_vreg_id: 0u32,
+            range: |eg|::range_none()
+        }
+    ];
+    let bound_count: u64 = |er|::collect_normalized_entry_ranges(
+        true,
+        @checked_params[..],
+        2u64,
+        @vregs[..],
+        5u64,
+        @entry_insts[..],
+        3u64,
+        @mutable bindings[..]
+    );
+    require_true(bound_count == 2u64);
+    require_true(bindings[0u64].source_vreg_id == 0u32 && bindings[0u64].destination_vreg_id == 1u32 && bindings[0u64].range.max_v == 100i64);
+    require_true(bindings[1u64].source_vreg_id == 2u32 && bindings[1u64].destination_vreg_id == 3u32 && bindings[1u64].range.min_v == -50i64);
+
+    // Silence unused bufs parameter warning while verifying egraph integration with ExtractBits.
+    _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
+    let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
+    let rx: |eg|::AddResult = |eg|::aegraph_add(
+        m0,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_external(1u64)
+    );
+    require_true(rx.class_id < 32u64);
+    match rx.class_id < 32u64 {
+        true -> {
+            bufs.ranges[rx.class_id] = |eg|::range_new(512i64, 1023i64);
+        },
+        _ -> {}
+    };
+    let rext: |eg|::AddResult = |eg|::aegraph_add(
+        rx.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_extract_bits(rx.class_id, 8u8, 8u8)
+    );
+    let derived: |eg|::ValueRange = match rext.class_id < 32u64 {
+        true -> bufs.ranges[rext.class_id],
+        _ -> |eg|::range_none()
+    };
+    require_true(derived.has && derived.min_v == 2i64 && derived.max_v == 3i64);
 }

@@ -95,6 +95,15 @@ public machine transfer(
                 known_zeros: (((a.known_zeros ^ ALL_BITS) >> node.imm) ^ ALL_BITS),
                 known_ones: a.known_ones >> node.imm
             },
+        node.kind == |en|::ENODE_EXTRACT_BITS && node.aux >= 1u8 && node.aux <= 63u8 && node.aux2 >= 1u8 && node.aux2 <= 63u8 && (node.aux as u64) + (node.aux2 as u64) <= 64u64 -> {
+            let shift_u64: u64 = node.aux as u64;
+            let width_u64: u64 = node.aux2 as u64;
+            let mask: u64 = ALL_BITS >>(64u64 - width_u64);
+            KnownBits {
+                known_zeros: (a.known_zeros >> shift_u64) | (mask ^ ALL_BITS),
+                known_ones: (a.known_ones >> shift_u64) & mask
+            }
+        },
         (node.kind == |en|::ENODE_AND_MASK || node.kind == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm <= 64u64 -> {
             let mask: u64 = ALL_BITS >>(64u64 - node.imm);
             KnownBits {

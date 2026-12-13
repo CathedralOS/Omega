@@ -64,6 +64,8 @@ public const ENODE_VEC_PACK_I32X4_PAIR_I16X8_SAT: u8 = 52u8;
 public const ENODE_VEC_SRA_I32X4: u8 = 53u8;
 public const ENODE_VEC_SAT_ADD_I16X8: u8 = 54u8;
 public const ENODE_VEC_SAT_SUB_I16X8: u8 = 55u8;
+public const ENODE_MUL_IMM: u8 = 56u8;
+public const ENODE_EXTRACT_BITS: u8 = 57u8;
 
 public const FNV_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const FNV_PRIME: u64 = 1099511628211u64;
@@ -194,10 +196,60 @@ public machine enode_shifted_alu(
     }
 }
 
+public machine valid_extract(
+    shift: u8,
+    width: u8
+) -> bool {
+    shift != 0u8 && width != 0u8 && (shift as u64) + (width as u64) <= 64u64
+}
+
+machine i64_to_bits_u64(
+    value: i64
+) -> u64 {
+    match value < 0i64 {
+        false -> value as u64,
+        true -> {
+            let shifted: i64 = (value + 9223372036854775807i64) + 1i64;
+            (shifted as u64) | 9223372036854775808u64
+        }
+    }
+}
+
+public machine enode_mul_imm(
+    input: u64,
+    factor: i32
+) -> ENode {
+    ENode {
+        kind: ENODE_MUL_IMM,
+        a: input,
+        b: 0u64,
+        c: 0u64,
+        imm: i64_to_bits_u64(factor as i64),
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_extract_bits(
+    input: u64,
+    shift: u8,
+    width: u8
+) -> ENode {
+    ENode {
+        kind: ENODE_EXTRACT_BITS,
+        a: input,
+        b: 0u64,
+        c: 0u64,
+        imm: 0u64,
+        aux: shift,
+        aux2: width
+    }
+}
+
 public machine enode_reg_class(
     kind: u8
 ) -> u8 {
-    transition (kind <= 21u8) {
+    transition (kind <= 21u8 || kind == ENODE_MUL_IMM || kind == ENODE_EXTRACT_BITS) {
         true -> REG_FILE_GPR,
         false -> REG_FILE_VEC128
     }
@@ -227,6 +279,8 @@ public machine enode_arity(
         50u8 -> 1u8,
         51u8 -> 1u8,
         53u8 -> 1u8,
+        56u8 -> 1u8,
+        57u8 -> 1u8,
         10u8 -> 3u8,
         27u8 -> 3u8,
         28u8 -> 3u8,

@@ -674,6 +674,94 @@ machine pow2_loop(
     }
 }
 
+machine i64_bits_u64(
+    value: i64
+) -> u64 {
+    match value < 0i64 {
+        false -> value as u64,
+        true -> {
+            let shifted: i64 = (value + 9223372036854775807i64) + 1i64;
+            (shifted as u64) | 9223372036854775808u64
+        }
+    }
+}
+
+machine arith_shift_right_bits(
+    value: i64,
+    shift_amount: u64
+) -> u64
+    requires shift_amount < 64u64
+{
+    let raw: u64 = i64_bits_u64(value);
+    match shift_amount == 0u64 {
+        true -> raw,
+        _ -> {
+            let shifted: u64 = raw >> shift_amount;
+            match value < 0i64 {
+                true -> shifted | ((18446744073709551615u64 >> shift_amount) ^ 18446744073709551615u64),
+                _ -> shifted
+            }
+        }
+    }
+}
+
+// A field repeats every 2^(shift + width) words. Within a single period
+// its extrema occur at the endpoints; across a period boundary it spans [0, 2^width - 1].
+machine unsigned_field_range(
+    input: ValueRange,
+    shift: u8,
+    width: u8
+) -> ValueRange
+    requires width >= 1u8 && width <= 63u8 && shift <= 63u8 && (shift as u64) + (width as u64) <= 64u64
+{
+    let shift_u64: u64 = shift as u64;
+    let width_u64: u64 = width as u64;
+    let mask_u64: u64 = 18446744073709551615u64 >>(64u64 - width_u64);
+    let mask_i64: i64 = pow2_minus_one_i64(width_u64);
+    let period_shift: u64 = shift_u64 + width_u64;
+    match input.has {
+        false -> range_new(0i64, mask_i64),
+        true -> {
+            let same_period: bool = match period_shift == 64u64 {
+                true -> (input.min_v < 0i64) == (input.max_v < 0i64),
+                _ -> arith_shift_right_bits(input.min_v, period_shift) == arith_shift_right_bits(input.max_v, period_shift)
+            };
+            match same_period {
+                true -> {
+                    let lo_bits: u64 = (i64_bits_u64(input.min_v) >> shift_u64) & mask_u64;
+                    let hi_bits: u64 = (i64_bits_u64(input.max_v) >> shift_u64) & mask_u64;
+                    match lo_bits <= 9223372036854775807u64 && hi_bits <= 9223372036854775807u64 {
+                        true -> range_new(lo_bits as i64, hi_bits as i64),
+                        _ -> range_new(0i64, mask_i64)
+                    }
+                },
+                _ -> range_new(0i64, mask_i64)
+            }
+        }
+    }
+}
+
+public machine low_bits_range(
+    input: ValueRange,
+    width: u8
+) -> ValueRange {
+    match width >= 1u8 && width <= 63u8 {
+        true -> unsigned_field_range(input, 0u8, width),
+        _ -> range_none()
+    }
+}
+
+public machine extracted_range(
+    input: ValueRange,
+    shift: u8,
+    width: u8
+) -> ValueRange {
+    match shift >= 1u8 && shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 64u64 {
+        true -> unsigned_field_range(input, shift, width),
+        _ -> range_none()
+    }
+}
+
 public machine derive_node_range(
     parent: @[u64],
     ranges: @[ValueRange],
@@ -694,29 +782,19 @@ public machine derive_node_range(
             // ENODE_AND_MASK(a, w) for 1..=63
             transition (node.imm >= 1u64 && node.imm <= 63u64) {
                 false -> range_none(),
-                true -> {
-                    let base: ValueRange = range_new(0i64, pow2_minus_one_i64(node.imm));
-                    let ra: ValueRange = read_class_range(parent, ranges, node.a);
-                    transition (ra.has && ra.min_v >= 0i64 && ra.max_v <= base.max_v) {
-                        true -> ra,
-                        false -> base
-                    }
-                }
+                true -> low_bits_range(read_class_range(parent, ranges, node.a), node.imm as u8)
             }
         },
         19u8 -> {
             // ENODE_ZEXT(a, 8|16|32)
             transition (node.imm == 8u64 || node.imm == 16u64 || node.imm == 32u64) {
                 false -> range_none(),
-                true -> {
-                    let base: ValueRange = range_new(0i64, pow2_minus_one_i64(node.imm));
-                    let ra: ValueRange = read_class_range(parent, ranges, node.a);
-                    transition (ra.has && ra.min_v >= 0i64 && ra.max_v <= base.max_v) {
-                        true -> ra,
-                        false -> base
-                    }
-                }
+                true -> low_bits_range(read_class_range(parent, ranges, node.a), node.imm as u8)
             }
+        },
+        57u8 -> {
+            // ENODE_EXTRACT_BITS(input, shift, width)
+            extracted_range(read_class_range(parent, ranges, node.a), node.aux, node.aux2)
         },
         20u8 -> {
             // ENODE_SEXT(_, 8|16|32)
