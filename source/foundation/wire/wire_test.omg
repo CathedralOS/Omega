@@ -226,6 +226,52 @@ machine test_incomplete_read_does_not_consume_input(
     mutable tiny_hex: [u8; 3];
     let hex_fail: |dde|::HexEncodeResult = |dde|::hex_encode(@data [..], @mutable tiny_hex[..]);
     require_true(!hex_fail.ok && hex_fail.out_len == 0u64);
+    let empty_bytes: [u8; 0] = [];
+    let hex_empty: |dde|::HexEncodeResult = |dde|::hex_encode(@empty_bytes[..], @mutable tiny_hex[..]);
+    require_true(hex_empty.ok && hex_empty.out_len == 0u64);
+
+    // Empty write_bytes respects out-of-bounds offset and succeeds at end.
+    let empty_ok: |cb|::WriteResult = |cb|::write_bytes(@mutable tiny_hex[..], 3u64, @empty_bytes[..]);
+    require_true(empty_ok.ok && empty_ok.next_pos == 3u64);
+    let empty_oob: |cb|::WriteResult = |cb|::write_bytes(@mutable tiny_hex[..], 4u64, @empty_bytes[..]);
+    require_true(!empty_oob.ok && empty_oob.next_pos == 4u64);
+
+    // Atomic encode_option_u64 and encode_header leave sentinel bytes untouched on overflow.
+    mutable short_opt: [u8; 8] = [0xAAu8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let opt_fail: |cb|::WriteResult = |cb|::encode_option_u64(@mutable short_opt[..], 0u64, true, 42u64);
+    require_true(!opt_fail.ok && opt_fail.next_pos == 0u64 && short_opt[0u64] == 0xAAu8);
+    let hdr_magic: [u8; 8] = [69u8, 88u8, 65u8, 77u8, 80u8, 76u8, 69u8, 0u8];
+    let hdr_fail: |cb|::WriteResult = |cb|::encode_header(@mutable short_opt[..], 0u64, @hdr_magic, 1u32);
+    require_true(!hdr_fail.ok && hdr_fail.next_pos == 0u64 && short_opt[0u64] == 0xAAu8);
+
+    // cursor_counted fast paths: count == 0 and width == 1 (exact fit + overflow).
+    let w_zero: |cb|::WriteResult = |cb|::write_u32(@mutable bufs.buf[..], 0u64, 0u32);
+    require_true(w_zero.ok);
+    mutable zero_cur: |cur|::Cursor = |cur|::cursor_new();
+    let c_zero: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..4], @mutable zero_cur, 16u64);
+    require_true(c_zero.ok && c_zero.value == 0u64 && zero_cur.offset == 4u64);
+    let w_three: |cb|::WriteResult = |cb|::write_u32(@mutable bufs.buf[..], 0u64, 3u32);
+    require_true(w_three.ok);
+    mutable w1_ok_cur: |cur|::Cursor = |cur|::cursor_new();
+    let c_w1_ok: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..7], @mutable w1_ok_cur, 1u64);
+    require_true(c_w1_ok.ok && c_w1_ok.value == 3u64);
+    mutable w1_bad_cur: |cur|::Cursor = |cur|::cursor_new();
+    let c_w1_bad: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..6], @mutable w1_bad_cur, 1u64);
+    require_true(!c_w1_bad.ok && w1_bad_cur.offset == 4u64);
+
+    // Direct fnv1a_u16 / u32 / u64 matches byte-by-byte FNV-1a.
+    mutable h_direct: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u16(@mutable h_direct, 0x1234u16);
+    |fnv|::fnv1a_u32(@mutable h_direct, 0x56789ABCu32);
+    |fnv|::fnv1a_u64(@mutable h_direct, 0x0102030405060708u64);
+    mutable h_bytes: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let b16: [u8; 2] = |cb|::u16_to_le_bytes(0x1234u16);
+    let b32: [u8; 4] = |cb|::u32_to_le_bytes(0x56789ABCu32);
+    let b64: [u8; 8] = |cb|::u64_to_le_bytes(0x0102030405060708u64);
+    |fnv|::fnv1a_bytes(@mutable h_bytes, @b16[..]);
+    |fnv|::fnv1a_bytes(@mutable h_bytes, @b32[..]);
+    |fnv|::fnv1a_bytes(@mutable h_bytes, @b64[..]);
+    require_true(|fnv|::fnv1a_finish(h_direct) == |fnv|::fnv1a_finish(h_bytes));
 }
 
 machine test_fnv1a_vectors_and_framing(

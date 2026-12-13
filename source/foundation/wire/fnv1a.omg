@@ -2,7 +2,6 @@
 // Mirrors `source-rust/foundation/wire/src/fnv1a.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use codec_bytes.omg as cb;
 
 public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64; // 0xcbf29ce484222325
 public const FNV1A_PRIME: u64 = 1099511628211u64; // 0x100000001b3
@@ -22,15 +21,22 @@ public machine fnv1a_resume(
     Fnv1a { state: state }
 }
 
+machine fnv1a_step(
+    state: u64,
+    byte: u8
+) -> u64 {
+    let xored: u64 = state ^ (byte as u64);
+    let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
+    let pw: u64 in |numeric_policy|::Wrapping = FNV1A_PRIME as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = xw * pw;
+    prod as - |numeric_policy|::Wrapping
+}
+
 public machine fnv1a_byte(
     hasher: @mutable Fnv1a,
     byte: u8
 ) {
-    let xored: u64 = hasher.state ^ (byte as u64);
-    let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
-    let pw: u64 in |numeric_policy|::Wrapping = FNV1A_PRIME as + |numeric_policy|::Wrapping;
-    let prod: u64 in |numeric_policy|::Wrapping = xw * pw;
-    hasher.state = prod as - |numeric_policy|::Wrapping;
+    hasher.state = fnv1a_step(hasher.state, byte);
 }
 
 public machine fnv1a_flag(
@@ -41,30 +47,26 @@ public machine fnv1a_flag(
         true -> 1u8,
         _ -> 0u8
     };
-    fnv1a_byte(hasher, b);
+    hasher.state = fnv1a_step(hasher.state, b);
 }
 
 public machine fnv1a_bytes(
     hasher: @mutable Fnv1a,
     bytes: @[u8]
 ) {
-    loop_bytes(hasher, bytes, 0u64)
+    hasher.state = loop_bytes(hasher.state, bytes, 0u64);
 
     machine loop_bytes(
-        hasher: @mutable Fnv1a,
+        state: u64,
         bytes: @[u8],
-        i: u64
-    )
-        requires i <= bytes.length
-        terminates by bytes.length - i
+        byte_index: u64
+    ) -> u64
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
     {
-        transition i < bytes.length {
-            true -> {
-                fnv1a_byte(hasher, bytes[i]);
-                loop_bytes(hasher, bytes, i + 1u64)
-            },
-            _ -> {
-            }
+        transition byte_index < bytes.length {
+            true -> loop_bytes(fnv1a_step(state, bytes[byte_index]), bytes, byte_index + 1u64),
+            _ -> state
         }
     }
 }
@@ -73,24 +75,32 @@ public machine fnv1a_u16(
     hasher: @mutable Fnv1a,
     value: u16
 ) {
-    let enc: [u8; 2] = |cb|::u16_to_le_bytes(value);
-    fnv1a_bytes(hasher, @enc[..]);
+    let state0: u64 = fnv1a_step(hasher.state, (value & 255u16) as u8);
+    hasher.state = fnv1a_step(state0, ((value >> 8) & 255u16) as u8);
 }
 
 public machine fnv1a_u32(
     hasher: @mutable Fnv1a,
     value: u32
 ) {
-    let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    fnv1a_bytes(hasher, @enc[..]);
+    let state0: u64 = fnv1a_step(hasher.state, (value & 255u32) as u8);
+    let state1: u64 = fnv1a_step(state0, ((value >> 8) & 255u32) as u8);
+    let state2: u64 = fnv1a_step(state1, ((value >> 16) & 255u32) as u8);
+    hasher.state = fnv1a_step(state2, ((value >> 24) & 255u32) as u8);
 }
 
 public machine fnv1a_u64(
     hasher: @mutable Fnv1a,
     value: u64
 ) {
-    let enc: [u8; 8] = |cb|::u64_to_le_bytes(value);
-    fnv1a_bytes(hasher, @enc[..]);
+    let state0: u64 = fnv1a_step(hasher.state, (value & 255u64) as u8);
+    let state1: u64 = fnv1a_step(state0, ((value >> 8) & 255u64) as u8);
+    let state2: u64 = fnv1a_step(state1, ((value >> 16) & 255u64) as u8);
+    let state3: u64 = fnv1a_step(state2, ((value >> 24) & 255u64) as u8);
+    let state4: u64 = fnv1a_step(state3, ((value >> 32) & 255u64) as u8);
+    let state5: u64 = fnv1a_step(state4, ((value >> 40) & 255u64) as u8);
+    let state6: u64 = fnv1a_step(state5, ((value >> 48) & 255u64) as u8);
+    hasher.state = fnv1a_step(state6, ((value >> 56) & 255u64) as u8);
 }
 
 public machine fnv1a_bytes_terminated(

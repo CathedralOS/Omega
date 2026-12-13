@@ -21,8 +21,7 @@ public machine dde_init(
     |blake3|::reset(@mutable enc.hasher);
     match domain.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, domain),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -85,8 +84,7 @@ public machine dde_raw(
 ) {
     match bytes.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -98,8 +96,7 @@ public machine dde_bytes(
     dde_len(enc, bytes.length);
     match bytes.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -160,35 +157,40 @@ public machine hex_encode(
     bytes: @[u8],
     out: @mutable [u8]
 ) -> HexEncodeResult {
-    match bytes.length <= out.length / 2u64 {
-        true -> encode_loop(bytes, 0u64, out, 0u64),
-        _ -> HexEncodeResult { ok: false, out_len: 0u64 }
+    match bytes.length == 0u64 {
+        true -> HexEncodeResult { ok: true, out_len: 0u64 },
+        _ ->
+            match bytes.length <= out.length && bytes.length <= out.length - bytes.length {
+                true -> {
+                    let out_len: u64 = bytes.length + bytes.length;
+                    encode_loop(bytes, 0u64, out, 0u64, out.length - 2u64);
+                    HexEncodeResult { ok: true, out_len: out_len }
+                },
+                _ -> HexEncodeResult { ok: false, out_len: 0u64 }
+            }
     }
 
     machine encode_loop(
         src: @[u8],
-        i: u64,
+        byte_index: u64,
         out: @mutable [u8],
-        pos: u64
-    ) -> HexEncodeResult
-        requires i <= src.length
-        requires pos <= out.length
-        terminates by src.length - i
+        output_pos: u64,
+        last_pair_offset: u64
+    )
+        requires byte_index <= src.length
+        requires out.length >= 2u64
+        requires last_pair_offset == out.length - 2u64
+        requires output_pos <= out.length
+        terminates by src.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < src.length && output_pos <= last_pair_offset {
             true -> {
-                let b: u8 = src[i];
-                match out.length >= 2u64 && pos <= out.length - 2u64 {
-                    true -> {
-                        let p1: u64 = pos + 1u64;
-                        out[pos] = hex_nibble((b >> 4) & 15u8);
-                        out[p1] = hex_nibble(b & 15u8);
-                        encode_loop(src, i + 1u64, out, p1 + 1u64)
-                    },
-                    _ -> HexEncodeResult { ok: false, out_len: 0u64 }
-                }
+                let byte_value: u8 = src[byte_index];
+                out[output_pos] = hex_nibble((byte_value >> 4) & 15u8);
+                out[output_pos + 1u64] = hex_nibble(byte_value & 15u8);
+                encode_loop(src, byte_index + 1u64, out, output_pos + 2u64, last_pair_offset)
             },
-            _ -> HexEncodeResult { ok: true, out_len: pos }
+            _ -> {}
         }
     }
 }
