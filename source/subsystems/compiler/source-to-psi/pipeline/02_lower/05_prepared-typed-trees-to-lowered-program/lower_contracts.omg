@@ -774,14 +774,36 @@ machine lower_contract_arith_sub(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    lower_arithmetic(src, prog, ts, @prog.term.rank_atoms[0..0], i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
+}
+
+// A private rank supplies one bound atom per token. Ordinary expressions
+// resolve their operands in the current scope.
+public machine lower_arithmetic(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    atoms: @[|ptab|::RankAtom],
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    subst_did: u64,
+    subst_ca: u64,
+    res_vid: u64,
+    rval_sub: @|mcor|::TypeSubst,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     mutable groups: [ArithmeticGroup; 128];
     groups[0] = arithmetic_group(expected_ty);
-    read(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, @mutable groups, 0, ir)
+    read(src, prog, ts, atoms, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, @mutable groups, 0, ir)
 
     machine read(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::SmallTokenStream,
+        atoms: @[|ptab|::RankAtom],
         i: u64,
         base: u64,
         expected: u16,
@@ -807,11 +829,18 @@ machine lower_contract_arith_sub(
             |lcor|::ctok_kind(ts, cur) == |lex|::TOK_LPAREN && depth < 127 -> {
                 groups[depth + 1] = arithmetic_group(expected);
                 let inner: u16 = group_input(ts, cur + 1, 1, expected);
-                read(src, prog, ts, cur + 1, base, inner, owner, actuals, result, sub, groups, depth + 1, ir)
+                read(src, prog, ts, atoms, cur + 1, base, inner, owner, actuals, result, sub, groups, depth + 1, ir)
             },
             _ -> {
-                let atom: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, cur, base, expected, owner, actuals, result, sub, ir);
-                accept(src, prog, ts, atom, base, owner, actuals, result, sub, groups, depth, ir)
+                let cid: u64 = match cur > 0 && cur - 1 < atoms.length {
+                    true -> atoms[cur - 1].constant_decl as u64,
+                    _ -> 0
+                };
+                let atom: |lcor|::ExprResult = match cid > 0 && cid < |arena|::MAX_DECLS {
+                    true -> |lidx|::emit_bound_constant(src, prog, cur + 1, cid, expected, |lcor|::ctok_abs_start(ts, cur, base), ir),
+                    _ -> lower_contract_atom(src, prog, ts, cur, base, expected, owner, actuals, result, sub, ir)
+                };
+                accept(src, prog, ts, atoms, atom, base, owner, actuals, result, sub, groups, depth, ir)
             }
         }
     }
@@ -819,6 +848,7 @@ machine lower_contract_arith_sub(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::SmallTokenStream,
+        atoms: @[|ptab|::RankAtom],
         atom: |lcor|::ExprResult,
         base: u64,
         owner: u64,
@@ -838,7 +868,7 @@ machine lower_contract_arith_sub(
         transition {
             value.val_id == 0 -> value,
             next < 128 && |lcor|::contract_arithmetic_operator(kind) && |lcor|::is_int_type_p(prog, value.type_id) ->
-                read(src, prog, ts, next + 1, base, |psi|::strip_domains(prog, value.type_id), owner, actuals, result, sub, groups, depth, ir),
+                read(src, prog, ts, atoms, next + 1, base, |psi|::strip_domains(prog, value.type_id), owner, actuals, result, sub, groups, depth, ir),
             depth == 0 -> value,
             next < 128 && kind == |lex|::TOK_RPAREN -> {
                 let closed: |lcor|::ExprResult = |lcor|::ExprResult {
@@ -850,7 +880,7 @@ machine lower_contract_arith_sub(
                     true -> lower_operand_cast(src, prog, ts, closed, groups[depth].expected, owner, base, ir),
                     _ -> closed
                 };
-                accept(src, prog, ts, cast, base, owner, actuals, result, sub, groups, depth - 1, ir)
+                accept(src, prog, ts, atoms, cast, base, owner, actuals, result, sub, groups, depth - 1, ir)
             },
             _ -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, next, base))
         }

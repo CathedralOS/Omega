@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_contracts.omg as lcon;
@@ -135,9 +136,29 @@ machine lower_private_component(
     mutable expr: |lex|::SmallTokenStream;
     expr.count = comp.atom_count as u64;
     expr.ok = true;
-    transition expr.count < expr.tokens.length && fill(prog, comp.first_atom as u64, @mutable expr, 1) {
+    let first: u64 = comp.first_atom as u64;
+    transition first <= prog.term.rank_atoms.length && expr.count <= prog.term.rank_atoms.length - first && expr.count < expr.tokens.length && fill(
+            prog,
+            first,
+            @mutable expr,
+            1
+        ) {
         true -> {
-            let res: |lcor|::ExprResult = |lcon|::lower_contract_arith(src, prog, @expr, 1, 0, |psi|::TY_NONE, subst_did, subst_ca, 0, ir);
+            let es: |mcor|::TypeSubst = |mcor|::empty_subst();
+            let res: |lcor|::ExprResult = |lcon|::lower_arithmetic(
+                src,
+                prog,
+                @expr,
+                @prog.term.rank_atoms[first..first + expr.count],
+                1,
+                0,
+                |psi|::TY_NONE,
+                subst_did,
+                subst_ca,
+                0,
+                @es,
+                ir
+            );
             match res.val_id > 0 && expr.count < 128 && res.next_tok == expr.count + 1 {
                 true -> res.val_id,
                 _ -> |lcor|::err_expr_d(ir, 120, pos).val_id
@@ -160,8 +181,11 @@ machine lower_private_component(
             _ -> {
                 let atom: |ptab|::RankAtom = prog.term.rank_atoms[slot];
                 let formal: u64 = atom.formal as u64;
+                let cid: u64 = atom.constant_decl as u64;
                 transition {
-                    atom.kind == |lex|::TOK_IDENT && (formal == 0 || formal >= |arena|::MAX_PARAMS) -> false,
+                    cid != 0 && (cid >= |arena|::MAX_DECLS || prog.decls[cid].kind != |arena|::DECL_CONST || formal != 0 || atom.kind != |lex|::TOK_IDENT) ->
+                        false,
+                    cid == 0 && atom.kind == |lex|::TOK_IDENT && (formal == 0 || formal >= |arena|::MAX_PARAMS) -> false,
                     _ -> {
                         expr.tokens[i] = match formal > 0 && formal < |arena|::MAX_PARAMS {
                             true -> |lex|::Token {

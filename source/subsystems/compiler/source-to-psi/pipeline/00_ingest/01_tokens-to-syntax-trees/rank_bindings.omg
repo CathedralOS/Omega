@@ -1,6 +1,7 @@
 // Carry the private measure of a recursive component through direct calls.
 // A forwarded argument identifies a formal. It never supplies descent evidence.
 use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/program_ops.omg as pops;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as tokens;
@@ -342,31 +343,38 @@ machine rewrite(
         private_count == 0 && i >= expr.count -> true,
         i >= 127 || slot >= prog.term.rank_atoms.length -> false,
         _ -> {
+            let qualified: bool = private_count == 0 && expr.tokens[i + 1].kind == |lex|::TOK_PIPE;
             let atom: |ptab|::RankAtom = match private_count > 0 {
                 true -> prog.term.rank_atoms[slot],
-                _ -> resolve(src, prog, b.owner, comp.start, expr.tokens[i + 1])
+                _ -> resolve(src, prog, b.owner, comp.start, expr, i + 1)
             };
-            let ok: bool = match atom.kind == |lex|::TOK_IDENT {
+            let ok: bool = match atom.formal != 0 {
                 true -> substitute(src, prog, b, atom),
                 _ -> append(prog, atom)
             };
-            transition ok {
-                true -> rewrite(src, prog, b, comp, expr, i + 1),
+            transition {
+                qualified && ok && i <= 122 -> rewrite(src, prog, b, comp, expr, i + 5),
+                !qualified && ok -> rewrite(src, prog, b, comp, expr, i + 1),
                 _ -> false
             }
         }
     }
 }
 
-// Identifiers are stored as formal slots. Operators and integer literals
-// retain their source spans, including when carried through several calls.
+// Resolve each source operand once. Only formals move with the call.
+// A qualified constant occupies one atom, independent of the importing alias.
 machine resolve(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     d: |ptab|::Decl,
     base: u64,
-    token: |lex|::Token
-) -> |ptab|::RankAtom {
+    ts: @|lex|::SmallTokenStream,
+    i: u64
+) -> |ptab|::RankAtom
+    requires i < 128
+    terminates?
+{
+    let token: |lex|::Token = ts.tokens[i];
     let pos: u64 = match base <= src.length && token.start <= src.length - base {
         true -> base + token.start,
         _ -> src.length
@@ -379,11 +387,67 @@ machine resolve(
         true -> d.first_param + offset - 1,
         _ -> 0
     };
+    let cid: u64 = resolve_constant(src, prog, d, base, ts, i, pos, slot);
     |ptab|::RankAtom {
-        kind: token.kind,
+        kind: match cid > 0 {
+            true -> |lex|::TOK_IDENT,
+            _ -> token.kind
+        },
         formal: slot as u16,
+        constant_decl: cid as u16,
         start: pos,
         len: token.len
+    }
+}
+
+machine resolve_constant(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    d: |ptab|::Decl,
+    base: u64,
+    ts: @|lex|::SmallTokenStream,
+    i: u64,
+    pos: u64,
+    slot: u64
+) -> u64
+    requires i < 128
+    terminates?
+{
+    let token: |lex|::Token = ts.tokens[i];
+    transition {
+        slot != 0 || base > src.length -> 0,
+        token.kind == |lex|::TOK_IDENT && !generic(src, prog, d.first_gparam, d.gparam_count, pos, token.len) ->
+            |pops|::lookup_decl_scoped(src, prog, 0, d.file_id, |ptab|::DECL_CONST, false, pos, token.len),
+        token.kind == |lex|::TOK_PIPE && i < 124 && i + 4 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_IDENT && ts.tokens[i + 2].kind == |lex|::TOK_PIPE && ts.tokens[i + 3].kind == |lex|::TOK_COLON2 && ts.tokens[i + 4].kind == |lex|::TOK_IDENT -> {
+            let alias: |lex|::Token = ts.tokens[i + 1];
+            let name: |lex|::Token = ts.tokens[i + 4];
+            match alias.start <= src.length - base && name.start <= src.length - base {
+                true ->
+                    |arena|::lookup_qualified_decl_in_file(src, prog, d.file_id, base + alias.start, alias.len, base + name.start, name.len, |ptab|::DECL_CONST),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+
+    machine generic(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        pos: u64,
+        len: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            count == 0 -> false,
+            first >= |ptab|::MAX_GPARAMS -> true,
+            _ -> {
+                let gp: |ptab|::GenericParam = prog.gparams[first];
+                |tokens|::spans_eq(src, gp.name_start, gp.name_len, pos, len) || generic(src, prog, first + 1, count - 1, pos, len)
+            }
+        }
     }
 }
 
@@ -393,8 +457,10 @@ machine append(
 ) -> bool {
     let i: u64 = prog.term.rank_atom_count as u64;
     let k: u16 = atom.kind;
-    transition i < prog.term.rank_atoms.length && ((k == |lex|::TOK_IDENT && atom.formal != 0 && (atom.formal as u64) < |ptab|::MAX_PARAMS) || k == |lex|::TOK_INT
-            || k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_LPAREN || k == |lex|::TOK_RPAREN) {
+    let cid: u64 = atom.constant_decl as u64;
+    let bound: bool = (atom.formal != 0 && (atom.formal as u64) < |ptab|::MAX_PARAMS) || (cid > 0 && cid < |ptab|::MAX_DECLS && prog.decls[cid].kind == |ptab|::DECL_CONST);
+    transition i < prog.term.rank_atoms.length && ((k == |lex|::TOK_IDENT && bound) || k == |lex|::TOK_INT || k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS
+            || k == |lex|::TOK_STAR || k == |lex|::TOK_LPAREN || k == |lex|::TOK_RPAREN) {
         true -> {
             prog.term.rank_atoms[i] = atom;
             prog.term.rank_atom_count = (i + 1) as u16;
@@ -418,7 +484,7 @@ machine substitute(
         b.forward -> {
             let local: u64 = unique(src, prog, b, formal, 0, 0);
             transition local > 0 && local < |ptab|::MAX_PARAMS {
-                true -> append(prog, |ptab|::RankAtom { kind: |lex|::TOK_IDENT, formal: local as u16, start: 0, len: 0 }),
+                true -> append(prog, |ptab|::RankAtom { kind: |lex|::TOK_IDENT, formal: local as u16, constant_decl: 0, start: 0, len: 0 }),
                 _ -> false
             }
         },
@@ -440,7 +506,7 @@ machine substitute(
         prog: @mutable |pops|::ProgramArena,
         kind: u16
     ) -> bool {
-        append(prog, |ptab|::RankAtom { kind: kind, formal: 0, start: 0, len: 0 })
+        append(prog, |ptab|::RankAtom { kind: kind, formal: 0, constant_decl: 0, start: 0, len: 0 })
     }
 
     machine actual(
@@ -456,9 +522,13 @@ machine substitute(
             i == end -> true,
             i >= b.args.tokens.length -> false,
             _ -> {
-                let arg: |ptab|::RankAtom = resolve(src, prog, b.member, b.base, b.args.tokens[i]);
-                transition append(prog, arg) {
-                    true -> actual(src, prog, b, i + 1, end),
+                let arg: |ptab|::RankAtom = resolve(src, prog, b.member, b.base, @b.args, i);
+                let width: u64 = match b.args.tokens[i].kind == |lex|::TOK_PIPE {
+                    true -> 5,
+                    _ -> 1
+                };
+                transition i < end && width <= end - i && append(prog, arg) {
+                    true -> actual(src, prog, b, i + width, end),
                     _ -> false
                 }
             }
@@ -492,7 +562,7 @@ machine substitute(
                     _ -> first
                 };
                 let same: bool = name < b.args.tokens.length && name + 1 == end && target < |ptab|::MAX_PARAMS && prog.params[formal].type_id == prog.params[target].type_id
-                    && (resolve(src, prog, b.owner, b.base, b.args.tokens[name]).formal as u64) == formal;
+                    && (resolve(src, prog, b.owner, b.base, @b.args, name).formal as u64) == formal;
                 transition {
                     same && found != 0 -> 0,
                     same -> unique(src, prog, b, formal, pos + 1, target),
