@@ -1,6 +1,7 @@
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_quotient.omg as quotient;
 // Pass 2 standalone acyclic contract expression and domain-predicate lowering.
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -548,7 +549,7 @@ machine arithmetic_precedence(
     terminates?
 {
     transition |lcor|::contract_arithmetic_operator(k) {
-        true -> |lcor|::infix_bp(k) as u64,
+        true -> |infix|::binding_power(k) as u64,
         _ -> 0
     }
 }

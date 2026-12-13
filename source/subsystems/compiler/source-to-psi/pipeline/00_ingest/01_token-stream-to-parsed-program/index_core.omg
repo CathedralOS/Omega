@@ -1,4 +1,5 @@
 // Stage 01 token/span helpers, trivia scanning, and base AST/contract records.
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {omega_source}/lexer.omg as lex;
 use {omega_source}/keywords.omg as kw;
 use {compiler_foundation}/program.omg as arena;
@@ -579,18 +580,35 @@ public machine is_access_ident_tok(
     cur < 4094 && tok_kind(ts, cur) == |lex|::TOK_IDENT && span_eq_lit(src, tok_start(ts, cur), ts.tokens[cur].len, @k_access[..])
 }
 
-// Keep only the pending closers. The enclosing body is implicit, so an
-// empty stack also identifies where nested machine declarations may start.
+// The enclosing body is implicit. Only an empty stack can start a nested machine.
 public data BodyDelimiters {
     expected: [u16; 4096];
     count: u64;
     braces: u64;
+    previous: u16;
+}
+
+// Token windows may end between an operator and its operand. Keep only
+// the last significant kind, so comments and window refills are invisible.
+// A closing angle or double angle can complete a generic type. A range
+// can omit an endpoint. Leave those decisions to the expression parser.
+public machine missing_operand(
+    previous: u16,
+    kind: u16
+) -> bool {
+    transition {
+        kind == |lex|::TOK_COMMA && (previous == |lex|::TOK_LPAREN || previous == |lex|::TOK_LBRACKET || previous == |lex|::TOK_COMMA) -> true,
+        kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET || kind == |lex|::TOK_RBRACE ->
+            previous == |lex|::TOK_EQ || previous == |lex|::TOK_ARROW || (previous != |lex|::TOK_GT && previous != |lex|::TOK_SHR && |infix|::binding_power(previous) > 0),
+        _ -> false
+    }
 }
 
 public machine accept_body_token(
     delimiters: @mutable BodyDelimiters,
     kind: u16
 ) -> bool {
+    delimiters.previous = kind;
     let depth: u64 = delimiters.count;
     let closer: u16 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE,
@@ -642,6 +660,7 @@ public machine skip_braced_body(
     mutable delimiters: BodyDelimiters;
     delimiters.count = 0;
     delimiters.braces = 0;
+    delimiters.previous = |lex|::TOK_LBRACE;
     walk(ts, lbrace_idx + 1, @mutable delimiters, b_start, prog)
 
     machine walk(
@@ -658,6 +677,7 @@ public machine skip_braced_body(
             true -> {
                 let kind: u16 = ts.tokens[i].kind;
                 transition {
+                    missing_operand(delimiters.previous, kind) -> fail_zero_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, ts.tokens[i].start),
                     kind == |lex|::TOK_RBRACE && delimiters.count == 0 -> i + 1,
                     accept_body_token(delimiters, kind) -> walk(ts, i + 1, delimiters, b_start, prog),
                     _ -> fail_zero(prog, ts.tokens[i].start)

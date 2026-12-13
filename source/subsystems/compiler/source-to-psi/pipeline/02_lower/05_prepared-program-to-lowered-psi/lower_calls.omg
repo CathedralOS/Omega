@@ -2,6 +2,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/storage_cleanup.omg as 
 // Pass 2 record/slice/sum literals, acyclic calls, generic calls, and path calls.
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/call_emission.omg as commit_call;
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -2746,7 +2747,7 @@ machine lower_nested_inline_sum_case_by_did(
                 is_rec && expr_i < 4092 -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, expr_i, base, fty, ir),
                 sum_ok && sum_vi_tok < 4094 -> emit_case(src, prog, mono, sum_did, sum_ty, sum_vi.tag, sum_next0, ep, ir),
                 is_c -> |lcac|::lower_acyclic_call(src, prog, mono, ts, expr_i, base, fty, ir),
-                expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, ep, |lcor|::tok_len(ts, expr_i)) == 0 && |lcor|::infix_bp(|lcor|::tok_kind(ts, expr_i + 1)) == 0 && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_LBRACKET ->
+                expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, ep, |lcor|::tok_len(ts, expr_i)) == 0 && |infix|::binding_power(|lcor|::tok_kind(ts, expr_i + 1)) == 0 && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_LBRACKET ->
                     |llfp|::lower_const_ref(src, prog, mono, expr_i, ep, |lcor|::tok_len(ts, expr_i), fty, ir),
                 _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, expr_i, base, fty, ir)
             }
@@ -3471,7 +3472,7 @@ public machine lower_inline_sum_case_by_did(
                     emit_case(src, prog, mono, sum_did, sum_ty, sum_vi.tag, sum_next0, ep, ir),
                 sum_ok && sum_vi_tok < 4094 -> lower_nested_inline_sum_case_by_did(src, prog, mono, prov, ts, sum_did, sum_vi_tok, ep, base, fty, ir),
                 is_c -> |lcac|::lower_acyclic_call(src, prog, mono, ts, expr_i, base, fty, ir),
-                expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, ep, |lcor|::tok_len(ts, expr_i)) == 0 && |lcor|::infix_bp(|lcor|::tok_kind(ts, expr_i + 1)) == 0 && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_LBRACKET ->
+                expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, ep, |lcor|::tok_len(ts, expr_i)) == 0 && |infix|::binding_power(|lcor|::tok_kind(ts, expr_i + 1)) == 0 && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, expr_i + 1) != |lex|::TOK_LBRACKET ->
                     |llfp|::lower_const_ref(src, prog, mono, expr_i, ep, |lcor|::tok_len(ts, expr_i), fty, ir),
                 _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, expr_i, base, fty, ir)
             }
@@ -4104,7 +4105,7 @@ public machine lower_one_simple_arg(
                     }
             }
     };
-    let after_infix: |lcor|::ExprResult = match (is_call_arg || member_call_argument) && raw_arg.val_id > 0 && |lcor|::infix_bp(|lcor|::tok_kind(
+    let after_infix: |lcor|::ExprResult = match (is_call_arg || member_call_argument) && raw_arg.val_id > 0 && |infix|::binding_power(|lcor|::tok_kind(
             ts,
             raw_arg.next_tok
         )) > 0 {
@@ -5433,7 +5434,7 @@ machine lower_one_call_arg(
         true -> |lcst|::apply_cast(src, prog, ts, raw_res, eff_pti.type_id, base, ir),
         _ -> raw_res
     };
-    let res: |lcor|::ExprResult = match is_call && after_as.val_id > 0 && |lcor|::infix_bp(|lcor|::tok_kind(ts, after_as.next_tok)) > 0 {
+    let res: |lcor|::ExprResult = match is_call && after_as.val_id > 0 && |infix|::binding_power(|lcor|::tok_kind(ts, after_as.next_tok)) > 0 {
         true ->
             |lcac|::lower_acyclic_pratt_from(
                 src,

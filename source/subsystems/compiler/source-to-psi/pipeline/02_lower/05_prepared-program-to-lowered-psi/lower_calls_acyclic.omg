@@ -2,6 +2,7 @@
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/call_emission.omg as commit_call;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/expression_cursor.omg as cursor;
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -1520,7 +1521,7 @@ public machine finish_record_operand(
     let token: u16 = |lcor|::tok_kind(ts, operand.next_tok);
     transition {
         operand.val_id == 0 || operand.next_tok >= |lex|::TOK_LAST || token == |lex|::TOK_AMP2 || token == |lex|::TOK_PIPE2 -> operand,
-        |lcor|::infix_bp(token) > 0 ->
+        |infix|::binding_power(token) > 0 ->
             lower_acyclic_pratt_from(
                 src,
                 prog,
@@ -4160,7 +4161,7 @@ public machine lower_acyclic_call(
                         }
                 }
         };
-        let ar_inf: |lcor|::ExprResult = match arg_is_call && raw_ar.val_id > 0 && |lcor|::infix_bp(|lcor|::tok_kind(ts, raw_ar.next_tok)) > 0 {
+        let ar_inf: |lcor|::ExprResult = match arg_is_call && raw_ar.val_id > 0 && |infix|::binding_power(|lcor|::tok_kind(ts, raw_ar.next_tok)) > 0 {
             true ->
                 lower_acyclic_pratt_from(
                     src,

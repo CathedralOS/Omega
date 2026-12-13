@@ -1,0 +1,50 @@
+// Pratt binding powers shared by the source scanner and expression lowerer.
+// Zero means this token is not a binary operator.
+use {omega_source}/lexer.omg as lex;
+
+public machine binding_power(
+    k: u16
+) -> u8 {
+    transition k {
+        |lex|::TOK_PIPE -> 4,
+        |lex|::TOK_PLUS -> 8,
+        |lex|::TOK_MINUS -> 8,
+        |lex|::TOK_STAR -> 9,
+        |lex|::TOK_SLASH -> 9,
+        |lex|::TOK_PERCENT -> 9,
+        |lex|::TOK_LT -> 3,
+        |lex|::TOK_GT -> 3,
+        |lex|::TOK_AMP -> 6,
+        |lex|::TOK_CARET -> 5,
+        |lex|::TOK_EQ2 -> 3,
+        |lex|::TOK_NEQ -> 3,
+        |lex|::TOK_LE -> 3,
+        |lex|::TOK_GE -> 3,
+        |lex|::TOK_AMP2 -> 2,
+        |lex|::TOK_PIPE2 -> 1,
+        |lex|::TOK_SHL -> 7,
+        |lex|::TOK_SHR -> 7,
+        |lex|::TOK_PLUS_PCT -> 8,
+        |lex|::TOK_MINUS_PCT -> 8,
+        |lex|::TOK_STAR_PCT -> 9,
+        |lex|::TOK_SLASH_PCT -> 9,
+        |lex|::TOK_PCT_PCT -> 9,
+        |lex|::TOK_SHL_PCT -> 7,
+        |lex|::TOK_SHR_PCT -> 7,
+        |lex|::TOK_PLUS_PIPE -> 8,
+        |lex|::TOK_MINUS_PIPE -> 8,
+        |lex|::TOK_STAR_PIPE -> 9,
+        |lex|::TOK_SLASH_PIPE -> 9,
+        |lex|::TOK_PCT_PIPE -> 9,
+        |lex|::TOK_SHL_PIPE -> 7,
+        |lex|::TOK_SHR_PIPE -> 7,
+        |lex|::TOK_PLUS_BANG -> 8,
+        |lex|::TOK_MINUS_BANG -> 8,
+        |lex|::TOK_STAR_BANG -> 9,
+        |lex|::TOK_SLASH_BANG -> 9,
+        |lex|::TOK_PCT_BANG -> 9,
+        |lex|::TOK_SHL_BANG -> 7,
+        |lex|::TOK_SHR_BANG -> 7,
+        _ -> 0
+    }
+}

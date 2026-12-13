@@ -5,6 +5,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {omega_source}/utf8.omg;
 use {compiler_foundation}/program_tables.omg as ptab;
+use cli/diagnostics.omg;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
@@ -264,20 +265,25 @@ public machine os_handle_source_parse_leaf(
     let rc: u8 = |cli_spec|::cli_source_parse(src, true, ts, prog);
     transition {
         rc == |cli_spec|::EXIT_COMPLETE -> 0,
-        prog.err_kind == |ptab|::CHK_INVALID_UTF8 && prog.err_pos < src.length -> {
-            // The index stores only the start. Decode just the failing sequence
-            // to recover the exclusive end required by source parse.
-            let error: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_at(src, prog.err_pos);
+        (prog.err_kind == |ptab|::CHK_INVALID_UTF8 || prog.err_kind == |ptab|::CHK_EXPECTED_EXPRESSION) && prog.err_pos < src.length -> {
+            // Expression boundaries are one-byte punctuation. Only malformed
+            // UTF-8 needs a second look at the failing sequence for its end.
+            let end: u64 = match prog.err_kind == |ptab|::CHK_INVALID_UTF8 {
+                true -> |utf8|::validate_utf8_at(src, prog.err_pos).span_end,
+                _ -> prog.err_pos + 1
+            };
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(src, prog.err_pos);
             |stderr_svc|::ErrorConsole::write(path);
             |stderr_svc|::ErrorConsole::write(":");
             |lr_hlp|::write_err_u64(pos.line);
             |stderr_svc|::ErrorConsole::write(":");
             |lr_hlp|::write_err_u64(pos.column);
-            |stderr_svc|::ErrorConsole::write(": invalid UTF-8 (bytes ");
+            |stderr_svc|::ErrorConsole::write(": ");
+            |stderr_svc|::ErrorConsole::write(|diagnostics|::chk_message(prog.err_kind));
+            |stderr_svc|::ErrorConsole::write(" (bytes ");
             |lr_hlp|::write_err_u64(prog.err_pos);
             |stderr_svc|::ErrorConsole::write("..");
-            |lr_hlp|::write_err_u64(error.span_end);
+            |lr_hlp|::write_err_u64(end);
             |stderr_svc|::ErrorConsole::write_line(")");
             1
         },

@@ -1524,6 +1524,7 @@ machine index_large_machine_span(
             true -> |arena|::set_decl_parent(prog, outer_did, parent_did),
             _ -> {}
         };
+        windows.delimiters.previous = |lex|::TOK_LBRACE;
         stream_body_loop(src, body_s, body_e, false, outer_did, sp, windows, ts, prog)
     }
 
@@ -1544,6 +1545,8 @@ machine index_large_machine_span(
         transition {
             cur < body_e -> lex_win(src, cur, body_e, seen_nested, outer_did, sp, windows, ts, prog),
             windows.delimiters.count != 0 -> |arena|::fail_program(prog, body_e),
+            !seen_nested && |icor|::missing_operand(windows.delimiters.previous, |lex|::TOK_RBRACE) ->
+                |arena|::fail_program_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, body_e),
             sp > 0 -> pop_large(src, sp - 1, windows, ts, prog),
             _ -> true
         }
@@ -1709,6 +1712,10 @@ machine index_large_machine_span(
             windows.delimiters.count == 0 && seen_nested && k != |lex|::TOK_RBRACE -> {
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program(prog, t_start)
+            },
+            |icor|::missing_operand(windows.delimiters.previous, k) -> {
+                |lex|::reset_tokens(ts);
+                |arena|::fail_program_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, t_start)
             },
             !|icor|::accept_body_token(@mutable windows.delimiters, k) -> {
                 |lex|::reset_tokens(ts);

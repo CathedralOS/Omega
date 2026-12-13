@@ -147,6 +147,7 @@ public const CHK_FLOAT_TYPE_MISMATCH: u8 = 84;
 public const CHK_CONST_F32_INITIALIZER: u8 = 242;
 public const CHK_CONST_F64_INITIALIZER: u8 = 243;
 public const CHK_INVALID_UTF8: u8 = 247;
+public const CHK_EXPECTED_EXPRESSION: u8 = 248;
 public const CHK_SIMD_LANE_OOB: u8 = 85;
 public const CHK_SIMD_SHAPE_MISMATCH: u8 = 86;
 public const CHK_SIMD_ALIGN: u8 = 87;
