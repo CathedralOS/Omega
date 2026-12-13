@@ -1,0 +1,4 @@
+data Item { value: u8; }
+machine read(x: Item) -> u8 { x.value }
+data Outer { child: Item; }
+machine main() -> u8 { mutable x: Outer; read(move x.child) }

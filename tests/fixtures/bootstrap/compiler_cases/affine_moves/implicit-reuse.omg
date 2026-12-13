@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine read(x: Item) -> u8 { x.value }
+machine main() -> u8 { let x: Item = Item { value: 42 }; let z: u8 = read(x); x.value }

@@ -1133,9 +1133,17 @@ can start in a fresh literal or call result, including as by-value arguments.
 At a state result or a terminal arm, a whole owned local or parameter of the
 exact result type can leave the activation as `x` or `move x`. The checker
 requires exclusive access to the place. A continuing arm with the same type
-as the result still has a continuation and cannot use this rule. Moving from
-a borrow, moving a field, transferring an existing place into another local
-or argument, and partial initialization remain outside this subset.
+as the result still has a continuation and cannot use this rule.
+
+[Whole record moves](../../../tests/fixtures/bootstrap/compiler_cases/affine_moves/cases.tsv)
+into a local or by-value argument transfer ownership with either spelling.
+The checker retires the source for the rest of the state, including later
+arguments and the destination of a store whose value moves that destination.
+Moves in a terminal transition target stay in that arm. Moves in a subject
+or guard persist into the targets that follow it. At a continuing join the
+checker conservatively declines a later use if any checked path moved the
+record. Moving from a borrow, moving a field and partial initialization
+remain outside this subset.
 
 Fixed arrays may be retained, zero-established and copied inside these records.
 Fixed arrays of `u8`, bare `u64`, and copy records support indexed reads and

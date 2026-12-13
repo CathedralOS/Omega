@@ -1,0 +1,4 @@
+data Item { value: u8; }
+machine read(x: Item) -> u8 { x.value }
+machine take(v: Item) -> u8 { let y: Item = move v; read(move y) }
+machine main() -> u8 { let x: Item = Item { value: 42 }; take(move x) }

@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine bad(a: @u8, b: Item) -> u8 { b.value }
+machine main() -> u8 { let x: Item = Item { value: 42 }; bad(@x.value, move x) }

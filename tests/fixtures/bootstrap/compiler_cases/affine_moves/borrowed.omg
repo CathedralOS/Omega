@@ -1,0 +1,4 @@
+data Item { value: u8; }
+machine read(x: Item) -> u8 { x.value }
+machine view(x: @Item) -> u8 { x.value }
+machine main() -> u8 { let x: Item = Item { value: 42 }; let observed: u8 = view(@x); read(move x) | observed }

@@ -1,0 +1,2 @@
+data Item [copy] { value: u8; }
+machine main() -> u8 { let x: Item = Item { value: 42 }; let y: Item = x; x.value }

@@ -1,0 +1,2 @@
+data Item { value: u8; }
+machine main() -> u8 { let x: Item = Item { value: 10 }; mutable y: Item = x; y.value = 42; y.value }

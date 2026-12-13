@@ -1,0 +1,2 @@
+data Item { value: u8; }
+machine main() -> u8 { let x: Item = Item { value: 42 }; let y: Item = Item { value: 10 }; let z: Item = move y; x.value | z.value }
