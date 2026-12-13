@@ -1,0 +1,3960 @@
+// Stage 06 storage view backing resolution, view payload projections, and view
+// write validation/invalidation.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/backing.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_payloads.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_writes.rs
+
+use view_cells.omg;
+use alignment_and_arrivals.omg;
+
+public const ABSENT_INDEX: u64 = 18446744073709551615u64;
+public const MAX_EXPANDED_FIXED_ARRAY_ELEMENTS: u64 = 64u64;
+
+// Lineage path segment kinds (`backing.rs`).
+public const SEGMENT_FIELD: u64 = 0u64;
+public const SEGMENT_CASE: u64 = 1u64;
+public const SEGMENT_FIXED_INDEX: u64 = 2u64;
+public const SEGMENT_RUNTIME_INDEX: u64 = 3u64;
+public const SEGMENT_REFERENT: u64 = 4u64;
+public const SEGMENT_REPRESENTATION_VIEW: u64 = 5u64;
+public const SEGMENT_ANY_ELEMENT: u64 = 6u64;
+public const SEGMENT_EXTENT: u64 = 7u64;
+
+// Capture comparison modes (`backing.rs::CaptureComparison`).
+public const CAPTURE_COMPARE_INDEPENDENT: u64 = 0u64;
+public const CAPTURE_COMPARE_CHECKED_REBORROW: u64 = 1u64;
+
+// Descriptor call origin kinds (`DescriptorCallOrigin`).
+public const CALL_ORIGIN_NONE: u64 = 0u64;
+public const CALL_ORIGIN_ARGUMENT: u64 = 1u64;
+public const CALL_ORIGIN_EMPTY: u64 = 2u64;
+public const CALL_ORIGIN_LITERAL: u64 = 3u64;
+public const CALL_ORIGIN_ACCESS_FORMATION: u64 = 4u64;
+public const CALL_ORIGIN_NATIVE_ADDRESS: u64 = 5u64;
+public const CALL_ORIGIN_INVOCATION: u64 = 6u64;
+
+// Index selector kinds (`IndexSelector`).
+public const INDEX_SELECTOR_NONE: u64 = 0u64;
+public const INDEX_SELECTOR_FIXED: u64 = 1u64;
+public const INDEX_SELECTOR_RUNTIME: u64 = 2u64;
+
+// Value origin kinds for selector liveness (`borrowed_transfer_depth` / `stored_scalar_suffix`).
+public const VALUE_ORIGIN_MACHINE_PARAMETER: u64 = 0u64;
+public const VALUE_ORIGIN_BLOCK_PARAMETER: u64 = 1u64;
+public const VALUE_ORIGIN_OPERATION: u64 = 2u64;
+public const VALUE_ORIGIN_OTHER: u64 = 3u64;
+
+// Backing resolution route decisions (`Storage::optional_backing`).
+public const BACKING_ROUTE_DIRECT: u64 = 0u64;
+public const BACKING_ROUTE_CAPTURED_FAMILY: u64 = 1u64;
+public const BACKING_ROUTE_EXPAND_SELECTED_ELEMENTS: u64 = 2u64;
+public const BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT: u64 = 3u64;
+public const BACKING_ROUTE_CALL_WRITE_FALLBACK: u64 = 4u64;
+public const BACKING_ROUTE_INACTIVE_NONE: u64 = 5u64;
+public const BACKING_ROUTE_ERR_UNSUPPORTED: u64 = 6u64;
+public const BACKING_ROUTE_ERR_REFUSAL: u64 = 7u64;
+
+// Captured backing region classifications (`Storage::captured_backing`).
+public const CAPTURED_REGION_EXACT_FIXED_CELL: u64 = 0u64;
+public const CAPTURED_REGION_EXACT_RETAINED: u64 = 1u64;
+public const CAPTURED_REGION_NON_EXACT_ENCLOSING: u64 = 2u64;
+public const CAPTURED_REGION_NON_EXACT_STRIPPED_ORIGIN: u64 = 3u64;
+public const CAPTURED_REGION_ERR_FOREIGN: u64 = 4u64;
+
+// Payload backing kinds (`view_payloads.rs::PayloadBacking`).
+public const PAYLOAD_BACKING_INLINE: u64 = 0u64;
+public const PAYLOAD_BACKING_INCOMING_VIEW: u64 = 1u64;
+
+// Descriptor source origin kinds (`view_payloads.rs::payload_backings`).
+public const PAYLOAD_ORIGIN_BACKING_ARGUMENT: u64 = 0u64;
+public const PAYLOAD_ORIGIN_OWNER_BACKING: u64 = 1u64;
+public const PAYLOAD_ORIGIN_INCOMING_SLOT: u64 = 2u64;
+public const PAYLOAD_ORIGIN_INCOMING_CONTENTS: u64 = 3u64;
+public const PAYLOAD_ORIGIN_PROVIDER: u64 = 4u64;
+public const PAYLOAD_ORIGIN_BACKING_EMPTY: u64 = 5u64;
+public const PAYLOAD_ORIGIN_BACKING_LITERAL: u64 = 6u64;
+public const PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION: u64 = 7u64;
+public const PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS: u64 = 8u64;
+public const PAYLOAD_ORIGIN_BACKING_INVOCATION: u64 = 9u64;
+
+// Payload resolution and escaping-graph status codes.
+public const PAYLOAD_STATUS_OK: u64 = 0u64;
+public const PAYLOAD_STATUS_REFUSAL_UNESTABLISHED: u64 = 1u64;
+public const PAYLOAD_STATUS_FOREIGN: u64 = 2u64;
+public const PAYLOAD_STATUS_UNSUPPORTED: u64 = 3u64;
+public const PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL: u64 = 4u64;
+public const PAYLOAD_STATUS_BUFFER_TOO_SMALL: u64 = 5u64;
+
+// Incoming view backing decisions (`view_payloads.rs::incoming_view_backing`).
+public const INCOMING_VIEW_RESULT_EXACT: u64 = 0u64;
+public const INCOMING_VIEW_RESULT_GENERALIZED_ELEMENT: u64 = 1u64;
+public const INCOMING_VIEW_RESULT_PARAMETER_REFERENCE_FALLBACK: u64 = 2u64;
+public const INCOMING_VIEW_RESULT_FOREIGN: u64 = 3u64;
+
+// View write operation dispatch routes (`view_writes.rs::record_view_writes`).
+public const WRITE_ROUTE_NONE: u64 = 0u64;
+public const WRITE_ROUTE_CAPTURED_CELL_DIRECT: u64 = 1u64;
+public const WRITE_ROUTE_PAYLOAD_INVALIDATION: u64 = 2u64;
+public const WRITE_ROUTE_CALL_ARGUMENTS: u64 = 3u64;
+
+// Logged stored effect kinds (`view_writes.rs`).
+public const STORED_WRITE_VALUE: u64 = 0u64;
+public const STORED_WRITE_ESTABLISHED: u64 = 1u64;
+public const STORED_WRITE_VIEW_PAYLOAD: u64 = 2u64;
+public const STORED_WRITE_UNKNOWN_PAYLOAD: u64 = 3u64;
+
+// View descriptor carrier kinds (`view_writes.rs::payload_descriptors`).
+public const VIEW_CARRIER_OTHER: u64 = 0u64;
+public const VIEW_CARRIER_BORROWED_BYTE_VIEW: u64 = 1u64;
+public const VIEW_CARRIER_BOUNDED_BYTE_VIEW: u64 = 2u64;
+public const VIEW_CARRIER_ELEMENT_VIEW: u64 = 3u64;
+
+// Payload descriptor inventory routes (`view_writes.rs::payload_descriptors`).
+public const INVENTORY_ROUTE_EMPTY: u64 = 0u64;
+public const INVENTORY_ROUTE_DIRECT_VIEW: u64 = 1u64;
+public const INVENTORY_ROUTE_TYPED_SLOTS: u64 = 2u64;
+public const INVENTORY_ROUTE_ERR_FOREIGN: u64 = 3u64;
+public const INVENTORY_ROUTE_ERR_UNSUPPORTED: u64 = 4u64;
+
+// ---------------------------------------------------------------------------
+// Core pure-scalar data records
+// ---------------------------------------------------------------------------
+
+public data BackingSegment [copy] {
+    segment_kind: u64;
+    payload: u64;
+}
+
+public data ViewWindowProjection [copy] {
+    has_window: bool;
+    window_start_value: u64;
+    window_end_value: u64;
+    window_repeated: bool;
+    has_captured_position: bool;
+    captured_block_id: u64;
+    captured_operation_ordinal: u64;
+    has_collection_formation: bool;
+    formation_block_id: u64;
+    formation_operation_ordinal: u64;
+    base_segment_offset: u64;
+    base_segment_count: u64;
+    projection_indirect: bool;
+    projection_native_enclosing: bool;
+    projection_within_region_enclosing: bool;
+    projection_resident_extent_view: bool;
+}
+
+public data CapturedStorageRegion [copy] {
+    root_place: u64;
+    segment_offset: u64;
+    segment_count: u64;
+    place_is_exact: bool;
+    native_storage: bool;
+    origin_kind: u64;
+    origin_source_place: u64;
+    origin_machine_id: u64;
+    origin_operation_id: u64;
+    origin_identity: u64;
+    origin_indirect: bool;
+    origin_native_enclosing_storage: bool;
+    origin_within_region_enclosing: bool;
+    origin_resident_extent_view: bool;
+    origin_address_segment_offset: u64;
+    origin_address_segment_count: u64;
+    has_origin_window: bool;
+    origin_window_start_value: u64;
+    origin_window_end_value: u64;
+    origin_window_repeated: bool;
+    has_origin_captured_position: bool;
+    origin_captured_block_id: u64;
+    origin_captured_ordinal: u64;
+    window_projection: ViewWindowProjection;
+    index_can_change_on_reentry: bool;
+}
+
+public data StorageBacking [copy] {
+    logical_root_place: u64;
+    logical_segment_offset: u64;
+    logical_segment_count: u64;
+    region_offset: u64;
+    region_count: u64;
+    has_native_operand: bool;
+    native_operand_value: u64;
+    has_subject: bool;
+    subject_owner_block: u64;
+    subject_root_place: u64;
+    subject_segment_offset: u64;
+    subject_segment_count: u64;
+}
+
+public data BackingConstructionResult [copy] {
+    status: u64;
+    backing: StorageBacking;
+}
+
+public data CompetingIndicesMatch [copy] {
+    found: bool;
+    difference_position: u64;
+    left_selector_kind: u64;
+    left_selector_payload: u64;
+    right_selector_kind: u64;
+    right_selector_payload: u64;
+}
+
+public data CompetingWindowsMatch [copy] {
+    found: bool;
+    left_start_value: u64;
+    left_end_value: u64;
+    right_start_value: u64;
+    right_end_value: u64;
+    left_has_captured_position: bool;
+    left_captured_block_id: u64;
+    left_captured_ordinal: u64;
+    right_has_captured_position: bool;
+    right_captured_block_id: u64;
+    right_captured_ordinal: u64;
+}
+
+public data RelativeSuffixResult [copy] {
+    found: bool;
+    suffix_offset: u64;
+    suffix_count: u64;
+}
+
+public data OptionalBackingRouteInput [copy] {
+    is_borrowed_arrival: bool;
+    has_referent_segment: bool;
+    suffix_has_referent_segment: bool;
+    selected_elements_expandable: bool;
+    observed_family_status: u64;
+    observed_has_native_or_access_origin: bool;
+    has_local_native_slice: bool;
+    has_native_referent_fallback: bool;
+    is_call_write: bool;
+    has_local_call_write_origins: bool;
+    has_provider_write_footprint: bool;
+    is_block_parameter_root: bool;
+    block_parameter_owner: u64;
+    leading_referent_only: bool;
+    has_later_non_vacated_root_write_in_block: bool;
+    query_block_id: u64;
+}
+
+public data OptionalBackingRouteResult [copy] {
+    route_kind: u64;
+    has_subject_owner: bool;
+    subject_owner_block: u64;
+}
+
+public data CapturedRegionBuildInput [copy] {
+    origin_is_argument: bool;
+    retained_path_valid: bool;
+    retained_path_error_fatal: bool;
+    has_fixed_array_cell: bool;
+    has_enclosing_storage: bool;
+    has_stripped_reference_origin_path: bool;
+    any_index_capture_in_cycle_non_parameter: bool;
+}
+
+public data CapturedRegionBuildResult [copy] {
+    classification: u64;
+    place_is_exact: bool;
+    index_can_change_on_reentry: bool;
+}
+
+public data BorrowedTransferDepthInput [copy] {
+    has_subject: bool;
+    subject_owner_block: u64;
+    query_block_id: u64;
+    subject_matches_original: bool;
+    original_matches_backing_place: bool;
+    region_count: u64;
+    region_place_is_exact: bool;
+    original_root_is_readable_borrow: bool;
+    origin_is_direct_unwindowed_root_argument: bool;
+    copied_and_destination_same_typed_shape: bool;
+    prefix_is_static_inline: bool;
+    logical_and_physical_owner_same_typed_shape: bool;
+    leaf_shape_is_scalar_over_fixed_arrays: bool;
+    all_runtime_selectors_defined_at_current_block: bool;
+    original_segment_count: u64;
+}
+
+public data SelectedPayloadCellFamilyInput [copy] {
+    parent_region_count: u64;
+    child_region_count: u64;
+    parent_place_is_exact: bool;
+    child_place_is_exact: bool;
+    child_ends_with_case_and_field: bool;
+    selected_case_matches: bool;
+    same_root: bool;
+    same_cell_prefix_length: bool;
+    origins_compatible_static_direct: bool;
+    segments_match_with_at_least_one_index: bool;
+    parent_and_child_same_sum_type: bool;
+    sum_case_contains_scalar_field: bool;
+}
+
+public data StoredScalarSuffixInput [copy] {
+    stored_is_value: bool;
+    parent_region_count: u64;
+    child_region_count: u64;
+    parent_place_is_exact: bool;
+    child_place_is_exact: bool;
+    same_root: bool;
+    child_starts_with_parent: bool;
+    parent_has_runtime_index: bool;
+    origins_compatible: bool;
+    compares_capture_to_direct: bool;
+    has_trace_used_point: bool;
+    all_owners_dominate_store_and_use: bool;
+    all_owners_uncrossed: bool;
+    any_owner_in_cycle: bool;
+}
+
+public data ArrayWindowAndElementInput [copy] {
+    written_region_count: u64;
+    watched_region_count: u64;
+    written_has_native_operand: bool;
+    watched_has_native_operand: bool;
+    written_native_storage: bool;
+    watched_native_storage: bool;
+    watched_place_is_exact: bool;
+    written_index_can_change_on_reentry: bool;
+    watched_index_can_change_on_reentry: bool;
+    written_referent_count: u64;
+    watched_tail_is_index_selector: bool;
+    watched_prefix_is_static_inline: bool;
+    uses_collection_formation_window: bool;
+    same_root_and_prefix: bool;
+    has_bounds_and_capture: bool;
+    formation_point_equals_query_point: bool;
+    captured_block_in_cycle: bool;
+    captured_point_dominates_comparison: bool;
+}
+
+public data ArrayWindowAndElementResult [copy] {
+    matched: bool;
+    compare_at_capture_point: bool;
+}
+
+public data IncomingViewBackingInput [copy] {
+    query_succeeded: bool;
+    query_has_exact_location: bool;
+    descriptor_path_valid: bool;
+    generalized_shape_valid: bool;
+    origin_kind: u64;
+    root_is_parameter: bool;
+    fallback_tip_is_reference: bool;
+}
+
+public data PayloadOriginNode [copy] {
+    origin_kind: u64;
+    has_enclosing_storage: bool;
+    enclosing_place_id: u64;
+    backing_shape_is_typed: bool;
+    backing_is_view_descriptor: bool;
+    backing_is_bounded_owned_bytes: bool;
+    resolved_region_start: u64;
+    resolved_region_count: u64;
+    incoming_view_valid: bool;
+    incoming_view_place_id: u64;
+    provider_is_access_view: bool;
+    provider_debt_start: u64;
+    provider_debt_count: u64;
+    access_formation_same_machine: bool;
+    access_formation_local_non_resident: bool;
+    access_formation_has_source_backing: bool;
+}
+
+public data PayloadRegionDescriptor [copy] {
+    place_id: u64;
+    shape_is_typed: bool;
+    is_view_descriptor: bool;
+    is_bounded_owned_bytes: bool;
+}
+
+public data PayloadWorkItem [copy] {
+    origin_index: u64;
+    from_access_view: bool;
+}
+
+public data ResolvedPayloadBacking [copy] {
+    backing_kind: u64;
+    place_id: u64;
+}
+
+public data PayloadBackingResolutionResult [copy] {
+    status: u64;
+    backing_count: u64;
+}
+
+public data ViewWriteOperationInput [copy] {
+    is_indexed_view_access: bool;
+    has_stored_value: bool;
+    operation_kind: u64;
+    obligation_is_operation_safety: bool;
+    has_captured_access_cell: bool;
+    is_call_operation: bool;
+}
+
+public data ElementViewReferentInput [copy] {
+    shape_kind: u64;
+    is_element_view_with_access: bool;
+    view_access: u64;
+    may_upgrade: bool;
+    carried_referents_known: bool;
+    carried_referents_empty: bool;
+}
+
+public data CarriedReferentDispatchInput [copy] {
+    carries_referents: bool;
+    payload_backing_kind: u64;
+    backing_shape_is_typed: bool;
+    has_carried_writable_referents: bool;
+    has_descriptor_location: bool;
+    any_exact_referent_path_missing: bool;
+    any_inner_view_path_missing: bool;
+}
+
+public data CarriedReferentDispatchResult [copy] {
+    emit_exact_referents: bool;
+    enqueue_inner_element_views: bool;
+    emit_fallback_aliases: bool;
+}
+
+public data EscapingFlowEdge [copy] {
+    target_flow_index: u64;
+    missing_target_is_pending_target: bool;
+}
+
+public data ExposedAliasWrite [copy] {
+    target_slot: u64;
+    lineage_id: u64;
+}
+
+public data EscapingPropagationResult [copy] {
+    status: u64;
+    emitted_count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers for safe arithmetic and slice scans
+// ---------------------------------------------------------------------------
+
+machine saturating_add_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match left_value <= ABSENT_INDEX - right_value {
+        true -> left_value + right_value,
+        false -> ABSENT_INDEX
+    }
+}
+
+public machine empty_window_projection(
+) -> ViewWindowProjection {
+    ViewWindowProjection {
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        window_repeated: false,
+        has_captured_position: false,
+        captured_block_id: 0u64,
+        captured_operation_ordinal: 0u64,
+        has_collection_formation: false,
+        formation_block_id: 0u64,
+        formation_operation_ordinal: 0u64,
+        base_segment_offset: 0u64,
+        base_segment_count: 0u64,
+        projection_indirect: false,
+        projection_native_enclosing: false,
+        projection_within_region_enclosing: false,
+        projection_resident_extent_view: false
+    }
+}
+
+machine segments_equal_step(
+    segment_pool: @[BackingSegment],
+    left_offset: u64,
+    right_offset: u64,
+    segment_count: u64,
+    step_index: u64
+) -> bool
+    requires left_offset <= segment_pool.length && segment_count <= segment_pool.length - left_offset
+    requires right_offset <= segment_pool.length && segment_count <= segment_pool.length - right_offset
+    requires step_index <= segment_count
+    terminates by segment_count - step_index
+{
+    match step_index < segment_count {
+        false -> true,
+        true -> {
+            let left_segment: BackingSegment = segment_pool[left_offset + step_index];
+            let right_segment: BackingSegment = segment_pool[right_offset + step_index];
+            match left_segment.segment_kind == right_segment.segment_kind && left_segment.payload == right_segment.payload {
+                false -> false,
+                true -> segments_equal_step(segment_pool, left_offset, right_offset, segment_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine segments_equal(
+    segment_pool: @[BackingSegment],
+    left_offset: u64,
+    left_count: u64,
+    right_offset: u64,
+    right_count: u64
+) -> bool {
+    match left_count == right_count && left_offset <= segment_pool.length && left_count <= segment_pool.length - left_offset && right_offset <= segment_pool.length
+            && right_count <= segment_pool.length - right_offset {
+        false -> false,
+        true -> segments_equal_step(segment_pool, left_offset, right_offset, left_count, 0u64)
+    }
+}
+
+public machine segments_starts_with(
+    segment_pool: @[BackingSegment],
+    child_offset: u64,
+    child_count: u64,
+    parent_offset: u64,
+    parent_count: u64
+) -> bool {
+    match parent_count <= child_count && child_offset <= segment_pool.length && child_count <= segment_pool.length - child_offset && parent_count <= segment_pool.length - child_offset
+            && parent_offset <= segment_pool.length && parent_count <= segment_pool.length - parent_offset {
+        false -> false,
+        true -> segments_equal_step(segment_pool, child_offset, parent_offset, parent_count, 0u64)
+    }
+}
+
+machine segments_contains_kind_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64,
+    target_kind: u64,
+    step_index: u64
+) -> bool
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires step_index <= segment_count
+    terminates by segment_count - step_index
+{
+    match step_index < segment_count {
+        false -> false,
+        true ->
+            match segment_pool[segment_offset + step_index].segment_kind == target_kind {
+                true -> true,
+                false -> segments_contains_kind_step(segment_pool, segment_offset, segment_count, target_kind, step_index + 1u64)
+            }
+    }
+}
+
+public machine segments_contains_kind(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64,
+    target_kind: u64
+) -> bool {
+    match segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset {
+        false -> false,
+        true -> segments_contains_kind_step(segment_pool, segment_offset, segment_count, target_kind, 0u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: View Backing Storage Resolution (`backing.rs`)
+// ---------------------------------------------------------------------------
+
+machine last_referent_boundary_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    remaining_count: u64
+) -> u64
+    requires segment_offset <= segment_pool.length && remaining_count <= segment_pool.length - segment_offset
+    ensures result <= remaining_count
+    terminates by remaining_count
+{
+    match remaining_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let candidate_index: u64 = remaining_count - 1u64;
+            let element_index: u64 = segment_offset + candidate_index;
+            match element_index < segment_pool.length {
+                false -> 0u64,
+                true ->
+                    match segment_pool[element_index].segment_kind == SEGMENT_REFERENT {
+                        true -> remaining_count,
+                        false -> last_referent_boundary_step(segment_pool, segment_offset, candidate_index)
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::enclosing_allocation` truncation boundary.
+public machine enclosing_allocation_prefix_count(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64
+) -> u64 {
+    match segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset {
+        false -> 0u64,
+        true -> last_referent_boundary_step(segment_pool, segment_offset, segment_count)
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::enclosing_allocation` on one region.
+public machine enclosing_allocation_region(
+    segment_pool: @[BackingSegment],
+    region: CapturedStorageRegion
+) -> CapturedStorageRegion {
+    let boundary_count: u64 = enclosing_allocation_prefix_count(segment_pool, region.segment_offset, region.segment_count);
+    CapturedStorageRegion {
+        root_place: region.root_place,
+        segment_offset: region.segment_offset,
+        segment_count: boundary_count,
+        place_is_exact: false,
+        native_storage: region.native_storage,
+        origin_kind: region.origin_kind,
+        origin_source_place: region.origin_source_place,
+        origin_machine_id: region.origin_machine_id,
+        origin_operation_id: region.origin_operation_id,
+        origin_identity: region.origin_identity,
+        origin_indirect: region.origin_indirect,
+        origin_native_enclosing_storage: region.origin_native_enclosing_storage,
+        origin_within_region_enclosing: region.origin_within_region_enclosing,
+        origin_resident_extent_view: region.origin_resident_extent_view,
+        origin_address_segment_offset: region.origin_address_segment_offset,
+        origin_address_segment_count: region.origin_address_segment_count,
+        has_origin_window: region.has_origin_window,
+        origin_window_start_value: region.origin_window_start_value,
+        origin_window_end_value: region.origin_window_end_value,
+        origin_window_repeated: region.origin_window_repeated,
+        has_origin_captured_position: region.has_origin_captured_position,
+        origin_captured_block_id: region.origin_captured_block_id,
+        origin_captured_ordinal: region.origin_captured_ordinal,
+        window_projection: region.window_projection,
+        index_can_change_on_reentry: region.index_can_change_on_reentry
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::captured` canonical place selection.
+public machine captured_storage_backing_summary(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    subject_root_place: u64,
+    subject_segment_offset: u64,
+    subject_segment_count: u64,
+    has_owner: bool,
+    owner_block: u64
+) -> BackingConstructionResult {
+    let valid_slice: bool = region_count > 0u64 && region_offset < regions.length && region_count <= regions.length - region_offset;
+    match valid_slice {
+        false ->
+            BackingConstructionResult {
+                status: PAYLOAD_STATUS_FOREIGN,
+                backing: StorageBacking {
+                    logical_root_place: 0u64,
+                    logical_segment_offset: 0u64,
+                    logical_segment_count: 0u64,
+                    region_offset: 0u64,
+                    region_count: 0u64,
+                    has_native_operand: false,
+                    native_operand_value: 0u64,
+                    has_subject: false,
+                    subject_owner_block: 0u64,
+                    subject_root_place: 0u64,
+                    subject_segment_offset: 0u64,
+                    subject_segment_count: 0u64
+                }
+            },
+        true -> {
+            let first_region: CapturedStorageRegion = regions[region_offset];
+            let use_first_place: bool = region_count == 1u64 && first_region.place_is_exact;
+            BackingConstructionResult {
+                status: PAYLOAD_STATUS_OK,
+                backing: StorageBacking {
+                    logical_root_place: match use_first_place {
+                        true -> first_region.root_place,
+                        false -> subject_root_place
+                    },
+                    logical_segment_offset: match use_first_place {
+                        true -> first_region.segment_offset,
+                        false -> subject_segment_offset
+                    },
+                    logical_segment_count: match use_first_place {
+                        true -> first_region.segment_count,
+                        false -> subject_segment_count
+                    },
+                    region_offset: region_offset,
+                    region_count: region_count,
+                    has_native_operand: false,
+                    native_operand_value: 0u64,
+                    has_subject: has_owner,
+                    subject_owner_block: match has_owner {
+                        true -> owner_block,
+                        false -> 0u64
+                    },
+                    subject_root_place: match has_owner {
+                        true -> subject_root_place,
+                        false -> 0u64
+                    },
+                    subject_segment_offset: match has_owner {
+                        true -> subject_segment_offset,
+                        false -> 0u64
+                    },
+                    subject_segment_count: match has_owner {
+                        true -> subject_segment_count,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::single_inline_pair`.
+public machine single_inline_pair_matches(
+    segment_pool: @[BackingSegment],
+    left_region: CapturedStorageRegion,
+    right_region: CapturedStorageRegion
+) -> bool {
+    let same_origin: bool = left_region.origin_kind == right_region.origin_kind && (left_region.origin_kind == CALL_ORIGIN_NONE || left_region.origin_identity == right_region.origin_identity);
+    left_region.place_is_exact && right_region.place_is_exact && left_region.root_place == right_region.root_place && same_origin && !segments_contains_kind(
+        segment_pool,
+        left_region.segment_offset,
+        left_region.segment_count,
+        SEGMENT_REFERENT
+    ) && !segments_contains_kind(segment_pool, right_region.segment_offset, right_region.segment_count, SEGMENT_REFERENT)
+}
+
+machine selector_kind_of_segment(
+    segment_kind: u64
+) -> u64 {
+    match segment_kind == SEGMENT_FIXED_INDEX {
+        true -> INDEX_SELECTOR_FIXED,
+        false ->
+            match segment_kind == SEGMENT_RUNTIME_INDEX {
+                true -> INDEX_SELECTOR_RUNTIME,
+                false -> INDEX_SELECTOR_NONE
+            }
+    }
+}
+
+machine first_difference_step(
+    segment_pool: @[BackingSegment],
+    left_offset: u64,
+    right_offset: u64,
+    shared_count: u64,
+    step_index: u64
+) -> u64
+    requires left_offset <= segment_pool.length && shared_count <= segment_pool.length - left_offset
+    requires right_offset <= segment_pool.length && shared_count <= segment_pool.length - right_offset
+    requires step_index <= shared_count
+    terminates by shared_count - step_index
+{
+    match step_index < shared_count {
+        false -> ABSENT_INDEX,
+        true -> {
+            let left_segment: BackingSegment = segment_pool[left_offset + step_index];
+            let right_segment: BackingSegment = segment_pool[right_offset + step_index];
+            match left_segment.segment_kind != right_segment.segment_kind || left_segment.payload != right_segment.payload {
+                true -> step_index,
+                false -> first_difference_step(segment_pool, left_offset, right_offset, shared_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_field_or_fixed_index_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    limit_count: u64,
+    step_index: u64
+) -> bool
+    requires segment_offset <= segment_pool.length && limit_count <= segment_pool.length - segment_offset
+    requires step_index <= limit_count
+    terminates by limit_count - step_index
+{
+    match step_index < limit_count {
+        false -> true,
+        true -> {
+            let current_kind: u64 = segment_pool[segment_offset + step_index].segment_kind;
+            match current_kind == SEGMENT_FIELD || current_kind == SEGMENT_FIXED_INDEX {
+                false -> false,
+                true -> all_field_or_fixed_index_step(segment_pool, segment_offset, limit_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_fields_from_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    start_index: u64,
+    segment_count: u64
+) -> bool
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires start_index <= segment_count
+    terminates by segment_count - start_index
+{
+    match start_index < segment_count {
+        false -> true,
+        true ->
+            match segment_pool[segment_offset + start_index].segment_kind == SEGMENT_FIELD {
+                false -> false,
+                true -> all_fields_from_step(segment_pool, segment_offset, start_index + 1u64, segment_count)
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::competing_indices`.
+public machine competing_indices_between(
+    segment_pool: @[BackingSegment],
+    left_region: CapturedStorageRegion,
+    right_region: CapturedStorageRegion,
+    left_has_native_operand: bool,
+    right_has_native_operand: bool
+) -> CompetingIndicesMatch {
+    let empty_match: CompetingIndicesMatch = CompetingIndicesMatch {
+        found: false,
+        difference_position: 0u64,
+        left_selector_kind: INDEX_SELECTOR_NONE,
+        left_selector_payload: 0u64,
+        right_selector_kind: INDEX_SELECTOR_NONE,
+        right_selector_payload: 0u64
+    };
+    let guards_ok: bool = left_region.place_is_exact && right_region.place_is_exact && !left_region.native_storage && !right_region.native_storage
+        && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry && left_region.root_place == right_region.root_place
+        && !left_has_native_operand && !right_has_native_operand && left_region.segment_offset <= segment_pool.length && left_region.segment_count <= segment_pool.length - left_region.segment_offset
+        && right_region.segment_offset <= segment_pool.length && right_region.segment_count <= segment_pool.length - right_region.segment_offset;
+    match guards_ok {
+        false -> empty_match,
+        true -> {
+            let shared_count: u64 = match left_region.segment_count <= right_region.segment_count {
+                true -> left_region.segment_count,
+                false -> right_region.segment_count
+            };
+            match shared_count <= segment_pool.length - left_region.segment_offset && shared_count <= segment_pool.length - right_region.segment_offset {
+                false -> empty_match,
+                true -> {
+                    let difference_index: u64 = first_difference_step(segment_pool, left_region.segment_offset, right_region.segment_offset, shared_count, 0u64);
+                    match difference_index < shared_count && difference_index < left_region.segment_count && difference_index < right_region.segment_count
+                            && difference_index <= segment_pool.length - left_region.segment_offset {
+                        false -> empty_match,
+                        true -> {
+                            let left_segment: BackingSegment = segment_pool[left_region.segment_offset + difference_index];
+                            let right_segment: BackingSegment = segment_pool[right_region.segment_offset + difference_index];
+                            let left_selector_kind: u64 = selector_kind_of_segment(left_segment.segment_kind);
+                            let right_selector_kind: u64 = selector_kind_of_segment(right_segment.segment_kind);
+                            let selectors_valid: bool = left_selector_kind != INDEX_SELECTOR_NONE && right_selector_kind != INDEX_SELECTOR_NONE
+                                && all_field_or_fixed_index_step(segment_pool, left_region.segment_offset, difference_index, 0u64) && all_fields_from_step(
+                                segment_pool,
+                                left_region.segment_offset,
+                                difference_index + 1u64,
+                                left_region.segment_count
+                            ) && all_fields_from_step(segment_pool, right_region.segment_offset, difference_index + 1u64, right_region.segment_count);
+                            match selectors_valid {
+                                false -> empty_match,
+                                true ->
+                                    CompetingIndicesMatch {
+                                        found: true,
+                                        difference_position: difference_index,
+                                        left_selector_kind: left_selector_kind,
+                                        left_selector_payload: left_segment.payload,
+                                        right_selector_kind: right_selector_kind,
+                                        right_selector_payload: right_segment.payload
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine effective_window_projection(
+    region: CapturedStorageRegion
+) -> ViewWindowProjection {
+    match region.window_projection.has_window {
+        true -> region.window_projection,
+        false ->
+            match region.origin_kind == CALL_ORIGIN_ARGUMENT && region.has_origin_window {
+                true ->
+                    ViewWindowProjection {
+                        has_window: true,
+                        window_start_value: region.origin_window_start_value,
+                        window_end_value: region.origin_window_end_value,
+                        window_repeated: region.origin_window_repeated,
+                        has_captured_position: region.has_origin_captured_position,
+                        captured_block_id: region.origin_captured_block_id,
+                        captured_operation_ordinal: region.origin_captured_ordinal,
+                        has_collection_formation: false,
+                        formation_block_id: 0u64,
+                        formation_operation_ordinal: 0u64,
+                        base_segment_offset: region.origin_address_segment_offset,
+                        base_segment_count: region.origin_address_segment_count,
+                        projection_indirect: region.origin_indirect,
+                        projection_native_enclosing: region.origin_native_enclosing_storage,
+                        projection_within_region_enclosing: region.origin_within_region_enclosing,
+                        projection_resident_extent_view: region.origin_resident_extent_view
+                    },
+                false -> empty_window_projection()
+            }
+    }
+}
+
+machine all_deterministic_base_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64,
+    step_index: u64
+) -> bool
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires step_index <= segment_count
+    terminates by segment_count - step_index
+{
+    match step_index < segment_count {
+        false -> true,
+        true -> {
+            let current_kind: u64 = segment_pool[segment_offset + step_index].segment_kind;
+            match current_kind == SEGMENT_FIELD || current_kind == SEGMENT_CASE || current_kind == SEGMENT_FIXED_INDEX {
+                false -> false,
+                true -> all_deterministic_base_step(segment_pool, segment_offset, segment_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::competing_windows`.
+public machine competing_windows_between(
+    segment_pool: @[BackingSegment],
+    left_region: CapturedStorageRegion,
+    right_region: CapturedStorageRegion,
+    left_has_native_operand: bool,
+    right_has_native_operand: bool
+) -> CompetingWindowsMatch {
+    let empty_match: CompetingWindowsMatch = CompetingWindowsMatch {
+        found: false,
+        left_start_value: 0u64,
+        left_end_value: 0u64,
+        right_start_value: 0u64,
+        right_end_value: 0u64,
+        left_has_captured_position: false,
+        left_captured_block_id: 0u64,
+        left_captured_ordinal: 0u64,
+        right_has_captured_position: false,
+        right_captured_block_id: 0u64,
+        right_captured_ordinal: 0u64
+    };
+    let regions_ok: bool = !left_region.native_storage && !right_region.native_storage && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry
+        && left_region.root_place == right_region.root_place && !left_has_native_operand && !right_has_native_operand && !segments_contains_kind(
+        segment_pool,
+        left_region.segment_offset,
+        left_region.segment_count,
+        SEGMENT_REFERENT
+    ) && !segments_contains_kind(segment_pool, right_region.segment_offset, right_region.segment_count, SEGMENT_REFERENT);
+    match regions_ok {
+        false -> empty_match,
+        true -> {
+            let left_window: ViewWindowProjection = effective_window_projection(left_region);
+            let right_window: ViewWindowProjection = effective_window_projection(right_region);
+            let projections_ok: bool = left_window.has_window && right_window.has_window && !left_window.window_repeated && !right_window.window_repeated
+                && !left_window.projection_indirect && !right_window.projection_indirect && !left_window.projection_native_enclosing && !right_window.projection_native_enclosing
+                && !left_window.projection_within_region_enclosing && !right_window.projection_within_region_enclosing && !left_window.projection_resident_extent_view
+                && !right_window.projection_resident_extent_view && segments_equal(
+                segment_pool,
+                left_window.base_segment_offset,
+                left_window.base_segment_count,
+                right_window.base_segment_offset,
+                right_window.base_segment_count
+            ) && left_window.base_segment_offset <= segment_pool.length && left_window.base_segment_count <= segment_pool.length - left_window.base_segment_offset
+                && all_deterministic_base_step(segment_pool, left_window.base_segment_offset, left_window.base_segment_count, 0u64);
+            match projections_ok {
+                false -> empty_match,
+                true ->
+                    CompetingWindowsMatch {
+                        found: true,
+                        left_start_value: left_window.window_start_value,
+                        left_end_value: left_window.window_end_value,
+                        right_start_value: right_window.window_start_value,
+                        right_end_value: right_window.window_end_value,
+                        left_has_captured_position: left_window.has_captured_position,
+                        left_captured_block_id: left_window.captured_block_id,
+                        left_captured_ordinal: left_window.captured_operation_ordinal,
+                        right_has_captured_position: right_window.has_captured_position,
+                        right_captured_block_id: right_window.captured_block_id,
+                        right_captured_ordinal: right_window.captured_operation_ordinal
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::narrow_window` on one region.
+public machine narrow_region_window(
+    segment_pool: @[BackingSegment],
+    region: CapturedStorageRegion,
+    start_value: u64,
+    end_value: u64,
+    captured_block_id: u64,
+    captured_operation_ordinal: u64,
+    has_collection_source: bool,
+    collection_source_root: u64,
+    collection_source_offset: u64,
+    collection_source_count: u64,
+    formation_block_id: u64,
+    formation_operation_ordinal: u64
+) -> CapturedStorageRegion {
+    let record_formation: bool = has_collection_source && region.place_is_exact && !region.window_projection.has_window && collection_source_root == region.root_place
+        && segments_equal(segment_pool, collection_source_offset, collection_source_count, region.segment_offset, region.segment_count);
+    let base_window: ViewWindowProjection = effective_window_projection(region);
+    let next_window: ViewWindowProjection = ViewWindowProjection {
+        has_window: true,
+        window_start_value: start_value,
+        window_end_value: end_value,
+        window_repeated: false,
+        has_captured_position: true,
+        captured_block_id: captured_block_id,
+        captured_operation_ordinal: captured_operation_ordinal,
+        has_collection_formation: record_formation,
+        formation_block_id: match record_formation {
+            true -> formation_block_id,
+            false -> 0u64
+        },
+        formation_operation_ordinal: match record_formation {
+            true -> formation_operation_ordinal,
+            false -> 0u64
+        },
+        base_segment_offset: base_window.base_segment_offset,
+        base_segment_count: base_window.base_segment_count,
+        projection_indirect: base_window.projection_indirect,
+        projection_native_enclosing: base_window.projection_native_enclosing,
+        projection_within_region_enclosing: base_window.projection_within_region_enclosing,
+        projection_resident_extent_view: base_window.projection_resident_extent_view
+    };
+    CapturedStorageRegion {
+        root_place: region.root_place,
+        segment_offset: region.segment_offset,
+        segment_count: region.segment_count,
+        place_is_exact: region.place_is_exact,
+        native_storage: region.native_storage,
+        origin_kind: region.origin_kind,
+        origin_source_place: region.origin_source_place,
+        origin_machine_id: region.origin_machine_id,
+        origin_operation_id: region.origin_operation_id,
+        origin_identity: region.origin_identity,
+        origin_indirect: region.origin_indirect,
+        origin_native_enclosing_storage: region.origin_native_enclosing_storage,
+        origin_within_region_enclosing: region.origin_within_region_enclosing,
+        origin_resident_extent_view: region.origin_resident_extent_view,
+        origin_address_segment_offset: region.origin_address_segment_offset,
+        origin_address_segment_count: region.origin_address_segment_count,
+        has_origin_window: region.has_origin_window,
+        origin_window_start_value: region.origin_window_start_value,
+        origin_window_end_value: region.origin_window_end_value,
+        origin_window_repeated: region.origin_window_repeated,
+        has_origin_captured_position: region.has_origin_captured_position,
+        origin_captured_block_id: region.origin_captured_block_id,
+        origin_captured_ordinal: region.origin_captured_ordinal,
+        window_projection: next_window,
+        index_can_change_on_reentry: region.index_can_change_on_reentry
+    }
+}
+
+machine backing_has_runtime_index_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> false,
+        true -> {
+            let current_region: CapturedStorageRegion = regions[region_offset + step_index];
+            match segments_contains_kind(segment_pool, current_region.segment_offset, current_region.segment_count, SEGMENT_RUNTIME_INDEX) {
+                true -> true,
+                false -> backing_has_runtime_index_step(segment_pool, regions, region_offset, region_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::has_runtime_index`.
+public machine backing_has_runtime_index(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking
+) -> bool {
+    match backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
+        false -> false,
+        true -> backing_has_runtime_index_step(segment_pool, regions, backing.region_offset, backing.region_count, 0u64)
+    }
+}
+
+machine all_direct_captured_arguments_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> true,
+        true -> {
+            let current_region: CapturedStorageRegion = regions[region_offset + step_index];
+            match current_region.origin_kind == CALL_ORIGIN_ARGUMENT && !current_region.origin_indirect {
+                false -> false,
+                true -> all_direct_captured_arguments_step(regions, region_offset, region_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::captured_arguments` eligibility check.
+public machine backing_all_direct_captured_arguments(
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking
+) -> bool {
+    match backing.region_count > 0u64 && backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
+        false -> false,
+        true -> all_direct_captured_arguments_step(regions, backing.region_offset, backing.region_count, 0u64)
+    }
+}
+
+machine covers_native_address_bound_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    bound_source_place: u64,
+    bound_address_offset: u64,
+    bound_address_count: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> false,
+        true -> {
+            let current_region: CapturedStorageRegion = regions[region_offset + step_index];
+            let matches_bound: bool = current_region.origin_kind == CALL_ORIGIN_ARGUMENT && current_region.origin_source_place == bound_source_place
+                && segments_equal(
+                segment_pool,
+                current_region.origin_address_segment_offset,
+                current_region.origin_address_segment_count,
+                bound_address_offset,
+                bound_address_count
+            );
+            match matches_bound {
+                true -> true,
+                false ->
+                    covers_native_address_bound_step(
+                        segment_pool,
+                        regions,
+                        region_offset,
+                        region_count,
+                        bound_source_place,
+                        bound_address_offset,
+                        bound_address_count,
+                        step_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::covers_native_address_bound`.
+public machine covers_native_address_bound(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking,
+    bound_origin_kind: u64,
+    bound_source_place: u64,
+    bound_is_native_enclosing_storage: bool,
+    bound_address_offset: u64,
+    bound_address_count: u64
+) -> bool {
+    let valid_call: bool = bound_origin_kind == CALL_ORIGIN_ARGUMENT && backing.has_native_operand && bound_is_native_enclosing_storage && backing.region_offset <= regions.length
+        && backing.region_count <= regions.length - backing.region_offset;
+    match valid_call {
+        false -> false,
+        true ->
+            covers_native_address_bound_step(
+                segment_pool,
+                regions,
+                backing.region_offset,
+                backing.region_count,
+                bound_source_place,
+                bound_address_offset,
+                bound_address_count,
+                0u64
+            )
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::inline_borrowed_input`.
+public machine inline_borrowed_input_owner(
+    segment_pool: @[BackingSegment],
+    backing: StorageBacking,
+    actual_root_place: u64,
+    actual_segment_offset: u64,
+    actual_segment_count: u64
+) -> u64 {
+    let matches_inline: bool = backing.has_subject && backing.subject_root_place == actual_root_place && segments_equal(
+        segment_pool,
+        backing.subject_segment_offset,
+        backing.subject_segment_count,
+        actual_segment_offset,
+        actual_segment_count
+    ) && !segments_contains_kind(segment_pool, backing.subject_segment_offset, backing.subject_segment_count, SEGMENT_REFERENT);
+    match matches_inline {
+        true -> backing.subject_owner_block,
+        false -> ABSENT_INDEX
+    }
+}
+
+machine no_runtime_or_referent_from_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    start_index: u64,
+    segment_count: u64
+) -> bool
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires start_index <= segment_count
+    terminates by segment_count - start_index
+{
+    match start_index < segment_count {
+        false -> true,
+        true -> {
+            let current_kind: u64 = segment_pool[segment_offset + start_index].segment_kind;
+            match current_kind == SEGMENT_RUNTIME_INDEX || current_kind == SEGMENT_REFERENT {
+                true -> false,
+                false -> no_runtime_or_referent_from_step(segment_pool, segment_offset, start_index + 1u64, segment_count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::current_subject_contains`.
+public machine current_subject_contains(
+    segment_pool: @[BackingSegment],
+    parent_backing: StorageBacking,
+    child_backing: StorageBacking,
+    crossed_entries: @[bool]
+) -> bool {
+    let subjects_match: bool = parent_backing.has_subject && child_backing.has_subject && parent_backing.subject_owner_block == child_backing.subject_owner_block
+        && parent_backing.subject_owner_block < crossed_entries.length && parent_backing.subject_root_place == child_backing.subject_root_place
+        && parent_backing.subject_segment_offset <= segment_pool.length && parent_backing.subject_segment_count <= segment_pool.length - parent_backing.subject_segment_offset
+        && child_backing.subject_segment_offset <= segment_pool.length && child_backing.subject_segment_count <= segment_pool.length - child_backing.subject_segment_offset;
+    match subjects_match {
+        false -> false,
+        true ->
+            match !crossed_entries[parent_backing.subject_owner_block] && segments_starts_with(
+                    segment_pool,
+                    child_backing.subject_segment_offset,
+                    child_backing.subject_segment_count,
+                    parent_backing.subject_segment_offset,
+                    parent_backing.subject_segment_count
+                ) {
+                false -> false,
+                true -> {
+                    let parent_skip: u64 = match parent_backing.subject_segment_count > 0u64 && parent_backing.subject_segment_offset < segment_pool.length {
+                        false -> 0u64,
+                        true ->
+                            match segment_pool[parent_backing.subject_segment_offset].segment_kind == SEGMENT_REFERENT {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    let child_skip: u64 = match child_backing.subject_segment_count > 0u64 && child_backing.subject_segment_offset < segment_pool.length {
+                        false -> 0u64,
+                        true ->
+                            match segment_pool[child_backing.subject_segment_offset].segment_kind == SEGMENT_REFERENT {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    no_runtime_or_referent_from_step(segment_pool, parent_backing.subject_segment_offset, parent_skip, parent_backing.subject_segment_count)
+                        && no_runtime_or_referent_from_step(segment_pool, child_backing.subject_segment_offset, child_skip, child_backing.subject_segment_count)
+                }
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::current_subject_strictly_contains`.
+public machine current_subject_strictly_contains(
+    segment_pool: @[BackingSegment],
+    parent_backing: StorageBacking,
+    child_backing: StorageBacking,
+    crossed_entries: @[bool]
+) -> bool {
+    current_subject_contains(segment_pool, parent_backing, child_backing, crossed_entries) && parent_backing.subject_segment_count < child_backing.subject_segment_count
+}
+
+machine next_runtime_index_position(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64,
+    start_index: u64
+) -> u64
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires start_index <= segment_count
+    ensures result >= start_index && result <= segment_count
+    terminates by segment_count - start_index
+{
+    match start_index < segment_count {
+        false -> segment_count,
+        true ->
+            match segment_pool[segment_offset + start_index].segment_kind == SEGMENT_RUNTIME_INDEX {
+                true -> start_index,
+                false -> next_runtime_index_position(segment_pool, segment_offset, segment_count, start_index + 1u64)
+            }
+    }
+}
+
+machine retains_runtime_indices_step(
+    segment_pool: @[BackingSegment],
+    address_offset: u64,
+    address_count: u64,
+    address_cursor: u64,
+    physical_offset: u64,
+    physical_count: u64,
+    physical_cursor: u64
+) -> bool
+    requires address_offset <= segment_pool.length && address_count <= segment_pool.length - address_offset
+    requires physical_offset <= segment_pool.length && physical_count <= segment_pool.length - physical_offset
+    requires address_cursor <= address_count && physical_cursor <= physical_count
+    terminates by address_count - address_cursor
+{
+    let next_address: u64 = next_runtime_index_position(segment_pool, address_offset, address_count, address_cursor);
+    let next_physical: u64 = next_runtime_index_position(segment_pool, physical_offset, physical_count, physical_cursor);
+    match next_address == address_count && next_physical == physical_count {
+        true -> true,
+        false ->
+            match next_address >= address_cursor && next_address < address_count && next_physical < physical_count {
+                false -> false,
+                true -> {
+                    let next_address_cursor: u64 = next_address + 1u64;
+                    let next_physical_cursor: u64 = next_physical + 1u64;
+                    match address_count - next_address_cursor < address_count - address_cursor && segment_pool[address_offset + next_address].payload == segment_pool[physical_offset + next_physical].payload {
+                        false -> false,
+                        true ->
+                            retains_runtime_indices_step(
+                                segment_pool,
+                                address_offset,
+                                address_count,
+                                next_address_cursor,
+                                physical_offset,
+                                physical_count,
+                                next_physical_cursor
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::retains_indices`.
+public machine region_retains_runtime_indices(
+    segment_pool: @[BackingSegment],
+    region: CapturedStorageRegion
+) -> bool {
+    let bounds_ok: bool = region.origin_kind == CALL_ORIGIN_ARGUMENT && region.origin_address_segment_offset <= segment_pool.length && region.origin_address_segment_count <= segment_pool.length - region.origin_address_segment_offset
+        && region.segment_offset <= segment_pool.length && region.segment_count <= segment_pool.length - region.segment_offset;
+    match bounds_ok {
+        false -> false,
+        true ->
+            retains_runtime_indices_step(
+                segment_pool,
+                region.origin_address_segment_offset,
+                region.origin_address_segment_count,
+                0u64,
+                region.segment_offset,
+                region.segment_count,
+                0u64
+            )
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::region_contains`.
+public machine captured_region_contains(
+    segment_pool: @[BackingSegment],
+    parent_region: CapturedStorageRegion,
+    child_region: CapturedStorageRegion,
+    comparison_mode: u64
+) -> bool {
+    match !parent_region.place_is_exact {
+        true ->
+            comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && !child_region.place_is_exact && child_region.native_storage == parent_region.native_storage
+                && child_region.root_place == parent_region.root_place && segments_equal(
+                segment_pool,
+                parent_region.segment_offset,
+                parent_region.segment_count,
+                child_region.segment_offset,
+                child_region.segment_count
+            ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
+        false -> {
+            let prefix_ok: bool = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
+                && child_region.root_place == parent_region.root_place && segments_starts_with(
+                segment_pool,
+                child_region.segment_offset,
+                child_region.segment_count,
+                parent_region.segment_offset,
+                parent_region.segment_count
+            );
+            match prefix_ok {
+                false -> false,
+                true ->
+                    match !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX) {
+                        true -> true,
+                        false ->
+                            match parent_region.index_can_change_on_reentry && comparison_mode == CAPTURE_COMPARE_INDEPENDENT {
+                                true -> false,
+                                false ->
+                                    match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_NONE {
+                                        true -> comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW,
+                                        false ->
+                                            match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
+                                                true ->
+                                                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && child_region.place_is_exact && !child_region.native_storage
+                                                        && child_region.origin_source_place == parent_region.root_place && !child_region.index_can_change_on_reentry
+                                                        && !child_region.origin_indirect && !segments_contains_kind(
+                                                        segment_pool,
+                                                        child_region.segment_offset,
+                                                        child_region.segment_count,
+                                                        SEGMENT_REFERENT
+                                                    ) && region_retains_runtime_indices(segment_pool, child_region),
+                                                false ->
+                                                    match parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
+                                                        true ->
+                                                            parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(
+                                                                segment_pool,
+                                                                parent_region
+                                                            ) && segments_starts_with(
+                                                                segment_pool,
+                                                                child_region.origin_address_segment_offset,
+                                                                child_region.origin_address_segment_count,
+                                                                parent_region.origin_address_segment_offset,
+                                                                parent_region.origin_address_segment_count
+                                                            ),
+                                                        false -> false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::same_single_region`.
+public machine same_single_region(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    left_backing: StorageBacking,
+    right_backing: StorageBacking
+) -> bool {
+    let valid_singles: bool = left_backing.region_count == 1u64 && right_backing.region_count == 1u64 && left_backing.region_offset < regions.length
+        && right_backing.region_offset < regions.length;
+    match valid_singles {
+        false -> false,
+        true -> {
+            let left_region: CapturedStorageRegion = regions[left_backing.region_offset];
+            let right_region: CapturedStorageRegion = regions[right_backing.region_offset];
+            let same_place: bool = left_region.place_is_exact && right_region.place_is_exact && left_region.native_storage == right_region.native_storage
+                && left_region.root_place == right_region.root_place && segments_equal(
+                segment_pool,
+                left_region.segment_offset,
+                left_region.segment_count,
+                right_region.segment_offset,
+                right_region.segment_count
+            );
+            match same_place {
+                false -> false,
+                true ->
+                    match !segments_contains_kind(segment_pool, left_region.segment_offset, left_region.segment_count, SEGMENT_RUNTIME_INDEX) {
+                        true -> true,
+                        false ->
+                            left_region.origin_kind == right_region.origin_kind && (left_region.origin_kind == CALL_ORIGIN_NONE || left_region.origin_identity == right_region.origin_identity)
+                                && captured_region_contains(segment_pool, left_region, right_region, CAPTURE_COMPARE_INDEPENDENT)
+                    }
+            }
+        }
+    }
+}
+
+machine any_region_non_exact_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> false,
+        true ->
+            match !regions[region_offset + step_index].place_is_exact {
+                true -> true,
+                false -> any_region_non_exact_step(regions, region_offset, region_count, step_index + 1u64)
+            }
+    }
+}
+
+machine all_pairs_region_contains_children_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_region: CapturedStorageRegion,
+    child_offset: u64,
+    child_count: u64,
+    comparison_mode: u64,
+    child_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires child_index <= child_count
+    terminates by child_count - child_index
+{
+    match child_index < child_count {
+        false -> true,
+        true ->
+            match captured_region_contains(segment_pool, parent_region, regions[child_offset + child_index], comparison_mode) {
+                false -> false,
+                true ->
+                    all_pairs_region_contains_children_step(
+                        segment_pool,
+                        regions,
+                        parent_region,
+                        child_offset,
+                        child_count,
+                        comparison_mode,
+                        child_index + 1u64
+                    )
+            }
+    }
+}
+
+machine all_pairs_region_contains_parents_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    child_offset: u64,
+    child_count: u64,
+    comparison_mode: u64,
+    parent_index: u64
+) -> bool
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires parent_index <= parent_count
+    terminates by parent_count - parent_index
+{
+    match parent_index < parent_count {
+        false -> true,
+        true ->
+            match all_pairs_region_contains_children_step(
+                    segment_pool,
+                    regions,
+                    regions[parent_offset + parent_index],
+                    child_offset,
+                    child_count,
+                    comparison_mode,
+                    0u64
+                ) {
+                false -> false,
+                true ->
+                    all_pairs_region_contains_parents_step(
+                        segment_pool,
+                        regions,
+                        parent_offset,
+                        parent_count,
+                        child_offset,
+                        child_count,
+                        comparison_mode,
+                        parent_index + 1u64
+                    )
+            }
+    }
+}
+
+machine deepest_region_index_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64,
+    best_index: u64
+) -> u64
+    requires region_count > 0u64 && region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count && best_index < region_count
+    ensures result < region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> best_index,
+        true -> {
+            let next_best: u64 = match regions[region_offset + step_index].segment_count > regions[region_offset + best_index].segment_count {
+                true -> step_index,
+                false -> best_index
+            };
+            deepest_region_index_step(regions, region_offset, region_count, step_index + 1u64, next_best)
+        }
+    }
+}
+
+machine all_parents_prefix_of_deepest_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    deepest_region: CapturedStorageRegion,
+    is_multi_family: bool,
+    step_index: u64
+) -> bool
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires step_index <= parent_count
+    terminates by parent_count - step_index
+{
+    match step_index < parent_count {
+        false -> true,
+        true -> {
+            let parent_region: CapturedStorageRegion = regions[parent_offset + step_index];
+            let parent_ok: bool = parent_region.native_storage == deepest_region.native_storage && parent_region.root_place == deepest_region.root_place
+                && segments_starts_with(
+                segment_pool,
+                deepest_region.segment_offset,
+                deepest_region.segment_count,
+                parent_region.segment_offset,
+                parent_region.segment_count
+            ) && (!is_multi_family || !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX));
+            match parent_ok {
+                false -> false,
+                true ->
+                    all_parents_prefix_of_deepest_step(segment_pool, regions, parent_offset, parent_count, deepest_region, is_multi_family, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_children_under_deepest_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    child_offset: u64,
+    child_count: u64,
+    deepest_region: CapturedStorageRegion,
+    step_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires step_index <= child_count
+    terminates by child_count - step_index
+{
+    match step_index < child_count {
+        false -> true,
+        true -> {
+            let child_region: CapturedStorageRegion = regions[child_offset + step_index];
+            let child_ok: bool = deepest_region.native_storage == child_region.native_storage && deepest_region.root_place == child_region.root_place
+                && segments_starts_with(
+                segment_pool,
+                child_region.segment_offset,
+                child_region.segment_count,
+                deepest_region.segment_offset,
+                deepest_region.segment_count
+            );
+            match child_ok {
+                false -> false,
+                true -> all_children_under_deepest_step(segment_pool, regions, child_offset, child_count, deepest_region, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::contains_regions`.
+public machine backing_contains_regions(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    selected_backing: StorageBacking,
+    comparison_mode: u64
+) -> bool {
+    let bounds_ok: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset < regions.length
+        && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset < regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
+    match bounds_ok {
+        false -> false,
+        true -> {
+            let has_non_exact: bool = any_region_non_exact_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64) || any_region_non_exact_step(
+                regions,
+                selected_backing.region_offset,
+                selected_backing.region_count,
+                0u64
+            );
+            match has_non_exact {
+                true ->
+                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && all_pairs_region_contains_parents_step(
+                        segment_pool,
+                        regions,
+                        parent_backing.region_offset,
+                        parent_backing.region_count,
+                        selected_backing.region_offset,
+                        selected_backing.region_count,
+                        comparison_mode,
+                        0u64
+                    ),
+                false -> {
+                    let deepest_index: u64 = deepest_region_index_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64, 0u64);
+                    let deepest_region: CapturedStorageRegion = regions[parent_backing.region_offset + deepest_index];
+                    let is_multi_family: bool = parent_backing.region_count > 1u64 || selected_backing.region_count > 1u64;
+                    let structural_ok: bool = all_parents_prefix_of_deepest_step(
+                        segment_pool,
+                        regions,
+                        parent_backing.region_offset,
+                        parent_backing.region_count,
+                        deepest_region,
+                        is_multi_family,
+                        0u64
+                    ) && all_children_under_deepest_step(
+                        segment_pool,
+                        regions,
+                        selected_backing.region_offset,
+                        selected_backing.region_count,
+                        deepest_region,
+                        0u64
+                    );
+                    match structural_ok {
+                        false -> false,
+                        true ->
+                            match !segments_contains_kind(segment_pool, deepest_region.segment_offset, deepest_region.segment_count, SEGMENT_RUNTIME_INDEX) {
+                                true -> true,
+                                false ->
+                                    match parent_backing.region_count == 1u64 && selected_backing.region_count == 1u64 {
+                                        false -> false,
+                                        true ->
+                                            captured_region_contains(
+                                                segment_pool,
+                                                regions[parent_backing.region_offset],
+                                                regions[selected_backing.region_offset],
+                                                comparison_mode
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::definitely_contains`.
+public machine backing_definitely_contains(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    selected_backing: StorageBacking
+) -> bool {
+    backing_contains_regions(segment_pool, regions, parent_backing, selected_backing, CAPTURE_COMPARE_INDEPENDENT)
+}
+
+machine max_segment_count_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64,
+    current_maximum: u64
+) -> u64
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> current_maximum,
+        true -> {
+            let segment_count: u64 = regions[region_offset + step_index].segment_count;
+            let next_maximum: u64 = match segment_count > current_maximum {
+                true -> segment_count,
+                false -> current_maximum
+            };
+            max_segment_count_step(regions, region_offset, region_count, step_index + 1u64, next_maximum)
+        }
+    }
+}
+
+machine min_segment_count_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    step_index: u64,
+    current_minimum: u64
+) -> u64
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> current_minimum,
+        true -> {
+            let segment_count: u64 = regions[region_offset + step_index].segment_count;
+            let next_minimum: u64 = match segment_count < current_minimum {
+                true -> segment_count,
+                false -> current_minimum
+            };
+            min_segment_count_step(regions, region_offset, region_count, step_index + 1u64, next_minimum)
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::strictly_contains`.
+public machine backing_strictly_contains(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    selected_backing: StorageBacking
+) -> bool {
+    let valid_bounds: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+        && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset <= regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
+    match valid_bounds && backing_definitely_contains(segment_pool, regions, parent_backing, selected_backing) {
+        false -> false,
+        true -> {
+            let parent_max: u64 = max_segment_count_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64, 0u64);
+            let child_min: u64 = min_segment_count_step(regions, selected_backing.region_offset, selected_backing.region_count, 0u64, ABSENT_INDEX);
+            parent_max < child_min
+        }
+    }
+}
+
+machine covers_whole_children_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_region: CapturedStorageRegion,
+    child_offset: u64,
+    child_count: u64,
+    step_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires step_index <= child_count
+    terminates by child_count - step_index
+{
+    match step_index < child_count {
+        false -> true,
+        true -> {
+            let child_region: CapturedStorageRegion = regions[child_offset + step_index];
+            let child_ok: bool = !child_region.native_storage && child_region.root_place == parent_region.root_place && segments_starts_with(
+                segment_pool,
+                child_region.segment_offset,
+                child_region.segment_count,
+                parent_region.segment_offset,
+                parent_region.segment_count
+            );
+            match child_ok {
+                false -> false,
+                true -> covers_whole_children_step(segment_pool, regions, parent_region, child_offset, child_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine covers_whole_parents_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    child_offset: u64,
+    child_count: u64,
+    step_index: u64
+) -> bool
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires step_index <= parent_count
+    terminates by parent_count - step_index
+{
+    match step_index < parent_count {
+        false -> true,
+        true -> {
+            let parent_region: CapturedStorageRegion = regions[parent_offset + step_index];
+            let parent_ok: bool = parent_region.place_is_exact && !parent_region.native_storage && parent_region.segment_offset <= segment_pool.length
+                && parent_region.segment_count <= segment_pool.length - parent_region.segment_offset && no_runtime_or_referent_from_step(
+                segment_pool,
+                parent_region.segment_offset,
+                0u64,
+                parent_region.segment_count
+            ) && covers_whole_children_step(segment_pool, regions, parent_region, child_offset, child_count, 0u64);
+            match parent_ok {
+                false -> false,
+                true -> covers_whole_parents_step(segment_pool, regions, parent_offset, parent_count, child_offset, child_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::covers_whole_storage`.
+public machine backing_covers_whole_storage(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    selected_backing: StorageBacking
+) -> bool {
+    match backing_definitely_contains(segment_pool, regions, parent_backing, selected_backing) {
+        true -> true,
+        false -> {
+            let bounds_ok: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+                && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset <= regions.length
+                && selected_backing.region_count <= regions.length - selected_backing.region_offset;
+            match bounds_ok {
+                false -> false,
+                true ->
+                    covers_whole_parents_step(
+                        segment_pool,
+                        regions,
+                        parent_backing.region_offset,
+                        parent_backing.region_count,
+                        selected_backing.region_offset,
+                        selected_backing.region_count,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+machine expanded_segment_match_step(
+    segment_pool: @[BackingSegment],
+    parent_offset: u64,
+    child_offset: u64,
+    segment_count: u64,
+    step_index: u64
+) -> bool
+    requires parent_offset <= segment_pool.length && segment_count <= segment_pool.length - parent_offset
+    requires child_offset <= segment_pool.length && segment_count <= segment_pool.length - child_offset
+    requires step_index <= segment_count
+    terminates by segment_count - step_index
+{
+    match step_index < segment_count {
+        false -> true,
+        true -> {
+            let parent_segment: BackingSegment = segment_pool[parent_offset + step_index];
+            let child_segment: BackingSegment = segment_pool[child_offset + step_index];
+            let exact_match: bool = parent_segment.segment_kind == child_segment.segment_kind && parent_segment.payload == child_segment.payload;
+            let refined_runtime: bool = parent_segment.segment_kind == SEGMENT_RUNTIME_INDEX && (child_segment.segment_kind == SEGMENT_FIXED_INDEX
+                || child_segment.segment_kind == SEGMENT_ANY_ELEMENT);
+            let refined_any_element: bool = parent_segment.segment_kind == SEGMENT_ANY_ELEMENT && (child_segment.segment_kind == SEGMENT_RUNTIME_INDEX
+                || child_segment.segment_kind == SEGMENT_FIXED_INDEX);
+            match exact_match || refined_runtime || refined_any_element {
+                false -> false,
+                true -> expanded_segment_match_step(segment_pool, parent_offset, child_offset, segment_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine expanded_indexed_child_matches(
+    segment_pool: @[BackingSegment],
+    parent_region: CapturedStorageRegion,
+    child_region: CapturedStorageRegion
+) -> bool {
+    let basic_ok: bool = parent_region.place_is_exact && (segments_contains_kind(
+        segment_pool,
+        parent_region.segment_offset,
+        parent_region.segment_count,
+        SEGMENT_RUNTIME_INDEX
+    ) || segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_ANY_ELEMENT)) && child_region.native_storage == parent_region.native_storage
+        && child_region.root_place == parent_region.root_place && child_region.segment_count >= parent_region.segment_count && parent_region.segment_offset <= segment_pool.length
+        && parent_region.segment_count <= segment_pool.length - parent_region.segment_offset && child_region.segment_offset <= segment_pool.length
+        && child_region.segment_count <= segment_pool.length - child_region.segment_offset && parent_region.segment_count <= segment_pool.length - child_region.segment_offset;
+    match basic_ok {
+        false -> false,
+        true -> expanded_segment_match_step(segment_pool, parent_region.segment_offset, child_region.segment_offset, parent_region.segment_count, 0u64)
+    }
+}
+
+machine expanded_indexed_children_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_region: CapturedStorageRegion,
+    child_offset: u64,
+    child_count: u64,
+    step_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires step_index <= child_count
+    terminates by child_count - step_index
+{
+    match step_index < child_count {
+        false -> true,
+        true ->
+            match expanded_indexed_child_matches(segment_pool, parent_region, regions[child_offset + step_index]) {
+                false -> false,
+                true -> expanded_indexed_children_step(segment_pool, regions, parent_region, child_offset, child_count, step_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::contains_expanded_indexed_reborrow`.
+public machine backing_contains_expanded_indexed_reborrow(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    child_backing: StorageBacking
+) -> bool {
+    let valid_bounds: bool = parent_backing.region_count == 1u64 && child_backing.region_count > 0u64 && parent_backing.region_offset < regions.length
+        && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
+    match valid_bounds {
+        false -> false,
+        true ->
+            expanded_indexed_children_step(
+                segment_pool,
+                regions,
+                regions[parent_backing.region_offset],
+                child_backing.region_offset,
+                child_backing.region_count,
+                0u64
+            )
+    }
+}
+
+machine any_owner_region_contains_child_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owner_offset: u64,
+    owner_count: u64,
+    child_region: CapturedStorageRegion,
+    step_index: u64
+) -> bool
+    requires owner_offset <= regions.length && owner_count <= regions.length - owner_offset
+    requires step_index <= owner_count
+    terminates by owner_count - step_index
+{
+    match step_index < owner_count {
+        false -> false,
+        true ->
+            match captured_region_contains(segment_pool, regions[owner_offset + step_index], child_region, CAPTURE_COMPARE_CHECKED_REBORROW) {
+                true -> true,
+                false -> any_owner_region_contains_child_step(segment_pool, regions, owner_offset, owner_count, child_region, step_index + 1u64)
+            }
+    }
+}
+
+machine owner_projects_child_region(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owner_backing: StorageBacking,
+    child_region: CapturedStorageRegion
+) -> bool {
+    let valid_owner: bool = owner_backing.region_offset <= regions.length && owner_backing.region_count <= regions.length - owner_backing.region_offset;
+    match valid_owner {
+        false -> false,
+        true ->
+            match any_owner_region_contains_child_step(segment_pool, regions, owner_backing.region_offset, owner_backing.region_count, child_region, 0u64) {
+                true -> true,
+                false ->
+                    match owner_backing.region_count == 1u64 && owner_backing.region_offset < regions.length && child_region.place_is_exact && child_region.origin_kind == CALL_ORIGIN_NONE {
+                        false -> false,
+                        true -> {
+                            let sole_parent: CapturedStorageRegion = regions[owner_backing.region_offset];
+                            sole_parent.origin_kind == CALL_ORIGIN_NONE && expanded_indexed_child_matches(segment_pool, sole_parent, child_region)
+                        }
+                    }
+            }
+    }
+}
+
+machine some_owner_projects_child_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owners: @[StorageBacking],
+    child_region: CapturedStorageRegion,
+    owner_index: u64
+) -> bool
+    requires owner_index <= owners.length
+    terminates by owners.length - owner_index
+{
+    match owner_index < owners.length {
+        false -> false,
+        true ->
+            match owner_projects_child_region(segment_pool, regions, owners[owner_index], child_region) {
+                true -> true,
+                false -> some_owner_projects_child_step(segment_pool, regions, owners, child_region, owner_index + 1u64)
+            }
+    }
+}
+
+machine all_children_projected_from_owners_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owners: @[StorageBacking],
+    child_offset: u64,
+    child_count: u64,
+    child_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires child_index <= child_count
+    terminates by child_count - child_index
+{
+    match child_index < child_count {
+        false -> true,
+        true ->
+            match some_owner_projects_child_step(segment_pool, regions, owners, regions[child_offset + child_index], 0u64) {
+                false -> false,
+                true -> all_children_projected_from_owners_step(segment_pool, regions, owners, child_offset, child_count, child_index + 1u64)
+            }
+    }
+}
+
+machine owner_projects_some_child_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owner_backing: StorageBacking,
+    child_offset: u64,
+    child_count: u64,
+    child_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires child_index <= child_count
+    terminates by child_count - child_index
+{
+    match child_index < child_count {
+        false -> false,
+        true ->
+            match owner_projects_child_region(segment_pool, regions, owner_backing, regions[child_offset + child_index]) {
+                true -> true,
+                false -> owner_projects_some_child_step(segment_pool, regions, owner_backing, child_offset, child_count, child_index + 1u64)
+            }
+    }
+}
+
+machine all_owners_project_some_child_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    owners: @[StorageBacking],
+    child_offset: u64,
+    child_count: u64,
+    owner_index: u64
+) -> bool
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires owner_index <= owners.length
+    terminates by owners.length - owner_index
+{
+    match owner_index < owners.length {
+        false -> true,
+        true ->
+            match owner_projects_some_child_step(segment_pool, regions, owners[owner_index], child_offset, child_count, 0u64) {
+                false -> false,
+                true -> all_owners_project_some_child_step(segment_pool, regions, owners, child_offset, child_count, owner_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::projections_from`.
+public machine backing_projections_from_owners(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    child_backing: StorageBacking,
+    owners: @[StorageBacking]
+) -> bool {
+    let bounds_ok: bool = child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
+    match bounds_ok {
+        false -> false,
+        true ->
+            all_children_projected_from_owners_step(segment_pool, regions, owners, child_backing.region_offset, child_backing.region_count, 0u64)
+                && all_owners_project_some_child_step(segment_pool, regions, owners, child_backing.region_offset, child_backing.region_count, 0u64)
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::contains_reborrow`.
+public machine backing_contains_reborrow(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    child_backing: StorageBacking
+) -> bool {
+    match backing_contains_regions(segment_pool, regions, parent_backing, child_backing, CAPTURE_COMPARE_CHECKED_REBORROW) {
+        true -> true,
+        false ->
+            match backing_contains_expanded_indexed_reborrow(segment_pool, regions, parent_backing, child_backing) {
+                true -> true,
+                false ->
+                    match parent_backing.region_count > 1u64 && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset {
+                        false -> false,
+                        true -> {
+                            let single_owner: [StorageBacking; 1] = [parent_backing];
+                            backing_projections_from_owners(segment_pool, regions, child_backing, @single_owner[..])
+                        }
+                    }
+            }
+    }
+}
+
+machine collect_fixed_array_element_mask_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    child_region: CapturedStorageRegion,
+    array_length: u64,
+    parent_index: u64,
+    covered_mask: u64
+) -> u64
+    requires array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires parent_index <= parent_count
+    terminates by parent_count - parent_index
+{
+    match parent_index < parent_count {
+        false -> covered_mask,
+        true -> {
+            let parent_region: CapturedStorageRegion = regions[parent_offset + parent_index];
+            let next_mask: u64 = match parent_region.place_is_exact && parent_region.native_storage == child_region.native_storage && parent_region.root_place == child_region.root_place
+                    && parent_region.segment_count > 0u64 && parent_region.segment_count - 1u64 == child_region.segment_count && parent_region.segment_offset <= segment_pool.length
+                    && parent_region.segment_count <= segment_pool.length - parent_region.segment_offset && child_region.segment_count < segment_pool.length - parent_region.segment_offset {
+                false -> covered_mask,
+                true ->
+                    match segments_starts_with(
+                            segment_pool,
+                            parent_region.segment_offset,
+                            parent_region.segment_count,
+                            child_region.segment_offset,
+                            child_region.segment_count
+                        ) {
+                        false -> covered_mask,
+                        true -> {
+                            let element_segment: BackingSegment = segment_pool[parent_region.segment_offset + child_region.segment_count];
+                            match element_segment.segment_kind == SEGMENT_FIXED_INDEX && element_segment.payload < array_length {
+                                true -> covered_mask | (1u64 << element_segment.payload),
+                                false -> covered_mask
+                            }
+                        }
+                    }
+            };
+            collect_fixed_array_element_mask_step(
+                segment_pool,
+                regions,
+                parent_offset,
+                parent_count,
+                child_region,
+                array_length,
+                parent_index + 1u64,
+                next_mask
+            )
+        }
+    }
+}
+
+machine covers_complete_fixed_array_children_step(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    child_offset: u64,
+    child_count: u64,
+    child_fixed_array_lengths: @[u64],
+    child_index: u64
+) -> bool
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires child_offset <= regions.length && child_count <= regions.length - child_offset
+    requires child_count <= child_fixed_array_lengths.length
+    requires child_index <= child_count
+    terminates by child_count - child_index
+{
+    match child_index < child_count {
+        false -> true,
+        true -> {
+            let child_region: CapturedStorageRegion = regions[child_offset + child_index];
+            match any_owner_region_contains_child_step(segment_pool, regions, parent_offset, parent_count, child_region, 0u64) {
+                true ->
+                    covers_complete_fixed_array_children_step(
+                        segment_pool,
+                        regions,
+                        parent_offset,
+                        parent_count,
+                        child_offset,
+                        child_count,
+                        child_fixed_array_lengths,
+                        child_index + 1u64
+                    ),
+                false -> {
+                    let array_length: u64 = child_fixed_array_lengths[child_index];
+                    let eligible_array: bool = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS && parent_count >= array_length
+                        && !segments_contains_kind(segment_pool, child_region.segment_offset, child_region.segment_count, SEGMENT_RUNTIME_INDEX);
+                    match eligible_array {
+                        false -> false,
+                        true -> {
+                            let covered_mask: u64 = collect_fixed_array_element_mask_step(
+                                segment_pool,
+                                regions,
+                                parent_offset,
+                                parent_count,
+                                child_region,
+                                array_length,
+                                0u64,
+                                0u64
+                            );
+                            let full_mask: u64 = match array_length == MAX_EXPANDED_FIXED_ARRAY_ELEMENTS {
+                                true -> ABSENT_INDEX,
+                                false -> {
+                                    let shifted_bit: u64 = 1u64 << array_length;
+                                    match shifted_bit > 0u64 {
+                                        true -> shifted_bit - 1u64,
+                                        false -> 0u64
+                                    }
+                                }
+                            };
+                            match covered_mask == full_mask {
+                                false -> false,
+                                true ->
+                                    covers_complete_fixed_array_children_step(
+                                        segment_pool,
+                                        regions,
+                                        parent_offset,
+                                        parent_count,
+                                        child_offset,
+                                        child_count,
+                                        child_fixed_array_lengths,
+                                        child_index + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::covers_complete_fixed_array_reborrow` (for arrays up to 64 elements).
+// `child_fixed_array_lengths[i]` holds the literal fixed-array length of `child_backing`'s i-th region, or 0 if not a fixed array.
+public machine covers_complete_fixed_array_reborrow(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    child_backing: StorageBacking,
+    child_fixed_array_lengths: @[u64]
+) -> bool {
+    let bounds_ok: bool = parent_backing.region_count > 0u64 && child_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+        && parent_backing.region_count <= regions.length - parent_backing.region_offset && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset
+        && child_backing.region_count <= child_fixed_array_lengths.length;
+    match bounds_ok {
+        false -> false,
+        true ->
+            covers_complete_fixed_array_children_step(
+                segment_pool,
+                regions,
+                parent_backing.region_offset,
+                parent_backing.region_count,
+                child_backing.region_offset,
+                child_backing.region_count,
+                child_fixed_array_lengths,
+                0u64
+            )
+    }
+}
+
+machine all_access_formation_step(
+    regions: @[CapturedStorageRegion],
+    region_offset: u64,
+    region_count: u64,
+    machine_id: u64,
+    operation_id: u64,
+    step_index: u64
+) -> bool
+    requires region_offset <= regions.length && region_count <= regions.length - region_offset
+    requires step_index <= region_count
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> true,
+        true -> {
+            let current_region: CapturedStorageRegion = regions[region_offset + step_index];
+            match current_region.origin_kind == CALL_ORIGIN_ACCESS_FORMATION && current_region.origin_machine_id == machine_id && current_region.origin_operation_id == operation_id {
+                false -> false,
+                true -> all_access_formation_step(regions, region_offset, region_count, machine_id, operation_id, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::is_access_formation_of`.
+public machine is_access_formation_of(
+    regions: @[CapturedStorageRegion],
+    backing: StorageBacking,
+    machine_id: u64,
+    operation_id: u64
+) -> bool {
+    match backing.region_count > 0u64 && backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
+        false -> false,
+        true -> all_access_formation_step(regions, backing.region_offset, backing.region_count, machine_id, operation_id, 0u64)
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::relative_suffix`.
+public machine relative_suffix_range(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_backing: StorageBacking,
+    selected_backing: StorageBacking,
+    crossed_entries: @[bool]
+) -> RelativeSuffixResult {
+    let empty_suffix: RelativeSuffixResult = RelativeSuffixResult { found: false, suffix_offset: 0u64, suffix_count: 0u64 };
+    match current_subject_contains(segment_pool, parent_backing, selected_backing, crossed_entries) {
+        true ->
+            match parent_backing.subject_segment_count <= selected_backing.subject_segment_count && selected_backing.subject_segment_offset <= segment_pool.length
+                    && selected_backing.subject_segment_count <= segment_pool.length - selected_backing.subject_segment_offset {
+                false -> empty_suffix,
+                true ->
+                    RelativeSuffixResult {
+                        found: true,
+                        suffix_offset: selected_backing.subject_segment_offset + parent_backing.subject_segment_count,
+                        suffix_count: selected_backing.subject_segment_count - parent_backing.subject_segment_count
+                    }
+            },
+        false ->
+            match backing_definitely_contains(segment_pool, regions, parent_backing, selected_backing) && parent_backing.region_count == 1u64
+                    && selected_backing.region_count == 1u64 && parent_backing.region_offset < regions.length && selected_backing.region_offset < regions.length {
+                false -> empty_suffix,
+                true -> {
+                    let parent_region: CapturedStorageRegion = regions[parent_backing.region_offset];
+                    let child_region: CapturedStorageRegion = regions[selected_backing.region_offset];
+                    match parent_region.segment_count <= child_region.segment_count && child_region.segment_offset <= segment_pool.length && child_region.segment_count <= segment_pool.length - child_region.segment_offset {
+                        false -> empty_suffix,
+                        true ->
+                            RelativeSuffixResult {
+                                found: true,
+                                suffix_offset: child_region.segment_offset + parent_region.segment_count,
+                                suffix_count: child_region.segment_count - parent_region.segment_count
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::only_carrier_above_referent` per overlapping pair.
+public machine only_carrier_above_referent_pair(
+    segment_pool: @[BackingSegment],
+    carrier_offset: u64,
+    carrier_count: u64,
+    target_offset: u64,
+    target_count: u64
+) -> bool {
+    match carrier_count < target_count && carrier_offset <= segment_pool.length && carrier_count <= segment_pool.length - carrier_offset && target_offset <= segment_pool.length
+            && target_count <= segment_pool.length - target_offset {
+        false -> false,
+        true ->
+            !segments_contains_kind(segment_pool, carrier_offset, carrier_count, SEGMENT_REPRESENTATION_VIEW) && segments_contains_kind(
+                segment_pool,
+                target_offset + carrier_count,
+                target_count - carrier_count,
+                SEGMENT_REFERENT
+            )
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::optional_backing` dispatch and subject-owner selection.
+// `observed_family_status`: 0 = Ok(Some), 1 = Ok(None), 2 = Err.
+public machine resolve_optional_backing_route(
+    input: OptionalBackingRouteInput
+) -> OptionalBackingRouteResult {
+    let no_owner: u64 = 0u64;
+    match !input.is_borrowed_arrival && !input.has_referent_segment {
+        true -> OptionalBackingRouteResult {
+                route_kind: BACKING_ROUTE_DIRECT,
+                has_subject_owner: false,
+                subject_owner_block: no_owner
+            },
+        false ->
+            match input.suffix_has_referent_segment {
+                true ->
+                    match input.selected_elements_expandable {
+                        true ->
+                            OptionalBackingRouteResult {
+                                route_kind: BACKING_ROUTE_EXPAND_SELECTED_ELEMENTS,
+                                has_subject_owner: false,
+                                subject_owner_block: no_owner
+                            },
+                        false ->
+                            OptionalBackingRouteResult {
+                                route_kind: BACKING_ROUTE_ERR_UNSUPPORTED,
+                                has_subject_owner: false,
+                                subject_owner_block: no_owner
+                            }
+                    },
+                false ->
+                    match input.observed_family_status == 1u64 {
+                        true -> OptionalBackingRouteResult {
+                                route_kind: BACKING_ROUTE_INACTIVE_NONE,
+                                has_subject_owner: false,
+                                subject_owner_block: no_owner
+                            },
+                        false ->
+                            match input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin {
+                                true ->
+                                    match (!input.has_referent_segment && input.has_local_native_slice) || input.has_native_referent_fallback {
+                                        true ->
+                                            OptionalBackingRouteResult {
+                                                route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
+                                                has_subject_owner: false,
+                                                subject_owner_block: no_owner
+                                            },
+                                        false ->
+                                            OptionalBackingRouteResult {
+                                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                                                has_subject_owner: false,
+                                                subject_owner_block: no_owner
+                                            }
+                                    },
+                                false -> {
+                                    let resolved_via_call_write_fallback: bool = input.observed_family_status == 2u64 && input.is_call_write && (input.has_local_call_write_origins
+                                        || input.has_provider_write_footprint);
+                                    match input.observed_family_status == 2u64 && !resolved_via_call_write_fallback {
+                                        true ->
+                                            match input.has_native_referent_fallback {
+                                                true ->
+                                                    OptionalBackingRouteResult {
+                                                        route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
+                                                        has_subject_owner: false,
+                                                        subject_owner_block: no_owner
+                                                    },
+                                                false ->
+                                                    OptionalBackingRouteResult {
+                                                        route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                                                        has_subject_owner: false,
+                                                        subject_owner_block: no_owner
+                                                    }
+                                            },
+                                        false -> {
+                                            let borrowed_owner: bool = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
+                                            let leading_referent_owner: bool = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
+                                            let route_kind: u64 = match resolved_via_call_write_fallback {
+                                                true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
+                                                false -> BACKING_ROUTE_CAPTURED_FAMILY
+                                            };
+                                            OptionalBackingRouteResult {
+                                                route_kind: route_kind,
+                                                has_subject_owner: borrowed_owner || leading_referent_owner,
+                                                subject_owner_block: match borrowed_owner {
+                                                    true -> input.block_parameter_owner,
+                                                    false ->
+                                                        match leading_referent_owner {
+                                                            true -> input.query_block_id,
+                                                            false -> no_owner
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::captured_backing` per-origin classification.
+public machine classify_captured_backing_region(
+    input: CapturedRegionBuildInput
+) -> CapturedRegionBuildResult {
+    match !input.origin_is_argument || input.retained_path_error_fatal {
+        true -> CapturedRegionBuildResult {
+                classification: CAPTURED_REGION_ERR_FOREIGN,
+                place_is_exact: false,
+                index_can_change_on_reentry: false
+            },
+        false ->
+            match input.has_fixed_array_cell {
+                true ->
+                    CapturedRegionBuildResult {
+                        classification: CAPTURED_REGION_EXACT_FIXED_CELL,
+                        place_is_exact: true,
+                        index_can_change_on_reentry: input.any_index_capture_in_cycle_non_parameter
+                    },
+                false ->
+                    match input.retained_path_valid {
+                        true ->
+                            CapturedRegionBuildResult {
+                                classification: CAPTURED_REGION_EXACT_RETAINED,
+                                place_is_exact: true,
+                                index_can_change_on_reentry: input.any_index_capture_in_cycle_non_parameter
+                            },
+                        false ->
+                            match input.has_enclosing_storage {
+                                true ->
+                                    CapturedRegionBuildResult {
+                                        classification: CAPTURED_REGION_NON_EXACT_ENCLOSING,
+                                        place_is_exact: false,
+                                        index_can_change_on_reentry: input.any_index_capture_in_cycle_non_parameter
+                                    },
+                                false ->
+                                    match input.has_stripped_reference_origin_path {
+                                        true ->
+                                            CapturedRegionBuildResult {
+                                                classification: CAPTURED_REGION_NON_EXACT_STRIPPED_ORIGIN,
+                                                place_is_exact: false,
+                                                index_can_change_on_reentry: input.any_index_capture_in_cycle_non_parameter
+                                            },
+                                        false ->
+                                            CapturedRegionBuildResult {
+                                                classification: CAPTURED_REGION_ERR_FOREIGN,
+                                                place_is_exact: false,
+                                                index_can_change_on_reentry: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::borrowed_transfer_depth`.
+public machine resolve_borrowed_transfer_depth(
+    input: BorrowedTransferDepthInput
+) -> u64 {
+    let eligible: bool = input.has_subject && input.region_count == 1u64 && input.region_place_is_exact && input.subject_owner_block == input.query_block_id
+        && input.subject_matches_original && input.original_root_is_readable_borrow && !input.original_matches_backing_place && input.origin_is_direct_unwindowed_root_argument
+        && input.copied_and_destination_same_typed_shape && input.prefix_is_static_inline && input.logical_and_physical_owner_same_typed_shape
+        && input.leaf_shape_is_scalar_over_fixed_arrays && input.all_runtime_selectors_defined_at_current_block;
+    match eligible {
+        true -> input.original_segment_count,
+        false -> 0u64
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::selected_payload_cell_family`.
+public machine selected_payload_cell_family_matches(
+    input: SelectedPayloadCellFamilyInput
+) -> bool {
+    input.parent_region_count == 1u64 && input.child_region_count == 1u64 && input.parent_place_is_exact && input.child_place_is_exact && input.child_ends_with_case_and_field
+        && input.selected_case_matches && input.same_root && input.same_cell_prefix_length && input.origins_compatible_static_direct && input.segments_match_with_at_least_one_index
+        && input.parent_and_child_same_sum_type && input.sum_case_contains_scalar_field
+}
+
+// 1:1 port of `backing.rs::Storage::stored_scalar_suffix`.
+public machine stored_scalar_suffix_admitted(
+    input: StoredScalarSuffixInput
+) -> bool {
+    input.stored_is_value && input.parent_region_count == 1u64 && input.child_region_count == 1u64 && input.parent_place_is_exact && input.child_place_is_exact
+        && input.same_root && input.child_starts_with_parent && input.parent_has_runtime_index && input.origins_compatible && input.has_trace_used_point
+        && input.all_owners_dominate_store_and_use && input.all_owners_uncrossed && !(input.compares_capture_to_direct && input.any_owner_in_cycle)
+}
+
+// 1:1 port of `backing.rs::Storage::array_window_and_element`.
+public machine resolve_array_window_and_element(
+    input: ArrayWindowAndElementInput
+) -> ArrayWindowAndElementResult {
+    let guards_ok: bool = input.written_region_count == 1u64 && input.watched_region_count == 1u64 && !input.written_has_native_operand && !input.watched_has_native_operand
+        && !input.written_native_storage && !input.watched_native_storage && input.watched_place_is_exact && !input.written_index_can_change_on_reentry
+        && !input.watched_index_can_change_on_reentry && input.written_referent_count <= 1u64 && input.watched_tail_is_index_selector && input.watched_prefix_is_static_inline
+        && input.same_root_and_prefix && input.has_bounds_and_capture && (!input.captured_block_in_cycle || input.captured_point_dominates_comparison);
+    match guards_ok {
+        false -> ArrayWindowAndElementResult { matched: false, compare_at_capture_point: false },
+        true ->
+            ArrayWindowAndElementResult {
+                matched: true,
+                compare_at_capture_point: input.uses_collection_formation_window && input.formation_point_equals_query_point
+            }
+    }
+}
+
+// 1:1 port of `backing.rs::Storage::fixed_array_cell` admission predicate.
+public machine fixed_array_cell_admitted(
+    is_native_enclosing_storage: bool,
+    has_fixed_storage_path: bool,
+    tail_is_fixed_index: bool,
+    prefix_is_static_inline: bool,
+    array_is_literal_fixed_array: bool,
+    element_position: u64,
+    array_length: u64
+) -> bool {
+    !is_native_enclosing_storage && has_fixed_storage_path && tail_is_fixed_index && prefix_is_static_inline && array_is_literal_fixed_array && element_position < array_length
+}
+
+// 1:1 port of `backing.rs::Storage::selected_reference_elements` and `descriptor_locations` expansion cap.
+public machine fixed_array_expansion_within_cap(
+    existing_expanded_count: u64,
+    pending_count: u64,
+    array_length: u64
+) -> bool {
+    let valid_array: bool = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS;
+    match valid_array {
+        false -> false,
+        true -> {
+            let total_after_expansion: u64 = saturating_add_u64(saturating_add_u64(existing_expanded_count, pending_count), array_length);
+            total_after_expansion <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: View Payload Projection Rules (`view_payloads.rs`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `view_payloads.rs::Storage::incoming_view_backing`.
+public machine classify_incoming_view_backing(
+    input: IncomingViewBackingInput
+) -> u64 {
+    match input.query_succeeded {
+        true ->
+            match input.query_has_exact_location {
+                true ->
+                    match input.descriptor_path_valid {
+                        true -> INCOMING_VIEW_RESULT_EXACT,
+                        false -> INCOMING_VIEW_RESULT_FOREIGN
+                    },
+                false ->
+                    match input.generalized_shape_valid {
+                        true -> INCOMING_VIEW_RESULT_GENERALIZED_ELEMENT,
+                        false -> INCOMING_VIEW_RESULT_FOREIGN
+                    }
+            },
+        false -> {
+            let has_slot_fallback: bool = (input.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT || input.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS)
+                && input.query_has_exact_location;
+            match has_slot_fallback && input.root_is_parameter && input.descriptor_path_valid && input.fallback_tip_is_reference {
+                true -> INCOMING_VIEW_RESULT_PARAMETER_REFERENCE_FALLBACK,
+                false -> INCOMING_VIEW_RESULT_FOREIGN
+            }
+        }
+    }
+}
+
+// 1:1 port of `view_payloads.rs::push_backing` kind classification.
+public machine classify_payload_backing_kind(
+    from_access_view: bool,
+    shape_is_typed: bool,
+    is_view_descriptor: bool,
+    is_bounded_owned_bytes: bool
+) -> u64 {
+    match from_access_view {
+        true -> PAYLOAD_BACKING_INCOMING_VIEW,
+        false ->
+            match shape_is_typed && (is_view_descriptor || is_bounded_owned_bytes) {
+                true -> PAYLOAD_BACKING_INCOMING_VIEW,
+                false -> PAYLOAD_BACKING_INLINE
+            }
+    }
+}
+
+machine payload_backing_exists_step(
+    output_backings: @[ResolvedPayloadBacking],
+    written_count: u64,
+    backing_kind: u64,
+    place_id: u64,
+    step_index: u64
+) -> bool
+    requires written_count <= output_backings.length && step_index <= written_count
+    terminates by written_count - step_index
+{
+    match step_index < written_count {
+        false -> false,
+        true -> {
+            let existing: ResolvedPayloadBacking = output_backings[step_index];
+            match existing.backing_kind == backing_kind && existing.place_id == place_id {
+                true -> true,
+                false -> payload_backing_exists_step(output_backings, written_count, backing_kind, place_id, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_unique_payload_backing(
+    output_backings: @mutable [ResolvedPayloadBacking],
+    written_count: u64,
+    backing_kind: u64,
+    place_id: u64
+) -> PayloadBackingResolutionResult
+    requires written_count <= output_backings.length
+    ensures result.backing_count <= output_backings.length
+{
+    match payload_backing_exists_step(output_backings, written_count, backing_kind, place_id, 0u64) {
+        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+        false ->
+            match written_count < output_backings.length {
+                false -> PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                        backing_count: written_count
+                    },
+                true -> {
+                    output_backings[written_count] = ResolvedPayloadBacking { backing_kind: backing_kind, place_id: place_id };
+                    PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_OK,
+                        backing_count: written_count + 1u64
+                    }
+                }
+            }
+    }
+}
+
+machine append_region_backings_step(
+    region_descriptors: @[PayloadRegionDescriptor],
+    region_start: u64,
+    region_count: u64,
+    step_index: u64,
+    from_access_view: bool,
+    output_backings: @mutable [ResolvedPayloadBacking],
+    written_count: u64
+) -> PayloadBackingResolutionResult
+    requires region_start <= region_descriptors.length && region_count <= region_descriptors.length - region_start
+    requires step_index <= region_count && written_count <= output_backings.length
+    ensures result.backing_count <= output_backings.length
+    terminates by region_count - step_index
+{
+    match step_index < region_count {
+        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+        true -> {
+            let descriptor: PayloadRegionDescriptor = region_descriptors[region_start + step_index];
+            let backing_kind: u64 = classify_payload_backing_kind(
+                from_access_view,
+                descriptor.shape_is_typed,
+                descriptor.is_view_descriptor,
+                descriptor.is_bounded_owned_bytes
+            );
+            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(output_backings, written_count, backing_kind, descriptor.place_id);
+            match inserted.status == PAYLOAD_STATUS_OK {
+                false -> inserted,
+                true ->
+                    append_region_backings_step(
+                        region_descriptors,
+                        region_start,
+                        region_count,
+                        step_index + 1u64,
+                        from_access_view,
+                        output_backings,
+                        inserted.backing_count
+                    )
+            }
+        }
+    }
+}
+
+machine enqueue_provider_debts_step(
+    debt_origin_indices: @[u64],
+    debt_start: u64,
+    debt_count: u64,
+    step_index: u64,
+    origin_node_count: u64,
+    next_access_view: bool,
+    worklist: @mutable [PayloadWorkItem],
+    worklist_count: u64
+) -> PayloadBackingResolutionResult
+    requires debt_start <= debt_origin_indices.length && debt_count <= debt_origin_indices.length - debt_start
+    requires step_index <= debt_count && worklist_count <= worklist.length
+    ensures result.backing_count <= worklist.length
+    terminates by debt_count - step_index
+{
+    match step_index < debt_count {
+        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: worklist_count },
+        true -> {
+            let next_origin_index: u64 = debt_origin_indices[debt_start + step_index];
+            match next_origin_index < origin_node_count {
+                false -> PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_FOREIGN,
+                        backing_count: worklist_count
+                    },
+                true ->
+                    match worklist_count < worklist.length {
+                        false -> PayloadBackingResolutionResult {
+                                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                                backing_count: worklist_count
+                            },
+                        true -> {
+                            worklist[worklist_count] = PayloadWorkItem {
+                                origin_index: next_origin_index,
+                                from_access_view: next_access_view
+                            };
+                            enqueue_provider_debts_step(
+                                debt_origin_indices,
+                                debt_start,
+                                debt_count,
+                                step_index + 1u64,
+                                origin_node_count,
+                                next_access_view,
+                                worklist,
+                                worklist_count + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine seed_initial_origins_step(
+    initial_origin_indices: @[u64],
+    origin_node_count: u64,
+    step_index: u64,
+    worklist: @mutable [PayloadWorkItem],
+    worklist_count: u64
+) -> PayloadBackingResolutionResult
+    requires step_index <= initial_origin_indices.length && worklist_count <= worklist.length
+    ensures result.backing_count <= worklist.length
+    terminates by initial_origin_indices.length - step_index
+{
+    match step_index < initial_origin_indices.length {
+        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: worklist_count },
+        true -> {
+            let origin_index: u64 = initial_origin_indices[step_index];
+            match origin_index < origin_node_count {
+                false -> PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_FOREIGN,
+                        backing_count: worklist_count
+                    },
+                true ->
+                    match worklist_count < worklist.length {
+                        false -> PayloadBackingResolutionResult {
+                                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                                backing_count: worklist_count
+                            },
+                        true -> {
+                            worklist[worklist_count] = PayloadWorkItem { origin_index: origin_index, from_access_view: false };
+                            seed_initial_origins_step(initial_origin_indices, origin_node_count, step_index + 1u64, worklist, worklist_count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine payload_backings_worklist_step(
+    descriptor_place_id: u64,
+    origin_nodes: @[PayloadOriginNode],
+    region_descriptors: @[PayloadRegionDescriptor],
+    debt_origin_indices: @[u64],
+    worklist: @mutable [PayloadWorkItem],
+    worklist_count: u64,
+    output_backings: @mutable [ResolvedPayloadBacking],
+    written_count: u64,
+    steps_remaining: u64
+) -> PayloadBackingResolutionResult
+    requires worklist_count <= worklist.length && written_count <= output_backings.length
+    ensures result.backing_count <= output_backings.length
+    terminates by steps_remaining
+{
+    match worklist_count == 0u64 {
+        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                        backing_count: written_count
+                    },
+                false -> {
+                    let top_index: u64 = worklist_count - 1u64;
+                    let current_item: PayloadWorkItem = worklist[top_index];
+                    match current_item.origin_index < origin_nodes.length {
+                        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
+                        true -> {
+                            let origin_node: PayloadOriginNode = origin_nodes[current_item.origin_index];
+                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_INVOCATION {
+                                true -> PayloadBackingResolutionResult {
+                                        status: PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL,
+                                        backing_count: written_count
+                                    },
+                                false ->
+                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_EMPTY || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_LITERAL {
+                                        true ->
+                                            payload_backings_worklist_step(
+                                                descriptor_place_id,
+                                                origin_nodes,
+                                                region_descriptors,
+                                                debt_origin_indices,
+                                                worklist,
+                                                top_index,
+                                                output_backings,
+                                                written_count,
+                                                steps_remaining - 1u64
+                                            ),
+                                        false ->
+                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_PROVIDER {
+                                                true ->
+                                                    match origin_node.provider_debt_start <= debt_origin_indices.length && origin_node.provider_debt_count <= debt_origin_indices.length - origin_node.provider_debt_start {
+                                                        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
+                                                        true -> {
+                                                            let next_access_view: bool = current_item.from_access_view || origin_node.provider_is_access_view;
+                                                            let enqueued: PayloadBackingResolutionResult = enqueue_provider_debts_step(
+                                                                debt_origin_indices,
+                                                                origin_node.provider_debt_start,
+                                                                origin_node.provider_debt_count,
+                                                                0u64,
+                                                                origin_nodes.length,
+                                                                next_access_view,
+                                                                worklist,
+                                                                top_index
+                                                            );
+                                                            match enqueued.status == PAYLOAD_STATUS_OK {
+                                                                false ->
+                                                                    PayloadBackingResolutionResult { status: enqueued.status, backing_count: written_count },
+                                                                true ->
+                                                                    payload_backings_worklist_step(
+                                                                        descriptor_place_id,
+                                                                        origin_nodes,
+                                                                        region_descriptors,
+                                                                        debt_origin_indices,
+                                                                        worklist,
+                                                                        enqueued.backing_count,
+                                                                        output_backings,
+                                                                        written_count,
+                                                                        steps_remaining - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_OWNER_BACKING || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT
+                                                            || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS {
+                                                        true ->
+                                                            match origin_node.incoming_view_valid {
+                                                                false ->
+                                                                    PayloadBackingResolutionResult {
+                                                                        status: PAYLOAD_STATUS_FOREIGN,
+                                                                        backing_count: written_count
+                                                                    },
+                                                                true -> {
+                                                                    let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                                                                        output_backings,
+                                                                        written_count,
+                                                                        PAYLOAD_BACKING_INCOMING_VIEW,
+                                                                        origin_node.incoming_view_place_id
+                                                                    );
+                                                                    match inserted.status == PAYLOAD_STATUS_OK {
+                                                                        false -> inserted,
+                                                                        true ->
+                                                                            payload_backings_worklist_step(
+                                                                                descriptor_place_id,
+                                                                                origin_nodes,
+                                                                                region_descriptors,
+                                                                                debt_origin_indices,
+                                                                                worklist,
+                                                                                top_index,
+                                                                                output_backings,
+                                                                                inserted.backing_count,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ARGUMENT {
+                                                                true ->
+                                                                    match origin_node.has_enclosing_storage {
+                                                                        true -> {
+                                                                            let backing_kind: u64 = classify_payload_backing_kind(
+                                                                                current_item.from_access_view,
+                                                                                origin_node.backing_shape_is_typed,
+                                                                                origin_node.backing_is_view_descriptor,
+                                                                                origin_node.backing_is_bounded_owned_bytes
+                                                                            );
+                                                                            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                                                                                output_backings,
+                                                                                written_count,
+                                                                                backing_kind,
+                                                                                origin_node.enclosing_place_id
+                                                                            );
+                                                                            match inserted.status == PAYLOAD_STATUS_OK {
+                                                                                false -> inserted,
+                                                                                true ->
+                                                                                    payload_backings_worklist_step(
+                                                                                        descriptor_place_id,
+                                                                                        origin_nodes,
+                                                                                        region_descriptors,
+                                                                                        debt_origin_indices,
+                                                                                        worklist,
+                                                                                        top_index,
+                                                                                        output_backings,
+                                                                                        inserted.backing_count,
+                                                                                        steps_remaining - 1u64
+                                                                                    )
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match origin_node.resolved_region_start <= region_descriptors.length
+                                                                                    && origin_node.resolved_region_count <= region_descriptors.length - origin_node.resolved_region_start {
+                                                                                false ->
+                                                                                    PayloadBackingResolutionResult {
+                                                                                        status: PAYLOAD_STATUS_FOREIGN,
+                                                                                        backing_count: written_count
+                                                                                    },
+                                                                                true -> {
+                                                                                    let appended: PayloadBackingResolutionResult = append_region_backings_step(
+                                                                                        region_descriptors,
+                                                                                        origin_node.resolved_region_start,
+                                                                                        origin_node.resolved_region_count,
+                                                                                        0u64,
+                                                                                        current_item.from_access_view,
+                                                                                        output_backings,
+                                                                                        written_count
+                                                                                    );
+                                                                                    match appended.status == PAYLOAD_STATUS_OK {
+                                                                                        false -> appended,
+                                                                                        true ->
+                                                                                            payload_backings_worklist_step(
+                                                                                                descriptor_place_id,
+                                                                                                origin_nodes,
+                                                                                                region_descriptors,
+                                                                                                debt_origin_indices,
+                                                                                                worklist,
+                                                                                                top_index,
+                                                                                                output_backings,
+                                                                                                appended.backing_count,
+                                                                                                steps_remaining - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION && origin_node.access_formation_same_machine
+                                                                            && origin_node.access_formation_local_non_resident && origin_node.access_formation_has_source_backing {
+                                                                        true ->
+                                                                            match origin_node.resolved_region_start <= region_descriptors.length
+                                                                                    && origin_node.resolved_region_count <= region_descriptors.length - origin_node.resolved_region_start {
+                                                                                false ->
+                                                                                    PayloadBackingResolutionResult {
+                                                                                        status: PAYLOAD_STATUS_FOREIGN,
+                                                                                        backing_count: written_count
+                                                                                    },
+                                                                                true -> {
+                                                                                    let appended: PayloadBackingResolutionResult = append_region_backings_step(
+                                                                                        region_descriptors,
+                                                                                        origin_node.resolved_region_start,
+                                                                                        origin_node.resolved_region_count,
+                                                                                        0u64,
+                                                                                        current_item.from_access_view,
+                                                                                        output_backings,
+                                                                                        written_count
+                                                                                    );
+                                                                                    match appended.status == PAYLOAD_STATUS_OK {
+                                                                                        false -> appended,
+                                                                                        true ->
+                                                                                            payload_backings_worklist_step(
+                                                                                                descriptor_place_id,
+                                                                                                origin_nodes,
+                                                                                                region_descriptors,
+                                                                                                debt_origin_indices,
+                                                                                                worklist,
+                                                                                                top_index,
+                                                                                                output_backings,
+                                                                                                appended.backing_count,
+                                                                                                steps_remaining - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION
+                                                                                    || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS {
+                                                                                true -> {
+                                                                                    let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                                                                                        output_backings,
+                                                                                        written_count,
+                                                                                        PAYLOAD_BACKING_INCOMING_VIEW,
+                                                                                        descriptor_place_id
+                                                                                    );
+                                                                                    match inserted.status == PAYLOAD_STATUS_OK {
+                                                                                        false -> inserted,
+                                                                                        true ->
+                                                                                            payload_backings_worklist_step(
+                                                                                                descriptor_place_id,
+                                                                                                origin_nodes,
+                                                                                                region_descriptors,
+                                                                                                debt_origin_indices,
+                                                                                                worklist,
+                                                                                                top_index,
+                                                                                                output_backings,
+                                                                                                inserted.backing_count,
+                                                                                                steps_remaining - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false ->
+                                                                                    PayloadBackingResolutionResult {
+                                                                                        status: PAYLOAD_STATUS_FOREIGN,
+                                                                                        backing_count: written_count
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `view_payloads.rs::Storage::payload_backings`.
+public machine resolve_payload_backings(
+    has_exact_descriptor_locations: bool,
+    descriptor_place_id: u64,
+    initial_origin_indices: @[u64],
+    origin_nodes: @[PayloadOriginNode],
+    region_descriptors: @[PayloadRegionDescriptor],
+    debt_origin_indices: @[u64],
+    worklist: @mutable [PayloadWorkItem],
+    output_backings: @mutable [ResolvedPayloadBacking],
+    step_budget: u64
+) -> PayloadBackingResolutionResult
+    ensures result.backing_count <= output_backings.length
+{
+    match !has_exact_descriptor_locations {
+        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_UNSUPPORTED, backing_count: 0u64 },
+        false ->
+            match initial_origin_indices.length == 0u64 {
+                true -> PayloadBackingResolutionResult {
+                        status: PAYLOAD_STATUS_REFUSAL_UNESTABLISHED,
+                        backing_count: 0u64
+                    },
+                false -> {
+                    let seeded: PayloadBackingResolutionResult = seed_initial_origins_step(initial_origin_indices, origin_nodes.length, 0u64, worklist, 0u64);
+                    match seeded.status == PAYLOAD_STATUS_OK {
+                        false -> PayloadBackingResolutionResult { status: seeded.status, backing_count: 0u64 },
+                        true ->
+                            payload_backings_worklist_step(
+                                descriptor_place_id,
+                                origin_nodes,
+                                region_descriptors,
+                                debt_origin_indices,
+                                worklist,
+                                seeded.backing_count,
+                                output_backings,
+                                0u64,
+                                step_budget
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: View Write Validation & Invalidation (`view_writes.rs`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `view_writes.rs::Storage::record_view_writes` per-operation routing.
+public machine classify_view_write_operation(
+    input: ViewWriteOperationInput
+) -> u64 {
+    match input.is_indexed_view_access && input.has_stored_value {
+        true -> {
+            let is_wide_byte_write: bool = input.operation_kind == |view_cells|::OP_BYTE_SEQ_WRITE && input.obligation_is_operation_safety;
+            match !is_wide_byte_write && input.has_captured_access_cell {
+                true -> WRITE_ROUTE_CAPTURED_CELL_DIRECT,
+                false -> WRITE_ROUTE_PAYLOAD_INVALIDATION
+            }
+        },
+        false ->
+            match input.is_call_operation {
+                true -> WRITE_ROUTE_CALL_ARGUMENTS,
+                false -> WRITE_ROUTE_NONE
+            }
+    }
+}
+
+// 1:1 port of `view_writes.rs::record_view_writes` call argument mutability filter.
+public machine call_argument_may_mutate_view_payload(
+    argument_access: u64,
+    may_upgrade: bool
+) -> bool {
+    (may_upgrade || argument_access != |view_cells|::ACCESS_SHARED_BORROW) && argument_access != |view_cells|::ACCESS_WRITE_ONLY_BORROW
+}
+
+// 1:1 port of `view_writes.rs::record_view_writes` call write-region descriptor filter.
+public machine descriptor_affected_by_call_write_regions(
+    has_write_regions: bool,
+    write_region_count: u64,
+    home_overlaps_affected: bool,
+    any_payload_backing_overlaps_affected: bool,
+    descriptor_lineage_overlaps_affected: bool
+) -> bool {
+    match !has_write_regions {
+        true -> true,
+        false -> write_region_count > 0u64 && (home_overlaps_affected || any_payload_backing_overlaps_affected) && descriptor_lineage_overlaps_affected
+    }
+}
+
+// 1:1 port of `view_writes.rs::record_view_writes` call write-region unknown-carrier filter.
+public machine unknown_carrier_affected_by_call_write_regions(
+    has_write_regions: bool,
+    write_region_count: u64,
+    carrier_overlaps_affected: bool
+) -> bool {
+    match !has_write_regions {
+        true -> true,
+        false -> write_region_count > 0u64 && carrier_overlaps_affected
+    }
+}
+
+// 1:1 port of `view_writes.rs::Storage::element_view_carries_writable_referents`.
+public machine element_view_carries_writable_referents(
+    input: ElementViewReferentInput
+) -> bool {
+    let writable_view: bool = input.shape_kind == |alignment_and_arrivals|::SHAPE_TYPED && input.is_element_view_with_access && (input.may_upgrade
+        || input.view_access == |view_cells|::ACCESS_MUTABLE_BORROW);
+    match writable_view {
+        false -> false,
+        true -> !input.carried_referents_known || !input.carried_referents_empty
+    }
+}
+
+machine path_crosses_shared_reference_step(
+    path_segments: @[BackingSegment],
+    prefix_is_shared_reference: @[bool],
+    step_index: u64
+) -> bool
+    requires path_segments.length == prefix_is_shared_reference.length && step_index <= path_segments.length
+    terminates by path_segments.length - step_index
+{
+    match step_index < path_segments.length {
+        false -> false,
+        true ->
+            match path_segments[step_index].segment_kind == SEGMENT_REFERENT && prefix_is_shared_reference[step_index] {
+                true -> true,
+                false -> path_crosses_shared_reference_step(path_segments, prefix_is_shared_reference, step_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `view_writes.rs::Storage::beneath_shared_reference`.
+public machine path_crosses_shared_reference(
+    path_segments: @[BackingSegment],
+    prefix_is_shared_reference: @[bool]
+) -> bool {
+    match path_segments.length == prefix_is_shared_reference.length {
+        false -> false,
+        true -> path_crosses_shared_reference_step(path_segments, prefix_is_shared_reference, 0u64)
+    }
+}
+
+// 1:1 port of `view_writes.rs::Storage::payload_descriptors` slot view-writability filter.
+public machine descriptor_slot_is_writable_view(
+    carrier_kind: u64,
+    has_access: bool,
+    access_kind: u64,
+    may_upgrade: bool
+) -> bool {
+    let is_view_carrier: bool = carrier_kind == VIEW_CARRIER_BORROWED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_BOUNDED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_ELEMENT_VIEW;
+    is_view_carrier && (may_upgrade || !has_access || access_kind == |view_cells|::ACCESS_MUTABLE_BORROW)
+}
+
+// 1:1 port of `view_writes.rs::Storage::payload_descriptors` shape dispatch.
+public machine classify_payload_inventory_route(
+    shape_kind: u64,
+    type_exists_in_index: bool,
+    has_complete_inventory: bool,
+    inventory_non_empty: bool
+) -> u64 {
+    match shape_kind == |alignment_and_arrivals|::SHAPE_VIEW {
+        true -> INVENTORY_ROUTE_DIRECT_VIEW,
+        false ->
+            match shape_kind == |alignment_and_arrivals|::SHAPE_TYPED {
+                false -> INVENTORY_ROUTE_EMPTY,
+                true ->
+                    match !has_complete_inventory {
+                        true ->
+                            match type_exists_in_index {
+                                false -> INVENTORY_ROUTE_ERR_FOREIGN,
+                                true -> INVENTORY_ROUTE_ERR_UNSUPPORTED
+                            },
+                        false ->
+                            match inventory_non_empty {
+                                true -> INVENTORY_ROUTE_TYPED_SLOTS,
+                                false -> INVENTORY_ROUTE_EMPTY
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `view_writes.rs` payload backing to logged `Stored` effect mapping.
+public machine stored_write_kind_for_payload_backing(
+    payload_backing_kind: u64
+) -> u64 {
+    match payload_backing_kind == PAYLOAD_BACKING_INLINE {
+        true -> STORED_WRITE_ESTABLISHED,
+        false -> STORED_WRITE_VIEW_PAYLOAD
+    }
+}
+
+// 1:1 port of `view_writes.rs` carried-writable-referents inline vs fallback alias decision.
+public machine evaluate_carried_referent_dispatch(
+    input: CarriedReferentDispatchInput
+) -> CarriedReferentDispatchResult {
+    match !input.carries_referents {
+        true -> CarriedReferentDispatchResult {
+                emit_exact_referents: false,
+                enqueue_inner_element_views: false,
+                emit_fallback_aliases: false
+            },
+        false -> {
+            let inline_resolvable: bool = input.payload_backing_kind == PAYLOAD_BACKING_INLINE && input.backing_shape_is_typed && input.has_carried_writable_referents
+                && input.has_descriptor_location;
+            match inline_resolvable {
+                false -> CarriedReferentDispatchResult {
+                        emit_exact_referents: false,
+                        enqueue_inner_element_views: false,
+                        emit_fallback_aliases: true
+                    },
+                true ->
+                    CarriedReferentDispatchResult {
+                        emit_exact_referents: true,
+                        enqueue_inner_element_views: true,
+                        emit_fallback_aliases: input.any_exact_referent_path_missing || input.any_inner_view_path_missing
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `view_writes.rs::escaping_payload_backings` inline storage exposure guard.
+public machine call_argument_exposes_inline_storage(
+    argument_path_empty: bool,
+    in_invocation_addresses: bool,
+    formal_access: u64,
+    borrowed_resource_is_storage: bool,
+    has_provider_referent: bool
+) -> bool {
+    let scoped_address: bool = argument_path_empty && in_invocation_addresses;
+    !scoped_address && formal_access != |view_cells|::ACCESS_OWNED && borrowed_resource_is_storage && !has_provider_referent
+}
+
+// 1:1 port of `view_writes.rs::escaping_payload_backings` observed-input carrier guard.
+public machine escaping_input_carrier_eligible(
+    path_has_unknown_contents: bool,
+    is_pointer: bool,
+    in_invocation_addresses: bool
+) -> bool {
+    !path_has_unknown_contents && (is_pointer || !in_invocation_addresses)
+}
+
+// 1:1 port of `view_writes.rs::escaping_payload_backings` escaping pointer refusal check.
+public machine validate_escaping_pointer_origins(
+    is_pointer: bool,
+    has_origins: bool,
+    origin_count: u64
+) -> u64 {
+    match is_pointer && (!has_origins || origin_count == 0u64) {
+        true -> PAYLOAD_STATUS_REFUSAL_UNESTABLISHED,
+        false -> PAYLOAD_STATUS_OK
+    }
+}
+
+machine zero_bool_slice_step(
+    flags: @mutable [bool],
+    limit_count: u64,
+    step_index: u64
+) -> u64
+    requires limit_count <= flags.length && step_index <= limit_count
+    terminates by limit_count - step_index
+{
+    match step_index < limit_count {
+        false -> step_index,
+        true -> {
+            flags[step_index] = false;
+            zero_bool_slice_step(flags, limit_count, step_index + 1u64)
+        }
+    }
+}
+
+machine seed_relevant_indices_step(
+    seed_indices: @[u64],
+    flow_count: u64,
+    step_index: u64,
+    relevant: @mutable [bool],
+    pending_stack: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires flow_count <= relevant.length && step_index <= seed_indices.length && pending_count <= pending_stack.length
+    ensures result <= pending_stack.length
+    terminates by seed_indices.length - step_index
+{
+    match step_index < seed_indices.length {
+        false -> pending_count,
+        true -> {
+            let flow_index: u64 = seed_indices[step_index];
+            match flow_index < flow_count && flow_index < relevant.length && pending_count < pending_stack.length {
+                false -> seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count),
+                true ->
+                    match relevant[flow_index] {
+                        true -> seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count),
+                        false -> {
+                            relevant[flow_index] = true;
+                            pending_stack[pending_count] = flow_index;
+                            seed_relevant_indices_step(seed_indices, flow_count, step_index + 1u64, relevant, pending_stack, pending_count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine push_predecessor_neighbors_step(
+    predecessor_sources: @[u64],
+    edge_start: u64,
+    edge_end: u64,
+    edge_cursor: u64,
+    flow_count: u64,
+    relevant: @mutable [bool],
+    pending_stack: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires edge_start <= edge_end && edge_end <= predecessor_sources.length && edge_cursor <= edge_end
+    requires flow_count <= relevant.length && pending_count <= pending_stack.length
+    ensures result <= pending_stack.length
+    terminates by edge_end - edge_cursor
+{
+    match edge_cursor < edge_end {
+        false -> pending_count,
+        true -> {
+            let predecessor_index: u64 = predecessor_sources[edge_cursor];
+            match predecessor_index < flow_count && predecessor_index < relevant.length && pending_count < pending_stack.length {
+                false ->
+                    push_predecessor_neighbors_step(
+                        predecessor_sources,
+                        edge_start,
+                        edge_end,
+                        edge_cursor + 1u64,
+                        flow_count,
+                        relevant,
+                        pending_stack,
+                        pending_count
+                    ),
+                true ->
+                    match relevant[predecessor_index] {
+                        true ->
+                            push_predecessor_neighbors_step(
+                                predecessor_sources,
+                                edge_start,
+                                edge_end,
+                                edge_cursor + 1u64,
+                                flow_count,
+                                relevant,
+                                pending_stack,
+                                pending_count
+                            ),
+                        false -> {
+                            relevant[predecessor_index] = true;
+                            pending_stack[pending_count] = predecessor_index;
+                            push_predecessor_neighbors_step(
+                                predecessor_sources,
+                                edge_start,
+                                edge_end,
+                                edge_cursor + 1u64,
+                                flow_count,
+                                relevant,
+                                pending_stack,
+                                pending_count + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine mark_relevant_backward_step(
+    flow_count: u64,
+    predecessor_offsets: @[u64],
+    predecessor_sources: @[u64],
+    relevant: @mutable [bool],
+    pending_stack: @mutable [u64],
+    pending_count: u64,
+    steps_remaining: u64
+) -> u64
+    requires flow_count <= relevant.length && flow_count < predecessor_offsets.length
+    requires pending_count <= pending_stack.length
+    terminates by steps_remaining
+{
+    match pending_count == 0u64 || steps_remaining == 0u64 {
+        true -> pending_count,
+        false -> {
+            let top_index: u64 = pending_count - 1u64;
+            let position_index: u64 = pending_stack[top_index];
+            match position_index < flow_count {
+                false ->
+                    mark_relevant_backward_step(
+                        flow_count,
+                        predecessor_offsets,
+                        predecessor_sources,
+                        relevant,
+                        pending_stack,
+                        top_index,
+                        steps_remaining - 1u64
+                    ),
+                true -> {
+                    let edge_start: u64 = predecessor_offsets[position_index];
+                    let edge_end: u64 = predecessor_offsets[position_index + 1u64];
+                    match edge_start <= edge_end && edge_end <= predecessor_sources.length {
+                        false ->
+                            mark_relevant_backward_step(
+                                flow_count,
+                                predecessor_offsets,
+                                predecessor_sources,
+                                relevant,
+                                pending_stack,
+                                top_index,
+                                steps_remaining - 1u64
+                            ),
+                        true -> {
+                            let next_pending_count: u64 = push_predecessor_neighbors_step(
+                                predecessor_sources,
+                                edge_start,
+                                edge_end,
+                                edge_start,
+                                flow_count,
+                                relevant,
+                                pending_stack,
+                                top_index
+                            );
+                            mark_relevant_backward_step(
+                                flow_count,
+                                predecessor_offsets,
+                                predecessor_sources,
+                                relevant,
+                                pending_stack,
+                                next_pending_count,
+                                steps_remaining - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `view_writes.rs::escaping_payload_backings` backward relevance traversal.
+public machine mark_relevant_flow_positions(
+    flow_count: u64,
+    predecessor_offsets: @[u64],
+    predecessor_sources: @[u64],
+    target_flow_indices: @[u64],
+    missing_target_predecessors: @[u64],
+    relevant: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> u64
+    requires flow_count <= relevant.length && flow_count < predecessor_offsets.length
+{
+    let _cleared: u64 = zero_bool_slice_step(relevant, flow_count, 0u64);
+    let seeded_targets: u64 = seed_relevant_indices_step(target_flow_indices, flow_count, 0u64, relevant, pending_stack, 0u64);
+    let seeded_all: u64 = seed_relevant_indices_step(missing_target_predecessors, flow_count, 0u64, relevant, pending_stack, seeded_targets);
+    let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, predecessor_sources.length), 1u64);
+    mark_relevant_backward_step(flow_count, predecessor_offsets, predecessor_sources, relevant, pending_stack, seeded_all, step_budget)
+}
+
+machine seed_propagation_indices_step(
+    seed_positions: @[u64],
+    flow_count: u64,
+    step_index: u64,
+    pending_stack: @mutable [u64],
+    pending_count: u64
+) -> u64
+    requires step_index <= seed_positions.length && pending_count <= pending_stack.length
+    ensures result <= pending_stack.length
+    terminates by seed_positions.length - step_index
+{
+    match step_index < seed_positions.length {
+        false -> pending_count,
+        true -> {
+            let flow_index: u64 = seed_positions[step_index];
+            match flow_index < flow_count && pending_count < pending_stack.length {
+                false -> seed_propagation_indices_step(seed_positions, flow_count, step_index + 1u64, pending_stack, pending_count),
+                true -> {
+                    pending_stack[pending_count] = flow_index;
+                    seed_propagation_indices_step(seed_positions, flow_count, step_index + 1u64, pending_stack, pending_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine push_successor_edges_step(
+    successor_edges: @[EscapingFlowEdge],
+    edge_start: u64,
+    edge_end: u64,
+    edge_cursor: u64,
+    flow_count: u64,
+    relevant: @[bool],
+    visited_stamp: @[u64],
+    current_stamp: u64,
+    pending_stack: @mutable [u64],
+    pending_count: u64
+) -> EscapingPropagationResult
+    requires edge_start <= edge_end && edge_end <= successor_edges.length && edge_cursor <= edge_end
+    requires flow_count <= relevant.length && flow_count <= visited_stamp.length && pending_count <= pending_stack.length
+    ensures result.emitted_count <= pending_stack.length
+    terminates by edge_end - edge_cursor
+{
+    match edge_cursor < edge_end {
+        false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: pending_count },
+        true -> {
+            let edge: EscapingFlowEdge = successor_edges[edge_cursor];
+            match edge.target_flow_index < flow_count {
+                false ->
+                    match edge.missing_target_is_pending_target {
+                        true -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: pending_count },
+                        false ->
+                            push_successor_edges_step(
+                                successor_edges,
+                                edge_start,
+                                edge_end,
+                                edge_cursor + 1u64,
+                                flow_count,
+                                relevant,
+                                visited_stamp,
+                                current_stamp,
+                                pending_stack,
+                                pending_count
+                            )
+                    },
+                true ->
+                    match relevant[edge.target_flow_index] && visited_stamp[edge.target_flow_index] != current_stamp {
+                        false ->
+                            push_successor_edges_step(
+                                successor_edges,
+                                edge_start,
+                                edge_end,
+                                edge_cursor + 1u64,
+                                flow_count,
+                                relevant,
+                                visited_stamp,
+                                current_stamp,
+                                pending_stack,
+                                pending_count
+                            ),
+                        true ->
+                            match pending_count < pending_stack.length {
+                                false -> EscapingPropagationResult {
+                                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                                        emitted_count: pending_count
+                                    },
+                                true -> {
+                                    pending_stack[pending_count] = edge.target_flow_index;
+                                    push_successor_edges_step(
+                                        successor_edges,
+                                        edge_start,
+                                        edge_end,
+                                        edge_cursor + 1u64,
+                                        flow_count,
+                                        relevant,
+                                        visited_stamp,
+                                        current_stamp,
+                                        pending_stack,
+                                        pending_count + 1u64
+                                    )
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine append_exposed_alias_write(
+    output_writes: @mutable [ExposedAliasWrite],
+    emitted_count: u64,
+    slot_value: u64,
+    lineage_id: u64
+) -> EscapingPropagationResult
+    requires emitted_count <= output_writes.length
+    ensures result.emitted_count <= output_writes.length
+{
+    match slot_value != ABSENT_INDEX {
+        false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
+        true ->
+            match emitted_count < output_writes.length {
+                false -> EscapingPropagationResult {
+                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                        emitted_count: emitted_count
+                    },
+                true -> {
+                    output_writes[emitted_count] = ExposedAliasWrite { target_slot: slot_value, lineage_id: lineage_id };
+                    EscapingPropagationResult {
+                        status: PAYLOAD_STATUS_OK,
+                        emitted_count: emitted_count + 1u64
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_exposed_backing_step(
+    flow_count: u64,
+    successor_offsets: @[u64],
+    successor_edges: @[EscapingFlowEdge],
+    relevant: @[bool],
+    target_slots: @[u64],
+    lineage_id: u64,
+    current_stamp: u64,
+    visited_stamp: @mutable [u64],
+    pending_stack: @mutable [u64],
+    pending_count: u64,
+    output_writes: @mutable [ExposedAliasWrite],
+    emitted_count: u64,
+    steps_remaining: u64
+) -> EscapingPropagationResult
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
+    requires flow_count < successor_offsets.length && pending_count <= pending_stack.length && emitted_count <= output_writes.length
+    ensures result.emitted_count <= output_writes.length
+    terminates by steps_remaining
+{
+    match pending_count == 0u64 {
+        true -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
+        false ->
+            match steps_remaining == 0u64 {
+                true -> EscapingPropagationResult {
+                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                        emitted_count: emitted_count
+                    },
+                false -> {
+                    let top_index: u64 = pending_count - 1u64;
+                    let position_index: u64 = pending_stack[top_index];
+                    match position_index < flow_count {
+                        false ->
+                            propagate_exposed_backing_step(
+                                flow_count,
+                                successor_offsets,
+                                successor_edges,
+                                relevant,
+                                target_slots,
+                                lineage_id,
+                                current_stamp,
+                                visited_stamp,
+                                pending_stack,
+                                top_index,
+                                output_writes,
+                                emitted_count,
+                                steps_remaining - 1u64
+                            ),
+                        true ->
+                            match !relevant[position_index] || visited_stamp[position_index] == current_stamp {
+                                true ->
+                                    propagate_exposed_backing_step(
+                                        flow_count,
+                                        successor_offsets,
+                                        successor_edges,
+                                        relevant,
+                                        target_slots,
+                                        lineage_id,
+                                        current_stamp,
+                                        visited_stamp,
+                                        pending_stack,
+                                        top_index,
+                                        output_writes,
+                                        emitted_count,
+                                        steps_remaining - 1u64
+                                    ),
+                                false -> {
+                                    visited_stamp[position_index] = current_stamp;
+                                    let slot_value: u64 = target_slots[position_index];
+                                    let next_emitted: EscapingPropagationResult = append_exposed_alias_write(
+                                        output_writes,
+                                        emitted_count,
+                                        slot_value,
+                                        lineage_id
+                                    );
+                                    match next_emitted.status == PAYLOAD_STATUS_OK {
+                                        false -> next_emitted,
+                                        true -> {
+                                            let edge_start: u64 = successor_offsets[position_index];
+                                            let edge_end: u64 = successor_offsets[position_index + 1u64];
+                                            match edge_start <= edge_end && edge_end <= successor_edges.length {
+                                                false -> EscapingPropagationResult {
+                                                        status: PAYLOAD_STATUS_FOREIGN,
+                                                        emitted_count: next_emitted.emitted_count
+                                                    },
+                                                true -> {
+                                                    let pushed: EscapingPropagationResult = push_successor_edges_step(
+                                                        successor_edges,
+                                                        edge_start,
+                                                        edge_end,
+                                                        edge_start,
+                                                        flow_count,
+                                                        relevant,
+                                                        visited_stamp,
+                                                        current_stamp,
+                                                        pending_stack,
+                                                        top_index
+                                                    );
+                                                    match pushed.status == PAYLOAD_STATUS_OK {
+                                                        false -> EscapingPropagationResult {
+                                                                status: pushed.status,
+                                                                emitted_count: next_emitted.emitted_count
+                                                            },
+                                                        true ->
+                                                            propagate_exposed_backing_step(
+                                                                flow_count,
+                                                                successor_offsets,
+                                                                successor_edges,
+                                                                relevant,
+                                                                target_slots,
+                                                                lineage_id,
+                                                                current_stamp,
+                                                                visited_stamp,
+                                                                pending_stack,
+                                                                pushed.emitted_count,
+                                                                output_writes,
+                                                                next_emitted.emitted_count,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `view_writes.rs::escaping_payload_backings` stamp-based forward exposure propagation.
+public machine propagate_exposed_backing_to_targets(
+    flow_count: u64,
+    successor_offsets: @[u64],
+    successor_edges: @[EscapingFlowEdge],
+    relevant: @[bool],
+    target_slots: @[u64],
+    seed_positions: @[u64],
+    lineage_id: u64,
+    current_stamp: u64,
+    visited_stamp: @mutable [u64],
+    pending_stack: @mutable [u64],
+    output_writes: @mutable [ExposedAliasWrite],
+    initial_emitted_count: u64
+) -> EscapingPropagationResult
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
+    requires flow_count < successor_offsets.length && initial_emitted_count <= output_writes.length
+    ensures result.emitted_count <= output_writes.length
+{
+    let seeded_count: u64 = seed_propagation_indices_step(seed_positions, flow_count, 0u64, pending_stack, 0u64);
+    let step_budget: u64 = saturating_add_u64(saturating_add_u64(flow_count, successor_edges.length), saturating_add_u64(seed_positions.length, 1u64));
+    propagate_exposed_backing_step(
+        flow_count,
+        successor_offsets,
+        successor_edges,
+        relevant,
+        target_slots,
+        lineage_id,
+        current_stamp,
+        visited_stamp,
+        pending_stack,
+        seeded_count,
+        output_writes,
+        initial_emitted_count,
+        step_budget
+    )
+}
