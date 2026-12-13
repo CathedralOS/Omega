@@ -6489,6 +6489,43 @@ machine check_return_summary_batch(
     require_true(cs.ret_sum_valid[3] == 1 && cs.ret_sum_lo[3] == 1 && cs.ret_sum_hi[3] == 7);
 }
 
+machine check_contract_arithmetic_policies(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordered: @[u8] = "machine verify(x:u8) requires x +% 2u8 *% 4u8 == 0u8 {} machine test() { verify(248u8); }";
+    require_true(compile_and_check_mono(ordered, ts, prog, mono, ir, cs));
+    let wrap_valid: @[u8] = "machine verify(x:u8) requires x +% 1u8 == 0u8 {} machine test() { verify(255u8); }";
+    require_true(compile_and_check_mono(wrap_valid, ts, prog, mono, ir, cs));
+    let wrap_invalid: @[u8] = "machine verify(x:u8) requires x +% 1u8 == 255u8 {} machine test() { verify(255u8); }";
+    require_true(!compile_and_check_mono(wrap_invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let sat_valid: @[u8] = "machine verify(x:u8) requires x +| 1u8 == 255u8 {} machine test() { verify(255u8); }";
+    require_true(compile_and_check_mono(sat_valid, ts, prog, mono, ir, cs));
+    let sat_invalid: @[u8] = "machine verify(x:u8) requires x +| 1u8 == 0u8 {} machine test() { verify(255u8); }";
+    require_true(!compile_and_check_mono(sat_invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let left: @[u8] = "machine verify(x:u64) requires 1 +% x > 0 {}";
+    require_true(compile_and_check_mono(left, ts, prog, mono, ir, cs));
+    let add_trap: @[u8] = "machine verify(x: u8) requires x +! 1u8 == 1u8 { }";
+    require_true(!compile_and_check_mono(add_trap, ts, prog, mono, ir, cs));
+    let anon: @[u8] = "machine verify() requires 1 +% 1 == 2 {}";
+    require_true(!compile_and_check_mono(anon, ts, prog, mono, ir, cs));
+    let other: @[u8] = "machine verify(x:u8) requires x +% 1u16 == 0u8 {}";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs));
+    let div_zero: @[u8] = "machine verify(x:u8) requires x /% 0u8 == 0u8 {}";
+    require_true(!compile_and_check_mono(div_zero, ts, prog, mono, ir, cs));
+    let shl_wrap: @[u8] = "machine verify(x: u8) requires x <<% 1u8 == 1u8 { }";
+    require_true(compile_and_check_mono(shl_wrap, ts, prog, mono, ir, cs));
+    let shr_sat: @[u8] = "machine verify(x: u8) requires x >>| 1u8 == 1u8 { }";
+    require_true(compile_and_check_mono(shr_sat, ts, prog, mono, ir, cs));
+}
+
 machine check_general_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

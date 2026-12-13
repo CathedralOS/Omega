@@ -1740,11 +1740,41 @@ public machine emit_val_inst_local(
     }
 }
 
+// Operation and overflow policy belong to the operator token. Contract
+// operands and executable expressions must agree on both before reduction.
+public data ArithmeticOperator [copy] {
+    operation: u8;
+    policy: u64;
+}
+
+public machine arithmetic_operator(
+    token: u16
+) -> ArithmeticOperator {
+    let policy: u64 = match {
+        token >= |lex|::TOK_PLUS_PCT && token <= |lex|::TOK_SHR_PCT -> |psi|::ARITH_WRAP,
+        token >= |lex|::TOK_PLUS_PIPE && token <= |lex|::TOK_SHR_PIPE -> |psi|::ARITH_SAT,
+        token >= |lex|::TOK_PLUS_BANG && token <= |lex|::TOK_SHR_BANG -> |psi|::ARITH_TRAP,
+        _ -> |psi|::ARITH_EXACT
+    };
+    let operation: u8 = match {
+        token == |lex|::TOK_PLUS || token == |lex|::TOK_PLUS_PCT || token == |lex|::TOK_PLUS_PIPE || token == |lex|::TOK_PLUS_BANG -> |psi|::OP_ADD_TRAP,
+        token == |lex|::TOK_MINUS || token == |lex|::TOK_MINUS_PCT || token == |lex|::TOK_MINUS_PIPE || token == |lex|::TOK_MINUS_BANG -> |psi|::OP_SUB_TRAP,
+        token == |lex|::TOK_STAR || token == |lex|::TOK_STAR_PCT || token == |lex|::TOK_STAR_PIPE || token == |lex|::TOK_STAR_BANG -> |psi|::OP_MUL_TRAP,
+        token == |lex|::TOK_SLASH || token == |lex|::TOK_SLASH_PCT || token == |lex|::TOK_SLASH_PIPE || token == |lex|::TOK_SLASH_BANG -> |psi|::OP_DIV_TRAP,
+        token == |lex|::TOK_PERCENT || token == |lex|::TOK_PCT_PCT || token == |lex|::TOK_PCT_PIPE || token == |lex|::TOK_PCT_BANG -> |psi|::OP_MOD_TRAP,
+        token == |lex|::TOK_AMP -> |psi|::OP_BIT_AND,
+        token == |lex|::TOK_PIPE -> |psi|::OP_BIT_OR,
+        token == |lex|::TOK_CARET -> |psi|::OP_BIT_XOR,
+        _ -> shift_operation(token)
+    };
+    ArithmeticOperator { operation: operation, policy: policy }
+}
+
 public machine contract_arithmetic_operator(
     k: u16
 ) -> bool {
-    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT || k == |lex|::TOK_AMP
-        || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET
+    let operator: ArithmeticOperator = arithmetic_operator(k);
+    operator.operation != 0 && operator.policy != |psi|::ARITH_TRAP
 }
 
 public machine array_type(
@@ -4648,9 +4678,7 @@ public data PrattState [copy] {
 
 public machine shift_operation(
     token: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         token == |lex|::TOK_SHL || token == |lex|::TOK_SHL_PCT || token == |lex|::TOK_SHL_PIPE || token == |lex|::TOK_SHL_BANG -> |psi|::OP_SHL,
         token == |lex|::TOK_SHR || token == |lex|::TOK_SHR_PCT || token == |lex|::TOK_SHR_PIPE || token == |lex|::TOK_SHR_BANG -> |psi|::OP_SHR,

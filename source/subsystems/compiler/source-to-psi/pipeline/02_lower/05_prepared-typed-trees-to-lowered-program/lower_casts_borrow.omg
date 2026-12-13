@@ -8017,19 +8017,12 @@ public machine pratt_after_atom(
         requires st.tok < |lex|::TOK_LAST
         terminates?
     {
-        let extra: u64 = match k >= |lex|::TOK_PLUS_PCT && k <= |lex|::TOK_SHR_PCT {
-            true -> (16 + |psi|::ARITH_WRAP),
-            _ ->
-                match k >= |lex|::TOK_PLUS_PIPE && k <= |lex|::TOK_SHR_PIPE {
-                    true -> (16 + |psi|::ARITH_SAT),
-                    _ ->
-                        match k >= |lex|::TOK_PLUS_BANG && k <= |lex|::TOK_SHR_BANG {
-                            true -> (16 + |psi|::ARITH_TRAP),
-                            _ -> 0
-                        }
-                }
+        let operator: |lcor|::ArithmeticOperator = |lcor|::arithmetic_operator(k);
+        let extra: u64 = match operator.policy == |psi|::ARITH_EXACT {
+            true -> 0,
+            _ -> 16 | operator.policy
         };
-        let op: u8 = arith_tok_op(k);
+        let op: u8 = operator.operation;
         let address_arithmetic: bool = st.type_id == |psi|::TY_ADDRESS && (k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS);
         let lhs_ok: bool = address_arithmetic || |lcor|::is_int_type_p(prog, st.type_id) || |psi|::is_float_type_p(prog, st.type_id) || |psi|::is_simd_type(st.type_id);
         transition lhs_ok && |llfp|::push_frame(
@@ -8046,38 +8039,6 @@ public machine pratt_after_atom(
             ) {
             true -> |lcor|::PrattState { mode: 0, tok: st.tok + 1, val_id: 0, type_id: |psi|::TY_NONE },
             _ -> fail_st(ir, op_pos)
-        }
-    }
-    machine arith_tok_op(
-        k: u16
-    ) -> u8
-        terminates?
-    {
-        transition k {
-            52 -> |psi|::OP_ADD_TRAP,
-            82 -> |psi|::OP_ADD_TRAP,
-            89 -> |psi|::OP_ADD_TRAP,
-            96 -> |psi|::OP_ADD_TRAP,
-            53 -> |psi|::OP_SUB_TRAP,
-            83 -> |psi|::OP_SUB_TRAP,
-            90 -> |psi|::OP_SUB_TRAP,
-            97 -> |psi|::OP_SUB_TRAP,
-            54 -> |psi|::OP_MUL_TRAP,
-            84 -> |psi|::OP_MUL_TRAP,
-            91 -> |psi|::OP_MUL_TRAP,
-            98 -> |psi|::OP_MUL_TRAP,
-            55 -> |psi|::OP_DIV_TRAP,
-            85 -> |psi|::OP_DIV_TRAP,
-            92 -> |psi|::OP_DIV_TRAP,
-            99 -> |psi|::OP_DIV_TRAP,
-            56 -> |psi|::OP_MOD_TRAP,
-            86 -> |psi|::OP_MOD_TRAP,
-            93 -> |psi|::OP_MOD_TRAP,
-            100 -> |psi|::OP_MOD_TRAP,
-            61 -> |psi|::OP_BIT_AND,
-            63 -> |psi|::OP_BIT_XOR,
-            51 -> |psi|::OP_BIT_OR,
-            _ -> |lcor|::shift_operation(k)
         }
     }
 }

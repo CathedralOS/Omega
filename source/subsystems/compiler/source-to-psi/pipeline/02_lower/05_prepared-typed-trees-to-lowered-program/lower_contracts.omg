@@ -566,49 +566,46 @@ machine emit_arith_op(
 {
     let left: u16 = |psi|::strip_domains(prog, acc.type_id);
     let right: u16 = |psi|::strip_domains(prog, rhs.type_id);
-    let lm: u64 = operand_policy(prog, ir, acc.val_id);
-    let rm: u64 = operand_policy(prog, ir, rhs.val_id);
-    let mask: u64 = lm | rm;
+    let lm: u64 = operand_domains(prog, ir, acc.val_id);
+    let rm: u64 = operand_domains(prog, ir, rhs.val_id);
+    let operator: |lcor|::ArithmeticOperator = |lcor|::arithmetic_operator(k);
+    let shift: bool = operator.operation == |psi|::OP_SHL || operator.operation == |psi|::OP_SHR;
+    let explicit: bool = operator.policy != |psi|::ARITH_EXACT;
+    let domains: u64 = lm | rm;
+    let mask: u64 = match shift {
+        true -> lm & 7u64,
+        _ -> domains & 7u64
+    };
     let is_m: bool = |psi|::is_math_num_type(left);
     let is_bit: bool = k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET;
-    let op: u8 = match {
-        is_m -> |psi|::OP_MATH_BINOP,
-        k == |lex|::TOK_AMP -> |psi|::OP_BIT_AND,
-        k == |lex|::TOK_PIPE -> |psi|::OP_BIT_OR,
-        k == |lex|::TOK_CARET -> |psi|::OP_BIT_XOR,
-        k == |lex|::TOK_PLUS -> |psi|::OP_ADD_TRAP,
-        k == |lex|::TOK_MINUS -> |psi|::OP_SUB_TRAP,
-        k == |lex|::TOK_STAR -> |psi|::OP_MUL_TRAP,
-        k == |lex|::TOK_PERCENT -> |psi|::OP_MOD_TRAP,
-        _ -> |psi|::OP_DIV_TRAP
+    let op: u8 = match is_m {
+        true -> |psi|::OP_MATH_BINOP,
+        _ -> operator.operation
     };
     let imm: u64 = match {
         is_m ->
-            match k == |lex|::TOK_PLUS {
-                true -> |psi|::MATH_OP_ADD,
-                _ ->
-                    match k == |lex|::TOK_MINUS {
-                        true -> |psi|::MATH_OP_SUB,
-                        _ ->
-                            match k == |lex|::TOK_STAR {
-                                true -> |psi|::MATH_OP_MUL,
-                                _ ->
-                                    match k == |lex|::TOK_SLASH {
-                                        true -> |psi|::MATH_OP_DIV,
-                                        _ -> 0
-                                    }
-                            }
-                    }
+            match k {
+                |lex|::TOK_PLUS -> |psi|::MATH_OP_ADD,
+                |lex|::TOK_MINUS -> |psi|::MATH_OP_SUB,
+                |lex|::TOK_STAR -> |psi|::MATH_OP_MUL,
+                |lex|::TOK_SLASH -> |psi|::MATH_OP_DIV,
+                _ -> 0
             },
+        explicit -> operator.policy,
         is_bit -> 0,
         _ -> |psi|::policy_mode_from_mask(mask)
+    };
+    let operands_ok: bool = match {
+        explicit -> domains == 0 && |lcor|::is_int_type(left) && |lcor|::is_int_type(right) && (shift || left == right),
+        shift -> (domains & (~7u64)) == 0 && !|arena|::has_policy_conflict(rm) && |lcor|::is_int_type(left) && |lcor|::is_int_type(right),
+        _ -> left == right && (!is_bit || |psi|::int_bit_width(left) > 0)
     };
     let out_ty: u16 = match {
         is_m && k == |lex|::TOK_SLASH -> |psi|::TY_RAT,
         is_m || mask == 0 -> left,
         _ -> |psi|::lookup_qual_type(prog, left, mask)
     };
-    let vid: u64 = match (!is_bit || |psi|::int_bit_width(left) > 0) && (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE
+    let vid: u64 = match operands_ok && op != 0 && operator.policy != |psi|::ARITH_TRAP && (!is_m || imm > 0) && rhs.val_id > 0 && out_ty != |psi|::TY_NONE
             && !|arena|::has_policy_conflict(mask) {
         true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
         _ -> 0
@@ -622,7 +619,7 @@ machine emit_arith_op(
         _ -> |lcor|::err_expr_d(ir, 114, pos)
     }
 }
-machine operand_policy(
+machine operand_domains(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     value: u64
@@ -630,7 +627,7 @@ machine operand_policy(
     terminates?
 {
     match value > 0 && value < |psi|::MAX_VALS {
-        true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64),
+        true -> |psi|::type_domain_mask(prog, ir.vals[value].type_id),
         _ -> 0
     }
 }
@@ -665,16 +662,28 @@ machine skip_literal_prefix(
     src: @[u8],
     ts: @|lex|::SmallTokenStream,
     i: u64,
-    base: u64
+    base: u64,
+    needs_carrier: bool
 ) -> u64
     terminates?
 {
-    transition i < 126 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_INT && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, i + 1)) && |lex|::parse_int_span(
-            src,
-            |lcor|::ctok_abs_start(ts, i, base),
-            |lcor|::ctok_len(ts, i)
-        ).suf_kind == 0 {
-        true -> skip_literal_prefix(src, ts, i + 2, base),
+    let literal: bool = i < 128 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_INT && |lex|::parse_int_span(
+        src,
+        |lcor|::ctok_abs_start(ts, i, base),
+        |lcor|::ctok_len(ts, i)
+    ).suf_kind == 0;
+    transition {
+        !literal -> i,
+        i < 126 && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, i + 1)) -> {
+            let operator: |lcor|::ArithmeticOperator = |lcor|::arithmetic_operator(|lcor|::ctok_kind(ts, i + 1));
+            // The count of a shift cannot establish the shifted carrier.
+            transition {
+                operator.operation == |psi|::OP_SHL || operator.operation == |psi|::OP_SHR -> 128,
+                _ -> skip_literal_prefix(src, ts, i + 2, base, needs_carrier || operator.policy != |psi|::ARITH_EXACT)
+            }
+        },
+        // An explicit policy has no default integer width.
+        needs_carrier -> 128,
         _ -> i
     }
 }
@@ -819,7 +828,7 @@ public machine lower_arithmetic(
         terminates?
     {
         let cur: u64 = match expected == |psi|::TY_NONE {
-            true -> skip_literal_prefix(src, ts, i, base),
+            true -> skip_literal_prefix(src, ts, i, base, false),
             _ -> i
         };
         groups[depth].literals = i;
@@ -2507,7 +2516,7 @@ machine lower_contract_arith_cmp(
         terminates?
     {
         match value > 0 && value < |psi|::MAX_VALS {
-            true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64) == 0,
+            true -> (operand_domains(prog, ir, value) & 7u64) == 0,
             _ -> false
         }
     }
