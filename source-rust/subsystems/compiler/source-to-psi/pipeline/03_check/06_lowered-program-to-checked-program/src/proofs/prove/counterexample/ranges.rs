@@ -327,6 +327,32 @@ impl Prover<'_> {
                 }
             }
         }
+        // Sort exclusions once by `(ValueId, IntegerType)` so every lookup only
+        // scans the small contiguous slice belonging to that variable.
+        if !excluded.is_empty() {
+            excluded.sort_unstable_by(|left_item, right_item| {
+                left_item
+                    .0
+                    .cmp(&right_item.0)
+                    .then_with(|| left_item.1.cmp(&right_item.1))
+            });
+        }
+        let excluded_for = |value: ValueId,
+                            integer: IntegerType|
+         -> &[(ValueId, IntegerType, BoundLiteral)] {
+            if excluded.is_empty() {
+                return &[];
+            }
+            let start = excluded.partition_point(|(entry_id, entry_ty, _)| {
+                (*entry_id, *entry_ty) < (value, integer)
+            });
+            let mut end = start;
+            while end < excluded.len() && excluded[end].0 == value && excluded[end].1 == integer {
+                end += 1;
+            }
+            &excluded[start..end]
+        };
+
         // Step lower/upper endpoints past exclusions before relaxing variable
         // orders so e.g. `k != 0, k != 1, k < limit` lifts `limit.lower` past 2.
         if !excluded.is_empty() {
@@ -334,19 +360,17 @@ impl Prover<'_> {
                 let Some(Some(range)) = intervals.get_mut(value) else {
                     continue;
                 };
-                while excluded
-                    .iter()
-                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && *ex == range.lower)
-                {
+                let value_excluded = excluded_for(value, range.integer);
+                if value_excluded.is_empty() {
+                    continue;
+                }
+                while value_excluded.iter().any(|(_, _, ex)| *ex == range.lower) {
                     let Some(next) = range.lower.stepped(range.integer, Direction::Lower) else {
                         break;
                     };
                     range.lower = next;
                 }
-                while excluded
-                    .iter()
-                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && *ex == range.upper)
-                {
+                while value_excluded.iter().any(|(_, _, ex)| *ex == range.upper) {
                     let Some(next) = range.upper.stepped(range.integer, Direction::Upper) else {
                         break;
                     };
@@ -355,10 +379,70 @@ impl Prover<'_> {
             }
         }
         if !var_orders.is_empty() {
-            for _ in 0..4 {
-                let mut changed = false;
-                for &(left_id, right_id, integer, strict) in &var_orders {
-                    let (new_right_lower, new_left_upper) = {
+            let var_count = touched.len();
+            let mut var_slots = self.definitions.like(None::<usize>);
+            for (slot, &value_id) in touched.iter().enumerate() {
+                if let Some(entry) = var_slots.get_mut(value_id) {
+                    *entry = Some(slot);
+                }
+            }
+
+            let mut lower_offsets = vec![0usize; var_count + 1];
+            let mut upper_offsets = vec![0usize; var_count + 1];
+            for &(left_id, right_id, _, _) in &var_orders {
+                if let (Some(Some(left_slot)), Some(Some(right_slot))) =
+                    (var_slots.get(left_id), var_slots.get(right_id))
+                {
+                    lower_offsets[*left_slot + 1] += 1;
+                    upper_offsets[*right_slot + 1] += 1;
+                }
+            }
+            for slot in 0..var_count {
+                lower_offsets[slot + 1] += lower_offsets[slot];
+                upper_offsets[slot + 1] += upper_offsets[slot];
+            }
+            let lower_total = lower_offsets[var_count];
+            let upper_total = upper_offsets[var_count];
+            let mut lower_cursor = lower_offsets[..var_count].to_vec();
+            let mut upper_cursor = upper_offsets[..var_count].to_vec();
+            let mut lower_edges = vec![0usize; lower_total];
+            let mut upper_edges = vec![0usize; upper_total];
+            for (order_index, &(left_id, right_id, _, _)) in var_orders.iter().enumerate() {
+                if let (Some(Some(left_slot)), Some(Some(right_slot))) =
+                    (var_slots.get(left_id), var_slots.get(right_id))
+                {
+                    let lower_pos = lower_cursor[*left_slot];
+                    lower_edges[lower_pos] = order_index;
+                    lower_cursor[*left_slot] = lower_pos + 1;
+
+                    let upper_pos = upper_cursor[*right_slot];
+                    upper_edges[upper_pos] = order_index;
+                    upper_cursor[*right_slot] = upper_pos + 1;
+                }
+            }
+
+            // Forward CSR worklist for lower bounds (`left.lower` -> `right.lower`),
+            // capped at 4 pops per variable to stay bounded on cyclic premises.
+            let mut in_worklist = vec![false; var_count];
+            let mut pop_counts = vec![0u8; var_count];
+            let mut worklist = std::collections::VecDeque::with_capacity(var_count);
+            for slot in 0..var_count {
+                if lower_offsets[slot] < lower_offsets[slot + 1] {
+                    in_worklist[slot] = true;
+                    worklist.push_back(slot);
+                }
+            }
+            while let Some(left_slot) = worklist.pop_front() {
+                in_worklist[left_slot] = false;
+                if pop_counts[left_slot] >= 4 {
+                    continue;
+                }
+                pop_counts[left_slot] += 1;
+                let edge_start = lower_offsets[left_slot];
+                let edge_end = lower_offsets[left_slot + 1];
+                for &order_index in &lower_edges[edge_start..edge_end] {
+                    let (left_id, right_id, integer, strict) = var_orders[order_index];
+                    let new_right_lower = {
                         let Some(left_range) = intervals.get(left_id).and_then(Option::as_ref)
                         else {
                             continue;
@@ -370,7 +454,7 @@ impl Prover<'_> {
                         if left_range.integer != integer || right_range.integer != integer {
                             continue;
                         }
-                        let new_right_lower = if strict {
+                        if strict {
                             left_range
                                 .lower
                                 .stepped(integer, Direction::Lower)
@@ -384,8 +468,57 @@ impl Prover<'_> {
                             Some(left_range.lower.clone())
                         } else {
                             None
+                        }
+                    };
+                    if let Some(req) = new_right_lower
+                        && let Some(Some(slot)) = intervals.get_mut(right_id)
+                    {
+                        slot.lower = req;
+                        if let Some(Some(right_slot)) = var_slots.get(right_id)
+                            && lower_offsets[*right_slot] < lower_offsets[*right_slot + 1]
+                            && !in_worklist[*right_slot]
+                            && pop_counts[*right_slot] < 4
+                        {
+                            in_worklist[*right_slot] = true;
+                            worklist.push_back(*right_slot);
+                        }
+                    }
+                }
+            }
+
+            // Backward CSR worklist for upper bounds (`right.upper` -> `left.upper`),
+            // independent of lower bounds and capped at 4 pops per variable.
+            in_worklist.fill(false);
+            pop_counts.fill(0);
+            for slot in 0..var_count {
+                if upper_offsets[slot] < upper_offsets[slot + 1] {
+                    in_worklist[slot] = true;
+                    worklist.push_back(slot);
+                }
+            }
+            while let Some(right_slot) = worklist.pop_front() {
+                in_worklist[right_slot] = false;
+                if pop_counts[right_slot] >= 4 {
+                    continue;
+                }
+                pop_counts[right_slot] += 1;
+                let edge_start = upper_offsets[right_slot];
+                let edge_end = upper_offsets[right_slot + 1];
+                for &order_index in &upper_edges[edge_start..edge_end] {
+                    let (left_id, right_id, integer, strict) = var_orders[order_index];
+                    let new_left_upper = {
+                        let Some(left_range) = intervals.get(left_id).and_then(Option::as_ref)
+                        else {
+                            continue;
                         };
-                        let new_left_upper = if strict {
+                        let Some(right_range) = intervals.get(right_id).and_then(Option::as_ref)
+                        else {
+                            continue;
+                        };
+                        if left_range.integer != integer || right_range.integer != integer {
+                            continue;
+                        }
+                        if strict {
                             right_range
                                 .upper
                                 .stepped(integer, Direction::Upper)
@@ -398,28 +531,24 @@ impl Prover<'_> {
                             Some(right_range.upper.clone())
                         } else {
                             None
-                        };
-                        (new_right_lower, new_left_upper)
+                        }
                     };
-                    if let Some(req) = new_right_lower
-                        && let Some(Some(slot)) = intervals.get_mut(right_id)
-                    {
-                        slot.lower = req;
-                        changed = true;
-                    }
                     if let Some(req) = new_left_upper
                         && let Some(Some(slot)) = intervals.get_mut(left_id)
                     {
                         slot.upper = req;
-                        changed = true;
+                        if let Some(Some(left_slot)) = var_slots.get(left_id)
+                            && upper_offsets[*left_slot] < upper_offsets[*left_slot + 1]
+                            && !in_worklist[*left_slot]
+                            && pop_counts[*left_slot] < 4
+                        {
+                            in_worklist[*left_slot] = true;
+                            worklist.push_back(*left_slot);
+                        }
                     }
-                }
-                if !changed {
-                    break;
                 }
             }
         }
-        let has_excluded = !excluded.is_empty();
         let mut seeds = Vec::with_capacity(touched.len());
         for value in touched {
             if self.definitions.get(value).is_some_and(Option::is_some) {
@@ -433,11 +562,10 @@ impl Prover<'_> {
             else {
                 continue;
             };
+            let value_excluded = excluded_for(value, range.integer);
             let is_excluded = |candidate: &BoundLiteral| {
-                has_excluded
-                    && excluded
-                        .iter()
-                        .any(|(id, ty, ex)| *id == value && *ty == range.integer && ex == candidate)
+                !value_excluded.is_empty()
+                    && value_excluded.iter().any(|(_, _, ex)| ex == candidate)
             };
             let [lower, upper] = [false, true].map(|upper| {
                 let mut endpoint = range.endpoint(upper).clone();

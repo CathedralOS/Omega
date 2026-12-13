@@ -225,6 +225,8 @@ struct KnownBitTable<'a> {
     values: ValueRows<Option<KnownBits>>,
     bools: ValueRows<Option<bool>>,
     fields: Vec<(ScalarTerm, KnownBits)>,
+    changed_values: Vec<ValueId>,
+    field_changed: bool,
     types: &'a dyn known::ProofValues,
 }
 
@@ -238,6 +240,8 @@ impl<'a> KnownBitTable<'a> {
             values,
             bools,
             fields: Vec::new(),
+            changed_values: Vec::new(),
+            field_changed: false,
             types,
         }
     }
@@ -297,6 +301,7 @@ impl<'a> KnownBitTable<'a> {
             Some(_) => Ok(false),
             None => {
                 *slot = Some(value);
+                self.changed_values.push(id);
                 Ok(true)
             }
         }
@@ -307,7 +312,11 @@ impl<'a> KnownBitTable<'a> {
             return Ok(false);
         };
         let bits = slot.get_or_insert_with(|| KnownBits::unknown(width));
-        bits.merge(target)
+        let changed = bits.merge(target)?;
+        if changed {
+            self.changed_values.push(id);
+        }
+        Ok(changed)
     }
 
     fn merge_field(
@@ -317,11 +326,18 @@ impl<'a> KnownBitTable<'a> {
         target: KnownBits,
     ) -> Result<bool, ()> {
         if let Some((_, bits)) = self.fields.iter_mut().find(|(key, _)| key == term) {
-            return bits.merge(target);
+            let changed = bits.merge(target)?;
+            if changed {
+                self.field_changed = true;
+            }
+            return Ok(changed);
         }
         let mut bits = KnownBits::unknown(width);
         let changed = bits.merge(target)?;
         self.fields.push((term.clone(), bits));
+        if changed {
+            self.field_changed = true;
+        }
         Ok(changed)
     }
 }
@@ -588,37 +604,129 @@ fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitC
     }
 }
 
+fn term_has_integer_field(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::IntegerField { .. } => true,
+        ScalarTerm::IntegerBitwiseAnd { left, right, .. }
+        | ScalarTerm::IntegerBitwiseOr { left, right, .. }
+        | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
+            term_has_integer_field(left) || term_has_integer_field(right)
+        }
+        ScalarTerm::IntegerBitwiseNot { operand, .. } => term_has_integer_field(operand),
+        ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
+        | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
+        | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
+        | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+            term_has_integer_field(value) || term_has_integer_field(count)
+        }
+        _ => false,
+    }
+}
+
 fn propagate_equalities(
     equalities: &[(&ScalarTerm, &ScalarTerm)],
     table: &mut KnownBitTable<'_>,
 ) -> Result<(), ()> {
-    for _ in 0..32 {
-        let mut changed = false;
-        for &(left, right) in equalities {
-            let lb = eval_term_bits(left, table);
-            let rb = eval_term_bits(right, table);
-            if let Some(rb) = rb {
-                changed |= constrain_term_bits(left, rb, table)?;
+    if equalities.is_empty() {
+        return Ok(());
+    }
+    let eq_count = equalities.len();
+    let mut value_slots = table.values.like(None::<usize>);
+    let mut value_slot_count = 0usize;
+    let mut watch_edges: Vec<(usize, usize)> = Vec::new();
+    let mut field_watchers: Vec<usize> = Vec::new();
+    for (eq_index, &(left, right)) in equalities.iter().enumerate() {
+        for term in [left, right] {
+            term.visit_value_ids(|value_id| {
+                if let Some(slot_entry) = value_slots.get_mut(value_id) {
+                    let slot = match *slot_entry {
+                        Some(existing) => existing,
+                        None => {
+                            let assigned = value_slot_count;
+                            value_slot_count += 1;
+                            *slot_entry = Some(assigned);
+                            assigned
+                        }
+                    };
+                    watch_edges.push((slot, eq_index));
+                }
+                true
+            });
+        }
+        if term_has_integer_field(left) || term_has_integer_field(right) {
+            field_watchers.push(eq_index);
+        }
+    }
+    watch_edges.sort_unstable();
+    watch_edges.dedup();
+    let mut watch_offsets = vec![0usize; value_slot_count + 1];
+    for &(slot, _) in &watch_edges {
+        watch_offsets[slot + 1] += 1;
+    }
+    for slot in 0..value_slot_count {
+        watch_offsets[slot + 1] += watch_offsets[slot];
+    }
+    let watch_equalities: Vec<usize> = watch_edges
+        .into_iter()
+        .map(|(_, eq_index)| eq_index)
+        .collect();
+
+    let mut in_worklist = vec![true; eq_count];
+    let mut eval_counts = vec![0u8; eq_count];
+    let mut worklist: std::collections::VecDeque<usize> = (0..eq_count).collect();
+    while let Some(eq_index) = worklist.pop_front() {
+        in_worklist[eq_index] = false;
+        if eval_counts[eq_index] >= 32 {
+            continue;
+        }
+        eval_counts[eq_index] += 1;
+        table.changed_values.clear();
+        table.field_changed = false;
+
+        let (left, right) = equalities[eq_index];
+        let lb = eval_term_bits(left, table);
+        let rb = eval_term_bits(right, table);
+        if let Some(rb) = rb {
+            constrain_term_bits(left, rb, table)?;
+        }
+        if let Some(lb) = lb {
+            constrain_term_bits(right, lb, table)?;
+        }
+        for (subject, expr) in [(left, right), (right, left)] {
+            if let ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Boolean,
+            } = subject
+                && let Some(ScalarTerm::Boolean(val)) =
+                    known_scalar_literal_with(expr, |v| table.full_constant(v))
+            {
+                table.merge_bool(*id, val)?;
             }
-            if let Some(lb) = lb {
-                changed |= constrain_term_bits(right, lb, table)?;
-            }
-            for (subject, expr) in [(left, right), (right, left)] {
-                if let ScalarTerm::Value {
-                    id,
-                    scalar_type: ScalarType::Boolean,
-                } = subject
-                    && let Some(ScalarTerm::Boolean(val)) =
-                        known_scalar_literal_with(expr, |v| table.full_constant(v))
-                {
-                    changed |= table.merge_bool(*id, val)?;
+        }
+
+        for &changed_id in &table.changed_values {
+            if let Some(Some(slot)) = value_slots.get(changed_id) {
+                let start = watch_offsets[*slot];
+                let end = watch_offsets[*slot + 1];
+                for &watcher_eq in &watch_equalities[start..end] {
+                    if !in_worklist[watcher_eq] && eval_counts[watcher_eq] < 32 {
+                        in_worklist[watcher_eq] = true;
+                        worklist.push_back(watcher_eq);
+                    }
                 }
             }
         }
-        if !changed {
-            break;
+        if table.field_changed {
+            for &watcher_eq in &field_watchers {
+                if !in_worklist[watcher_eq] && eval_counts[watcher_eq] < 32 {
+                    in_worklist[watcher_eq] = true;
+                    worklist.push_back(watcher_eq);
+                }
+            }
         }
     }
+    table.changed_values.clear();
+    table.field_changed = false;
     Ok(())
 }
 

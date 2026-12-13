@@ -144,8 +144,7 @@ machine init_intervals(
     terminates by var_count - i
 {
     match i >= var_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             intervals[i] = carrier_interval_u64(var_bits[i]);
             init_intervals(i + 1u64, var_count, var_bits, intervals)
@@ -166,8 +165,7 @@ machine apply_literal_constraints(
     terminates by cons_count - i
 {
     match i >= cons_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let c: RangeConstraint = constraints[i];
             match c.left_var < var_count {
@@ -207,8 +205,7 @@ machine apply_literal_constraints(
                     };
                     intervals[c.left_var] = updated;
                 },
-                false -> {
-                }
+                false -> {}
             };
             apply_literal_constraints(i + 1u64, cons_count, var_count, constraints, intervals)
         }
@@ -302,8 +299,7 @@ machine tighten_exclusions_loop(
     terminates by var_count - v
 {
     match v >= var_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let iv: UnsignedInterval = intervals[v];
             match iv.nonempty {
@@ -319,8 +315,7 @@ machine tighten_exclusions_loop(
                         }
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             tighten_exclusions_loop(v + 1u64, var_count, cons_count, constraints, intervals)
         }
@@ -413,13 +408,11 @@ machine relax_var_orders_rounds(
     terminates by rounds_left
 {
     match rounds_left == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let changed: bool = relax_var_orders_pass(0u64, cons_count, var_count, false, constraints, intervals);
             match !changed {
-                true -> {
-                },
+                true -> {},
                 false -> relax_var_orders_rounds(rounds_left - 1u64, cons_count, var_count, constraints, intervals)
             }
         }
@@ -499,10 +492,688 @@ public machine compute_integer_seeds(
                     tighten_exclusions_loop(0u64, var_count, cons_count, constraints, intervals);
                     relax_var_orders_rounds(4u64, cons_count, var_count, constraints, intervals);
                 },
-                false -> {
-                }
+                false -> {}
             };
             emit_seeds_loop(0u64, var_count, 0u64, cons_count, is_defined, constraints, intervals, out_seeds)
         }
     }
+}
+
+public data ExcludedEntry [copy] {
+    var_slot: u64;
+    literal: u64;
+}
+
+// Binary search over a lexicographically sorted `(var_slot, literal)` exclusion table.
+// 1:1 mirror of the sorted `excluded` partition lookup in `ranges.rs`.
+machine is_excluded_sorted_step(
+    lo: u64,
+    hi: u64,
+    steps_left: u64,
+    var_slot: u64,
+    candidate: u64,
+    entries: @[ExcludedEntry]
+) -> bool
+    requires hi <= entries.length
+    requires lo <= hi
+    terminates by steps_left
+{
+    match lo >= hi || steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let entry: ExcludedEntry = entries[mid];
+                    match entry.var_slot == var_slot && entry.literal == candidate {
+                        true -> true,
+                        false ->
+                            match entry.var_slot < var_slot || (entry.var_slot == var_slot && entry.literal < candidate) {
+                                true -> is_excluded_sorted_step(mid + 1u64, hi, steps_left - 1u64, var_slot, candidate, entries),
+                                false -> is_excluded_sorted_step(lo, mid, steps_left - 1u64, var_slot, candidate, entries)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_literal_excluded_sorted(
+    entry_count: u64,
+    var_slot: u64,
+    candidate: u64,
+    entries: @[ExcludedEntry]
+) -> bool
+    requires entry_count <= entries.length
+{
+    is_excluded_sorted_step(0u64, entry_count, entry_count, var_slot, candidate, entries)
+}
+
+machine seed_csr_worklist_vars(
+    var_index: u64,
+    var_count: u64,
+    offsets: @[u64],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u64],
+    worklist: @mutable [u64],
+    queue_len: u64
+) -> u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= offsets.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+    requires var_index <= var_count
+    requires queue_len <= var_index
+    terminates by var_count - var_index
+{
+    match var_index >= var_count {
+        true -> queue_len,
+        false -> {
+            pop_counts[var_index] = 0u64;
+            match offsets[var_index] < offsets[var_index + 1u64] {
+                true -> {
+                    in_worklist[var_index] = true;
+                    worklist[queue_len] = var_index;
+                    seed_csr_worklist_vars(var_index + 1u64, var_count, offsets, in_worklist, pop_counts, worklist, queue_len + 1u64)
+                },
+                false -> {
+                    in_worklist[var_index] = false;
+                    seed_csr_worklist_vars(var_index + 1u64, var_count, offsets, in_worklist, pop_counts, worklist, queue_len)
+                }
+            }
+        }
+    }
+}
+
+machine relax_lower_edges_step(
+    edge_pos: u64,
+    edge_end: u64,
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    lower_offsets: @[u64],
+    lower_edges: @[u64],
+    intervals: @mutable [UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @[u64],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= lower_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+    requires edge_end <= lower_edges.length
+    requires edge_pos <= edge_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_len,
+        false -> {
+            let cons_index: u64 = lower_edges[edge_pos];
+            match cons_index < constraints.length {
+                false ->
+                    relax_lower_edges_step(
+                        edge_pos + 1u64,
+                        edge_end,
+                        var_count,
+                        constraints,
+                        lower_offsets,
+                        lower_edges,
+                        intervals,
+                        in_worklist,
+                        pop_counts,
+                        worklist,
+                        queue_head,
+                        queue_len
+                    ),
+                true -> {
+                    let c: RangeConstraint = constraints[cons_index];
+                    let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+                    let strict: bool = c.kind == CONS_VAR_LT;
+                    match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
+                        false ->
+                            relax_lower_edges_step(
+                                edge_pos + 1u64,
+                                edge_end,
+                                var_count,
+                                constraints,
+                                lower_offsets,
+                                lower_edges,
+                                intervals,
+                                in_worklist,
+                                pop_counts,
+                                worklist,
+                                queue_head,
+                                queue_len
+                            ),
+                        true -> {
+                            let lr: UnsignedInterval = intervals[c.left_var];
+                            let rr: UnsignedInterval = intervals[c.right_var];
+                            let req_r_lo: OptionalU64 = match strict {
+                                true ->
+                                    match lr.lo < RANGE_MAX_U64 {
+                                        true -> OptionalU64 { valid: true, value: lr.lo + 1u64 },
+                                        false -> OptionalU64 { valid: false, value: 0u64 }
+                                    },
+                                false -> OptionalU64 { valid: true, value: lr.lo }
+                            };
+                            match lr.nonempty && rr.nonempty && req_r_lo.valid && req_r_lo.value > rr.lo {
+                                false ->
+                                    relax_lower_edges_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        var_count,
+                                        constraints,
+                                        lower_offsets,
+                                        lower_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        queue_head,
+                                        queue_len
+                                    ),
+                                true -> {
+                                    intervals[c.right_var] = UnsignedInterval {
+                                        lo: req_r_lo.value,
+                                        hi: rr.hi,
+                                        nonempty: req_r_lo.value <= rr.hi
+                                    };
+                                    match lower_offsets[c.right_var] < lower_offsets[c.right_var + 1u64] && !in_worklist[c.right_var] && pop_counts[c.right_var] < 4u64
+                                            && queue_len < worklist.length {
+                                        true -> {
+                                            let rem: u64 = worklist.length - queue_len;
+                                            let tail_slot: u64 = match queue_head < rem {
+                                                true -> queue_head + queue_len,
+                                                false -> queue_head - rem
+                                            };
+                                            worklist[tail_slot] = c.right_var;
+                                            in_worklist[c.right_var] = true;
+                                            relax_lower_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                var_count,
+                                                constraints,
+                                                lower_offsets,
+                                                lower_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                queue_head,
+                                                queue_len + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            relax_lower_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                var_count,
+                                                constraints,
+                                                lower_offsets,
+                                                lower_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                queue_head,
+                                                queue_len
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_lower_worklist(
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    lower_offsets: @[u64],
+    lower_edges: @[u64],
+    intervals: @mutable [UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u64],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    fuel: u64
+)
+    requires var_count >= 1u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= lower_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by fuel
+{
+    match queue_len == 0u64 || fuel == 0u64 {
+        true -> {},
+        false -> {
+            let left_var: u64 = worklist[queue_head];
+            let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                true -> queue_head + 1u64,
+                false -> 0u64
+            };
+            let after_pop_len: u64 = queue_len - 1u64;
+            match left_var < var_count {
+                false ->
+                    drain_lower_worklist(
+                        var_count,
+                        constraints,
+                        lower_offsets,
+                        lower_edges,
+                        intervals,
+                        in_worklist,
+                        pop_counts,
+                        worklist,
+                        next_head,
+                        after_pop_len,
+                        fuel - 1u64
+                    ),
+                true -> {
+                    in_worklist[left_var] = false;
+                    match pop_counts[left_var] >= 4u64 {
+                        true ->
+                            drain_lower_worklist(
+                                var_count,
+                                constraints,
+                                lower_offsets,
+                                lower_edges,
+                                intervals,
+                                in_worklist,
+                                pop_counts,
+                                worklist,
+                                next_head,
+                                after_pop_len,
+                                fuel - 1u64
+                            ),
+                        false -> {
+                            pop_counts[left_var] = pop_counts[left_var] + 1u64;
+                            let edge_start: u64 = lower_offsets[left_var];
+                            let edge_end: u64 = lower_offsets[left_var + 1u64];
+                            match edge_start <= edge_end && edge_end <= lower_edges.length {
+                                false ->
+                                    drain_lower_worklist(
+                                        var_count,
+                                        constraints,
+                                        lower_offsets,
+                                        lower_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len,
+                                        fuel - 1u64
+                                    ),
+                                true -> {
+                                    let next_len: u64 = relax_lower_edges_step(
+                                        edge_start,
+                                        edge_end,
+                                        var_count,
+                                        constraints,
+                                        lower_offsets,
+                                        lower_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len
+                                    );
+                                    match next_len <= worklist.length {
+                                        true ->
+                                            drain_lower_worklist(
+                                                var_count,
+                                                constraints,
+                                                lower_offsets,
+                                                lower_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                next_head,
+                                                next_len,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_upper_edges_step(
+    edge_pos: u64,
+    edge_end: u64,
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    upper_offsets: @[u64],
+    upper_edges: @[u64],
+    intervals: @mutable [UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @[u64],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= upper_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+    requires edge_end <= upper_edges.length
+    requires edge_pos <= edge_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_len,
+        false -> {
+            let cons_index: u64 = upper_edges[edge_pos];
+            match cons_index < constraints.length {
+                false ->
+                    relax_upper_edges_step(
+                        edge_pos + 1u64,
+                        edge_end,
+                        var_count,
+                        constraints,
+                        upper_offsets,
+                        upper_edges,
+                        intervals,
+                        in_worklist,
+                        pop_counts,
+                        worklist,
+                        queue_head,
+                        queue_len
+                    ),
+                true -> {
+                    let c: RangeConstraint = constraints[cons_index];
+                    let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+                    let strict: bool = c.kind == CONS_VAR_LT;
+                    match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
+                        false ->
+                            relax_upper_edges_step(
+                                edge_pos + 1u64,
+                                edge_end,
+                                var_count,
+                                constraints,
+                                upper_offsets,
+                                upper_edges,
+                                intervals,
+                                in_worklist,
+                                pop_counts,
+                                worklist,
+                                queue_head,
+                                queue_len
+                            ),
+                        true -> {
+                            let lr: UnsignedInterval = intervals[c.left_var];
+                            let rr: UnsignedInterval = intervals[c.right_var];
+                            let req_l_hi: OptionalU64 = match strict {
+                                true ->
+                                    match rr.hi > 0u64 {
+                                        true -> OptionalU64 { valid: true, value: rr.hi - 1u64 },
+                                        false -> OptionalU64 { valid: false, value: 0u64 }
+                                    },
+                                false -> OptionalU64 { valid: true, value: rr.hi }
+                            };
+                            match lr.nonempty && rr.nonempty && req_l_hi.valid && req_l_hi.value < lr.hi {
+                                false ->
+                                    relax_upper_edges_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        var_count,
+                                        constraints,
+                                        upper_offsets,
+                                        upper_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        queue_head,
+                                        queue_len
+                                    ),
+                                true -> {
+                                    intervals[c.left_var] = UnsignedInterval {
+                                        lo: lr.lo,
+                                        hi: req_l_hi.value,
+                                        nonempty: lr.lo <= req_l_hi.value
+                                    };
+                                    match upper_offsets[c.left_var] < upper_offsets[c.left_var + 1u64] && !in_worklist[c.left_var] && pop_counts[c.left_var] < 4u64
+                                            && queue_len < worklist.length {
+                                        true -> {
+                                            let rem: u64 = worklist.length - queue_len;
+                                            let tail_slot: u64 = match queue_head < rem {
+                                                true -> queue_head + queue_len,
+                                                false -> queue_head - rem
+                                            };
+                                            worklist[tail_slot] = c.left_var;
+                                            in_worklist[c.left_var] = true;
+                                            relax_upper_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                var_count,
+                                                constraints,
+                                                upper_offsets,
+                                                upper_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                queue_head,
+                                                queue_len + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            relax_upper_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                var_count,
+                                                constraints,
+                                                upper_offsets,
+                                                upper_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                queue_head,
+                                                queue_len
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_upper_worklist(
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    upper_offsets: @[u64],
+    upper_edges: @[u64],
+    intervals: @mutable [UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u64],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    fuel: u64
+)
+    requires var_count >= 1u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= upper_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by fuel
+{
+    match queue_len == 0u64 || fuel == 0u64 {
+        true -> {},
+        false -> {
+            let right_var: u64 = worklist[queue_head];
+            let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                true -> queue_head + 1u64,
+                false -> 0u64
+            };
+            let after_pop_len: u64 = queue_len - 1u64;
+            match right_var < var_count {
+                false ->
+                    drain_upper_worklist(
+                        var_count,
+                        constraints,
+                        upper_offsets,
+                        upper_edges,
+                        intervals,
+                        in_worklist,
+                        pop_counts,
+                        worklist,
+                        next_head,
+                        after_pop_len,
+                        fuel - 1u64
+                    ),
+                true -> {
+                    in_worklist[right_var] = false;
+                    match pop_counts[right_var] >= 4u64 {
+                        true ->
+                            drain_upper_worklist(
+                                var_count,
+                                constraints,
+                                upper_offsets,
+                                upper_edges,
+                                intervals,
+                                in_worklist,
+                                pop_counts,
+                                worklist,
+                                next_head,
+                                after_pop_len,
+                                fuel - 1u64
+                            ),
+                        false -> {
+                            pop_counts[right_var] = pop_counts[right_var] + 1u64;
+                            let edge_start: u64 = upper_offsets[right_var];
+                            let edge_end: u64 = upper_offsets[right_var + 1u64];
+                            match edge_start <= edge_end && edge_end <= upper_edges.length {
+                                false ->
+                                    drain_upper_worklist(
+                                        var_count,
+                                        constraints,
+                                        upper_offsets,
+                                        upper_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len,
+                                        fuel - 1u64
+                                    ),
+                                true -> {
+                                    let next_len: u64 = relax_upper_edges_step(
+                                        edge_start,
+                                        edge_end,
+                                        var_count,
+                                        constraints,
+                                        upper_offsets,
+                                        upper_edges,
+                                        intervals,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len
+                                    );
+                                    match next_len <= worklist.length {
+                                        true ->
+                                            drain_upper_worklist(
+                                                var_count,
+                                                constraints,
+                                                upper_offsets,
+                                                upper_edges,
+                                                intervals,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                next_head,
+                                                next_len,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Forward lower-bound and backward upper-bound CSR worklist relaxation over variable orders.
+// 1:1 mirror of the split CSR worklists in `ranges.rs`.
+public machine relax_var_orders_csr_worklist(
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    lower_offsets: @[u64],
+    lower_edges: @[u64],
+    upper_offsets: @[u64],
+    upper_edges: @[u64],
+    intervals: @mutable [UnsignedInterval],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u64],
+    worklist: @mutable [u64]
+)
+    requires var_count >= 1u64
+    requires var_count <= 256u64
+    requires var_count + 1u64 <= lower_offsets.length
+    requires var_count + 1u64 <= upper_offsets.length
+    requires var_count <= intervals.length
+    requires var_count <= in_worklist.length
+    requires var_count <= pop_counts.length
+    requires var_count <= worklist.length
+{
+    let fuel: u64 = var_count * 4u64;
+    let lower_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, lower_offsets, in_worklist, pop_counts, worklist, 0u64);
+    match lower_seed_len <= worklist.length {
+        true ->
+            drain_lower_worklist(var_count, constraints, lower_offsets, lower_edges, intervals, in_worklist, pop_counts, worklist, 0u64, lower_seed_len, fuel),
+        false -> {}
+    };
+    let upper_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, upper_offsets, in_worklist, pop_counts, worklist, 0u64);
+    match upper_seed_len <= worklist.length {
+        true ->
+            drain_upper_worklist(var_count, constraints, upper_offsets, upper_edges, intervals, in_worklist, pop_counts, worklist, 0u64, upper_seed_len, fuel),
+        false -> {}
+    };
 }
