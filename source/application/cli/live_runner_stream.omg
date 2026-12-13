@@ -283,7 +283,8 @@ public machine os_handle_source_parse_leaf(
             1
         },
         _ -> {
-            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, |lr_hlp|::load_failure(ts, prog), ts, prog);
+            let failure: |lr_hlp|::CompilerFailure = |lr_hlp|::load_failure(ts, prog);
+            |lr_pol|::report_load_fail(path, |loader|::LOAD_ERR_INDEX, false, failure, failure.position, prog);
             1
         }
     }
@@ -471,7 +472,7 @@ public machine os_handle_run_loaded_deferred(
         };
         transition {
             ok -> 0,
-            _ -> |lr_hlp|::report_project_failure("run", path, "psi", pool, ts, prog, @ir, @cs)
+            _ -> |lr_hlp|::report_project_failure("run", path, "psi", pool, prog, @ir, @cs)
         }
     }
 }

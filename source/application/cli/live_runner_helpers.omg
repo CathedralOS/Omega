@@ -363,23 +363,24 @@ public machine reset_err_state(
     cs.err_pos = 0;
 }
 
+// Keep the stage, diagnostic and source coordinate together. NONE means
+// the command failed without a more specific source diagnostic.
 public data CompilerFailure [copy] {
+    stage: u8;
     code: u8;
     position: u64;
 }
 
-machine compiler_failure(
-    ts: @|lex|::TokenStream,
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState
+machine index_failure(
+    prog: @|pops|::ProgramArena
 ) -> CompilerFailure {
-    let prior: CompilerFailure = load_failure(ts, prog);
-    match {
-        cs.err_kind != 0 -> CompilerFailure { code: cs.err_kind, position: cs.err_pos },
-        ir.err_kind != 0 -> CompilerFailure { code: ir.err_kind, position: ir.err_pos },
-        !ir.ok -> CompilerFailure { code: prior.code, position: ir.err_pos },
-        _ -> prior
+    match prog.err_kind != 0 || !prog.ok {
+        true -> CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_INDEX,
+                code: prog.err_kind,
+                position: prog.err_pos
+            },
+        _ -> CompilerFailure { stage: |pl_pool|::STREAM_FAIL_NONE, .. }
     }
 }
 
@@ -387,17 +388,52 @@ public machine load_failure(
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena
 ) -> CompilerFailure {
-    let code: u8 = match {
-        prog.err_kind != 0 -> prog.err_kind,
-        !ts.ok -> 6,
-        _ -> 0
-    };
-    let position: u64 = match {
-        prog.err_kind != 0 || !prog.ok -> prog.err_pos,
-        !ts.ok -> ts.err_pos,
-        _ -> 0
-    };
-    CompilerFailure { code: code, position: position }
+    match {
+        prog.err_kind != 0 || ts.ok -> index_failure(prog),
+        !prog.ok -> CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_INDEX,
+                code: 6,
+                position: prog.err_pos
+            },
+        _ -> CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_LEX,
+                code: 6,
+                position: ts.err_pos
+            }
+    }
+}
+
+machine compiler_failure(
+    prior: CompilerFailure,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> CompilerFailure {
+    match {
+        cs.err_kind != 0 -> CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_CHECK,
+                code: cs.err_kind,
+                position: cs.err_pos
+            },
+        ir.err_kind != 0 -> CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_LOWER,
+                code: ir.err_kind,
+                position: ir.err_pos
+            },
+        prior.stage != |pl_pool|::STREAM_FAIL_NONE -> prior,
+        !cs.ok -> CompilerFailure { stage: |pl_pool|::STREAM_FAIL_CHECK, position: cs.err_pos, .. },
+        !ir.ok -> CompilerFailure { stage: |pl_pool|::STREAM_FAIL_LOWER, position: ir.err_pos, .. },
+        _ -> prior
+    }
+}
+
+// The project loader already accepted the input. Its token stream is now
+// scratch storage and may never have been populated for this body.
+public machine project_failure(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> CompilerFailure {
+    compiler_failure(index_failure(prog), ir, cs)
 }
 
 public machine report_compiler_fail(
@@ -413,7 +449,7 @@ public machine report_compiler_fail(
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
+    let failure: CompilerFailure = compiler_failure(load_failure(ts, prog), ir, cs);
     let code: u8 = failure.code;
     let pos: u64 = failure.position;
     |console|::Console::write("FAIL ");
@@ -423,30 +459,14 @@ public machine report_compiler_fail(
     |console|::Console::write(" err=");
     write_u64(code as u64);
     |console|::Console::write(" stage=");
-    write_stage(ts, prog, ir, cs, fallback_stage);
+    match failure.stage == |pl_pool|::STREAM_FAIL_NONE {
+        true -> |console|::Console::write(fallback_stage),
+        _ -> |console|::Console::write(stream_failure_stage(failure.stage))
+    };
     |console|::Console::write(" pos=");
     write_u64(pos);
     |console|::Console::write(" msg=");
     write_msg(src, |diag|::checked_message(code, prog, ir, cs), fallback_stage);
-
-    machine write_stage(
-        ts: @|lex|::TokenStream,
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        fallback_stage: @[u8]
-    )
-        reaches |process_authority|::StandardOutput
-        terminates?
-    {
-        transition {
-            cs.err_kind != 0 || !cs.ok -> |console|::Console::write("check"),
-            ir.err_kind != 0 || !ir.ok -> |console|::Console::write("lower"),
-            prog.err_kind != 0 || !prog.ok -> |console|::Console::write("index"),
-            !ts.ok -> |console|::Console::write("lex"),
-            _ -> |console|::Console::write(fallback_stage)
-        }
-    }
 
     machine write_msg(
         src: @[u8],
@@ -477,6 +497,7 @@ public machine stream_failure_stage(
     terminates?
 {
     transition {
+        stage == |pl_pool|::STREAM_FAIL_LEX -> "lex",
         stage == |loader|::STREAM_FAIL_IO -> "io",
         stage == |loader|::STREAM_FAIL_INDEX -> "index",
         stage == |loader|::STREAM_FAIL_LOWER || stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> "lower",
@@ -912,7 +933,6 @@ public machine report_project_failure(
     path: @[u8],
     fallback_stage: @[u8],
     pool: @|pl_pool|::ProjectPool,
-    ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
@@ -920,14 +940,14 @@ public machine report_project_failure(
     reaches |process_authority|::StandardError
     terminates?
 {
-    let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
+    let failure: CompilerFailure = project_failure(prog, ir, cs);
     let site: |diag|::SourceSite = project_site(pool, failure.position);
     // Keep the project borrow inside the arm that proves its bounds.
     match pool.len <= |pl_pool|::POOL_CAP {
-        true -> report_err_compiler_fail(cmd_name, path, @pool.buf[0..pool.len], fallback_stage, failure.code, site.offset, ts, prog, ir, cs),
-        _ -> report_err_compiler_fail(cmd_name, path, "", fallback_stage, failure.code, site.offset, ts, prog, ir, cs)
+        true -> report_err_compiler_fail(cmd_name, path, @pool.buf[0..pool.len], fallback_stage, failure, site.offset, prog, ir, cs),
+        _ -> report_err_compiler_fail(cmd_name, path, "", fallback_stage, failure, site.offset, prog, ir, cs)
     };
-    match site.found {
+    match site.found && failure.stage != |pl_pool|::STREAM_FAIL_NONE {
         true -> {
             write_project_site(pool, site.file, failure.position);
             match pool.len <= |pl_pool|::POOL_CAP {
@@ -945,9 +965,8 @@ public machine report_err_compiler_fail(
     path: @[u8],
     src: @[u8],
     fallback_stage: @[u8],
-    code: u8,
+    failure: CompilerFailure,
     pos: u64,
-    ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
@@ -955,6 +974,7 @@ public machine report_err_compiler_fail(
     reaches |process_authority|::StandardError
     terminates?
 {
+    let code: u8 = failure.code;
     |stderr_svc|::ErrorConsole::write("error: ");
     |stderr_svc|::ErrorConsole::write(cmd_name);
     |stderr_svc|::ErrorConsole::write(" ");
@@ -962,7 +982,10 @@ public machine report_err_compiler_fail(
     |stderr_svc|::ErrorConsole::write(" (err=");
     write_err_u64(code as u64);
     |stderr_svc|::ErrorConsole::write(", stage=");
-    write_stage(cs.err_kind != 0 || !cs.ok, ir.err_kind != 0 || !ir.ok, prog.err_kind != 0 || !prog.ok, !ts.ok, fallback_stage);
+    match failure.stage == |pl_pool|::STREAM_FAIL_NONE {
+        true -> |stderr_svc|::ErrorConsole::write(fallback_stage),
+        _ -> |stderr_svc|::ErrorConsole::write(stream_failure_stage(failure.stage))
+    };
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(pos);
     |stderr_svc|::ErrorConsole::write("): ");
@@ -970,26 +993,15 @@ public machine report_err_compiler_fail(
         true -> ir.insts[cs.err_inst].op as u64,
         _ -> 0
     };
-    write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
-
-    machine write_stage(
-        is_chk: bool,
-        is_low: bool,
-        is_idx: bool,
-        is_lex: bool,
-        fallback_stage: @[u8]
-    )
-        reaches |process_authority|::StandardError
-        terminates?
-    {
-        transition {
-            is_chk -> |stderr_svc|::ErrorConsole::write("check"),
-            is_low -> |stderr_svc|::ErrorConsole::write("lower"),
-            is_idx -> |stderr_svc|::ErrorConsole::write("index"),
-            is_lex -> |stderr_svc|::ErrorConsole::write("lex"),
-            _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
-        }
-    }
+    let ir_diag: u64 = match failure.stage == |pl_pool|::STREAM_FAIL_LOWER || code == |cst|::CHK_BAD_IR && !ir.ok {
+        true -> ir.err_diag as u64,
+        _ -> 0
+    };
+    let chk_inst: u64 = match failure.stage == |pl_pool|::STREAM_FAIL_CHECK {
+        true -> cs.err_inst,
+        _ -> 0
+    };
+    write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir_diag, chk_inst, chk_op, fallback_stage);
 
     machine write_msg(
         src: @[u8],

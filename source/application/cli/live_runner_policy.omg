@@ -214,7 +214,7 @@ public machine report_load_fail(
     stage: u8,
     is_sum_case_call: bool,
     failure: |lr_hlp|::CompilerFailure,
-    ts: @|lex|::TokenStream,
+    offset: u64,
     prog: @|pops|::ProgramArena
 )
     reaches |process_authority|::StandardError
@@ -230,8 +230,7 @@ public machine report_load_fail(
     cs_z.err_pos = 0;
     transition {
         stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof evidence verification failed"),
-        stage == |loader|::LOAD_ERR_INDEX ->
-            |lr_hlp|::report_err_compiler_fail("load", path, "", "index", failure.code, failure.position, ts, prog, @ir_z, @cs_z),
+        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "", "index", failure, offset, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {
             |stderr_svc|::ErrorConsole::write("error: check ");
@@ -299,7 +298,7 @@ public machine report_load_fail_pool(
         _ -> {
             let failure: |lr_hlp|::CompilerFailure = |lr_hlp|::load_failure(ts, prog);
             let site: |diag|::SourceSite = |lr_hlp|::project_site(pool, failure.position);
-            report_load_fail(path, stage, pool.err_is_sum_case_call, |lr_hlp|::CompilerFailure { code: failure.code, position: site.offset }, ts, prog);
+            report_load_fail(path, stage, pool.err_is_sum_case_call, failure, site.offset, prog);
             match stage == |loader|::LOAD_ERR_INDEX && site.found {
                 true -> |lr_hlp|::write_project_site(pool, site.file, failure.position),
                 _ -> {}
@@ -1669,7 +1668,7 @@ public machine os_handle_check_loaded(
         match ok {
             true -> 0,
             _ -> {
-                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", pool, ts, prog, @ir, @cs);
+                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", pool, prog, @ir, @cs);
                 match pol.dump_psi {
                     true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
                     _ -> {}
@@ -2126,7 +2125,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
-        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs),
+        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", pool, prog, @ir, @cs),
         has_max_out && publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
@@ -2406,7 +2405,7 @@ public machine os_handle_build_loaded_deferred(
             |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
             1
         },
-        _ -> |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs)
+        _ -> |lr_hlp|::report_project_failure("build", path, "emit", pool, prog, @ir, @cs)
     }
     machine bind_linux_syscalls(
         policy: @|lr_hlp|::BuildPolicyState,
