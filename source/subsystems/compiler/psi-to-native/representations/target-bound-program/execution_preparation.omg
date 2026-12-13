@@ -34,48 +34,95 @@ public data OwnerHomesOutcome [copy] {
     steps_len: u64;
 }
 
-machine insert_u32_iter(
-    buf: @mutable [u32],
-    pos: u64,
-    key: u32
+machine sift_down_u32(
+    values: @mutable [u32],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = key;
-        },
-        false -> {
-            let prev: u32 = buf[pos - 1u64];
-            transition (prev <= key) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    buf[pos] = key;
-                },
-                false -> {
-                    buf[pos] = prev;
-                    insert_u32_iter(buf, pos - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u32 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u32(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u32_iter(
-    buf: @mutable [u32],
-    len: u64,
-    idx: u64
+machine build_u32_heap(
+    values: @mutable [u32],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    transition (idx >= len) {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let key: u32 = buf[idx];
-            insert_u32_iter(buf, idx, key);
-            sort_u32_iter(buf, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u32(values, root_index, value_count, 64u64);
+            build_u32_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u32_heap(
+    values: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u32(values, 0u64, last_index, 64u64);
+            drain_u32_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u32_heapsort(
+    values: @mutable [u32],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u32_heap(values, value_count / 2u64, value_count);
+            drain_u32_heap(values, value_count)
         }
     }
 }
@@ -301,7 +348,7 @@ public machine compute_owner_homes(
                     transition (res.homes_len <= 1u64) {
                         true -> res,
                         false -> {
-                            sort_u32_iter(out_homes, res.homes_len, 1u64);
+                            sort_u32_heapsort(out_homes, res.homes_len);
                             let dedup_len: u64 = dedup_u32_iter(out_homes, res.homes_len, 1u64, 1u64);
                             OwnerHomesOutcome {
                                 status: PREP_OK,
