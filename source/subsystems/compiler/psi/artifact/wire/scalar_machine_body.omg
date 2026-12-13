@@ -1706,6 +1706,42 @@ public machine read(
     argument_start: u64,
     table: @mutable ScalarBlocks
 ) -> ScalarBodyResult {
+    mutable standalone: [u64; 0];
+    read_for_linking(
+        bytes,
+        start,
+        machine_id,
+        decl_start,
+        decl_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        table,
+        @mutable standalone[..]
+    )
+}
+
+// A standalone body has no declaration table for other members. Module
+// readers must bind every recorded head after all signatures are available.
+// Use one slot per block, indexed across the module like table.rows.
+public machine read_for_linking(
+    bytes: @[u8],
+    start: u64,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[DirectCallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    table: @mutable ScalarBlocks,
+    heads: @mutable [u64]
+) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
@@ -1734,7 +1770,7 @@ public machine read(
         !read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, 0) -> body,
-        !validate_tails(table, @body, parameters, @tails, 0, MAX_BLOCKS) -> body,
+        !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
             body.tail_count = tails.count;
             body.ok = true;
@@ -1746,11 +1782,14 @@ public machine read(
 
 data TailSites {
     count: u64;
+    owner_edge: u64;
     edges: [u64; 512];
+    callees: [u64; 512];
 }
 
 // Formation sites are sorted by kind and identity. Direct operations
-// precede edge sites. Only a folded self call can reuse this frame.
+// precede edge sites. The edge back to the owner may follow a jump
+// to a different member of the cycle.
 machine read_formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1765,6 +1804,7 @@ machine read_formations(
         !formations(bytes, pos, sites, 0) -> false,
         _ -> {
             tails.count = total - sites.length;
+            tails.owner_edge = 0;
             edges(bytes, pos, owner, tails, 0, 0)
         }
     }
@@ -1789,9 +1829,16 @@ machine read_formations(
                 pos.offset = decoded.offset;
                 transition {
                     decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE -> false,
-                    !row.has_tail_callee || row.tail_callee != owner || row.site.id <= previous -> false,
+                    !row.has_tail_callee || row.tail_callee == 0 || row.site.id <= previous -> false,
                     _ -> {
                         tails.edges[index] = row.site.id;
+                        tails.callees[index] = row.tail_callee;
+                        match row.tail_callee == owner {
+                            true -> {
+                                tails.owner_edge = row.site.id;
+                            },
+                            _ -> {}
+                        };
                         edges(bytes, pos, owner, tails, index + 1, row.site.id)
                     }
                 }
@@ -1800,38 +1847,72 @@ machine read_formations(
     }
 }
 
-// Each retained edge must name exactly one jump back to the same loop
-// head. check_values independently checks the incoming argument values.
+// The owner head dominates every folded jump. A different member can
+// have a forward jump to its own head. check_values already checked
+// the incoming arguments against the destination block parameters.
 machine validate_tails(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     tails: @TailSites,
-    index: u64,
-    head: u64
-) -> bool
-    requires index <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - index
-{
+    owner: u64,
+    heads: @mutable [u64]
+) -> bool {
     transition {
-        index == tails.count -> true,
-        !body.cyclic || body.termination_guaranteed || index >= MAX_BLOCKS -> false,
+        tails.count == 0 -> true,
+        !body.cyclic || body.termination_guaranteed || tails.owner_edge == 0 -> false,
         _ -> {
-            let source: u64 = jump(table, body, tails.edges[index], 0, MAX_BLOCKS);
-            transition source < MAX_BLOCKS {
-                false -> false,
-                _ -> {
-                    let exit: ScalarExit = table.rows[source].exit;
-                    match exit {
-                        ScalarExit::Jump { successor } -> {
-                            let target: u64 = block_index(table, body, successor.target, body.block_count);
-                            transition {
-                                target >= MAX_BLOCKS || (index != 0 && target != head) || !dominates(table, target, source, body.block_count) -> false,
-                                index == 0 && !signature_matches(table, table.rows[target], params, body.parameter_count, 0) -> false,
-                                _ -> validate_tails(table, body, params, tails, index + 1, target)
-                            }
-                        },
-                        _ -> false
+            let source: u64 = jump(table, body, tails.owner_edge, 0, MAX_BLOCKS);
+            let root: u64 = destination(table, body, source);
+            transition {
+                root >= MAX_BLOCKS || !signature_matches(table, table.rows[root], params, body.parameter_count, 0) -> false,
+                _ -> bind(table, body, tails, owner, heads, root, 0)
+            }
+        }
+    }
+
+    machine destination(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        source: u64
+    ) -> u64 {
+        transition source < MAX_BLOCKS {
+            false -> MAX_BLOCKS,
+            _ ->
+                match table.rows[source].exit {
+                    ScalarExit::Jump { successor } -> block_index(table, body, successor.target, body.block_count),
+                    _ -> MAX_BLOCKS
+                }
+        }
+    }
+
+    machine bind(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        tails: @TailSites,
+        owner: u64,
+        heads: @mutable [u64],
+        root: u64,
+        index: u64
+    ) -> bool
+        requires index <= MAX_BLOCKS
+        terminates by MAX_BLOCKS - index
+    {
+        transition {
+            index == tails.count -> true,
+            index >= MAX_BLOCKS -> false,
+            _ -> {
+                let source: u64 = jump(table, body, tails.edges[index], 0, MAX_BLOCKS);
+                let target: u64 = destination(table, body, source);
+                let callee: u64 = tails.callees[index];
+                transition {
+                    target >= MAX_BLOCKS || !dominates(table, root, source, body.block_count) -> false,
+                    callee == owner && target == root -> bind(table, body, tails, owner, heads, root, index + 1),
+                    callee == owner || target == root || target >= heads.length || !dominates(table, root, target, body.block_count) -> false,
+                    heads[target] != 0 && heads[target] != callee -> false,
+                    _ -> {
+                        heads[target] = callee;
+                        bind(table, body, tails, owner, heads, root, index + 1)
                     }
                 }
             }
@@ -1884,24 +1965,24 @@ machine validate_tails(
             _ -> dominates(table, head, table.parents[slot], remaining - 1)
         }
     }
+}
 
-    machine signature_matches(
-        table: @ScalarBlocks,
-        row: ScalarBlock,
-        params: @[ScalarValue],
-        count: u64,
-        i: u64
-    ) -> bool
-        requires i <= count
-        terminates by count - i
-    {
-        transition {
-            count != row.param_count -> false,
-            i == count -> true,
-            i >= params.length || i >= MAX_BLOCK_PARAMS || row.first_param >= MAX_BLOCK_PARAMS - i -> false,
-            !same_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
-            _ -> signature_matches(table, row, params, count, i + 1)
-        }
+public machine signature_matches(
+    table: @ScalarBlocks,
+    row: ScalarBlock,
+    params: @[ScalarValue],
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count
+    terminates by count - i
+{
+    transition {
+        count != row.param_count -> false,
+        i == count -> true,
+        i >= params.length || i >= MAX_BLOCK_PARAMS || row.first_param >= MAX_BLOCK_PARAMS - i -> false,
+        !same_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
+        _ -> signature_matches(table, row, params, count, i + 1)
     }
 }
 
