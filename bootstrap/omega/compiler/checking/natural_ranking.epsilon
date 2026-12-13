@@ -1783,43 +1783,39 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
     // require the helper's own entry to prove counter <= limit. Inference
     // only selects slots. terminal_rank_change still proves the edge.
     machine try_descent(cur: i32, rkind: i32, clim: i32, tf: i32) {
-        transition rkind {
-            0 -> candidate(cur, tf, 0)
-            4 -> advancing(cur, clim, tf, 0)
+        transition (rkind == 0) || (rkind == 3) || (rkind == 4) {
+            true -> candidate(cur, rkind, clim, tf, 0)
             _ -> return 0
         }
     }
-    machine advancing(cur: i32, clim: i32, tf: i32, off: i32) {
+    machine candidate(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition off < count {
-            true -> advance_candidate(cur, clim, tf, off)
+            true -> candidate_type(cur, rkind, clim, tf, off)
             _ -> return 0
         }
     }
-    machine advance_candidate(cur: i32, clim: i32, tf: i32, off: i32) {
-        transition (self.parameter_types[tf + off] == self.parameter_types[cur]) &&
-            (self.rank_at_least_entry(source, caller, before, self.parser.call_arguments[first + off],
-                cur, guard, truth, 1, 0) == 1) {
-            true -> check_param_limit_preserved(4, clim, tf, off)
-            _ -> advancing(cur, clim, tf, off + 1)
-        }
-    }
-    machine candidate(cur: i32, tf: i32, off: i32) {
-        transition off < count {
-            true -> candidate_type(cur, tf, off)
-            _ -> return 0
-        }
-    }
-    machine candidate_type(cur: i32, tf: i32, off: i32) {
+    machine candidate_type(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition self.parameter_types[tf + off] == self.parameter_types[cur] {
-            true -> descent(cur, tf, off)
-            _ -> candidate(cur, tf, off + 1)
+            true -> step(cur, rkind, clim, tf, off, self.parser.call_arguments[first + off])
+            _ -> candidate(cur, rkind, clim, tf, off + 1)
         }
     }
-    machine descent(cur: i32, tf: i32, off: i32) {
-        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth,
-            self.parser.call_arguments[first + off], cur, 0) {
+    machine step(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition rkind {
+            0 -> descent(cur, clim, tf, off, arg)
+            _ -> advance(cur, rkind, clim, tf, off, arg)
+        }
+    }
+    machine descent(cur: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth, arg, cur, 0) {
             OmegaRankChange::Strict -> commit(tf + off, 0, -1)
-            _ -> candidate(cur, tf, off + 1)
+            _ -> candidate(cur, 0, clim, tf, off + 1)
+        }
+    }
+    machine advance(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition self.rank_at_least_entry(source, caller, before, arg, cur, guard, truth, 1, 0) {
+            1 -> dispatch_kind(rkind, clim, tf, off)
+            _ -> candidate(cur, rkind, clim, tf, off + 1)
         }
     }
     machine check_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
