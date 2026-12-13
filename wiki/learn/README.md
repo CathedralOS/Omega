@@ -1,42 +1,44 @@
-# Learn Omega — a field guide for the agent era
+# Learn Omega
 
-A single-page mini-book that teaches how the Omega language works and the
-reasoning behind it — organized around *reading* Omega, since the reader's real
-job is supervising the AI agent that writes it.
+The public, single-page introduction to Omega. The 11 chapters explain how
+to read a machine, reason about its contracts and test its behavior.
+The [language guide](../language_guide/language_guide.md) and
+[specification](../spec/) are separate references.
 
-## Run
+## Build and verify
+
+Run these commands in `wiki/learn` with Bun and a Rust-hosted Omega compiler.
 
 ```bash
-bun build.ts && bun serve.ts
-# → http://localhost:3020
+bun run verify
+bun build.ts
+bun serve.ts
+# http://localhost:3020
 ```
 
-## Structure
-
-- `src/chapters.ts` — all content. Every code block is real `.omg`; the
-  standard library supplies `Console`. Core declares `StandardInput`,
-  `StandardOutput`, and the `ProcessExit` boundary.
-  All examples are receiver-free — Omega has no `self`; receivers are
-  explicit parameters.
-- `tools/verify.ts` (`bun run verify`) — compile-checks every code figure
-  against `omega --check` (default `target/debug/omega` of this checkout; set
-  `OMEGA_EXE` to override, `ONLY=<chapter id>` to filter) in persistent fixture dirs under `scratch/verify/`
-  (each figure's `omega.lock` survives, keeping the system snapshot warm),
-  completes the `omega packages update` package-review ceremony when the compiler asks
-  for entry-binding acceptance, and pins every marginalia key to a real code
-  line. The build-machine figure verifies as a real `build.omg` + `main.omg`
-  pair. Fixtures bind `ProgramEntry` for all four hosted targets.
-- `build.ts` — renders a single `index.html` (all 11 chapters on one continuous
-  page; rail, TOC, and stone footers are in-page anchors) and stages a clean
-  deploy-ready static bundle in `dist/` (~1 MB, 25 files: only `index.html`,
-  `styles.css`, `book.js`, and the referenced `fonts/` and `assets/plates/`
-  files, excluding the 4.2 MB source PNG sheets). Plate `width`/`height` come
-  from the WebP headers, not constants.
-- `book.js` — marginalia alignment (notes sit level with their code line),
-  note↔line hover pairing, rail scrollspy. Without JS the book still reads:
-  circled keys bind notes to lines statically.
-- `styles.css` — field-guide grammar: left chapter rail, annotated staff
-  (artifact left · keyed guide notes right), stone prev/next.
+- `src/chapters.ts` contains the lessons, code and numbered notes. The
+  greeting in Chapter I and the build in Chapter VII form one application.
+  The digit counter in Chapter XI uses the same build with a different
+  `main.omg`. It declares entry bindings for six hosted targets.
+- `tools/verify.ts` checks each code figure with `omega --check` and validates
+  note and highlight positions. Chapter V includes a deliberate rejection.
+  Both unexpected success and the wrong diagnostic fail verification.
+  Application fixtures use `build.omg` as their root. The verifier checks
+  source and contracts only. Run the programs separately to test behavior.
+- Set `OMEGA_EXE` to an absolute compiler path to override this checkout’s
+  `target/debug/omega`. Set `OMEGA_LIBRARY_ROOT` for a different bundled
+  library tree. Use `ONLY=ch-2 bun run verify` to check a single chapter.
+  Fixture directories live under `scratch/verify/`. The verifier can accept
+  pending package review rows for these generated fixtures.
+- `build.ts` renders the introduction, chapters and glossary into the
+  checked-in `index.html`. Commit that file alongside source changes.
+  It also stages a standalone copy with the required assets in `dist/`.
+- `assets/counter-lesson.js` supplies the interactive Counter in Chapter II
+  at `#counter-demo`. Its embedded source is separate from the code figures.
+- `book.js` aligns the numbered notes, connects them to their source lines
+  and highlights the current chapter in the navigation. The numbers also
+  work as references with JavaScript disabled.
+- `styles.css` sets the layout, typography and colors.
 - `assets/characters/om/` — canonical Om turnaround + cast lineup (Codex
   image_gen). `assets/plates/` — watercolor vignettes + paper ground.
   Provenance in `assets/plates/PROVENANCE.md`.
@@ -47,12 +49,3 @@ bun build.ts && bun serve.ts
 Comp C ("annotated spread") from `work/omega-learn/` in cinematic-director —
 dealt by `impeccable concept-seed`, approved by operator delegation, comp and
 prompts recorded under `.impeccable/mocks/` + `.impeccable/build/`.
-
-## Chapters
-
-I. A Program Is a Machine · II. States, Not Ifs · III. Fields Are the Memory ·
-IV. Choice Is a Value Too (case types + guard-list dispatch) · V. Writing for
-the Prover (incl. a verbatim refusal) · VI. The Boundary Wall · VII. The Build
-Machine (build.omg) · VIII. Text Is a Block · IX. --check Is the Floor (incl.
-the exit-code convention) · X. Working With the Agent
-(brief patterns + review checklist) · XI. One Whole Program

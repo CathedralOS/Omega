@@ -1,26 +1,7 @@
-// verify.ts — checks the book's two promises:
-//   1. Every "code" figure compiles under `omega --check` (fragments that quote
-//      larger sources may set `verify: false` and are skipped).
-//   2. Every keyed note (`for: N`) points at a real, non-blank line.
-//
-// Run: bun tools/verify.ts
-// Requires the reference compiler at OMEGA_EXE (default: the sibling repo's
-// debug build) and the bundled system at OMEGA_SYSTEM for figures that `use` it.
-// OMEGA_LIBRARY_ROOT pins the compiler's bundled `omega::` packages; it
-// defaults to the parent of OMEGA_SYSTEM.
-//
-// Fixture dirs persist under scratch/verify/ so each figure's `omega.lock`
-// survives between runs. Since 2026-10, binding an entry slot whose schema
-// comes from a dependency needs an accepted program-entry binding: the first
-// `omega packages update` writes a review file, pending decision rows are flipped to
-// `accept`, and `omega packages update --resume` publishes the lock. That ceremony
-// re-runs only when a check reports missing or stale acceptance.
-//
-// Compiles run in parallel (cap 4): a cold fixture that registers a dependency on system takes
-// minutes because each fresh package location re-checks the whole dependency
-// closure, so serial is the slow way to pay that cost.
-
-import { chapters } from "../src/chapters";
+// bun run verify checks the Omega examples and the numbered source annotations.
+// Set OMEGA_EXE to override the debug compiler or ONLY to select one chapter.
+// Keep fixtures under scratch/verify so package review survives between runs.
+import { applicationBuild, chapters } from "../src/chapters";
 import { mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from "fs";
 import { join } from "path";
 
@@ -38,11 +19,12 @@ const fail = (msg: string) => { failures++; console.error(`  ✗ ${msg}`); };
 
 const run = async (args: string[], cwd: string) => {
   const proc = Bun.spawn(args, { cwd, stdout: "pipe", stderr: "pipe" });
-  const out = (await proc.stdout.text()) + (await proc.stderr.text());
+  const out = (await Promise.all([proc.stdout.text(), proc.stderr.text()])).join("\n");
   return { code: await proc.exited, out };
 };
 
-const check = (dir: string) => run([OMEGA, "--check", join(dir, "main.omg")], dir);
+const check = (dir: string, buildCode: string | null) =>
+  run([OMEGA, "--check", join(dir, buildCode ? "build.omg" : "main.omg")], dir);
 
 // `omega packages update` writes review-<target>.txt; pending rows flip to `accept`,
 // then `--resume` publishes omega.lock. Mirrors the sample gate's accept_review.
@@ -62,7 +44,7 @@ const ACCEPTANCE =
 // --check against the fixture dir, completing the package review for each
 // bound target when the compiler asks for it.
 const checkAccepted = async (dir: string, buildCode: string | null) => {
-  let r = await check(dir);
+  let r = await check(dir, buildCode);
   for (let attempt = 0; attempt < 2 && r.code !== 0 && ACCEPTANCE.test(r.out); attempt++) {
     if (/immutable content differs|unsupported package lock/i.test(r.out)) {
       rmSync(join(dir, "omega.lock"), { force: true });
@@ -74,14 +56,13 @@ const checkAccepted = async (dir: string, buildCode: string | null) => {
     for (const target of targets.length ? targets : ["windows_x86_64"]) {
       await acceptReview(dir, target);
     }
-    r = await check(dir);
+    r = await check(dir, buildCode);
   }
   return r;
 };
 
-type Job = { where: string; dir: string; buildCode: string | null };
+type Job = { reject?: string; where: string; dir: string; buildCode: string | null };
 const jobs: Job[] = [];
-const skipped: string[] = [];
 
 for (const ch of chapters) {
   ch.staves.forEach((staff, si) => {
@@ -105,60 +86,44 @@ for (const ch of chapters) {
         fail(`${where}: highlight ${h} is out of range or blank`);
     }
 
-    if ((fig as { verify?: boolean }).verify === false) {
-      skipped.push(where);
-      return;
-    }
-    const f = fig as { filename?: string; companion?: string };
     const dir = join(FIXTURES, `${ch.id}-s${si + 1}`);
     mkdirSync(dir, { recursive: true });
-    const code = fig.code;
-    writeFileSync(join(dir, f.filename ?? "main.omg"), code + "\n");
-    if (f.companion) writeFileSync(join(dir, "main.omg"), f.companion + "\n");
-    const needsSystem = /\buse\s+\{system\}\//.test(fig.code);
     const buildPath = join(dir, "build.omg");
-    let buildCode: string | null = null;
-    if (f.filename === "build.omg") {
-      buildCode = code;
-    } else if (needsSystem) {
-      const entry = /\bmachine start\b/.test(fig.code) ? "start" : "main";
-      buildCode =
-        `use {omega}/build/dependency.omg;\nuse main.omg;\n\n` +
-        `machine build(builder: @mutable Build) {\n` +
-        `    Build::application(builder, "omegalearn_fixture");\n` +
-        `    let package_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));\n` +
-        ["windows_x86_64", "linux_x86_64", "linux_arm64", "macos_arm64"]
-          .map((t) => `    Build::bind(builder, ${t}::ProgramEntry, |main|::${entry});\n`).join("") +
-        `}\n`;
-      writeFileSync(buildPath, buildCode);
-    } else if (existsSync(buildPath)) {
-      rmSync(buildPath);
-    }
-    jobs.push({ where, dir, buildCode });
+    const isBuild = fig.filename === "build.omg";
+    const main = isBuild ? fig.companion : fig.code;
+    if (!main) throw new Error(`${where}: build example needs main.omg`);
+    writeFileSync(join(dir, "main.omg"), main + "\n");
+    // Check the actual build entry. Checking main.omg alone would select
+    // the default build and ignore the dependency and entry declarations.
+    const buildCode = isBuild ? fig.code : /\buse\s+\{system\}\//.test(main) ? applicationBuild : null;
+    if (buildCode) writeFileSync(buildPath, buildCode + "\n");
+    else rmSync(buildPath, { force: true });
+    jobs.push({ where, dir, buildCode, reject: fig.reject });
   });
 }
 
-for (const w of skipped) console.log(`  - ${w}: fragment (verify:false), skipped compile`);
-
-type Result = { where: string; code: number; out: string };
-const flat: Result[] = [];
-// batches of JOBS: one omega.exe per fixture dir, four lanes at a time
+if (!jobs.length) fail("No matching code figures");
+let rejected = 0;
 for (let i = 0; i < jobs.length; i += JOBS) {
-  flat.push(...await Promise.all(jobs.slice(i, i + JOBS).map(async ({ where, dir, buildCode }) => {
-    const r = await checkAccepted(dir, buildCode);
-    return { where, code: r.code, out: r.out };
-  })));
-}
-
-// report in document order
-for (const { where } of jobs) {
-  const r = flat.find((x) => x.where === where)!;
-  if (r.code !== 0 || /error:/i.test(r.out)) {
-    fail(`${where}: omega --check failed\n${r.out.trim().split("\n").map((l) => "      " + l).join("\n")}`);
-  } else {
-    console.log(`  ✓ ${where}: compiles`);
+  const batch = jobs.slice(i, i + JOBS);
+  const results = await Promise.all(batch.map(({ dir, buildCode }) => checkAccepted(dir, buildCode)));
+  for (const [index, { where, reject }] of batch.entries()) {
+    const { code, out } = results[index];
+    const errors = out.split("\n").filter(line => /^\s*error:/i.test(line));
+    if (reject) {
+      if (code === 1 && errors.length === 1 && errors[0].includes(reject)) {
+        console.log(`  ✓ ${where}: rejected as expected (${reject})`);
+        rejected++;
+      } else {
+        fail(`${where}: expected refusal containing "${reject}", got exit ${code}\n${out}`);
+      }
+    } else if (code !== 0 || /error:/i.test(out)) {
+      fail(`${where}: omega --check failed\n${out}`);
+    } else {
+      console.log(`  ✓ ${where}: compiles`);
+    }
   }
 }
 
-console.log(`\n${jobs.length} code blocks compile-checked; ${keyed} note keys validated; ${failures} failure(s)`);
+console.log(`\n${jobs.length} figures checked; ${rejected} expected rejection(s) confirmed; ${keyed} note keys validated; ${failures} failure(s)`);
 process.exit(failures ? 1 : 0);
