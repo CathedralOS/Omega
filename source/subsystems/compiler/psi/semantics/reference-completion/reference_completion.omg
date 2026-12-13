@@ -87,45 +87,78 @@ public data ParamShapeRow [copy] {
 // 1:1 port of `validate_reference_result_completion`
 // =========================================================================
 
-machine find_occ_by_identity_loop(
-    occs: @[OccurrenceRow],
-    identity: u64,
-    limit: u64,
-    idx: u64
-) -> LookupU64
-    requires idx <= limit
-    terminates by limit - idx
+// A strictly increasing prefix is already unique. Only later rows need
+// duplicate probes, and parent lookups can search the prefix directly.
+machine ordered_prefix(
+    occurrences: @[OccurrenceRow],
+    count: u64
+) -> u64
+    requires count <= occurrences.length
+    ensures result <= occurrences.length
+    terminates by occurrences.length - count
 {
-    match idx < limit {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true ->
-            match idx < occs.length {
-                false -> LookupU64 { found: false, value: 0u64 },
-                true ->
-                    match occs[idx].identity == identity {
-                        true -> LookupU64 { found: true, value: idx },
-                        false -> find_occ_by_identity_loop(occs, identity, limit, idx + 1u64)
-                    }
-            }
+    transition {
+        count == occurrences.length -> count,
+        count > 0u64 && occurrences[count - 1u64].identity >= occurrences[count].identity -> count,
+        _ -> ordered_prefix(occurrences, count + 1u64)
     }
 }
 
-machine check_duplicates_loop(
-    occs: @[OccurrenceRow],
-    idx: u64
-) -> bool
-    requires idx <= occs.length
-    terminates by occs.length - idx
+machine find_occurrence(
+    occurrences: @[OccurrenceRow],
+    identity: u64,
+    ordered_count: u64,
+    begin: u64,
+    span: u64
+) -> LookupU64
+    requires begin <= occurrences.length && span <= occurrences.length - begin
+    terminates by span
 {
-    match idx < occs.length {
-        false -> true,
+    let missing: LookupU64 = LookupU64 { found: false, value: 0u64 };
+    transition span > 0u64 {
         true -> {
-            let dup: LookupU64 = find_occ_by_identity_loop(occs, occs[idx].identity, idx, 0u64);
-            match dup.found {
-                true -> false,
-                false -> check_duplicates_loop(occs, idx + 1u64)
+            // Scan the unordered suffix from the back before narrowing the
+            // ordered prefix. A binary-search miss cannot rule out the suffix.
+            let in_suffix: bool = begin + span > ordered_count;
+            let last: u64 = span - 1u64;
+            let offset: u64 = match in_suffix {
+                true -> last,
+                false -> span / 2u64
+            };
+            transition offset <= last && offset < occurrences.length - begin {
+                true -> {
+                    let probe: u64 = begin + offset;
+                    let key: u64 = occurrences[probe].identity;
+                    transition {
+                        key == identity -> LookupU64 { found: true, value: probe },
+                        in_suffix || key > identity -> find_occurrence(occurrences, identity, ordered_count, begin, offset),
+                        _ -> find_occurrence(occurrences, identity, ordered_count, probe + 1u64, last - offset)
+                    }
+                },
+                _ -> missing
             }
-        }
+        },
+        _ -> missing
+    }
+}
+
+machine unique_suffix(
+    occurrences: @[OccurrenceRow],
+    ordered_count: u64,
+    position: u64
+) -> bool
+    requires position <= occurrences.length
+    terminates by occurrences.length - position
+{
+    transition position < occurrences.length {
+        true -> {
+            let previous: LookupU64 = find_occurrence(occurrences, occurrences[position].identity, ordered_count, 0u64, position);
+            transition previous.found {
+                true -> false,
+                _ -> unique_suffix(occurrences, ordered_count, position + 1u64)
+            }
+        },
+        _ -> true
     }
 }
 
@@ -136,6 +169,7 @@ data PushParentsResult [copy] {
 
 machine push_parents_loop(
     occs: @[OccurrenceRow],
+    ordered_count: u64,
     parents: @[u64],
     start: u64,
     len: u64,
@@ -157,7 +191,7 @@ machine push_parents_loop(
             match pidx < parents.length {
                 false -> PushParentsResult { status: ERR_MISSING_PARENT, sp: sp },
                 true -> {
-                    let hit: LookupU64 = find_occ_by_identity_loop(occs, parents[pidx], occs.length, 0u64);
+                    let hit: LookupU64 = find_occurrence(occs, parents[pidx], ordered_count, 0u64, occs.length);
                     match hit.found && hit.value < occs.length {
                         false -> PushParentsResult { status: ERR_MISSING_PARENT, sp: sp },
                         true -> {
@@ -183,7 +217,7 @@ machine push_parents_loop(
                                         false -> PushParentsResult { status: ERR_CAPACITY, sp: sp },
                                         true -> {
                                             stack[sp] = DfsFrame { position: parent_pos, completed: false };
-                                            push_parents_loop(occs, parents, start, len, off, closing, any_closing, stack, sp + 1u64)
+                                            push_parents_loop(occs, ordered_count, parents, start, len, off, closing, any_closing, stack, sp + 1u64)
                                         }
                                     }
                                 }
@@ -198,6 +232,7 @@ machine push_parents_loop(
 
 machine completion_dfs_loop(
     occs: @[OccurrenceRow],
+    ordered_count: u64,
     parents: @[u64],
     visited: @mutable [u64],
     closing: @mutable [bool],
@@ -220,7 +255,7 @@ machine completion_dfs_loop(
                     match frame.completed {
                         true -> {
                             visited[frame.position] = 2u64;
-                            completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, top_idx, rem_unvisited)
+                            completion_dfs_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, top_idx, rem_unvisited)
                         },
                         false -> {
                             let state: u64 = visited[frame.position];
@@ -228,7 +263,7 @@ machine completion_dfs_loop(
                                 true -> ERR_CYCLIC_ANCESTRY,
                                 false ->
                                     match state == 2u64 {
-                                        true -> completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, top_idx, rem_unvisited),
+                                        true -> completion_dfs_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, top_idx, rem_unvisited),
                                         false ->
                                             match rem_unvisited == 0u64 {
                                                 true -> ERR_CAPACITY,
@@ -239,6 +274,7 @@ machine completion_dfs_loop(
                                                     let occ: OccurrenceRow = occs[frame.position];
                                                     let pushed: PushParentsResult = push_parents_loop(
                                                         occs,
+                                                        ordered_count,
                                                         parents,
                                                         occ.parent_start,
                                                         occ.parent_len,
@@ -255,6 +291,7 @@ machine completion_dfs_loop(
                                                                 true ->
                                                                     completion_dfs_loop(
                                                                         occs,
+                                                                        ordered_count,
                                                                         parents,
                                                                         visited,
                                                                         closing,
@@ -279,6 +316,7 @@ machine completion_dfs_loop(
 
 machine walk_roots_loop(
     occs: @[OccurrenceRow],
+    ordered_count: u64,
     parents: @[u64],
     visited: @mutable [u64],
     closing: @mutable [bool],
@@ -294,7 +332,7 @@ machine walk_roots_loop(
         true -> {
             let occ: OccurrenceRow = occs[idx];
             match occ.returned || occ.in_caller_storage {
-                false -> walk_roots_loop(occs, parents, visited, closing, any_closing, stack, idx + 1u64),
+                false -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, idx + 1u64),
                 true ->
                     match occ.disposed {
                         true -> ERR_UNDISPOSED_PARENT,
@@ -303,10 +341,10 @@ machine walk_roots_loop(
                                 false -> ERR_CAPACITY,
                                 true -> {
                                     stack[0u64] = DfsFrame { position: idx, completed: false };
-                                    let st: u64 = completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, 1u64, occs.length);
+                                    let st: u64 = completion_dfs_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, 1u64, occs.length);
                                     match st == ERR_OK {
                                         false -> st,
-                                        true -> walk_roots_loop(occs, parents, visited, closing, any_closing, stack, idx + 1u64)
+                                        true -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, idx + 1u64)
                                     }
                                 }
                             }
@@ -401,11 +439,12 @@ public machine validate_reference_result_completion(
     fuel: u64
 ) -> u64 {
     let _ignored_fuel: u64 = fuel;
-    match check_duplicates_loop(occs, 0u64) {
+    let ordered_count: u64 = ordered_prefix(occs, 0u64);
+    match unique_suffix(occs, ordered_count, ordered_count) {
         false -> ERR_DUPLICATE_OCCURRENCE,
         true -> {
             mutable any_closing: [bool; 1] = [false];
-            let st: u64 = walk_roots_loop(occs, parents, visited, closing, @mutable any_closing[..], stack, 0u64);
+            let st: u64 = walk_roots_loop(occs, ordered_count, parents, visited, closing, @mutable any_closing[..], stack, 0u64);
             match st == ERR_OK {
                 false -> st,
                 true ->
