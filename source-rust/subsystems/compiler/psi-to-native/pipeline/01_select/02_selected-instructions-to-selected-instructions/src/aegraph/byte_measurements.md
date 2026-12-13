@@ -75,6 +75,53 @@ Nested expansions can inherit their parent's operation and formal numbering. The
 
 The `DAG arguments` line counts distinct slots with agreement and observed copies separately. Unobserved slots include every scalar argument without such a match. A slot can have multiple copies. This structural check cannot distinguish identical nested sequences, detect every missing copy, establish a bijection of expansions or prove physical ABI delivery. It supplies no range premise or additional credit in region, token or price measurements.
 
+### Invocation evidence before claiming entry bounds
+
+DAGARGS2 counts scalar arguments and records only direct parameter forwards.
+An absent row cannot rule out another incoming argument. Set
+`OMEGA_DAG_INVOCATIONS=1` when capturing with `dag-bytes` to retain the
+execution summaries and both selected call inventories. Keep
+`OMEGA_DAG_CALLS=1` and `OMEGA_DAG_COVERAGE=1` for the existing argument
+and pass records. This diagnostic does not change the replay verdict.
+
+Join each record to DAGSTAGE1 by serial within a single capture. Read the
+space-separated prefix before the first tab. Subsequent fields are
+revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
+
+* DAGEXEC1 records the input serial, independent entry count and byte
+  count, followed by the execution identity and target. DAGSEALED1 records
+  the serial, zero-based chunk index and hex-encoded native execution
+  facts. Concatenate in order, 4,096 bytes per chunk except the final
+  chunk. An unavailable execution contract gives no evidence. These bytes
+  contain private program metadata. Recording them temporarily allocates
+  one encoded copy plus a chunk of hex output.
+* DAGREACH1 records the serial, scope, invocation count and scalar slot
+  count, followed by roots and reached machines. Scope is main or a separate
+  entry machine. Do not sum occurrences across overlapping roots.
+* DAGINVOKE1 records the serial, scope, zero-based invocation index, caller,
+  scalar count and comma-terminated actual IDs in order. The list is empty
+  for zero arguments. The remaining fields give the site, operation,
+  boundary, target, reached target, selected machines, successor and position.
+* DAGABI1 records each selected serial and machine, instruction and contract
+  call counts, scalar formals and ABI parameters. DAGCALL1 identifies the
+  block, instruction and body or terminator location. It retains the kind,
+  operands, implicit uses and definitions, clobbers, provenance and operand
+  registers. DAGCONTRACT1 independently enumerates contracts by index and
+  instruction ID, preserving the owner, inline path, source, target,
+  arguments, parameter placements, requirement obligations and effect.
+
+This roster covers ordinary selected call contracts and instructions
+with a selected call target. Normalized foreign calls have a different
+contract and are outside this diagnostic.
+
+Check projections against the sealed summary. Match the selected instruction
+and its contract by serial, machine and instruction ID. Account for implicit
+inputs, fragments and structural argument positions before relating a
+scalar slot to a register. Follow reaching definitions through any copies.
+Missing, duplicated or unresolved links cannot establish a caller bound.
+The execution summary belongs to the optimized unit. Establishing original
+checked Psi identity requires a separate comparison with the checked artifact.
+
 ## First paired run
 
 The Windows host compiled every non-negative application manifest in `samples/programs/algorithms` and `samples/programs/arithmetic` that declared both Linux architectures at base `3db0383b1367`. Of 33 manifests, 32 completed for both targets. The ordinary compiler timed out on `dutch_flag` for both. That is a missing input, so these data cannot qualify a release. The before and after binaries used the same source tree apart from the work here. The correction was tested at `b24715919f70` before the final rebase.

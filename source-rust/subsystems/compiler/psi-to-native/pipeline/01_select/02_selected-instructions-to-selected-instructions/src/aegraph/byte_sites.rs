@@ -1,6 +1,8 @@
 //! Opt-in inventory of the two selected plans and each graph invocation.
 //! A visit names its own instruction ordinals. IDs can be renumbered between
 //! passes, and independent functions can be optimized on different threads.
+mod invocations;
+
 use super::{
     Architecture, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
     terminator_instruction,
@@ -308,6 +310,10 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     let instructions = plan.instruction_count();
     let functions = plan.functions.len();
     eprintln!("DAGSTAGE1 {serial} {owner} {architecture:?} {instructions} {functions}");
+    let calls = std::env::var_os("OMEGA_DAG_INVOCATIONS").is_some_and(|value| value == "1");
+    if input.is_none() && calls {
+        invocations::input(plan, serial);
+    }
     if input.is_none() && std::env::var_os("OMEGA_DAG_CALLS").is_some() {
         arguments(plan, serial);
     }
@@ -315,6 +321,9 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
         let machine = function.machine.get();
         let sites = roster(function, |_, _| 'i');
         eprintln!("DAGFUNC1 {serial} {machine} {sites}");
+        if calls {
+            invocations::selected(plan, serial, function);
+        }
     }
     serial
 }
