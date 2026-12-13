@@ -448,15 +448,21 @@ impl SemanticSchemaGraph {
     }
 
     pub fn runtime_image(&self) -> Vec<u8> {
-        let mut bytes = vec![0; HEADER_WORDS * 8 + self.nodes.len() * 16];
-        word(&mut bytes, 0, 2);
-        word(&mut bytes, 1, self.nodes.len() as u64);
-        word(&mut bytes, 2, self.root.index() as u64);
-        word(&mut bytes, 3, self.revision);
         let (authority, requester) = match &self.authority {
             SchemaQueryAuthority::OwningScope { requester_identity } => (0, requester_identity),
             SchemaQueryAuthority::ForeignScope { requester_identity } => (1, requester_identity),
         };
+        let header_len = HEADER_WORDS * 8 + self.nodes.len() * 16;
+        let estimated_len = header_len
+            + requester.len()
+            + self.nodes.len() * (NODE_WORDS * 8)
+            + self.source_revision.len();
+        let mut bytes = Vec::with_capacity(estimated_len);
+        bytes.resize(header_len, 0);
+        word(&mut bytes, 0, 2);
+        word(&mut bytes, 1, self.nodes.len() as u64);
+        word(&mut bytes, 2, self.root.index() as u64);
+        word(&mut bytes, 3, self.revision);
         word(&mut bytes, 4, authority);
         span(&mut bytes, 5, requester.as_bytes());
         let mut scratch = Vec::with_capacity(NODE_WORDS * 8);
