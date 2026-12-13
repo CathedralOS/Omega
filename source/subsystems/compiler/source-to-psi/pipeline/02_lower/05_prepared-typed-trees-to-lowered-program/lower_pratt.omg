@@ -6497,8 +6497,7 @@ machine advance_expression(
     {
         let next: |lcor|::PrattState = |cursor|::advance(src, prog, ts, st, expected_ty, base, @mutable expr.cursor, ir);
         transition {
-            next.mode == 0 && expr.cursor.depth > 0 && next.tok > 0 && next.tok < 4094
-                    && |lcor|::tok_kind(ts, next.tok) == |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, next.tok - 1) == |lex|::TOK_ARROW -> {
+            next.mode == 0 && expr.cursor.depth > 0 && next.tok > 0 && next.tok < 4094 && |lcor|::tok_kind(ts, next.tok) == |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, next.tok - 1) == |lex|::TOK_ARROW -> {
                 expr.block_token = next.tok;
                 expr.block_type = next.type_id;
                 |lcor|::ExprResult { val_id: 0, .. }
