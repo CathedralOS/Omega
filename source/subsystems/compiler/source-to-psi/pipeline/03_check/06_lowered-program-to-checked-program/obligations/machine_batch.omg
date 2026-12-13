@@ -163,50 +163,101 @@ machine jobs_already_lpt_loop(
     }
 }
 
-machine insert_job_lpt_loop(
+machine sift_down_jobs_lpt(
     jobs: @mutable [BatchJob],
-    key: BatchJob,
-    pos: u64
-) -> u64
-    requires pos < jobs.length
-    terminates by pos
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= jobs.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            jobs[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: BatchJob = jobs[pos - 1u64];
-            match job_comes_before(key, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < jobs.length {
+                false -> {},
                 true -> {
-                    jobs[pos] = prev;
-                    insert_job_lpt_loop(jobs, key, pos - 1u64)
-                },
-                false -> {
-                    jobs[pos] = key;
-                    pos
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match job_comes_before(jobs[root_index], jobs[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < jobs.length {
+                        true ->
+                            match job_comes_before(jobs[largest_with_left], jobs[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: BatchJob = jobs[root_index];
+                            jobs[root_index] = jobs[largest_index];
+                            jobs[largest_index] = saved_root;
+                            sift_down_jobs_lpt(jobs, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_jobs_lpt_loop(
+machine build_jobs_lpt_heap(
     jobs: @mutable [BatchJob],
-    count: u64,
-    pos: u64
-) -> u64
-    requires count <= jobs.length
-    requires pos <= count
-    terminates by count - pos
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= jobs.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match pos >= count {
-        true -> count,
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: BatchJob = jobs[pos];
-            let _placed: u64 = insert_job_lpt_loop(jobs, key, pos);
-            sort_jobs_lpt_loop(jobs, count, pos + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_jobs_lpt(jobs, heap_length, root_index, 64u64);
+            build_jobs_lpt_heap(jobs, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_jobs_lpt_heap(
+    jobs: @mutable [BatchJob],
+    heap_length: u64
+)
+    requires heap_length <= jobs.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_job: BatchJob = jobs[0u64];
+            jobs[0u64] = jobs[last_index];
+            jobs[last_index] = top_job;
+            sift_down_jobs_lpt(jobs, last_index, 0u64, 64u64);
+            extract_jobs_lpt_heap(jobs, last_index)
+        }
+    }
+}
+
+machine sort_jobs_lpt_heapsort(
+    jobs: @mutable [BatchJob],
+    job_count: u64
+)
+    requires job_count <= jobs.length
+{
+    match job_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_jobs_lpt_heap(jobs, job_count, job_count / 2u64);
+            extract_jobs_lpt_heap(jobs, job_count);
         }
     }
 }
@@ -219,15 +270,13 @@ public machine sort_jobs_lpt(
     requires count <= jobs.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let already: bool = jobs_already_lpt_loop(@jobs[..], count - 1u64, 0u64);
             match already {
-                true -> {
-                },
+                true -> {},
                 false -> {
-                    let _done: u64 = sort_jobs_lpt_loop(jobs, count, 1u64);
+                    sort_jobs_lpt_heapsort(jobs, count);
                 }
             }
         }

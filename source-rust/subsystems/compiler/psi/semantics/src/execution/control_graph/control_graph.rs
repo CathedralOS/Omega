@@ -133,22 +133,106 @@ pub(crate) enum NormalCompletionDisposition {
     Successors(Vec<BlockId>),
 }
 
+const VISITED_STATE_INLINE_LIMIT: usize = 16;
+
+fn mix_visited_state(machine_raw: u64, block_raw: u64) -> usize {
+    let mut mixed = machine_raw
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(block_raw.rotate_left(29));
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+enum VisitedStateSet {
+    Inline {
+        entries: [(u64, u64); VISITED_STATE_INLINE_LIMIT],
+        len: usize,
+    },
+    Table {
+        slots: Vec<Option<(u64, u64)>>,
+        len: usize,
+    },
+}
+
+impl Default for VisitedStateSet {
+    fn default() -> Self {
+        Self::Inline {
+            entries: [(0, 0); VISITED_STATE_INLINE_LIMIT],
+            len: 0,
+        }
+    }
+}
+
+impl VisitedStateSet {
+    fn insert_into_slots(slots: &mut [Option<(u64, u64)>], pair: (u64, u64)) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = mix_visited_state(pair.0, pair.1) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == pair => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(pair);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert_unique(&mut self, machine: MachineId, block: BlockId) -> bool {
+        let pair = (machine.get(), block.get());
+        match self {
+            Self::Inline { entries, len } => {
+                if entries[..*len].contains(&pair) {
+                    return false;
+                }
+                if *len < VISITED_STATE_INLINE_LIMIT {
+                    entries[*len] = pair;
+                    *len += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for &existing in &entries[..*len] {
+                    let _ = Self::insert_into_slots(&mut slots, existing);
+                }
+                let _ = Self::insert_into_slots(&mut slots, pair);
+                let next_len = *len + 1;
+                *self = Self::Table {
+                    slots,
+                    len: next_len,
+                };
+                true
+            }
+            Self::Table { slots, len } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().flatten().copied() {
+                        let _ = Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                if Self::insert_into_slots(slots, pair) {
+                    *len += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
     graph: &mut Graph,
     initial: MachineId,
 ) -> Result<bool, Graph::Error> {
     let entry = graph.entry(initial)?;
-    let mut visited = Vec::new();
+    let mut visited = VisitedStateSet::default();
     let mut pending = vec![(initial, entry)];
     while let Some((machine, block)) = pending.pop() {
-        let state = (machine, block);
-        if visited.last().is_some_and(|last| *last < state) {
-            visited.push(state);
-        } else {
-            let Err(slot) = visited.binary_search(&state) else {
-                continue;
-            };
-            visited.insert(slot, state);
+        if !visited.insert_unique(machine, block) {
+            continue;
         }
         match graph.disposition(machine, block)? {
             NormalCompletionDisposition::Return => return Ok(true),
@@ -620,4 +704,69 @@ fn topology_identity(
 fn semantic_id<Identity: NumericId>(digest: &[u8; 32]) -> Identity {
     let raw = u64::from_le_bytes(digest[..8].try_into().expect("SHA-256 prefix")) | 1;
     Identity::new(raw).expect("the low bit establishes a nonzero semantic identity")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        NormalCompletionDisposition, NormalCompletionGraph, normal_completion_possible_in,
+    };
+    use semantic_vocabulary::{BlockId, MachineId};
+
+    struct ChainGraph {
+        node_count: u64,
+        return_at_end: bool,
+    }
+
+    impl NormalCompletionGraph for ChainGraph {
+        type Error = ();
+
+        fn entry(&mut self, _machine: MachineId) -> Result<BlockId, Self::Error> {
+            Ok(BlockId::new(1).expect("nonzero block"))
+        }
+
+        fn disposition(
+            &self,
+            _machine: MachineId,
+            block: BlockId,
+        ) -> Result<NormalCompletionDisposition, Self::Error> {
+            let current = block.get();
+            if current >= self.node_count {
+                if self.return_at_end {
+                    Ok(NormalCompletionDisposition::Return)
+                } else {
+                    Ok(NormalCompletionDisposition::Successors(vec![
+                        BlockId::new(1).expect("nonzero block"),
+                    ]))
+                }
+            } else {
+                Ok(NormalCompletionDisposition::Successors(vec![
+                    BlockId::new(current + 1).expect("nonzero block"),
+                    BlockId::new(1).expect("nonzero block"),
+                ]))
+            }
+        }
+    }
+
+    #[test]
+    fn normal_completion_visited_set_handles_cycles_past_inline_limit() {
+        let initial = MachineId::new(1).expect("nonzero machine");
+        let mut looping = ChainGraph {
+            node_count: 28,
+            return_at_end: false,
+        };
+        assert_eq!(
+            normal_completion_possible_in(&mut looping, initial),
+            Ok(false)
+        );
+
+        let mut returning = ChainGraph {
+            node_count: 28,
+            return_at_end: true,
+        };
+        assert_eq!(
+            normal_completion_possible_in(&mut returning, initial),
+            Ok(true)
+        );
+    }
 }
