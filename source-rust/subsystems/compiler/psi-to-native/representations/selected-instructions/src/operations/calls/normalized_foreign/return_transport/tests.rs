@@ -166,6 +166,88 @@ fn hosted_import_return_requires_its_exact_control_restore() {
 }
 
 #[test]
+fn hosted_save_accepts_only_a_private_direct_spill_reload() {
+    let (mut function, mut block, record) = hosted_return();
+    let operation = record.invocation_site.operation().unwrap();
+    let victim = VirtualRegisterId(0);
+    let reload = VirtualRegisterId(1);
+    let slot = LocalStorageSlotId::Spill { register: victim };
+    let source_value = ValueId::new(17).unwrap();
+    let mut load = control_instruction(
+        4,
+        SelectedInstructionKind::Load64Frame {
+            slot: Local(slot),
+            byte_offset: 0,
+        },
+        operation,
+    );
+    load.provenance = Default::default();
+    load.operands.push(SelectedOperand {
+        operand: 0,
+        virtual_register: reload,
+        access: RegisterOperandAccess::Def,
+        class: RegisterClassId(0),
+        fixed_view: None,
+        tied_to: None,
+        early_clobber: false,
+    });
+    let source = VirtualRegister {
+        id: victim,
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        class: RegisterClassId(0),
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value,
+            parameter_index: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let output = VirtualRegister {
+        id: reload,
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: load.id,
+            source_value,
+        },
+        ..source.clone()
+    };
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    contracts.virtual_registers = vec![source, output];
+    contracts
+        .local_storage_slots
+        .push(crate::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+        });
+    block.instructions.insert(1, load.clone());
+    assert_eq!(save_position(&function, &block, &record, 2), Some(0));
+
+    for (slot, byte_offset) in [
+        (LocalStorageSlotId::Boundary { operation }, 0),
+        (slot, 1),
+        (LocalStorageSlotId::Spill { register: reload }, 0),
+    ] {
+        block.instructions[1].kind = SelectedInstructionKind::Load64Frame {
+            slot: Local(slot),
+            byte_offset,
+        };
+        assert_eq!(save_position(&function, &block, &record, 2), None);
+    }
+    block.instructions[1] = load.clone();
+    block.instructions[1]
+        .provenance
+        .operations
+        .push(OperationId::new(8).unwrap());
+    assert_eq!(save_position(&function, &block, &record, 2), None);
+    block.instructions[1] = load.clone();
+    block.instructions[1].operands[0].access = RegisterOperandAccess::Use;
+    assert_eq!(save_position(&function, &block, &record, 2), None);
+    block.instructions[1] = load;
+    std::sync::Arc::make_mut(&mut function.contracts).local_storage_slots[1].byte_size = 4;
+    assert_eq!(save_position(&function, &block, &record, 2), None);
+}
+
+#[test]
 fn syscall_return_needs_no_user_space_control_envelope() {
     let (function, mut block, mut record) = hosted_return();
     record.call.binding.mechanism = target_vocabulary::NormalizedForeignCallMechanism::SystemCall(
