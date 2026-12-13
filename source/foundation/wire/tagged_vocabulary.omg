@@ -1,0 +1,360 @@
+// Closed wire-tagged u8 vocabulary tables, tag resolution, and label projection.
+// Mirrors `source-rust/foundation/wire/src/tagged_vocabulary.rs` (`tagged_vocabulary!`
+// and `tag_from_all!`) in the monomorphic self-host Omega subset without macros.
+
+public const VOCAB_VALID: u8 = 0u8;
+public const VOCAB_EMPTY: u8 = 1u8;
+public const VOCAB_DUPLICATE_TAG: u8 = 2u8;
+public const VOCAB_NON_MONOTONIC_ORDINAL: u8 = 3u8;
+public const VOCAB_INVALID_NAME_SPAN: u8 = 4u8;
+
+public data TaggedVariant [copy] {
+    wire_tag: u8;
+    ordinal: u16;
+    name_offset: u64;
+    name_length: u64;
+}
+
+public data TagLookupResult [copy] {
+    found: bool;
+    ordinal: u16;
+    wire_tag: u8;
+    unknown_tag: u8;
+}
+
+public data NameLookupResult [copy] {
+    found: bool;
+    name_offset: u64;
+    name_length: u64;
+}
+
+public data ReadTagResult [copy] {
+    ok: bool;
+    wire_tag: u8;
+}
+
+public data CopyNameResult [copy] {
+    ok: bool;
+    written_length: u64;
+}
+
+public data VocabularyValidationResult [copy] {
+    status: u8;
+    offending_index: u64;
+    offending_tag: u8;
+}
+
+public machine tagged_variant_new(
+    wire_tag: u8,
+    ordinal: u16,
+    name_offset: u64,
+    name_length: u64
+) -> TaggedVariant {
+    TaggedVariant {
+        wire_tag: wire_tag,
+        ordinal: ordinal,
+        name_offset: name_offset,
+        name_length: name_length
+    }
+}
+
+public machine tagged_variant_unnamed(
+    wire_tag: u8,
+    ordinal: u16
+) -> TaggedVariant {
+    TaggedVariant {
+        wire_tag: wire_tag,
+        ordinal: ordinal,
+        name_offset: 0u64,
+        name_length: 0u64
+    }
+}
+
+public machine vocabulary_validate(
+    variants: @[TaggedVariant],
+    label_pool_length: u64
+) -> VocabularyValidationResult {
+    match variants.length == 0u64 {
+        true -> VocabularyValidationResult {
+                status: VOCAB_EMPTY,
+                offending_index: 0u64,
+                offending_tag: 0u8
+            },
+        _ -> {
+            mutable seen_tags: [u8; 256];
+            validate_loop(variants, label_pool_length, @mutable seen_tags, 0u64)
+        }
+    }
+
+    machine validate_loop(
+        variant_table: @[TaggedVariant],
+        pool_length: u64,
+        seen_table: @mutable [u8; 256],
+        variant_index: u64
+    ) -> VocabularyValidationResult
+        requires variant_index <= variant_table.length
+        terminates by variant_table.length - variant_index
+    {
+        transition variant_index < variant_table.length {
+            true -> {
+                let entry: TaggedVariant = variant_table[variant_index];
+                let ordinal_matches: bool = (entry.ordinal as u64) == variant_index;
+                match ordinal_matches {
+                    true -> {
+                        let tag_slot: u64 = entry.wire_tag as u64;
+                        match seen_table[tag_slot] == 0u8 {
+                            true -> {
+                                let name_in_bounds: bool = entry.name_offset <= pool_length && entry.name_length <= pool_length - entry.name_offset;
+                                match name_in_bounds {
+                                    true -> {
+                                        seen_table[tag_slot] = 1u8;
+                                        validate_loop(variant_table, pool_length, seen_table, variant_index + 1u64)
+                                    },
+                                    _ ->
+                                        VocabularyValidationResult {
+                                            status: VOCAB_INVALID_NAME_SPAN,
+                                            offending_index: variant_index,
+                                            offending_tag: entry.wire_tag
+                                        }
+                                }
+                            },
+                            _ -> VocabularyValidationResult {
+                                    status: VOCAB_DUPLICATE_TAG,
+                                    offending_index: variant_index,
+                                    offending_tag: entry.wire_tag
+                                }
+                        }
+                    },
+                    _ -> VocabularyValidationResult {
+                            status: VOCAB_NON_MONOTONIC_ORDINAL,
+                            offending_index: variant_index,
+                            offending_tag: entry.wire_tag
+                        }
+                }
+            },
+            _ -> VocabularyValidationResult {
+                    status: VOCAB_VALID,
+                    offending_index: 0u64,
+                    offending_tag: 0u8
+                }
+        }
+    }
+}
+
+public machine vocabulary_from_tag(
+    variants: @[TaggedVariant],
+    wire_tag: u8
+) -> TagLookupResult {
+    scan_variants(variants, wire_tag, 0u64)
+
+    machine scan_variants(
+        variant_table: @[TaggedVariant],
+        target_tag: u8,
+        variant_index: u64
+    ) -> TagLookupResult
+        requires variant_index <= variant_table.length
+        terminates by variant_table.length - variant_index
+    {
+        transition variant_index < variant_table.length {
+            true -> {
+                let entry: TaggedVariant = variant_table[variant_index];
+                match entry.wire_tag == target_tag {
+                    true -> TagLookupResult {
+                            found: true,
+                            ordinal: entry.ordinal,
+                            wire_tag: entry.wire_tag,
+                            unknown_tag: 0u8
+                        },
+                    _ -> scan_variants(variant_table, target_tag, variant_index + 1u64)
+                }
+            },
+            _ -> TagLookupResult {
+                    found: false,
+                    ordinal: 0u16,
+                    wire_tag: 0u8,
+                    unknown_tag: target_tag
+                }
+        }
+    }
+}
+
+public machine vocabulary_from_tag_table(
+    all_tags: @[u8],
+    wire_tag: u8
+) -> TagLookupResult {
+    scan_tags(all_tags, wire_tag, 0u64)
+
+    machine scan_tags(
+        tag_table: @[u8],
+        target_tag: u8,
+        tag_index: u64
+    ) -> TagLookupResult
+        requires tag_index <= tag_table.length
+        terminates by tag_table.length - tag_index
+    {
+        transition tag_index < tag_table.length {
+            true ->
+                match tag_table[tag_index] == target_tag {
+                    true -> TagLookupResult {
+                            found: true,
+                            ordinal: (tag_index & 0xFFFFu64) as u16,
+                            wire_tag: target_tag,
+                            unknown_tag: 0u8
+                        },
+                    _ -> scan_tags(tag_table, target_tag, tag_index + 1u64)
+                },
+            _ -> TagLookupResult {
+                    found: false,
+                    ordinal: 0u16,
+                    wire_tag: 0u8,
+                    unknown_tag: target_tag
+                }
+        }
+    }
+}
+
+public machine vocabulary_tag_at(
+    variants: @[TaggedVariant],
+    ordinal: u64
+) -> ReadTagResult {
+    match ordinal < variants.length {
+        true -> ReadTagResult { ok: true, wire_tag: variants[ordinal].wire_tag },
+        _ -> ReadTagResult { ok: false, wire_tag: 0u8 }
+    }
+}
+
+public machine vocabulary_name_for_tag(
+    variants: @[TaggedVariant],
+    wire_tag: u8
+) -> NameLookupResult {
+    scan_names(variants, wire_tag, 0u64)
+
+    machine scan_names(
+        variant_table: @[TaggedVariant],
+        target_tag: u8,
+        variant_index: u64
+    ) -> NameLookupResult
+        requires variant_index <= variant_table.length
+        terminates by variant_table.length - variant_index
+    {
+        transition variant_index < variant_table.length {
+            true -> {
+                let entry: TaggedVariant = variant_table[variant_index];
+                match entry.wire_tag == target_tag {
+                    true -> NameLookupResult {
+                            found: true,
+                            name_offset: entry.name_offset,
+                            name_length: entry.name_length
+                        },
+                    _ -> scan_names(variant_table, target_tag, variant_index + 1u64)
+                }
+            },
+            _ -> NameLookupResult { found: false, name_offset: 0u64, name_length: 0u64 }
+        }
+    }
+}
+
+public machine vocabulary_copy_name(
+    variants: @[TaggedVariant],
+    label_pool: @[u8],
+    wire_tag: u8,
+    destination: @mutable [u8]
+) -> CopyNameResult {
+    let lookup: NameLookupResult = vocabulary_name_for_tag(variants, wire_tag);
+    match lookup.found && lookup.name_offset <= label_pool.length && lookup.name_length <= label_pool.length - lookup.name_offset && lookup.name_length <= destination.length {
+        true -> {
+            copy_loop(label_pool, lookup.name_offset, lookup.name_length, destination, 0u64);
+            CopyNameResult { ok: true, written_length: lookup.name_length }
+        },
+        _ -> CopyNameResult { ok: false, written_length: 0u64 }
+    }
+
+    machine copy_loop(
+        source_pool: @[u8],
+        base_offset: u64,
+        byte_count: u64,
+        target_bytes: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index <= byte_count
+        requires base_offset <= source_pool.length && byte_count <= source_pool.length - base_offset
+        requires byte_count <= target_bytes.length
+        terminates by byte_count - byte_index
+    {
+        transition byte_index < byte_count {
+            true -> {
+                target_bytes[byte_index] = source_pool[base_offset + byte_index];
+                copy_loop(source_pool, base_offset, byte_count, target_bytes, byte_index + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine label_matches(
+    label_pool: @[u8],
+    name_offset: u64,
+    name_length: u64,
+    target_name: @[u8]
+) -> bool {
+    match name_offset <= label_pool.length && name_length <= label_pool.length - name_offset && name_length == target_name.length {
+        true -> compare_loop(label_pool, name_offset, target_name, 0u64),
+        _ -> false
+    }
+
+    machine compare_loop(
+        pool_bytes: @[u8],
+        base_offset: u64,
+        wanted_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= wanted_bytes.length
+        requires base_offset <= pool_bytes.length && wanted_bytes.length <= pool_bytes.length - base_offset
+        terminates by wanted_bytes.length - byte_index
+    {
+        transition byte_index < wanted_bytes.length {
+            true ->
+                match pool_bytes[base_offset + byte_index] == wanted_bytes[byte_index] {
+                    true -> compare_loop(pool_bytes, base_offset, wanted_bytes, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine vocabulary_from_name(
+    variants: @[TaggedVariant],
+    label_pool: @[u8],
+    target_name: @[u8]
+) -> TagLookupResult {
+    scan_by_name(variants, label_pool, target_name, 0u64)
+
+    machine scan_by_name(
+        variant_table: @[TaggedVariant],
+        pool_bytes: @[u8],
+        wanted_name: @[u8],
+        variant_index: u64
+    ) -> TagLookupResult
+        requires variant_index <= variant_table.length
+        terminates by variant_table.length - variant_index
+    {
+        transition variant_index < variant_table.length {
+            true -> {
+                let entry: TaggedVariant = variant_table[variant_index];
+                match label_matches(pool_bytes, entry.name_offset, entry.name_length, wanted_name) {
+                    true -> TagLookupResult {
+                            found: true,
+                            ordinal: entry.ordinal,
+                            wire_tag: entry.wire_tag,
+                            unknown_tag: 0u8
+                        },
+                    _ -> scan_by_name(variant_table, pool_bytes, wanted_name, variant_index + 1u64)
+                }
+            },
+            _ -> TagLookupResult { found: false, ordinal: 0u16, wire_tag: 0u8, unknown_tag: 0u8 }
+        }
+    }
+}
