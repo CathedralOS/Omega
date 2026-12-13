@@ -255,10 +255,7 @@ machine os_exec_with_file(
         |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
             mutable storage: ProjectStorage in |run|::Run::Live<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace> = |run|::Run::initialize_zeroed::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(move pages);
             let slots: @mutable [|lr_stm|::ProjectWorkspace] = |run|::Run::as_mut_slice::<|lr_stm|::ProjectWorkspace in ProjectPages, |lr_stm|::ProjectWorkspace>(@mutable storage);
-            let status: i32 = match slots.length == 1 {
-                true -> blocks? run_project(av, plan, path, out_path, @mutable slots[0]),
-                _ -> project_storage_error(path)
-            };
+            let status: i32 = blocks? run_project(av, plan, path, out_path, slots);
             release_project(move storage);
             status
         },
@@ -288,6 +285,23 @@ machine project_storage_error(
 }
 
 machine run_project(
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    path: @[u8],
+    out_path: @[u8],
+    slots: @mutable [|lr_stm|::ProjectWorkspace]
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    terminates?
+{
+    transition slots.length == 1 {
+        true -> blocks? dispatch_project(av, plan, path, out_path, @mutable slots[0]),
+        _ -> project_storage_error(path)
+    }
+}
+
+machine dispatch_project(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
