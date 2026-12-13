@@ -100,7 +100,7 @@ pub(in crate::names) fn inspect_machine_bindings(
             let state_name = symbols.name(state.symbol);
             let child_types = &declarations.child_type_references;
             let mut opened_scope = Vec::new();
-            let mut declared = Vec::new();
+            let mut declared = ScopedDeclaredNames::default();
             for parameter in declarations
                 .state_parameters
                 .span_or_empty(state.parameters)
@@ -121,7 +121,7 @@ pub(in crate::names) fn inspect_machine_bindings(
                 // A use of the name could only ever reach the first of two
                 // parameters that share it, so the second is refused where
                 // it is declared, like a local that repeats a visible name.
-                if declared.iter().any(|earlier| earlier == name) {
+                if declared.contains(name) {
                     diagnostics.push(
                         Diagnostic::error(format!(
                             "machine `{machine}` state `{state_name}` has duplicate parameter \
@@ -221,7 +221,7 @@ struct ArmBindings<'walk> {
     symbols: &'walk crate::source_symbols::SymbolTable,
     record_overlap: &'walk mut dyn FnMut(&DiagnosticName),
     annotation: &'walk mut dyn FnMut(&TypeReference, &[&PackageOpening]),
-    declared: Vec<String>,
+    declared: ScopedDeclaredNames,
     parameter_count: usize,
     machine: &'walk str,
     state_name: &'walk str,
@@ -251,7 +251,7 @@ impl ArmBindings<'_> {
                 &mut self.opened_scope,
                 self.diagnostics,
             );
-            let shadowed = self.declared.iter().position(|earlier| earlier == name);
+            let shadowed = self.declared.position(name);
             self.declared.push(name.to_owned());
             if let Some(position) = shadowed {
                 let message = if position < self.parameter_count {
@@ -466,7 +466,7 @@ impl ArmBindings<'_> {
         for binding in names {
             (self.record_overlap)(&binding);
             let name = binding.as_str();
-            if self.declared.iter().any(|bound| bound == name) {
+            if self.declared.contains(name) {
                 let (machine, state_name) = (self.machine, self.state_name);
                 self.diagnostics.push(
                     Diagnostic::error(format!(
@@ -479,5 +479,144 @@ impl ArmBindings<'_> {
             }
             self.declared.push(name.to_owned());
         }
+    }
+}
+
+const SCOPED_DECLARED_INLINE_THRESHOLD: usize = 16;
+
+fn declared_name_hash(name: &str) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(name)
+}
+
+/// Scoped stack of visible binding names supporting O(1) amortized membership /
+/// earliest-position queries and O(popped) LIFO `truncate` without tombstones.
+#[derive(Default)]
+struct ScopedDeclaredNames {
+    names: Vec<String>,
+    hashes: Vec<u64>,
+    buckets: Vec<Option<usize>>,
+    prev_in_bucket: Vec<Option<usize>>,
+}
+
+impl ScopedDeclaredNames {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.position(name).is_some()
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return self.names.iter().position(|earlier| earlier == name);
+        }
+        let hash = declared_name_hash(name);
+        let bucket_index = (hash as usize) & (self.buckets.len() - 1);
+        let mut earliest: Option<usize> = None;
+        let mut current = self.buckets[bucket_index];
+        while let Some(entry_index) = current {
+            if self.hashes[entry_index] == hash && self.names[entry_index] == name {
+                earliest = Some(earliest.map_or(entry_index, |prev| prev.min(entry_index)));
+            }
+            current = self.prev_in_bucket[entry_index];
+        }
+        earliest
+    }
+
+    fn push(&mut self, name: String) {
+        let entry_index = self.names.len();
+        let hash = declared_name_hash(&name);
+        self.names.push(name);
+        self.hashes.push(hash);
+        if self.buckets.is_empty() {
+            if self.names.len() > SCOPED_DECLARED_INLINE_THRESHOLD {
+                let capacity = self
+                    .names
+                    .len()
+                    .saturating_mul(2)
+                    .max(SCOPED_DECLARED_INLINE_THRESHOLD * 2)
+                    .next_power_of_two();
+                self.rebuild_buckets(capacity);
+            }
+            return;
+        }
+        if self.names.len() > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        } else {
+            let bucket_index = (hash as usize) & (self.buckets.len() - 1);
+            let previous_head = self.buckets[bucket_index];
+            self.prev_in_bucket.push(previous_head);
+            self.buckets[bucket_index] = Some(entry_index);
+        }
+    }
+
+    fn truncate(&mut self, target_len: usize) {
+        if target_len >= self.names.len() {
+            return;
+        }
+        if self.buckets.is_empty() {
+            self.names.truncate(target_len);
+            self.hashes.truncate(target_len);
+            return;
+        }
+        let mask = self.buckets.len() - 1;
+        while self.names.len() > target_len {
+            let popped_index = self.names.len() - 1;
+            let bucket_index = (self.hashes[popped_index] as usize) & mask;
+            self.buckets[bucket_index] = self.prev_in_bucket[popped_index];
+            self.names.pop();
+            self.hashes.pop();
+            self.prev_in_bucket.pop();
+        }
+    }
+
+    fn rebuild_buckets(&mut self, capacity: usize) {
+        let mask = capacity - 1;
+        let mut buckets: Vec<Option<usize>> = vec![None; capacity];
+        let mut prev_in_bucket: Vec<Option<usize>> = vec![None; self.names.len()];
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            let bucket_index = (hash as usize) & mask;
+            prev_in_bucket[entry_index] = buckets[bucket_index];
+            buckets[bucket_index] = Some(entry_index);
+        }
+        self.buckets = buckets;
+        self.prev_in_bucket = prev_in_bucket;
+    }
+}
+
+#[cfg(test)]
+mod scoped_declared_names_tests {
+    use super::ScopedDeclaredNames;
+
+    #[test]
+    fn scoped_declared_names_promotes_preserves_earliest_position_and_truncates_lifo() {
+        let mut names = ScopedDeclaredNames::default();
+        for idx in 0..24 {
+            names.push(format!("v_{idx}"));
+        }
+        assert!(!names.buckets.is_empty());
+        assert_eq!(names.position("v_0"), Some(0));
+        assert_eq!(names.position("v_23"), Some(23));
+        assert_eq!(names.position("missing"), None);
+
+        // Push inner scope including a shadow of `v_3` and fresh `inner_a`.
+        let saved = names.len();
+        names.push("v_3".to_owned());
+        names.push("inner_a".to_owned());
+        assert_eq!(names.position("v_3"), Some(3));
+        assert_eq!(names.position("inner_a"), Some(25));
+
+        // Leave inner scope: `inner_a` disappears while outer `v_3` stays visible.
+        names.truncate(saved);
+        assert_eq!(names.len(), 24);
+        assert_eq!(names.position("inner_a"), None);
+        assert_eq!(names.position("v_3"), Some(3));
+        assert!(names.contains("v_23"));
+
+        // Re-push in a sibling scope cleanly.
+        names.push("inner_a".to_owned());
+        assert_eq!(names.position("inner_a"), Some(24));
     }
 }

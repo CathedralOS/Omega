@@ -849,6 +849,11 @@ pub(crate) fn route_conformance_requirement_calls(
     }
 }
 
+#[inline]
+fn requirement_sort_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
 impl ConformanceRoutingPlan {
     fn binding(
         &self,
@@ -857,10 +862,14 @@ impl ConformanceRoutingPlan {
         if site.requirement_application.is_valid() {
             return None;
         }
-        let route = self.routes.iter().find(|route| {
-            route.requirement == site.target_symbol
-                && site.argument_count != route.parameter_count + 1
-        })?;
+        let target_key = requirement_sort_key(site.target_symbol);
+        let start = self
+            .routes
+            .partition_point(|route| requirement_sort_key(route.requirement) < target_key);
+        let route = self.routes[start..]
+            .iter()
+            .take_while(|route| route.requirement == site.target_symbol)
+            .find(|route| site.argument_count != route.parameter_count + 1)?;
         Some(ResolvedAuthoredCallBinding {
             selected: route.realization_state,
             original: route.requirement,
@@ -877,7 +886,7 @@ fn conformance_routing_plans(
     if rows.is_empty() {
         return Vec::new();
     }
-    let routes: Arc<[RequirementRoute]> = rows
+    let mut routes_vec: Vec<RequirementRoute> = rows
         .iter()
         .filter(|row| row.realization_state.is_valid())
         .map(|row| RequirementRoute {
@@ -885,8 +894,11 @@ fn conformance_routing_plans(
             realization_state: row.realization_state,
             parameter_count: trait_catalog.parameter_count(row.requirement),
         })
-        .collect::<Vec<_>>()
-        .into();
+        .collect();
+    if routes_vec.len() > 1 {
+        routes_vec.sort_by_key(|route| requirement_sort_key(route.requirement));
+    }
+    let routes: Arc<[RequirementRoute]> = routes_vec.into();
     rows.iter()
         .filter(|row| row.source.owns_realization() && row.realization_machine.is_valid())
         .map(|row| {
@@ -1715,5 +1727,53 @@ mod flat_symbol_map_tests {
             assert_eq!(map.get(symbol), Some(&(index as usize)));
             assert!(!map.contains_key(SymbolHandle::from_parts(100 + index, 2)));
         }
+    }
+
+    #[test]
+    fn requirement_route_binary_search_preserves_first_matching_arity() {
+        use super::{RequirementRoute, requirement_sort_key};
+
+        let req_a = SymbolHandle::from_parts(5, 1);
+        let req_b = SymbolHandle::from_parts(12, 1);
+        let req_c = SymbolHandle::from_parts(2, 1);
+        let mut routes = [
+            RequirementRoute {
+                requirement: req_b,
+                realization_state: SymbolHandle::from_parts(200, 1),
+                parameter_count: 1,
+            },
+            RequirementRoute {
+                requirement: req_a,
+                realization_state: SymbolHandle::from_parts(100, 1),
+                parameter_count: 2,
+            },
+            RequirementRoute {
+                requirement: req_c,
+                realization_state: SymbolHandle::from_parts(300, 1),
+                parameter_count: 0,
+            },
+            RequirementRoute {
+                requirement: req_a,
+                realization_state: SymbolHandle::from_parts(101, 1),
+                parameter_count: 1,
+            },
+        ];
+        routes.sort_by_key(|route| requirement_sort_key(route.requirement));
+        let find = |target: SymbolHandle, argument_count: usize| {
+            let key = requirement_sort_key(target);
+            let start =
+                routes.partition_point(|route| requirement_sort_key(route.requirement) < key);
+            routes[start..]
+                .iter()
+                .take_while(|route| route.requirement == target)
+                .find(|route| argument_count != route.parameter_count + 1)
+                .map(|route| route.realization_state)
+        };
+        // Normal call with 2 args matches first `req_a` (parameter_count = 2 -> selector is 3).
+        assert_eq!(find(req_a, 2), Some(SymbolHandle::from_parts(100, 1)));
+        // Call with 3 args skips first `req_a` (selector arity 2 + 1) and matches second `req_a`.
+        assert_eq!(find(req_a, 3), Some(SymbolHandle::from_parts(101, 1)));
+        assert_eq!(find(req_c, 0), Some(SymbolHandle::from_parts(300, 1)));
+        assert_eq!(find(req_c, 1), None);
     }
 }
