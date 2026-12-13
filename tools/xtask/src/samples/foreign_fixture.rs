@@ -62,7 +62,7 @@ pub(super) fn prepare(
     mode: GateMode,
 ) -> Result<BTreeMap<Vec<HostFixture>, Fixture>, String> {
     let mut fixtures = BTreeMap::new();
-    if mode != GateMode::Full
+    if !mode.executes()
         || target != host_target()
         || !matches!(
             target,
