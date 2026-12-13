@@ -11,6 +11,7 @@ psi/semantics/descriptor-live-positions/live_positions.omg:
 */
 
 public const OCCURRENCE_EMPTY_KEY: u64 = 18446744073709551615u64;
+public const FIRST_OCCURRENCE_NONE: u32 = 4294967295u32;
 public const EMPTY_PREDECESSOR_EDGE: u32 = 4294967295u32;
 public const INVALID_TARGET_POSITION: u32 = 4294967295u32;
 
@@ -51,7 +52,7 @@ public machine hash_occurrence_key(
 }
 
 // Open-addressing occurrence interning over a power-of-two table (1:1 port of
-// `LivePositionsScratch::intern_occ`).
+// `LivePositionsScratch::intern_additional_occurrence`).
 public machine intern_occurrence(
     occurrence_keys: @mutable [u64],
     occurrence_values: @mutable [u32],
@@ -139,6 +140,160 @@ public machine intern_occurrence(
                                 };
                                 probe(occurrence_keys, occurrence_values, occurrence_count, packed_key, next_slot, remaining_probes - 1u64)
                             }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Direct-indexed first occurrence per position with reverse verification
+// against `occurrence_positions[..occurrence_count]` so `first_occurrence`
+// never needs clearing between walks (1:1 port of `LivePositionsScratch::intern_occ`
+// from Rust commit `e1f15765d`). Pass an empty `first_occurrence` slice to stay
+// on the sparse open-addressing path for oversized graphs.
+public machine intern_occurrence_indexed(
+    first_occurrence: @mutable [u32],
+    occurrence_positions: @mutable [u32],
+    occurrence_locations: @mutable [u32],
+    occurrence_keys: @mutable [u64],
+    occurrence_values: @mutable [u32],
+    occurrence_count: u64,
+    position_index: u32,
+    location_index: u32
+) -> OccurrenceInternOutcome
+    reaches none
+    requires occurrence_positions.length == occurrence_locations.length
+    requires occurrence_keys.length == occurrence_values.length
+    requires occurrence_keys.length > 0u64
+    requires occurrence_count <= occurrence_positions.length
+    requires occurrence_count <= occurrence_keys.length
+    ensures result.next_occurrence_count <= occurrence_positions.length
+    ensures result.next_occurrence_count <= occurrence_keys.length
+{
+    let position_slot: u64 = position_index as u64;
+    match position_slot < first_occurrence.length {
+        false ->
+            intern_sparse_fallback(
+                occurrence_positions,
+                occurrence_locations,
+                occurrence_keys,
+                occurrence_values,
+                occurrence_count,
+                position_index,
+                location_index
+            ),
+        true -> {
+            let first_id: u32 = first_occurrence[position_slot];
+            let first_slot: u64 = first_id as u64;
+            match first_slot < occurrence_count && first_slot < occurrence_positions.length && occurrence_positions[first_slot] == position_index {
+                false ->
+                    match occurrence_count < occurrence_positions.length && occurrence_count < occurrence_keys.length && occurrence_count < 4294967294u64 {
+                        true -> {
+                            let assigned_id: u32 = occurrence_count as u32;
+                            occurrence_positions[occurrence_count] = position_index;
+                            occurrence_locations[occurrence_count] = location_index;
+                            first_occurrence[position_slot] = assigned_id;
+                            OccurrenceInternOutcome {
+                                found_or_inserted: true,
+                                inserted: true,
+                                occurrence_id: assigned_id,
+                                next_occurrence_count: occurrence_count + 1u64
+                            }
+                        },
+                        _ -> OccurrenceInternOutcome {
+                                found_or_inserted: false,
+                                inserted: false,
+                                occurrence_id: 0u32,
+                                next_occurrence_count: occurrence_count
+                            }
+                    },
+                true ->
+                    match occurrence_locations[first_slot] == location_index {
+                        true ->
+                            OccurrenceInternOutcome {
+                                found_or_inserted: true,
+                                inserted: false,
+                                occurrence_id: first_id,
+                                next_occurrence_count: occurrence_count
+                            },
+                        _ ->
+                            intern_sparse_fallback(
+                                occurrence_positions,
+                                occurrence_locations,
+                                occurrence_keys,
+                                occurrence_values,
+                                occurrence_count,
+                                position_index,
+                                location_index
+                            )
+                    }
+            }
+        }
+    }
+
+    machine intern_sparse_fallback(
+        occurrence_positions: @mutable [u32],
+        occurrence_locations: @mutable [u32],
+        occurrence_keys: @mutable [u64],
+        occurrence_values: @mutable [u32],
+        occurrence_count: u64,
+        position_index: u32,
+        location_index: u32
+    ) -> OccurrenceInternOutcome
+        reaches none
+        requires occurrence_positions.length == occurrence_locations.length
+        requires occurrence_keys.length == occurrence_values.length
+        requires occurrence_keys.length > 0u64
+        requires occurrence_count <= occurrence_positions.length
+        requires occurrence_count <= occurrence_keys.length
+        ensures result.next_occurrence_count <= occurrence_positions.length
+        ensures result.next_occurrence_count <= occurrence_keys.length
+    {
+        match occurrence_count < occurrence_positions.length && occurrence_count < occurrence_keys.length {
+            false -> {
+                let probe_only: OccurrenceInternOutcome = intern_occurrence(
+                    occurrence_keys,
+                    occurrence_values,
+                    occurrence_count,
+                    position_index,
+                    location_index
+                );
+                match probe_only.inserted {
+                    true -> OccurrenceInternOutcome {
+                            found_or_inserted: false,
+                            inserted: false,
+                            occurrence_id: 0u32,
+                            next_occurrence_count: occurrence_count
+                        },
+                    _ ->
+                        OccurrenceInternOutcome {
+                            found_or_inserted: probe_only.found_or_inserted,
+                            inserted: false,
+                            occurrence_id: probe_only.occurrence_id,
+                            next_occurrence_count: occurrence_count
+                        }
+                }
+            },
+            true -> {
+                let outcome: OccurrenceInternOutcome = intern_occurrence(occurrence_keys, occurrence_values, occurrence_count, position_index, location_index);
+                match outcome.inserted {
+                    true -> {
+                        occurrence_positions[occurrence_count] = position_index;
+                        occurrence_locations[occurrence_count] = location_index;
+                        OccurrenceInternOutcome {
+                            found_or_inserted: true,
+                            inserted: true,
+                            occurrence_id: outcome.occurrence_id,
+                            next_occurrence_count: occurrence_count + 1u64
+                        }
+                    },
+                    _ ->
+                        OccurrenceInternOutcome {
+                            found_or_inserted: outcome.found_or_inserted,
+                            inserted: false,
+                            occurrence_id: outcome.occurrence_id,
+                            next_occurrence_count: occurrence_count
                         }
                 }
             }

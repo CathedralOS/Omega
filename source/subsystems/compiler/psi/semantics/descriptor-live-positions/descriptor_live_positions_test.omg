@@ -170,3 +170,167 @@ public machine test_backward_observation_and_forward_escape_propagation()
     require_true(escaped_position_stamp[2u64] == 7u32 && escaped_position_stamp[3u64] == 7u32 && escaped_position_stamp[4u64] == 7u32);
     require_true(live_position_stamp[3u64] == 7u32 && live_position_stamp[4u64] == 7u32);
 }
+
+public machine test_first_occurrence_zero_clear_across_walks_and_sparse_fallback()
+    satisfies PsiSemanticsDescriptorLivePositionsTests::run
+    crashes? Trap
+{
+    let empty_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
+    let none_first: u32 = |live_positions|::FIRST_OCCURRENCE_NONE;
+    mutable first_occurrence: [u32; 4] = [none_first, none_first, none_first, none_first];
+    mutable occ_positions: [u32; 8];
+    mutable occ_locations: [u32; 8];
+    mutable occ_keys: [u64; 8] = [
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    mutable occ_values: [u32; 8];
+
+    // Walk 1: first location at position 1 hits direct fast path without touching hash slab.
+    let w1_a: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable occ_keys[..],
+        @mutable occ_values[..],
+        0u64,
+        1u32,
+        4u32
+    );
+    require_true(w1_a.found_or_inserted && w1_a.inserted && w1_a.occurrence_id == 0u32 && w1_a.next_occurrence_count == 1u64);
+    let w1_a_dup: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable occ_keys[..],
+        @mutable occ_values[..],
+        w1_a.next_occurrence_count,
+        1u32,
+        4u32
+    );
+    require_true(w1_a_dup.found_or_inserted && !w1_a_dup.inserted && w1_a_dup.occurrence_id == 0u32 && w1_a_dup.next_occurrence_count == 1u64);
+    // Verify hash slab remained completely untouched on first-occurrence fast path.
+    require_true(occ_keys[0u64] == empty_key && occ_keys[1u64] == empty_key && occ_keys[2u64] == empty_key && occ_keys[3u64] == empty_key && occ_keys[4u64] == empty_key
+        && occ_keys[5u64] == empty_key && occ_keys[6u64] == empty_key && occ_keys[7u64] == empty_key);
+
+    // Second distinct location at position 1 falls back to sparse hash slab.
+    let w1_b: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable occ_keys[..],
+        @mutable occ_values[..],
+        w1_a_dup.next_occurrence_count,
+        1u32,
+        9u32
+    );
+    require_true(w1_b.found_or_inserted && w1_b.inserted && w1_b.occurrence_id == 1u32 && w1_b.next_occurrence_count == 2u64);
+    let w1_b_dup: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable occ_keys[..],
+        @mutable occ_values[..],
+        w1_b.next_occurrence_count,
+        1u32,
+        9u32
+    );
+    require_true(w1_b_dup.found_or_inserted && !w1_b_dup.inserted && w1_b_dup.occurrence_id == 1u32);
+
+    // Walk 2: reset occurrence_count to 0 WITHOUT clearing `first_occurrence`!
+    // Position 2 takes occurrence ID 0, invalidating stale `first_occurrence[1] == 0` via reverse mapping.
+    mutable walk2_keys: [u64; 8] = [
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    let w2_p2: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable walk2_keys[..],
+        @mutable occ_values[..],
+        0u64,
+        2u32,
+        4u32
+    );
+    require_true(w2_p2.found_or_inserted && w2_p2.inserted && w2_p2.occurrence_id == 0u32 && w2_p2.next_occurrence_count == 1u64);
+    let w2_p1: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable walk2_keys[..],
+        @mutable occ_values[..],
+        w2_p2.next_occurrence_count,
+        1u32,
+        4u32
+    );
+    require_true(w2_p1.found_or_inserted && w2_p1.inserted && w2_p1.occurrence_id == 1u32 && w2_p1.next_occurrence_count == 2u64);
+    let w2_p2_hit: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable walk2_keys[..],
+        @mutable occ_values[..],
+        w2_p1.next_occurrence_count,
+        2u32,
+        4u32
+    );
+    require_true(w2_p2_hit.found_or_inserted && !w2_p2_hit.inserted && w2_p2_hit.occurrence_id == 0u32);
+
+    // Oversized sparse-only mode: empty `first_occurrence` slice routes directly to sparse hash slab.
+    mutable sparse_keys: [u64; 8] = [
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    let sp0: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..0u64],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable sparse_keys[..],
+        @mutable occ_values[..],
+        0u64,
+        7u32,
+        4u32
+    );
+    let sp1: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..0u64],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable sparse_keys[..],
+        @mutable occ_values[..],
+        sp0.next_occurrence_count,
+        7u32,
+        5u32
+    );
+    let sp0_hit: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence_indexed(
+        @mutable first_occurrence[..0u64],
+        @mutable occ_positions[..],
+        @mutable occ_locations[..],
+        @mutable sparse_keys[..],
+        @mutable occ_values[..],
+        sp1.next_occurrence_count,
+        7u32,
+        4u32
+    );
+    require_true(sp0.inserted && sp0.occurrence_id == 0u32);
+    require_true(sp1.inserted && sp1.occurrence_id == 1u32);
+    require_true(!sp0_hit.inserted && sp0_hit.occurrence_id == 0u32);
+}
