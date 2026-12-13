@@ -419,6 +419,16 @@ machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, r
     }
 }
 
+// Entry facts and arm guards use the same storage rule. A shared record
+// parameter cannot be rebound or written through. Mutable references and
+// descriptors have separate preservation rules.
+machine OmegaScalarCompiler::immutable_aggregate_parameter(@mutable self, root: i32) -> i32 {
+    let kind: i32 = self.parameter_types[root];
+    return (((kind >= 100000) && (kind < 400000)) ||
+        ((kind >= 400000) && (kind < 404096))) &&
+        (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0);
+}
+
 // A fixed-offset integer field inside an immutable owned parameter/local or an
 // immutable shared record reference cannot be written by calls, so guards and
 // bounds naming it stay valid across calls.
@@ -614,9 +624,7 @@ machine OmegaScalarCompiler::immutable_record_field_cell(
     }
     machine storage(first: i32, count: i32) {
         transition (root >= first) && (root < first + count) {
-            true -> return (((self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000)) ||
-                    ((self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096))) &&
-                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            true -> return self.immutable_aggregate_parameter(root)
             _ -> local()
         }
     }

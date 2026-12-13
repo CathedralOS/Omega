@@ -32,3 +32,7 @@ saved-chained-divisor	exit	42
 stale-inline-increment	refuse	2	0	step(next)
 saved-inline-increment	exit	42
 stale-inline-limit	refuse	2	0	step(i, next)
+shared-field-progress	exit	42
+shared-field-stalled	refuse	2	0	walk(input, pkg)
+shared-field-other-limit	refuse	2	0	walk(input, pkg + 1)
+shared-field-swapped	refuse	2	0	walk(other, input, pkg + 1)
