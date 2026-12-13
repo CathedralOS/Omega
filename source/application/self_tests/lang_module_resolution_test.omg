@@ -1207,8 +1207,10 @@ machine stream_contracts_survive_file_reset(
     let size: u64 = 88;
     let end: u64 = base + size;
     |fix|::require_true(write_pool_at(@mutable pool, declaration, base));
-    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog) > 0);
+    let first_file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog);
+    |fix|::require_true(first_file > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, end, ts, prog, @sidx));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], first_file, ts, prog, false, @sidx, false));
     |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
     let saved: u64 = pool.retained_end;
     |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1) && pool.retained_end == saved);
@@ -1218,8 +1220,10 @@ machine stream_contracts_survive_file_reset(
     let caller: @[u8] = "machine caller(input: u64) -> u64 { first(input) }";
     let next: u64 = 50;
     |fix|::require_true(write_pool_at(@mutable pool, caller, base));
-    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, next, prog) > 0);
+    let next_file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, next, prog);
+    |fix|::require_true(next_file > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, next, base, base + next, ts, prog, @sidx));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..base + next], next_file, ts, prog, false, @sidx, true));
     let src: @[u8] = @pool.buf[0..base + next];
     |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, src, prog, @sidx, ts, |arena|::PKG_ROOT, 1, true);
     |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.decls[2].first_param == 2 && prog.decls[2].first_contract == 1 && prog.decls[2].contract_count == 2);
