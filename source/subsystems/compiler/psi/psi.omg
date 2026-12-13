@@ -1691,6 +1691,7 @@ public const PLACE_LOCAL: u8 = 2;
 public const PLACE_ERASED: u8 = 1;
 public const PLACE_COLLAPSE_SLOTS: u8 = 2;
 public const PLACE_WRITABLE_BINDING: u8 = 4; // Direct assignment may replace this local.
+public const PLACE_ANONYMOUS_LOCAL: u8 = 64; // Remains distinct from a binding after its name leaves scope.
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
@@ -2664,7 +2665,7 @@ public data TerminalMachine {
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     expression_cleanup: bool; // A scalar expression owns the normal cleanup of its anonymous backing places.
-    place_flags: [u8; 128]; // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
+    place_flags: [u8; 128]; // Parallel PLACE_* flags. PLACE_ERASED distinguishes proof storage.
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128]; // Indices written into place_buckets[] for O(active) reset_terminal_machine.
     dirty_bucket_count: u64; // Always <= 128.
@@ -3216,6 +3217,20 @@ public machine record_descriptor_binding(
     }
 }
 
+machine runtime_place_flags(
+    place: Place,
+    collapse_slots: bool
+) -> u8 {
+    let storage: u8 = match collapse_slots {
+        true -> PLACE_COLLAPSE_SLOTS,
+        _ -> 0
+    };
+    match place.kind == PLACE_LOCAL && place.name_len == 0 {
+        true -> storage | PLACE_ANONYMOUS_LOCAL,
+        _ -> storage
+    }
+}
+
 public machine push_place_sized(
     body: @mutable TerminalMachine,
     place: Place,
@@ -3297,10 +3312,7 @@ public machine push_place_sized(
             field_count: field_count
         };
         body.place_consumed[next_place] = 0;
-        body.place_flags[next_place] = match collapse_slots {
-            true -> PLACE_COLLAPSE_SLOTS,
-            _ -> 0
-        };
+        body.place_flags[next_place] = runtime_place_flags(place, collapse_slots);
         body.place_ssa_val[next_place] = 0;
         body.place_ssa_blk[next_place] = 0;
         body.borrowed_array_params[next_place] = false;
@@ -3394,7 +3406,7 @@ public machine push_place_sized_anon(
             field_count: field_count
         };
         body.place_consumed[next_place] = 0;
-        body.place_flags[next_place] = PLACE_COLLAPSE_SLOTS;
+        body.place_flags[next_place] = runtime_place_flags(place, true);
         body.place_ssa_val[next_place] = 0;
         body.place_ssa_blk[next_place] = 0;
         body.borrowed_array_params[next_place] = false;
