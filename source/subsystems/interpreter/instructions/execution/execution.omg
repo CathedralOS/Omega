@@ -353,7 +353,7 @@ public machine resume_until(
         let first_ca: u64 = m.op_arg1[oidx];
         let cnt: u64 = m.op_imm[oidx] & 255;
         let dst: u64 = m.op_dst[oidx];
-        let cslot: u64 = match ns_ok && callee_mid > 0 {
+        let cslot: u64 = match ns_ok && callee_mid > 0 && |progress|::selected_target(m, callee_mid) {
             true -> |pw_cod|::find_machine_slot(m, callee_mid),
             _ -> 0
         };

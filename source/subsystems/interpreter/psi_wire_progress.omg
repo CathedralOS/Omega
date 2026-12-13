@@ -145,7 +145,7 @@ machine calls(
         start == 0 || start >= 4096 || start > module.op_count -> false,
         _ -> {
             let tag: u8 = module.op_tag[start];
-            // The wire format retains no checked set of dynamic targets.
+            // The descriptor catalog does not identify a unique edge at this site.
             let known: bool = match {
                 tag == |wire|::P_OP_CALL_MACHINE -> false,
                 // Activation crossing IDs do not identify checked worker bodies.
@@ -341,23 +341,77 @@ machine settle(
 // Recheck the actual rows on launch and resume. Neither a cached
 // summary nor a normal vocabulary marker can vouch for an atomic event
 // selector or a terminator. Include dormant blocks in both scans.
-// Only saved opcode 126 is a register observation with a constant true
-// evaluator. Other hardware operations can share its reporting tag.
-machine reviewed(
-    module: @|wire|::PsiModule
+// The private wire format carries descriptors as SelectMachine operands.
+// Recover their domain from the live rows. A call through a value may only
+// dispatch to a member of this set, including after a host resume.
+public machine selected_target(
+    module: @|wire|::PsiModule,
+    target: u64
 ) -> bool {
-    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS && operations(module, module.op_count) && endings(module, module.blk_count)
-    machine operations(
+    module.op_count < |wire|::PSI_MAX_OPS && contains (module, target, module.op_count)
+    machine contains(
         module: @|wire|::PsiModule,
+        target: u64,
         slot: u64
     ) -> bool
         requires slot < |wire|::PSI_MAX_OPS
         terminates by slot
     {
         transition {
-            slot == 0 -> true,
+            slot == 0 -> false,
+            module.op_tag[slot] == |wire|::P_OP_SELECT_MACHINE && module.op_arg0[slot] == target -> true,
+            _ -> contains (module, target, slot - 1)
+        }
+    }
+}
+
+// As in the Terminal Psi catalog check, every descriptor must refer to
+// a body in the module. This does not prove a finite observation bound.
+// The progress walk still rejects dynamic edges when a bound is needed.
+machine local_descriptors(
+    module: @|wire|::PsiModule,
+    slot: u64,
+    found: bool
+) -> bool
+    requires slot < |wire|::PSI_MAX_OPS
+    terminates by slot
+{
+    transition {
+        slot == 0 -> found,
+        module.op_tag[slot] != |wire|::P_OP_SELECT_MACHINE -> local_descriptors(module, slot - 1, found),
+        _ -> {
+            let id: u64 = module.op_arg0[slot];
+            let body: u64 = |wire|::find_machine_slot(module, id);
+            transition id > 0 && (id & |wire|::PSI_ADDR_NS_MASK) == 0 && body > 0 && body < |wire|::PSI_MAX_MACHINES && module.machine_blk_count[body] > 0 {
+                true -> local_descriptors(module, slot - 1, true),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Only saved opcode 126 is a register observation with a constant true
+// evaluator. Other hardware operations can share its reporting tag.
+machine reviewed(
+    module: @|wire|::PsiModule
+) -> bool {
+    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS && operations(module, module.op_count, false) && endings(
+        module,
+        module.blk_count
+    )
+    machine operations(
+        module: @|wire|::PsiModule,
+        slot: u64,
+        indirect: bool
+    ) -> bool
+        requires slot < |wire|::PSI_MAX_OPS, module.op_count < |wire|::PSI_MAX_OPS
+        terminates by slot
+    {
+        transition {
+            slot == 0 -> !indirect || local_descriptors(module, module.op_count, false),
+            module.op_tag[slot] == |wire|::P_OP_CALL_MACHINE -> operations(module, slot - 1, true),
             module.op_tag[slot] != 126 && !|sync_report|::executable_tag(|sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot])) -> false,
-            _ -> operations(module, slot - 1)
+            _ -> operations(module, slot - 1, indirect)
         }
     }
     machine endings(
