@@ -318,6 +318,10 @@ machine dispatch_project(
 {
     mutable ts: |lex|::TokenStream;
     transition {
+        plan.build_inputs.count != 0 -> {
+            |lr_hlp|::report_err_simple("load", path, "explicit Build inputs require a captured project");
+            1
+        },
         plan.cmd == |cli_spec|::SCMD_BATCH_CHECK -> blocks? |lr_stm|::os_handle_batch_check_manifest(path, plan, workspace),
         !|bytes|::no_nul(path) -> {
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");

@@ -1,0 +1,57 @@
+use app_test_fixtures.omg as fix;
+use cli/command_spec.omg as command;
+use {source_acquisition_selection}/selection.omg;
+
+machine explicit_build_inputs()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arguments: |command|::CliArgv;
+    mutable plan: |command|::SpecCliPlan;
+    |command|::argv_reset(@mutable arguments);
+    |fix|::require_true(|command|::argv_push(@mutable arguments, "--check") && |command|::argv_push(@mutable arguments, "--optional-build-input")
+        && |command|::argv_push(@mutable arguments, "table.txt") && |command|::argv_push(@mutable arguments, "--build-input") && |command|::argv_push(
+        @mutable arguments,
+        "build.omg"
+    ) && |command|::argv_push(@mutable arguments, "build.omg"));
+    |fix|::require_true(|command|::parse_spec_cli(@arguments, @mutable plan) == |command|::EXIT_COMPLETE && plan.build_inputs.count == 2 && plan.build_inputs.entries[0].path.start == arguments.arg_start[4] as u64
+        && plan.build_inputs.entries[0].obligation == |selection|::OBLIGATION_REQUIRED && plan.build_inputs.entries[1].path.start == arguments.arg_start[2] as u64
+        && plan.build_inputs.entries[1].obligation == |selection|::OBLIGATION_OPTIONAL);
+
+    |fix|::require_true(refused("main.omg", "main.omg") && refused("lib", "lib/helper.omg") && refused("lib/helper.omg", "lib") && refused(
+        "main.omg",
+        "../other"
+    ) && refused("main.omg", "./table.txt"));
+
+    |command|::argv_reset(@mutable arguments);
+    |fix|::require_true(|command|::argv_push(@mutable arguments, "run") && |command|::argv_push(@mutable arguments, "saved.psi") && |command|::argv_push(
+        @mutable arguments,
+        "--build-input"
+    ));
+    |fix|::require_true(|command|::parse_spec_cli(@arguments, @mutable plan) == |command|::EXIT_USAGE_ERROR);
+    |fix|::require_true(|command|::argv_push(@mutable arguments, "build.omg") && |command|::parse_spec_cli(@arguments, @mutable plan) == |command|::EXIT_USAGE_ERROR);
+    |command|::argv_reset(@mutable arguments);
+    |fix|::require_true(|command|::argv_push(@mutable arguments, "build") && |command|::argv_push(@mutable arguments, "build.omg") && |command|::parse_spec_cli(
+        @arguments,
+        @mutable plan
+    ) == |command|::EXIT_COMPLETE && plan.build_inputs.count == 0);
+
+    machine refused(
+        first: @[u8],
+        second: @[u8]
+    ) -> bool
+        terminates?
+    {
+        mutable arguments: |command|::CliArgv;
+        mutable plan: |command|::SpecCliPlan;
+        |command|::argv_reset(@mutable arguments);
+        |command|::argv_push(@mutable arguments, "build") && |command|::argv_push(@mutable arguments, "--build-input") && |command|::argv_push(
+            @mutable arguments,
+            first
+        ) && |command|::argv_push(@mutable arguments, "--optional-build-input") && |command|::argv_push(@mutable arguments, second) && |command|::argv_push(
+            @mutable arguments,
+            "build.omg"
+        ) && |command|::parse_spec_cli(@arguments, @mutable plan) == |command|::EXIT_USAGE_ERROR
+    }
+}
