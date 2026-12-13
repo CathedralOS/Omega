@@ -10,7 +10,7 @@ public data TestBufs {
     emitted: [bool; 8];
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
-    bounded_ws: |bd|::BoundedWorkspace;
+    bytes_ws: |bd|::BytesSolveWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -637,6 +637,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
     let order: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let roots: [u32; 1] = [3u32];
     let ready_cost: |dp|::ClassCost = |dp|::ClassCost {
+        subtree_bytes: 0u64,
         cycle_cost: 1u32,
         throughput_q4: 1u32,
         total_cost: 1u32,
@@ -645,11 +646,13 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         gpr_regs_needed: 1u16,
         vec_regs_needed: 0u16,
         ready: true,
+        literal_reads: 0u8,
         tie_rank: 0u8
     };
     let tree_costs: [|dp|::ClassCost; 4] = [
         ready_cost,
         |dp|::ClassCost {
+            subtree_bytes: 0u64,
             cycle_cost: 1u32,
             throughput_q4: 1u32,
             total_cost: 1u32,
@@ -658,9 +661,11 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             gpr_regs_needed: 1u16,
             vec_regs_needed: 0u16,
             ready: true,
+            literal_reads: 0u8,
             tie_rank: 0u8
         },
         |dp|::ClassCost {
+            subtree_bytes: 0u64,
             cycle_cost: 1u32,
             throughput_q4: 1u32,
             total_cost: 1u32,
@@ -669,9 +674,11 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             gpr_regs_needed: 1u16,
             vec_regs_needed: 0u16,
             ready: true,
+            literal_reads: 0u8,
             tie_rank: 0u8
         },
         |dp|::ClassCost {
+            subtree_bytes: 0u64,
             cycle_cost: 1u32,
             throughput_q4: 1u32,
             total_cost: 1u32,
@@ -680,6 +687,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             gpr_regs_needed: 1u16,
             vec_regs_needed: 0u16,
             ready: true,
+            literal_reads: 0u8,
             tie_rank: 0u8
         }
     ];
@@ -697,13 +705,13 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         @reachable[..],
         @can_emit[..],
         @prices[..],
-        @mutable bufs.bounded_ws
+        @mutable bufs.bytes_ws.bounded_ws
     );
     require_true(out.status == |bd|::BOUNDED_OK && out.bytes == 8u64 && out.width <= 1u8);
-    require_true(bufs.bounded_ws.selected_has[0u64] && bufs.bounded_ws.selected_node[0u64] == 0u32);
-    require_true(bufs.bounded_ws.selected_has[1u64] && bufs.bounded_ws.selected_node[1u64] == 1u32);
-    require_true(bufs.bounded_ws.selected_has[2u64] && bufs.bounded_ws.selected_node[2u64] == 3u32);
-    require_true(bufs.bounded_ws.selected_has[3u64] && bufs.bounded_ws.selected_node[3u64] == 5u32);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[0u64] && bufs.bytes_ws.bounded_ws.selected_node[0u64] == 0u32);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[1u64] && bufs.bytes_ws.bounded_ws.selected_node[1u64] == 1u32);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[2u64] && bufs.bytes_ws.bounded_ws.selected_node[2u64] == 3u32);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[3u64] && bufs.bytes_ws.bounded_ws.selected_node[3u64] == 5u32);
 
     // 3. When materializing c0 costs 10 bytes (> 2 * 4 byte savings), bounded_extract
     //    leaves c0 absent and picks the two folded AddImm tiles (5 + 5 + 1 = 11 bytes).
@@ -718,10 +726,202 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         @reachable[..],
         @can_emit[..],
         @expensive_prices[..],
-        @mutable bufs.bounded_ws
+        @mutable bufs.bytes_ws.bounded_ws
     );
     require_true(out_folded.status == |bd|::BOUNDED_OK && out_folded.bytes == 11u64);
-    require_true(!bufs.bounded_ws.selected_has[0u64]);
-    require_true(bufs.bounded_ws.selected_has[1u64] && bufs.bounded_ws.selected_node[1u64] == 2u32);
-    require_true(bufs.bounded_ws.selected_has[2u64] && bufs.bounded_ws.selected_node[2u64] == 4u32);
+    require_true(!bufs.bytes_ws.bounded_ws.selected_has[0u64]);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[1u64] && bufs.bytes_ws.bounded_ws.selected_node[1u64] == 2u32);
+    require_true(bufs.bytes_ws.bounded_ws.selected_has[2u64] && bufs.bytes_ws.bounded_ws.selected_node[2u64] == 4u32);
+}
+
+public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Verify OP_MUL_IMM and OP_EXTRACT_BITS cost, register class, and tie rank.
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
+    let mul_imm_arm: |cm|::OpCost = |cm|::node_cost(m4, |cm|::OP_MUL_IMM, 0u64);
+    let ext_bits_arm: |cm|::OpCost = |cm|::node_cost(m4, |cm|::OP_EXTRACT_BITS, 0u64);
+    let mul_imm_x64: |cm|::OpCost = |cm|::node_cost(zen4, |cm|::OP_MUL_IMM, 0u64);
+    let ext_bits_x64: |cm|::OpCost = |cm|::node_cost(zen4, |cm|::OP_EXTRACT_BITS, 0u64);
+    require_true(mul_imm_arm.latency == 3u32 && mul_imm_arm.recip_throughput_q4 == 2u16);
+    require_true(ext_bits_arm.latency == 1u32 && ext_bits_arm.recip_throughput_q4 == 1u16);
+    require_true(mul_imm_x64.latency == 3u32 && mul_imm_x64.recip_throughput_q4 == 4u16);
+    require_true(ext_bits_x64.latency == 1u32 && ext_bits_x64.recip_throughput_q4 == 2u16);
+    require_true(|cm|::node_reg_class(|cm|::OP_MUL_IMM) == |cm|::REG_CLASS_GPR);
+    require_true(|cm|::node_reg_class(|cm|::OP_EXTRACT_BITS) == |cm|::REG_CLASS_GPR);
+    require_true(|cm|::node_tie_rank(|cm|::OP_MUL_IMM) == 3u8);
+    require_true(|cm|::node_tie_rank(|cm|::OP_EXTRACT_BITS) == 3u8);
+
+    // 2. End-to-end `solve_roots_for_bytes` on Koes & Goldstein Fig. 3 shared-literal DAG.
+    let nodes: [|dp|::ENodeRecord; 6] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_CONST,
+            const_val: 100000u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_IMM,
+            const_val: 100000u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_IMM,
+            const_val: 100000u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 1u32,
+            c1: 2u32,
+            c2: 0u32
+        }
+    ];
+    let classes: [|dp|::EClassSpan; 4] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 }
+    ];
+    let topo: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let roots: [u32; 1] = [3u32];
+    let can_emit: [bool; 6] = [true, true, true, true, true, true];
+    let all_priced: [bool; 6] = [true, true, true, true, true, true];
+    let has_const: [bool; 4] = [true, false, false, false];
+    let shared_prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
+
+    let res_shared: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @all_priced[..],
+        @shared_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(res_shared.ok && res_shared.route_kind == |bd|::ROUTE_EXACT && res_shared.winner_bytes == 8u64);
+    require_true(bufs.bytes_ws.winner[1u64].best_node == 1u32 && bufs.bytes_ws.winner[2u64].best_node == 3u32);
+
+    // Expensive literal (10 bytes): folded AddImm tiles (5 + 5 + 1 = 11 bytes) beat shared (10 + 1 + 1 + 1 = 13 bytes).
+    let folded_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
+    let res_folded: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @all_priced[..],
+        @folded_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(res_folded.ok && res_folded.route_kind == |bd|::ROUTE_EXACT && res_folded.winner_bytes == 11u64);
+    require_true(bufs.bytes_ws.winner[1u64].best_node == 2u32 && bufs.bytes_ws.winner[2u64].best_node == 4u32);
+
+    // 3. Unknown price on any emittable node disables byte objective and reports ROUTE_UNKNOWN_PRICE.
+    let partial_priced: [bool; 6] = [true, true, false, true, true, true];
+    let res_unknown: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @partial_priced[..],
+        @shared_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(res_unknown.ok && res_unknown.route_kind == |bd|::ROUTE_UNKNOWN_PRICE && res_unknown.winner_bytes == 0u64);
+
+    // 4. `literal_reads` tie-breaker: equal-byte immediate (0 literal reads) beats reading an external constant (1 literal read).
+    // c0 = External (with has_const[0] = true), c1 = [Add(c0) (node 1, 4B), AddImm (node 2, 4B)].
+    let lit_nodes: [|dp|::ENodeRecord; 3] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_IMM,
+            const_val: 7u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let lit_classes: [|dp|::EClassSpan; 2] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 }
+    ];
+    let lit_topo: [u32; 2] = [0u32, 1u32];
+    let lit_can_emit: [bool; 3] = [true, true, true];
+    let lit_prices: [u32; 3] = [0u32, 4u32, 4u32];
+    let lit_has_const: [bool; 2] = [true, false];
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_bool: [bool; 1] = [false];
+    let empty_u32: [u32; 1] = [0u32];
+    let lit_ok: bool = |dp|::solve_dp_extraction_priced(
+        @lit_topo[..],
+        @lit_classes[..],
+        @lit_nodes[..],
+        zen4,
+        @empty_u64[0u64..0u64],
+        @lit_can_emit[..],
+        @lit_prices[..],
+        @lit_has_const[..],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @mutable bufs.costs[0u64..2u64]
+    );
+    require_true(lit_ok && bufs.costs[1u64].best_node == 2u32 && bufs.costs[1u64].literal_reads == 0u8);
 }

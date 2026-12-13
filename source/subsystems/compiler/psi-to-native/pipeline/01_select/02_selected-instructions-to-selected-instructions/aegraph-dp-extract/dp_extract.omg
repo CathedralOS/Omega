@@ -17,6 +17,7 @@ public data EClassSpan [copy] {
 }
 
 public data ClassCost [copy] {
+    subtree_bytes: u64;
     cycle_cost: u32;
     throughput_q4: u32;
     total_cost: u32;
@@ -25,6 +26,7 @@ public data ClassCost [copy] {
     gpr_regs_needed: u16;
     vec_regs_needed: u16;
     ready: bool;
+    literal_reads: u8;
     tie_rank: u8;
 }
 
@@ -63,48 +65,38 @@ machine candidate_beats(
 ) -> bool {
     transition !best.ready {
         true -> true,
-        _ -> {
-            transition cand.total_cost != best.total_cost {
-                true -> {
-                    cand.total_cost < best.total_cost
-                },
-                _ -> {
-                    transition cand.cycle_cost != best.cycle_cost {
-                        true -> {
-                            cand.cycle_cost < best.cycle_cost
-                        },
-                        _ -> {
-                            transition cand.throughput_q4 != best.throughput_q4 {
-                                true -> {
-                                    cand.throughput_q4 < best.throughput_q4
-                                },
-                                _ -> {
-                                    transition cand.regs_needed != best.regs_needed {
-                                        true -> {
-                                            cand.regs_needed < best.regs_needed
-                                        },
-                                        _ -> {
-                                            cand.tie_rank < best.tie_rank
-                                        }
+        _ ->
+            match cand.subtree_bytes != best.subtree_bytes {
+                true -> cand.subtree_bytes < best.subtree_bytes,
+                _ ->
+                    match cand.literal_reads != best.literal_reads {
+                        true -> cand.literal_reads < best.literal_reads,
+                        _ ->
+                            match cand.total_cost != best.total_cost {
+                                true -> cand.total_cost < best.total_cost,
+                                _ ->
+                                    match cand.cycle_cost != best.cycle_cost {
+                                        true -> cand.cycle_cost < best.cycle_cost,
+                                        _ ->
+                                            match cand.throughput_q4 != best.throughput_q4 {
+                                                true -> cand.throughput_q4 < best.throughput_q4,
+                                                _ ->
+                                                    match cand.regs_needed != best.regs_needed {
+                                                        true -> cand.regs_needed < best.regs_needed,
+                                                        _ -> cand.tie_rank < best.tie_rank
+                                                    }
+                                            }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
-machine eval_node_cost(
-    node: ENodeRecord,
-    nid: u32,
-    shared: @[u64],
-    costs: @[ClassCost],
-    model: |cm|::TargetCostModel
+machine empty_class_cost(
 ) -> ClassCost {
-    let empty: ClassCost = ClassCost {
+    ClassCost {
+        subtree_bytes: 0u64,
         ready: false,
         cycle_cost: 0u32,
         throughput_q4: 0u32,
@@ -113,18 +105,56 @@ machine eval_node_cost(
         vec_regs_needed: 0u16,
         total_cost: 0u32,
         best_node: 0u32,
+        literal_reads: 0u8,
         tie_rank: 255u8
-    };
+    }
+}
+
+machine child_literal_read(
+    cost: ClassCost,
+    child_index: u64,
+    prices: @[u32],
+    nodes: @[ENodeRecord],
+    has_const_val: @[bool]
+) -> u8 {
+    match prices.length > 0u64 && child_index < has_const_val.length && has_const_val[child_index] {
+        true -> {
+            let best_idx: u64 = cost.best_node as u64;
+            match best_idx < nodes.length && nodes[best_idx].op_tag == |cm|::OP_EXTERNAL {
+                true -> 1u8,
+                _ -> 0u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+
+machine eval_node_cost(
+    node: ENodeRecord,
+    nid: u32,
+    shared: @[u64],
+    costs: @[ClassCost],
+    nodes: @[ENodeRecord],
+    prices: @[u32],
+    has_const_val: @[bool],
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    let empty: ClassCost = empty_class_cost();
     let op_c: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
     let rclass: u8 = |cm|::node_reg_class(node.op_tag);
     let tr: u8 = |cm|::node_tie_rank(node.op_tag);
+    let nid_idx: u64 = nid as u64;
+    let own_bytes: u64 = match prices.length > 0u64 && nid_idx < prices.length {
+        true -> prices[nid_idx] as u64,
+        _ -> 0u64
+    };
     transition node.arity == 0u8 {
         true -> {
             let gpr: u16 = select_u16(rclass == |cm|::REG_CLASS_GPR, 1u16, 0u16);
             let vec: u16 = select_u16(rclass == |cm|::REG_CLASS_VEC128, 1u16, 0u16);
-            finish_class_cost(op_c.latency, op_c.recip_throughput_q4 as u32, gpr, vec, 1u16, nid, tr, model)
+            finish_class_cost(own_bytes, 0u8, op_c.latency, op_c.recip_throughput_q4 as u32, gpr, vec, 1u16, nid, tr, model)
         },
-        _ -> eval_node_with_children(node, nid, shared, costs, model, op_c, rclass, tr, empty)
+        _ -> eval_node_with_children(node, nid, own_bytes, shared, costs, nodes, prices, has_const_val, model, op_c, rclass, tr, empty)
     }
 }
 
@@ -140,6 +170,8 @@ machine select_u16(
 }
 
 machine finish_class_cost(
+    subtree_bytes: u64,
+    literal_reads: u8,
     cycle_cost: u32,
     throughput_q4: u32,
     gpr_regs: u16,
@@ -154,6 +186,7 @@ machine finish_class_cost(
     let pen: u32 = |cm|::sat_add_u32(sat_mul_u32(gpr_ex, model.spill_penalty_per_reg), sat_mul_u32(vec_ex, model.vec_spill_penalty_per_reg));
     let total: u32 = |cm|::sat_add_u32(cycle_cost, pen);
     ClassCost {
+        subtree_bytes: subtree_bytes,
         ready: true,
         cycle_cost: cycle_cost,
         throughput_q4: throughput_q4,
@@ -162,6 +195,7 @@ machine finish_class_cost(
         vec_regs_needed: vec_regs,
         total_cost: total,
         best_node: nid,
+        literal_reads: literal_reads,
         tie_rank: tie_rank
     }
 }
@@ -174,6 +208,7 @@ machine child_cost(
     transition child < shared.length && shared[child] == 2u64 {
         true ->
             ClassCost {
+                subtree_bytes: 0u64,
                 ready: cost.ready,
                 cycle_cost: 0u32,
                 // Keep execution cost on ties even when the value may be ready.
@@ -183,6 +218,7 @@ machine child_cost(
                 vec_regs_needed: cost.vec_regs_needed,
                 total_cost: cost.total_cost,
                 best_node: cost.best_node,
+                literal_reads: cost.literal_reads,
                 tie_rank: cost.tie_rank
             },
         _ -> cost
@@ -192,8 +228,12 @@ machine child_cost(
 machine eval_node_with_children(
     node: ENodeRecord,
     nid: u32,
+    own_bytes: u64,
     shared: @[u64],
     costs: @[ClassCost],
+    nodes: @[ENodeRecord],
+    prices: @[u32],
+    has_const_val: @[bool],
     model: |cm|::TargetCostModel,
     op_c: |cm|::OpCost,
     rclass: u8,
@@ -205,19 +245,21 @@ machine eval_node_with_children(
         true -> empty,
         _ -> {
             let k0: ClassCost = child_cost(costs[i0], shared, i0);
+            let lr0: u8 = child_literal_read(costs[i0], i0, prices, nodes, has_const_val);
             transition node.arity == 1u8 {
-                true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
+                true -> combine_1_child(own_bytes, lr0, k0, op_c, rclass, nid, tr, model),
                 _ -> {
                     let i1: u64 = node.c1 as u64;
                     transition i1 >= costs.length || !costs[i1].ready {
                         true -> empty,
                         _ -> {
                             let k1: ClassCost = child_cost(costs[i1], shared, i1);
+                            let lr1: u8 = child_literal_read(costs[i1], i1, prices, nodes, has_const_val);
                             transition node.arity == 2u8 {
                                 true -> {
                                     transition node.c0 == node.c1 {
-                                        true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
-                                        _ -> combine_2_children(k0, k1, op_c, rclass, nid, tr, model)
+                                        true -> combine_1_child(own_bytes, lr0, k0, op_c, rclass, nid, tr, model),
+                                        _ -> combine_2_children(own_bytes, lr0, lr1, k0, k1, op_c, rclass, nid, tr, model)
                                     }
                                 },
                                 _ -> {
@@ -226,7 +268,8 @@ machine eval_node_with_children(
                                         true -> empty,
                                         _ -> {
                                             let k2: ClassCost = child_cost(costs[i2], shared, i2);
-                                            combine_3_children(node, k0, k1, k2, op_c, rclass, nid, tr, model)
+                                            let lr2: u8 = child_literal_read(costs[i2], i2, prices, nodes, has_const_val);
+                                            combine_3_children(node, own_bytes, lr0, lr1, lr2, k0, k1, k2, op_c, rclass, nid, tr, model)
                                         }
                                     }
                                 }
@@ -240,6 +283,8 @@ machine eval_node_with_children(
 }
 
 machine combine_1_child(
+    own_bytes: u64,
+    lr0: u8,
     k0: ClassCost,
     op_c: |cm|::OpCost,
     rclass: u8,
@@ -247,21 +292,25 @@ machine combine_1_child(
     tr: u8,
     model: |cm|::TargetCostModel
 ) -> ClassCost {
+    let bytes: u64 = sat_add_u64(own_bytes, k0.subtree_bytes);
     let cyc: u32 = |cm|::sat_add_u32(op_c.latency, k0.cycle_cost);
     let tput: u32 = |cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4);
     transition rclass == |cm|::REG_CLASS_GPR {
         true -> {
             let gpr: u16 = |cm|::sethi_ullman_regs3(1u8, k0.gpr_regs_needed, 0u16, 0u16);
-            finish_class_cost(cyc, tput, gpr, k0.vec_regs_needed, gpr, nid, tr, model)
+            finish_class_cost(bytes, lr0, cyc, tput, gpr, k0.vec_regs_needed, gpr, nid, tr, model)
         },
         _ -> {
             let vec: u16 = |cm|::sethi_ullman_regs3(1u8, k0.vec_regs_needed, 0u16, 0u16);
-            finish_class_cost(cyc, tput, k0.gpr_regs_needed, vec, vec, nid, tr, model)
+            finish_class_cost(bytes, lr0, cyc, tput, k0.gpr_regs_needed, vec, vec, nid, tr, model)
         }
     }
 }
 
 machine combine_2_children(
+    own_bytes: u64,
+    lr0: u8,
+    lr1: u8,
     k0: ClassCost,
     k1: ClassCost,
     op_c: |cm|::OpCost,
@@ -270,6 +319,8 @@ machine combine_2_children(
     tr: u8,
     model: |cm|::TargetCostModel
 ) -> ClassCost {
+    let bytes: u64 = sat_add_u64(sat_add_u64(own_bytes, k0.subtree_bytes), k1.subtree_bytes);
+    let lreads: u8 = lr0 +% lr1;
     let cyc: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.latency, k0.cycle_cost), k1.cycle_cost);
     let tput: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4), k1.throughput_q4);
     let max_gpr: u16 = |cm|::max_u16(k0.gpr_regs_needed, k1.gpr_regs_needed);
@@ -277,17 +328,21 @@ machine combine_2_children(
     transition rclass == |cm|::REG_CLASS_GPR {
         true -> {
             let gpr: u16 = |cm|::sethi_ullman_regs3(2u8, k0.gpr_regs_needed, k1.gpr_regs_needed, 0u16);
-            finish_class_cost(cyc, tput, gpr, max_vec, gpr, nid, tr, model)
+            finish_class_cost(bytes, lreads, cyc, tput, gpr, max_vec, gpr, nid, tr, model)
         },
         _ -> {
             let vec: u16 = |cm|::sethi_ullman_regs3(2u8, k0.vec_regs_needed, k1.vec_regs_needed, 0u16);
-            finish_class_cost(cyc, tput, max_gpr, vec, vec, nid, tr, model)
+            finish_class_cost(bytes, lreads, cyc, tput, max_gpr, vec, vec, nid, tr, model)
         }
     }
 }
 
 machine combine_3_children(
     node: ENodeRecord,
+    own_bytes: u64,
+    lr0: u8,
+    lr1: u8,
+    lr2: u8,
     k0: ClassCost,
     k1: ClassCost,
     k2: ClassCost,
@@ -300,14 +355,16 @@ machine combine_3_children(
     transition node.c0 == node.c1 {
         true -> {
             transition node.c0 == node.c2 {
-                true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
-                _ -> combine_2_children(k0, k2, op_c, rclass, nid, tr, model)
+                true -> combine_1_child(own_bytes, lr0, k0, op_c, rclass, nid, tr, model),
+                _ -> combine_2_children(own_bytes, lr0, lr2, k0, k2, op_c, rclass, nid, tr, model)
             }
         },
         _ -> {
             transition node.c2 == node.c0 || node.c2 == node.c1 {
-                true -> combine_2_children(k0, k1, op_c, rclass, nid, tr, model),
+                true -> combine_2_children(own_bytes, lr0, lr1, k0, k1, op_c, rclass, nid, tr, model),
                 _ -> {
+                    let bytes: u64 = sat_add_u64(sat_add_u64(sat_add_u64(own_bytes, k0.subtree_bytes), k1.subtree_bytes), k2.subtree_bytes);
+                    let lreads: u8 = (lr0 +% lr1) +% lr2;
                     let cyc: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(|cm|::sat_add_u32(op_c.latency, k0.cycle_cost), k1.cycle_cost), k2.cycle_cost);
                     let tput: u32 = |cm|::sat_add_u32(
                         |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4), k1.throughput_q4),
@@ -318,11 +375,11 @@ machine combine_3_children(
                     transition rclass == |cm|::REG_CLASS_GPR {
                         true -> {
                             let gpr: u16 = |cm|::sethi_ullman_regs3(3u8, k0.gpr_regs_needed, k1.gpr_regs_needed, k2.gpr_regs_needed);
-                            finish_class_cost(cyc, tput, gpr, max_vec, gpr, nid, tr, model)
+                            finish_class_cost(bytes, lreads, cyc, tput, gpr, max_vec, gpr, nid, tr, model)
                         },
                         _ -> {
                             let vec: u16 = |cm|::sethi_ullman_regs3(3u8, k0.vec_regs_needed, k1.vec_regs_needed, k2.vec_regs_needed);
-                            finish_class_cost(cyc, tput, max_gpr, vec, vec, nid, tr, model)
+                            finish_class_cost(bytes, lreads, cyc, tput, max_gpr, vec, vec, nid, tr, model)
                         }
                     }
                 }
@@ -331,11 +388,24 @@ machine combine_3_children(
     }
 }
 
+machine node_is_emittable(
+    can_emit: @[bool],
+    n_idx: u64
+) -> bool {
+    match can_emit.length == 0u64 {
+        true -> true,
+        _ -> n_idx < can_emit.length && can_emit[n_idx]
+    }
+}
+
 machine solve_class_nodes(
     nodes: @[ENodeRecord],
     n_idx: u64,
     n_end: u64,
     shared: @[u64],
+    can_emit: @[bool],
+    prices: @[u32],
+    has_const_val: @[bool],
     costs: @[ClassCost],
     model: |cm|::TargetCostModel,
     best: ClassCost
@@ -347,23 +417,27 @@ machine solve_class_nodes(
 {
     transition n_idx >= n_end {
         true -> best,
-        _ -> {
-            let node: ENodeRecord = nodes[n_idx];
-            let cand: ClassCost = eval_node_cost(node, n_idx as u32, shared, costs, model);
-            transition !cand.ready {
-                true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, costs, model, best),
+        _ ->
+            match !node_is_emittable(can_emit, n_idx) {
+                true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, best),
                 _ -> {
-                    let next_best: ClassCost = pick_best(cand, best);
-                    // External leaf global-optimum early exit (0 cycles, 0 tput, 1 reg, tie_rank 0).
-                    let is_global_opt: bool = next_best.total_cost == 0u32 && next_best.cycle_cost == 0u32 && next_best.throughput_q4 == 0u32
-                        && next_best.regs_needed == 1u16 && next_best.tie_rank == 0u8;
-                    transition is_global_opt {
-                        true -> next_best,
-                        _ -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, costs, model, next_best)
+                    let node: ENodeRecord = nodes[n_idx];
+                    let cand: ClassCost = eval_node_cost(node, n_idx as u32, shared, costs, nodes, prices, has_const_val, model);
+                    transition !cand.ready {
+                        true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, best),
+                        _ -> {
+                            let next_best: ClassCost = pick_best(cand, best);
+                            // External leaf global-optimum early exit (0 bytes, 0 cycles, 0 tput, 1 reg, tie_rank 0).
+                            let is_global_opt: bool = next_best.subtree_bytes == 0u64 && next_best.total_cost == 0u32 && next_best.cycle_cost == 0u32
+                                && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.tie_rank == 0u8;
+                            transition is_global_opt {
+                                true -> next_best,
+                                _ -> solve_class_nodes(nodes, n_idx + 1u64, n_end, shared, can_emit, prices, has_const_val, costs, model, next_best)
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -377,13 +451,18 @@ machine pick_best(
     }
 }
 
-machine solve_topo_loop(
+machine solve_topo_loop_priced(
     topo_order: @[u32],
     classes: @[EClassSpan],
     nodes: @[ENodeRecord],
     model: |cm|::TargetCostModel,
     t_idx: u64,
     shared: @[u64],
+    can_emit: @[bool],
+    prices: @[u32],
+    has_const_val: @[bool],
+    selected_has: @[bool],
+    selected_node: @[u32],
     costs: @mutable [ClassCost]
 ) -> bool
     requires t_idx <= topo_order.length
@@ -396,32 +475,101 @@ machine solve_topo_loop(
             transition cid >= classes.length || cid >= costs.length {
                 true -> false,
                 _ -> {
-                    let sp: EClassSpan = classes[cid];
-                    let s: u64 = sp.nodes_start as u64;
-                    let e: u64 = s + (sp.nodes_len as u64);
-                    transition s > nodes.length || e > nodes.length || e > 4294967295u64 {
-                        true -> false,
+                    let forced: bool = cid < selected_has.length && cid < selected_node.length && selected_has[cid];
+                    match forced {
+                        true -> {
+                            let forced_nid: u64 = selected_node[cid] as u64;
+                            match forced_nid <= 4294967294u64 && forced_nid + 1u64 <= nodes.length {
+                                true -> {
+                                    let chosen: ClassCost = solve_class_nodes(
+                                        nodes,
+                                        forced_nid,
+                                        forced_nid + 1u64,
+                                        shared,
+                                        can_emit,
+                                        prices,
+                                        has_const_val,
+                                        costs,
+                                        model,
+                                        empty_class_cost()
+                                    );
+                                    costs[cid] = chosen;
+                                    solve_topo_loop_priced(
+                                        topo_order,
+                                        classes,
+                                        nodes,
+                                        model,
+                                        t_idx + 1u64,
+                                        shared,
+                                        can_emit,
+                                        prices,
+                                        has_const_val,
+                                        selected_has,
+                                        selected_node,
+                                        costs
+                                    )
+                                },
+                                _ -> false
+                            }
+                        },
                         _ -> {
-                            let empty: ClassCost = ClassCost {
-                                ready: false,
-                                cycle_cost: 0u32,
-                                throughput_q4: 0u32,
-                                regs_needed: 0u16,
-                                gpr_regs_needed: 0u16,
-                                vec_regs_needed: 0u16,
-                                total_cost: 0u32,
-                                best_node: 0u32,
-                                tie_rank: 255u8
-                            };
-                            let chosen: ClassCost = solve_class_nodes(nodes, s, e, shared, costs, model, empty);
-                            costs[cid] = chosen;
-                            solve_topo_loop(topo_order, classes, nodes, model, t_idx + 1u64, shared, costs)
+                            let sp: EClassSpan = classes[cid];
+                            let s: u64 = sp.nodes_start as u64;
+                            let e: u64 = s + (sp.nodes_len as u64);
+                            transition s > nodes.length || e > nodes.length || e > 4294967295u64 {
+                                true -> false,
+                                _ -> {
+                                    let chosen: ClassCost = solve_class_nodes(
+                                        nodes,
+                                        s,
+                                        e,
+                                        shared,
+                                        can_emit,
+                                        prices,
+                                        has_const_val,
+                                        costs,
+                                        model,
+                                        empty_class_cost()
+                                    );
+                                    costs[cid] = chosen;
+                                    solve_topo_loop_priced(
+                                        topo_order,
+                                        classes,
+                                        nodes,
+                                        model,
+                                        t_idx + 1u64,
+                                        shared,
+                                        can_emit,
+                                        prices,
+                                        has_const_val,
+                                        selected_has,
+                                        selected_node,
+                                        costs
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+public machine solve_dp_extraction_priced(
+    topo_order: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    model: |cm|::TargetCostModel,
+    shared: @[u64],
+    can_emit: @[bool],
+    prices: @[u32],
+    has_const_val: @[bool],
+    selected_has: @[bool],
+    selected_node: @[u32],
+    costs: @mutable [ClassCost]
+) -> bool {
+    solve_topo_loop_priced(topo_order, classes, nodes, model, 0u64, shared, can_emit, prices, has_const_val, selected_has, selected_node, costs)
 }
 
 public machine solve_dp_extraction(
@@ -431,8 +579,23 @@ public machine solve_dp_extraction(
     model: |cm|::TargetCostModel,
     costs: @mutable [ClassCost]
 ) -> bool {
-    let empty: [u64; 1] = [0u64];
-    solve_topo_loop(topo_order, classes, nodes, model, 0u64, @empty[0u64..0u64], costs)
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_bool: [bool; 1] = [false];
+    let empty_u32: [u32; 1] = [0u32];
+    solve_topo_loop_priced(
+        topo_order,
+        classes,
+        nodes,
+        model,
+        0u64,
+        @empty_u64[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        costs
+    )
 }
 
 // Iterative Sethi-Ullman schedule reconstruction (descending `regs_needed` child order).
@@ -621,10 +784,32 @@ public data ForestClass [copy] {
 }
 
 public data ForestScore [copy] {
+    bytes: u64;
     cycles: u64;
     throughput: u64;
     spill: u32;
     ok: bool;
+}
+
+public machine forest_score_lt(
+    left: ForestScore,
+    right: ForestScore
+) -> bool {
+    match left.bytes != right.bytes {
+        true -> left.bytes < right.bytes,
+        _ -> {
+            let left_total: u64 = left.cycles +% (left.spill as u64);
+            let right_total: u64 = right.cycles +% (right.spill as u64);
+            match left_total != right_total {
+                true -> left_total < right_total,
+                _ ->
+                    match left.cycles != right.cycles {
+                        true -> left.cycles < right.cycles,
+                        _ -> left.throughput < right.throughput
+                    }
+            }
+        }
+    }
 }
 
 machine mark_edges(
@@ -741,6 +926,7 @@ machine visit_forest(
     classes: @[EClassSpan],
     nodes: @[ENodeRecord],
     costs: @[ClassCost],
+    prices: @[u32],
     model: |cm|::TargetCostModel,
     marks: @mutable [ForestClass],
     shared: @mutable [u64],
@@ -750,7 +936,13 @@ machine visit_forest(
 ) -> ForestScore
     terminates by remaining
 {
-    let invalid: ForestScore = ForestScore { ok: false, cycles: 0u64, throughput: 0u64, spill: 0u32 };
+    let invalid: ForestScore = ForestScore {
+        ok: false,
+        bytes: 0u64,
+        cycles: 0u64,
+        throughput: 0u64,
+        spill: 0u32
+    };
     transition {
         remaining == 0u64 -> score,
         remaining > topo.length -> invalid,
@@ -761,14 +953,14 @@ machine visit_forest(
                 parent >= marks.length || parent >= classes.length || parent >= costs.length -> invalid,
                 _ -> {
                     transition {
-                        !marks[parent].reachable -> visit_forest(topo, classes, nodes, costs, model, marks, shared, next, alternatives, score),
+                        !marks[parent].reachable -> visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, next, alternatives, score),
                         alternatives -> {
                             let span: EClassSpan = classes[parent];
                             let start: u64 = span.nodes_start as u64;
                             let end: u64 = start + (span.nodes_len as u64);
                             let ok: bool = mark_alternatives(nodes, start, end, parent, marks, shared);
                             transition {
-                                ok -> visit_forest(topo, classes, nodes, costs, model, marks, shared, next, alternatives, score),
+                                ok -> visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, next, alternatives, score),
                                 _ -> invalid
                             }
                         },
@@ -781,8 +973,13 @@ machine visit_forest(
                                     let node: ENodeRecord = nodes[nid];
                                     let own: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
                                     let spill: u32 = cost.total_cost -% cost.cycle_cost;
+                                    let node_bytes: u64 = match prices.length > 0u64 && nid < prices.length {
+                                        true -> prices[nid] as u64,
+                                        _ -> 0u64
+                                    };
                                     let advanced: ForestScore = ForestScore {
                                         ok: true,
+                                        bytes: score.bytes +% node_bytes,
                                         cycles: score.cycles +% (own.latency as u64),
                                         throughput: score.throughput +% (own.recip_throughput_q4 as u64),
                                         spill: match spill > score.spill {
@@ -792,7 +989,7 @@ machine visit_forest(
                                     };
                                     let ok: bool = mark_edges(node, parent, marks, shared, 0u8);
                                     transition {
-                                        ok -> visit_forest(topo, classes, nodes, costs, model, marks, shared, next, alternatives, advanced),
+                                        ok -> visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, next, alternatives, advanced),
                                         _ -> invalid
                                     }
                                 }
@@ -801,6 +998,40 @@ machine visit_forest(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine score_forest_priced(
+    topo: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    costs: @[ClassCost],
+    roots: @[u32],
+    prices: @[u32],
+    model: |cm|::TargetCostModel,
+    marks: @mutable [ForestClass],
+    shared: @mutable [u64]
+) -> ForestScore {
+    let invalid: ForestScore = ForestScore {
+        ok: false,
+        bytes: 0u64,
+        cycles: 0u64,
+        throughput: 0u64,
+        spill: 0u32
+    };
+    let seeded: bool = init_forest(roots, marks, shared, 0u64);
+    match !seeded {
+        true -> invalid,
+        _ -> {
+            let zero: ForestScore = ForestScore {
+                ok: true,
+                bytes: 0u64,
+                cycles: 0u64,
+                throughput: 0u64,
+                spill: 0u32
+            };
+            visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, topo.length, false, zero)
         }
     }
 }
@@ -825,23 +1056,50 @@ public machine solve_dp_roots(
             transition {
                 !seeded -> false,
                 _ -> {
-                    let zero: ForestScore = ForestScore { ok: true, cycles: 0u64, throughput: 0u64, spill: 0u32 };
-                    let graph: ForestScore = visit_forest(topo, classes, nodes, tree, model, marks, shared, topo.length, true, zero);
+                    let empty_u32: [u32; 1] = [0u32];
+                    let empty_bool: [bool; 1] = [false];
+                    let zero: ForestScore = ForestScore {
+                        ok: true,
+                        bytes: 0u64,
+                        cycles: 0u64,
+                        throughput: 0u64,
+                        spill: 0u32
+                    };
+                    let graph: ForestScore = visit_forest(topo, classes, nodes, tree, @empty_u32[0u64..0u64], model, marks, shared, topo.length, true, zero);
                     let proposed: bool = match graph.ok {
-                        true -> solve_topo_loop(topo, classes, nodes, model, 0u64, shared, proposal),
+                        true ->
+                            solve_topo_loop_priced(
+                                topo,
+                                classes,
+                                nodes,
+                                model,
+                                0u64,
+                                shared,
+                                @empty_bool[0u64..0u64],
+                                @empty_u32[0u64..0u64],
+                                @empty_bool[0u64..0u64],
+                                @empty_bool[0u64..0u64],
+                                @empty_u32[0u64..0u64],
+                                proposal
+                            ),
                         _ -> false
                     };
                     transition {
                         !proposed -> false,
                         _ -> {
-                            _ = init_forest(roots, marks, shared, 0u64);
-                            let original: ForestScore = visit_forest(topo, classes, nodes, tree, model, marks, shared, topo.length, false, zero);
-                            _ = init_forest(roots, marks, shared, 0u64);
-                            let candidate: ForestScore = visit_forest(topo, classes, nodes, proposal, model, marks, shared, topo.length, false, zero);
-                            let original_total: u64 = original.cycles +% (original.spill as u64);
-                            let candidate_total: u64 = candidate.cycles +% (candidate.spill as u64);
-                            original.ok && candidate.ok && (candidate_total < original_total || (candidate_total == original_total && (candidate.cycles < original.cycles
-                                || (candidate.cycles == original.cycles && candidate.throughput < original.throughput))))
+                            let original: ForestScore = score_forest_priced(topo, classes, nodes, tree, roots, @empty_u32[0u64..0u64], model, marks, shared);
+                            let candidate: ForestScore = score_forest_priced(
+                                topo,
+                                classes,
+                                nodes,
+                                proposal,
+                                roots,
+                                @empty_u32[0u64..0u64],
+                                model,
+                                marks,
+                                shared
+                            );
+                            original.ok && candidate.ok && forest_score_lt(candidate, original)
                         }
                     }
                 }
