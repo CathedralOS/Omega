@@ -494,3 +494,100 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     );
     expect(dn == 1u64 && out_eqs[0u64] == 0u64);
 }
+
+public machine test_ieee_order_csr_build_and_bfs()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // Terms: 0 = x, 1 = y, 2 = 1.0, 3 = 2.0, 4 = NaN
+    // Facts: x <= 1.0, 2.0 <= y -> literal bridge 1.0 < 2.0 proves x < y in 3 steps via CSR!
+    let terms: [|io|::FloatTermInfo; 5] = [
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_ONE },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_TWO },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_QNAN }
+    ];
+    let facts: [|io|::FloatFactRow; 2] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 2u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 3u64,
+            right_term: 1u64,
+            is_axiom: false
+        }
+    ];
+    let ze: |io|::OrderEdge = zero_edge();
+    let zb: |io|::BfsNode = zero_bfs();
+    mutable raw_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable csr_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable edge_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable seen: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
+
+    let ec: u64 = |io|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable raw_edges[..]);
+    expect(ec == 3u64);
+
+    let csr_written: u64 = |io|::build_order_csr_from_edges(
+        5u64,
+        3u64,
+        @raw_edges[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable csr_edges[..]
+    );
+    expect(csr_written == 3u64);
+    expect(edge_offsets[0u64] == 0u64 && edge_offsets[5u64] == 3u64);
+
+    let r_lt: |io|::ChainResult = |io|::prove_order_from_csr(0u64, 1u64, true, 5u64, @edge_offsets[..], @csr_edges[..], @mutable seen[..], @mutable reached[..]);
+    expect(r_lt.proved && r_lt.step_count == 3u64);
+
+    let r_not_strict: |io|::ChainResult = |io|::prove_order_from_csr(
+        0u64,
+        2u64,
+        true,
+        5u64,
+        @edge_offsets[..],
+        @csr_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(!r_not_strict.proved);
+
+    let r_nan: |io|::ChainResult = |io|::prove_order_from_csr(
+        4u64,
+        4u64,
+        false,
+        5u64,
+        @edge_offsets[..],
+        @csr_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(!r_nan.proved);
+}

@@ -321,8 +321,7 @@ machine clear_seen(
     terminates by count - i
 {
     match i >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             seen[i] = false;
             clear_seen(i + 1u64, count, seen)
@@ -795,5 +794,356 @@ public machine refute_ieee_relations(
                 cycle_term: 0u64,
                 chain_len: 0u64
             }
+    }
+}
+
+machine zero_order_u64_slice(
+    i: u64,
+    count: u64,
+    buf: @mutable [u64]
+)
+    requires i <= count
+    requires count <= buf.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            buf[i] = 0u64;
+            zero_order_u64_slice(i + 1u64, count, buf)
+        }
+    }
+}
+
+machine count_order_out_degrees(
+    edge_index: u64,
+    edge_count: u64,
+    term_count: u64,
+    raw_edges: @[OrderEdge],
+    edge_offsets: @mutable [u64]
+)
+    requires edge_index <= edge_count
+    requires edge_count <= raw_edges.length
+    requires term_count < edge_offsets.length
+    terminates by edge_count - edge_index
+{
+    match edge_index >= edge_count {
+        true -> {},
+        false -> {
+            let from_t: u64 = raw_edges[edge_index].from_term;
+            match from_t < term_count && from_t + 1u64 < edge_offsets.length {
+                true -> {
+                    let deg: u64 = edge_offsets[from_t + 1u64];
+                    match deg < 1048576u64 {
+                        true -> {
+                            edge_offsets[from_t + 1u64] = deg + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            count_order_out_degrees(edge_index + 1u64, edge_count, term_count, raw_edges, edge_offsets)
+        }
+    }
+}
+
+machine prefix_sum_order_offsets(
+    slot_index: u64,
+    term_count: u64,
+    edge_offsets: @mutable [u64]
+) -> u64
+    requires slot_index <= term_count
+    requires term_count < edge_offsets.length
+    terminates by term_count - slot_index
+{
+    match slot_index >= term_count {
+        true -> edge_offsets[term_count],
+        false -> {
+            let prev: u64 = edge_offsets[slot_index];
+            let deg: u64 = edge_offsets[slot_index + 1u64];
+            match prev <= 1048576u64 && deg <= 1048576u64 {
+                true -> {
+                    edge_offsets[slot_index + 1u64] = prev + deg;
+                },
+                false -> {}
+            };
+            prefix_sum_order_offsets(slot_index + 1u64, term_count, edge_offsets)
+        }
+    }
+}
+
+machine copy_order_cursors(
+    i: u64,
+    count: u64,
+    src: @[u64],
+    dst: @mutable [u64]
+)
+    requires i <= count
+    requires count <= src.length
+    requires count <= dst.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            dst[i] = src[i];
+            copy_order_cursors(i + 1u64, count, src, dst)
+        }
+    }
+}
+
+machine scatter_order_csr_edges(
+    edge_index: u64,
+    edge_count: u64,
+    term_count: u64,
+    written: u64,
+    raw_edges: @[OrderEdge],
+    write_cursors: @mutable [u64],
+    csr_edges: @mutable [OrderEdge]
+) -> u64
+    requires edge_index <= edge_count
+    requires edge_count <= raw_edges.length
+    requires term_count <= write_cursors.length
+    requires written <= 1048576u64
+    terminates by edge_count - edge_index
+{
+    match edge_index >= edge_count {
+        true -> written,
+        false -> {
+            let e: OrderEdge = raw_edges[edge_index];
+            let next_written: u64 = match e.from_term < term_count && e.from_term < write_cursors.length {
+                true -> {
+                    let pos: u64 = write_cursors[e.from_term];
+                    match pos < csr_edges.length && pos < 1048576u64 && written < 1048576u64 {
+                        true -> {
+                            csr_edges[pos] = e;
+                            write_cursors[e.from_term] = pos + 1u64;
+                            written + 1u64
+                        },
+                        false -> written
+                    }
+                },
+                false -> written
+            };
+            scatter_order_csr_edges(edge_index + 1u64, edge_count, term_count, next_written, raw_edges, write_cursors, csr_edges)
+        }
+    }
+}
+
+// Build flat CSR outgoing adjacency (`edge_offsets`, `csr_edges`) from raw `OrderEdge`s
+// in two linear passes, mirroring Rust `OrderGraph::from_raw_edges` 1:1.
+public machine build_order_csr_from_edges(
+    term_count: u64,
+    edge_count: u64,
+    raw_edges: @[OrderEdge],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    csr_edges: @mutable [OrderEdge]
+) -> u64
+    requires edge_count <= raw_edges.length
+    requires term_count < edge_offsets.length
+    requires term_count <= write_cursors.length
+{
+    zero_order_u64_slice(0u64, term_count + 1u64, edge_offsets);
+    count_order_out_degrees(0u64, edge_count, term_count, raw_edges, edge_offsets);
+    let _total: u64 = prefix_sum_order_offsets(0u64, term_count, edge_offsets);
+    copy_order_cursors(0u64, term_count, edge_offsets, write_cursors);
+    scatter_order_csr_edges(0u64, edge_count, term_count, 0u64, raw_edges, write_cursors, csr_edges)
+}
+
+machine expand_csr_order_edges(
+    edge_index: u64,
+    edge_end: u64,
+    pos: u64,
+    cur_strict: bool,
+    target_term: u64,
+    want_strict: bool,
+    term_count: u64,
+    q_tail: u64,
+    csr_edges: @[OrderEdge],
+    seen: @mutable [bool],
+    reached: @mutable [BfsNode]
+) -> ExpandOrderRes
+    requires edge_index <= edge_end
+    requires edge_end <= csr_edges.length
+    requires q_tail <= reached.length
+    terminates by edge_end - edge_index
+{
+    match edge_index >= edge_end {
+        true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
+        false -> {
+            let e: OrderEdge = csr_edges[edge_index];
+            match e.to_term >= term_count {
+                true ->
+                    expand_csr_order_edges(edge_index + 1u64, edge_end, pos, cur_strict, target_term, want_strict, term_count, q_tail, csr_edges, seen, reached),
+                false -> {
+                    let next_strict: bool = cur_strict || e.strict;
+                    match e.to_term == target_term && (!want_strict || next_strict) {
+                        true -> {
+                            let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
+                            let total: u64 = match prev_len < 18446744073709551615u64 {
+                                true -> prev_len + 1u64,
+                                false -> prev_len
+                            };
+                            ExpandOrderRes { found: true, chain_len: total, q_tail: q_tail }
+                        },
+                        false -> {
+                            let seen_slot: u64 = match e.to_term <= 9223372036854775806u64 {
+                                true ->
+                                    (e.to_term * 2u64) + (
+                                        match next_strict {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    ),
+                                false -> seen.length
+                            };
+                            let should_push: bool = match seen_slot < seen.length {
+                                true -> !seen[seen_slot] && q_tail < reached.length,
+                                false -> false
+                            };
+                            let next_tail: u64 = match should_push && seen_slot < seen.length && q_tail < reached.length {
+                                true -> {
+                                    seen[seen_slot] = true;
+                                    reached[q_tail] = BfsNode {
+                                        term: e.to_term,
+                                        strict: next_strict,
+                                        has_prev: true,
+                                        prev_slot: pos,
+                                        step_kind: e.step_kind,
+                                        fact_index: e.fact_index
+                                    };
+                                    q_tail + 1u64
+                                },
+                                false -> q_tail
+                            };
+                            match next_tail <= reached.length {
+                                true ->
+                                    expand_csr_order_edges(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        pos,
+                                        cur_strict,
+                                        target_term,
+                                        want_strict,
+                                        term_count,
+                                        next_tail,
+                                        csr_edges,
+                                        seen,
+                                        reached
+                                    ),
+                                false -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bfs_order_csr_loop(
+    q_head: u64,
+    q_tail: u64,
+    target_term: u64,
+    want_strict: bool,
+    term_count: u64,
+    edge_offsets: @[u64],
+    csr_edges: @[OrderEdge],
+    seen: @mutable [bool],
+    reached: @mutable [BfsNode]
+) -> ChainResult
+    requires q_head <= q_tail
+    requires q_tail <= reached.length
+    requires term_count < edge_offsets.length
+    terminates by reached.length - q_head
+{
+    match q_head >= q_tail {
+        true -> ChainResult { proved: false, step_count: 0u64 },
+        false -> {
+            let cur: BfsNode = reached[q_head];
+            let step: ExpandOrderRes = match cur.term < term_count {
+                true -> {
+                    let edge_start: u64 = edge_offsets[cur.term];
+                    let edge_end: u64 = edge_offsets[cur.term + 1u64];
+                    match edge_start <= edge_end && edge_end <= csr_edges.length {
+                        true ->
+                            expand_csr_order_edges(
+                                edge_start,
+                                edge_end,
+                                q_head,
+                                cur.strict,
+                                target_term,
+                                want_strict,
+                                term_count,
+                                q_tail,
+                                csr_edges,
+                                seen,
+                                reached
+                            ),
+                        false -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail }
+                    }
+                },
+                false -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail }
+            };
+            match step.found {
+                true -> ChainResult { proved: true, step_count: step.chain_len },
+                false ->
+                    match q_head + 1u64 <= step.q_tail && step.q_tail <= reached.length {
+                        true -> bfs_order_csr_loop(q_head + 1u64, step.q_tail, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached),
+                        false -> ChainResult { proved: false, step_count: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+// O(V + E) two-state `(term, strict)` BFS over flat CSR outgoing adjacency, mirroring
+// Rust `Prover::ieee_order_from_graph` 1:1.
+public machine prove_order_from_csr(
+    start_term: u64,
+    target_term: u64,
+    want_strict: bool,
+    term_count: u64,
+    edge_offsets: @[u64],
+    csr_edges: @[OrderEdge],
+    seen: @mutable [bool],
+    reached: @mutable [BfsNode]
+) -> ChainResult
+    requires term_count < edge_offsets.length
+{
+    match start_term >= term_count || target_term >= term_count || reached.length == 0u64 {
+        true -> ChainResult { proved: false, step_count: 0u64 },
+        false -> {
+            let need_seen: u64 = match term_count <= 9223372036854775806u64 {
+                true -> term_count * 2u64,
+                false -> seen.length
+            };
+            let clear_n: u64 = match need_seen <= seen.length {
+                true -> need_seen,
+                false -> seen.length
+            };
+            clear_seen(0u64, clear_n, seen);
+            let start_slot: u64 = match start_term <= 9223372036854775806u64 {
+                true -> start_term * 2u64,
+                false -> seen.length
+            };
+            match start_slot < seen.length {
+                true -> {
+                    seen[start_slot] = true;
+                },
+                false -> {}
+            };
+            reached[0u64] = BfsNode {
+                term: start_term,
+                strict: false,
+                has_prev: false,
+                prev_slot: 0u64,
+                step_kind: 0u8,
+                fact_index: 0u64
+            };
+            bfs_order_csr_loop(0u64, 1u64, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached)
+        }
     }
 }
