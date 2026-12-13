@@ -15,7 +15,11 @@ impl BlockLookup {
     fn new(machine: &TerminalMachine) -> Self {
         let max_span = machine.blocks.len().saturating_mul(4).max(64);
         if let Ok(table) = IdTable::from_rows_with_gaps(
-            machine.blocks.iter().enumerate().map(|(i, b)| (b.id, i)),
+            machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(position, block)| (block.id, position)),
             max_span,
         ) {
             return Self::Dense(table);
@@ -24,7 +28,7 @@ impl BlockLookup {
             .blocks
             .iter()
             .enumerate()
-            .map(|(i, b)| (b.id, i))
+            .map(|(position, block)| (block.id, position))
             .collect();
         if pairs.len() > 1 && !pairs.is_sorted_by_key(|&(id, _)| id) {
             pairs.sort_unstable_by_key(|&(id, _)| id);
@@ -38,7 +42,7 @@ impl BlockLookup {
             Self::Sparse(pairs) => pairs
                 .binary_search_by_key(&id, |&(key, _)| key)
                 .ok()
-                .map(|i| pairs[i].1),
+                .map(|position| pairs[position].1),
         }
     }
 }
@@ -55,49 +59,74 @@ fn sole_parameter(origin: &NativeAddressOrigin<StructuralArgument>) -> Option<Va
 // A predecessor requires the borrow only after all of its successors do.
 fn necessary_block(machine: &TerminalMachine, block: BlockId) -> bool {
     if machine.entry == block {
-        return true;
+        return machine.block(&block).is_some();
     }
     let lookup = BlockLookup::new(machine);
-    let (Some(entry_idx), Some(target_idx)) = (lookup.get(machine.entry), lookup.get(block)) else {
+    let (Some(entry), Some(target)) = (lookup.get(machine.entry), lookup.get(block)) else {
         return false;
     };
-    let block_count = machine.blocks.len();
-    let mut predecessor_offsets = vec![0usize; block_count + 1];
-    let mut remaining = vec![0usize; block_count];
-    for (block_index, body) in machine.blocks.iter().enumerate() {
-        for target in body.terminator.successor_target_iter() {
-            remaining[block_index] += 1;
-            if let Some(target_slot) = lookup.get(target) {
-                predecessor_offsets[target_slot + 1] += 1;
+    all_paths_reach(machine.blocks.len(), entry, target, |position| {
+        machine.blocks[position]
+            .terminator
+            .successor_target_iter()
+            .map(|successor| lookup.get(successor))
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+struct PredecessorRow {
+    start: usize,
+    remaining_successors: usize,
+}
+
+fn all_paths_reach<Successors: Iterator<Item = Option<usize>>>(
+    block_count: usize,
+    entry: usize,
+    target: usize,
+    successors: impl Fn(usize) -> Successors,
+) -> bool {
+    if entry == target {
+        return true;
+    }
+    let mut rows = vec![PredecessorRow::default(); block_count + 1];
+    for source in 0..block_count {
+        for destination in successors(source) {
+            // An unresolved successor still prevents the source from becoming necessary.
+            rows[source].remaining_successors += 1;
+            if let Some(destination) = destination {
+                rows[destination].start += 1;
             }
         }
     }
-    for block_index in 0..block_count {
-        predecessor_offsets[block_index + 1] += predecessor_offsets[block_index];
+    // Prefix sums give exclusive ends. Fill each row backwards so its
+    // cursor becomes the final start offset, leaving the sentinel at the end.
+    let mut edge_count = 0;
+    for row in &mut rows {
+        edge_count += row.start;
+        row.start = edge_count;
     }
-    let mut predecessor_slots = vec![0usize; predecessor_offsets[block_count]];
-    let mut write_cursors = predecessor_offsets[..block_count].to_vec();
-    for (block_index, body) in machine.blocks.iter().enumerate() {
-        for target in body.terminator.successor_target_iter() {
-            if let Some(target_slot) = lookup.get(target) {
-                let write_slot = write_cursors[target_slot];
-                predecessor_slots[write_slot] = block_index;
-                write_cursors[target_slot] = write_slot + 1;
-            }
+    let mut predecessors = vec![0usize; edge_count];
+    for source in 0..block_count {
+        for destination in successors(source).flatten() {
+            rows[destination].start -= 1;
+            predecessors[rows[destination].start] = source;
         }
     }
-    let mut processed = vec![false; block_count];
-    let mut required = vec![target_idx];
+
+    // The target is necessary even when it loops. Every other block enters
+    // the worklist only on the transition from one remaining successor to zero.
+    rows[target].remaining_successors = 0;
+    let mut required = Vec::with_capacity(block_count);
+    required.push(target);
     while let Some(known) = required.pop() {
-        if processed[known] {
-            continue;
-        }
-        processed[known] = true;
-        let preds = &predecessor_slots[predecessor_offsets[known]..predecessor_offsets[known + 1]];
-        for &predecessor in preds {
-            remaining[predecessor] -= 1;
-            if remaining[predecessor] == 0 {
-                if predecessor == entry_idx {
+        for &predecessor in &predecessors[rows[known].start..rows[known + 1].start] {
+            let remaining = &mut rows[predecessor].remaining_successors;
+            if *remaining == 0 {
+                continue;
+            }
+            *remaining -= 1;
+            if *remaining == 0 {
+                if predecessor == entry {
                     return true;
                 }
                 required.push(predecessor);
@@ -105,6 +134,51 @@ fn necessary_block(machine: &TerminalMachine, block: BlockId) -> bool {
         }
     }
     false
+}
+
+#[test]
+fn necessary_block_matches_forward_fixed_point_on_three_blocks() {
+    // Enumerate all directed graphs, including self-loops and empty exits.
+    for graph in 0..512usize {
+        let outgoing = |source: usize| (graph >> (3 * source)) & 7;
+        for target in 0..3 {
+            let mut necessary = 1usize << target;
+            for _ in 0..2 {
+                let previous = necessary;
+                for source in 0..3 {
+                    let edges = outgoing(source);
+                    if edges != 0 && edges & !previous == 0 {
+                        necessary |= 1 << source;
+                    }
+                }
+            }
+            for entry in 0..3 {
+                let found = all_paths_reach(3, entry, target, |source| {
+                    let edges = outgoing(source);
+                    (0..3)
+                        .filter(move |&destination| edges & (1usize << destination) != 0)
+                        .map(Some)
+                });
+                assert_eq!(
+                    found,
+                    necessary & (1 << entry) != 0,
+                    "graph {graph}, entry {entry}, target {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn necessary_block_counts_parallel_edges_and_keeps_unresolved_exits() {
+    let mut edges = [vec![Some(1), Some(1)], vec![Some(2)], vec![Some(2)]];
+    assert!(all_paths_reach(3, 0, 2, |source| edges[source]
+        .iter()
+        .copied()));
+    edges[0].push(None);
+    assert!(!all_paths_reach(3, 0, 2, |source| edges[source]
+        .iter()
+        .copied()));
 }
 
 pub fn receives_expired_address(

@@ -415,8 +415,7 @@ machine propagate_opaque_loop(
     terminates by 1000001u64 * unvisited + op_len
 {
     match op_len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let top: u64 = op_len - 1u64;
             let cur: u64 = opaque_stack[top];
@@ -424,16 +423,14 @@ machine propagate_opaque_loop(
                 false -> propagate_opaque_loop(deps, dep_len, independent, opaque_stack, top, unvisited),
                 true ->
                     match unvisited > 0u64 {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             independent[cur] = true;
                             let next_len: u64 = scan_opaque_dependents_loop(deps, dep_len, 0u64, cur, independent, opaque_stack, top);
                             let next_u: u64 = unvisited - 1u64;
                             match 1000001u64 * next_u + next_len < 1000001u64 * unvisited + op_len {
                                 true -> propagate_opaque_loop(deps, dep_len, independent, opaque_stack, next_len, next_u),
-                                false -> {
-                                }
+                                false -> {}
                             }
                         }
                     }
@@ -478,8 +475,7 @@ public machine trace_local_address(
                 true -> {
                     propagate_opaque_loop(deps, walked.dep_len, independent, opaque_stack, walked.opaque_len, indep_cap);
                 },
-                false -> {
-                }
+                false -> {}
             };
             let root_indep: bool = root < independent.length && independent[root];
             let total: u64 = walked.source_count +% walked.param_count;
@@ -697,77 +693,92 @@ public machine common_storage_prefix_len(
 // 1:1 port of `call_inputs.rs::necessary_block` & `required_authority`
 // =========================================================================
 
-machine count_out_degrees_loop(
-    edges: @[CfgEdgeRow],
-    idx: u64,
-    remaining: @mutable [u64]
+machine clear_successor_counts(
+    remaining: @mutable [u64],
+    position: u64
 )
-    requires idx <= edges.length
-    terminates by edges.length - idx
+    requires position <= remaining.length
+    terminates by remaining.length - position
 {
-    match idx == edges.length {
-        true -> {
-        },
+    transition position == remaining.length {
+        true -> {},
         false -> {
-            let src: u64 = edges[idx].from_block;
-            match src < remaining.length {
-                true -> {
-                    remaining[src] = remaining[src] +% 1u64;
-                },
-                false -> {
-                }
-            };
-            count_out_degrees_loop(edges, idx + 1u64, remaining)
+            remaining[position] = 0u64;
+            clear_successor_counts(remaining, position + 1u64)
         }
     }
 }
 
-data ReqPushResult [copy] {
-    hit_entry: bool;
-    stack_len: u64;
+machine count_successors(
+    edges: @[CfgEdgeRow],
+    position: u64,
+    remaining: @mutable [u64]
+) -> bool
+    requires position <= edges.length
+    terminates by edges.length - position
+{
+    transition position == edges.length {
+        true -> true,
+        false -> {
+            let source: u64 = edges[position].from_block;
+            transition {
+                source >= remaining.length -> false,
+                remaining[source] >= edges.length -> false,
+                _ -> {
+                    remaining[source] = remaining[source] + 1u64;
+                    count_successors(edges, position + 1u64, remaining)
+                }
+            }
+        }
+    }
 }
 
-machine relax_preds_loop(
-    edges: @[CfgEdgeRow],
-    idx: u64,
+data WorklistUpdate [copy] {
+    found_entry: bool;
+    depth: u64;
+}
+
+// A packed row contains only predecessors of the current block. With a
+// flat edge list, skip edges whose destination is a different block.
+machine visit_predecessors(
+    entry: u64,
     known: u64,
-    entry_block: u64,
+    edges: @[CfgEdgeRow],
+    predecessors: @[u64],
+    position: u64,
+    end: u64,
     remaining: @mutable [u64],
     required: @mutable [u64],
-    stack_len: u64
-) -> ReqPushResult
-    requires idx <= edges.length && stack_len <= required.length
-    ensures result.stack_len <= required.length
-    terminates by edges.length - idx
+    depth: u64
+) -> WorklistUpdate
+    requires position <= end
+    terminates by end - position
 {
-    match idx == edges.length {
-        true -> ReqPushResult { hit_entry: false, stack_len: stack_len },
+    transition position == end {
+        true -> WorklistUpdate { depth: depth, .. },
         false -> {
-            let e: CfgEdgeRow = edges[idx];
-            match e.to_block == known && e.from_block < remaining.length {
-                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
-                true -> {
-                    let cur_rem: u64 = remaining[e.from_block];
-                    match cur_rem > 0u64 {
-                        false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
-                        true -> {
-                            let next_rem: u64 = cur_rem - 1u64;
-                            remaining[e.from_block] = next_rem;
-                            match next_rem == 0u64 {
-                                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
-                                true ->
-                                    match e.from_block == entry_block {
-                                        true -> ReqPushResult { hit_entry: true, stack_len: stack_len },
-                                        false ->
-                                            match stack_len < required.length {
-                                                true -> {
-                                                    required[stack_len] = e.from_block;
-                                                    relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len + 1u64)
-                                                },
-                                                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len)
-                                            }
-                                    }
-                            }
+            let source: u64 = match {
+                position < predecessors.length -> predecessors[position],
+                position < edges.length && edges[position].to_block == known -> edges[position].from_block,
+                _ -> remaining.length
+            };
+            let outstanding: u64 = match source < remaining.length {
+                true -> remaining[source],
+                false -> 0u64
+            };
+            transition {
+                source >= remaining.length || outstanding == 0u64 ->
+                    visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth),
+                _ -> {
+                    let count: u64 = outstanding - 1u64;
+                    remaining[source] = count;
+                    transition {
+                        count > 0u64 -> visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth),
+                        source == entry -> WorklistUpdate { found_entry: true, .. },
+                        depth >= required.length -> WorklistUpdate { .. },
+                        _ -> {
+                            required[depth] = source;
+                            visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth + 1u64)
                         }
                     }
                 }
@@ -776,43 +787,34 @@ machine relax_preds_loop(
     }
 }
 
-machine necessary_block_worklist_loop(
+// Only a transition from one outstanding successor to zero enqueues a
+// predecessor. Seed the target at zero so even a back edge cannot requeue it.
+machine drain_required_blocks(
+    entry: u64,
     edges: @[CfgEdgeRow],
-    entry_block: u64,
+    offsets: @[u64],
+    predecessors: @[u64],
     remaining: @mutable [u64],
-    processed: @mutable [bool],
     required: @mutable [u64],
-    stack_len: u64,
-    unvisited: u64
+    depth: u64,
+    steps: u64
 ) -> bool
-    requires stack_len <= required.length && required.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + stack_len
+    terminates by steps
 {
-    match stack_len == 0u64 {
-        true -> false,
-        false -> {
-            let top: u64 = stack_len - 1u64;
+    transition {
+        steps == 0u64 || depth == 0u64 || depth > required.length -> false,
+        _ -> {
+            let top: u64 = depth - 1u64;
             let known: u64 = required[top];
-            match known < processed.length && !processed[known] {
-                false -> necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, top, unvisited),
-                true ->
-                    match unvisited > 0u64 {
-                        false -> false,
-                        true -> {
-                            processed[known] = true;
-                            let pushed: ReqPushResult = relax_preds_loop(edges, 0u64, known, entry_block, remaining, required, top);
-                            match pushed.hit_entry {
-                                true -> true,
-                                false -> {
-                                    let next_u: u64 = unvisited - 1u64;
-                                    match 1000001u64 * next_u + pushed.stack_len < 1000001u64 * unvisited + stack_len {
-                                        true -> necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, pushed.stack_len, next_u),
-                                        false -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let update: WorklistUpdate = match {
+                offsets.length == 0u64 -> visit_predecessors(entry, known, edges, predecessors, 0u64, edges.length, remaining, required, top),
+                known >= offsets.length - 1u64 -> WorklistUpdate { .. },
+                offsets[known] > offsets[known + 1u64] || offsets[known + 1u64] > predecessors.length -> WorklistUpdate { .. },
+                _ -> visit_predecessors(entry, known, edges, predecessors, offsets[known], offsets[known + 1u64], remaining, required, top)
+            };
+            transition update.found_entry {
+                true -> true,
+                false -> drain_required_blocks(entry, edges, offsets, predecessors, remaining, required, update.depth, steps - 1u64)
             }
         }
     }
@@ -823,23 +825,58 @@ public machine necessary_block(
     target_block: u64,
     edges: @[CfgEdgeRow],
     remaining: @mutable [u64],
-    processed: @mutable [bool],
     required: @mutable [u64]
-) -> bool
-    requires required.length > 0u64
-{
-    match entry_block == target_block {
-        true -> true,
-        false ->
-            match required.length <= 1000000u64 && processed.length <= 1000000u64 {
+) -> bool {
+    transition {
+        entry_block >= remaining.length || target_block >= remaining.length -> false,
+        entry_block == target_block -> true,
+        required.length == 0u64 -> false,
+        _ -> {
+            clear_successor_counts(remaining, 0u64);
+            transition count_successors(edges, 0u64, remaining) {
                 false -> false,
                 true -> {
-                    count_out_degrees_loop(edges, 0u64, remaining);
+                    let empty: [u64; 0] = [];
+                    let block_count: u64 = remaining.length;
+                    remaining[target_block] = 0u64;
                     required[0u64] = target_block;
-                    let proc_cap: u64 = processed.length;
-                    necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, 1u64, proc_cap)
+                    drain_required_blocks(entry_block, edges, @empty[..], @empty[..], remaining, required, 1u64, block_count)
                 }
             }
+        }
+    }
+}
+
+// The caller supplies the packed predecessor rows and one outgoing edge
+// count per block. This walk consumes those counts in place.
+public machine necessary_block_csr(
+    entry_block: u64,
+    target_block: u64,
+    block_count: u64,
+    predecessor_offsets: @[u64],
+    predecessor_slots: @[u64],
+    remaining: @mutable [u64],
+    required: @mutable [u64]
+) -> bool {
+    transition {
+        entry_block >= block_count || target_block >= block_count -> false,
+        entry_block == target_block -> true,
+        block_count >= predecessor_offsets.length || block_count > remaining.length || required.length == 0u64 -> false,
+        _ -> {
+            let edges: [CfgEdgeRow; 0] = [];
+            remaining[target_block] = 0u64;
+            required[0u64] = target_block;
+            drain_required_blocks(
+                entry_block,
+                @edges[..],
+                predecessor_offsets,
+                predecessor_slots,
+                @mutable remaining[..block_count],
+                required,
+                1u64,
+                block_count
+            )
+        }
     }
 }
 
@@ -866,194 +903,6 @@ public machine required_authority_kind(
                                     }
                             }
                     }
-            }
-    }
-}
-
-machine reset_bool_flags_loop(
-    flags: @mutable [bool],
-    block_cursor: u64,
-    limit: u64
-)
-    requires block_cursor <= limit && limit <= flags.length
-    terminates by limit - block_cursor
-{
-    match block_cursor == limit {
-        true -> {
-        },
-        false -> {
-            flags[block_cursor] = false;
-            reset_bool_flags_loop(flags, block_cursor + 1u64, limit)
-        }
-    }
-}
-
-machine relax_csr_predecessors_loop(
-    predecessor_slots: @[u64],
-    edge_cursor: u64,
-    end_cursor: u64,
-    remaining: @mutable [u64],
-    processed: @[bool],
-    required: @mutable [u64],
-    stack_len: u64
-) -> u64
-    requires edge_cursor <= end_cursor && end_cursor <= predecessor_slots.length
-    terminates by end_cursor - edge_cursor
-{
-    match edge_cursor == end_cursor {
-        true -> stack_len,
-        false -> {
-            let predecessor_block: u64 = predecessor_slots[edge_cursor];
-            let next_stack_len: u64 = match predecessor_block < remaining.length && predecessor_block < processed.length {
-                false -> stack_len,
-                true ->
-                    match processed[predecessor_block] {
-                        true -> stack_len,
-                        false -> {
-                            let current_remaining: u64 = remaining[predecessor_block];
-                            match current_remaining > 0u64 {
-                                false -> stack_len,
-                                true -> {
-                                    let decremented: u64 = current_remaining - 1u64;
-                                    remaining[predecessor_block] = decremented;
-                                    match decremented == 0u64 && stack_len < required.length {
-                                        true -> {
-                                            required[stack_len] = predecessor_block;
-                                            stack_len + 1u64
-                                        },
-                                        false -> stack_len
-                                    }
-                                }
-                            }
-                        }
-                    }
-            };
-            relax_csr_predecessors_loop(predecessor_slots, edge_cursor + 1u64, end_cursor, remaining, processed, required, next_stack_len)
-        }
-    }
-}
-
-machine necessary_block_csr_drain_loop(
-    entry_block: u64,
-    block_count: u64,
-    predecessor_offsets: @[u64],
-    predecessor_slots: @[u64],
-    remaining: @mutable [u64],
-    processed: @mutable [bool],
-    required: @mutable [u64],
-    stack_len: u64,
-    remaining_steps: u64
-) -> bool
-    requires block_count < predecessor_offsets.length
-    terminates by remaining_steps
-{
-    match remaining_steps == 0u64 || stack_len == 0u64 {
-        true -> false,
-        false -> {
-            let popped_len: u64 = stack_len - 1u64;
-            match popped_len < required.length {
-                false -> false,
-                true -> {
-                    let current_block: u64 = required[popped_len];
-                    match current_block == entry_block {
-                        true -> true,
-                        false ->
-                            match current_block < block_count && current_block < processed.length {
-                                false ->
-                                    necessary_block_csr_drain_loop(
-                                        entry_block,
-                                        block_count,
-                                        predecessor_offsets,
-                                        predecessor_slots,
-                                        remaining,
-                                        processed,
-                                        required,
-                                        popped_len,
-                                        remaining_steps - 1u64
-                                    ),
-                                true ->
-                                    match processed[current_block] {
-                                        true ->
-                                            necessary_block_csr_drain_loop(
-                                                entry_block,
-                                                block_count,
-                                                predecessor_offsets,
-                                                predecessor_slots,
-                                                remaining,
-                                                processed,
-                                                required,
-                                                popped_len,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> {
-                                            processed[current_block] = true;
-                                            let start_cursor: u64 = predecessor_offsets[current_block];
-                                            let end_cursor: u64 = predecessor_offsets[current_block + 1u64];
-                                            let next_stack_len: u64 = match start_cursor <= end_cursor && end_cursor <= predecessor_slots.length {
-                                                false -> popped_len,
-                                                true ->
-                                                    relax_csr_predecessors_loop(
-                                                        predecessor_slots,
-                                                        start_cursor,
-                                                        end_cursor,
-                                                        remaining,
-                                                        processed,
-                                                        required,
-                                                        popped_len
-                                                    )
-                                            };
-                                            necessary_block_csr_drain_loop(
-                                                entry_block,
-                                                block_count,
-                                                predecessor_offsets,
-                                                predecessor_slots,
-                                                remaining,
-                                                processed,
-                                                required,
-                                                next_stack_len,
-                                                remaining_steps - 1u64
-                                            )
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine necessary_block_csr(
-    entry_block: u64,
-    target_block: u64,
-    block_count: u64,
-    predecessor_offsets: @[u64],
-    predecessor_slots: @[u64],
-    remaining: @mutable [u64],
-    processed: @mutable [bool],
-    required: @mutable [u64]
-) -> bool {
-    match entry_block == target_block {
-        true -> true,
-        false ->
-            match block_count < predecessor_offsets.length && block_count <= remaining.length && block_count <= processed.length && required.length > 0u64
-                    && target_block < block_count {
-                false -> false,
-                true -> {
-                    reset_bool_flags_loop(processed, 0u64, block_count);
-                    required[0u64] = target_block;
-                    necessary_block_csr_drain_loop(
-                        entry_block,
-                        block_count,
-                        predecessor_offsets,
-                        predecessor_slots,
-                        remaining,
-                        processed,
-                        required,
-                        1u64,
-                        block_count
-                    )
-                }
             }
     }
 }
