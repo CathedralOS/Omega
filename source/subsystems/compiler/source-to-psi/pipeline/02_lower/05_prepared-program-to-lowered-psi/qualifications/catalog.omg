@@ -1041,3 +1041,712 @@ public machine scalar_sets_differ(
             }
     }
 }
+
+// 1:1 mirror of Stage 05 `publication/qualifications.rs` inline-16-to-open-addressed
+// qualification lookup tables (`domains`, `structural_domains`, `issuers`, `catalog.sets`).
+
+public const QUAL_INLINE_THRESHOLD: u64 = 16u64;
+public const QUAL_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data StructuralDomainBinding [copy] {
+    symbol_id: u64;
+    carrier: u64;
+    domain_id: u64;
+}
+
+public data QualificationOpenIndex [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_qualification_open_index(
+) -> QualificationOpenIndex {
+    QualificationOpenIndex { entry_count: 0u64, using_open_slots: false }
+}
+
+machine mix_qualification_key(
+    key_value: u64
+) -> u64 {
+    let step_one: u64 = key_value ^ (key_value >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine hash_qualification_pair(
+    left_key: u64,
+    right_key: u64
+) -> u64 {
+    mix_qualification_key(left_key) ^ mix_qualification_key(right_key ^ 11400714819323198485u64)
+}
+
+machine hash_qualification_slice_step(
+    values: @[u64],
+    start_offset: u64,
+    slice_length: u64,
+    member_offset: u64,
+    running_hash: u64
+) -> u64
+    requires start_offset <= values.length
+    requires slice_length <= values.length - start_offset
+    requires member_offset <= slice_length
+    terminates by slice_length - member_offset
+{
+    transition member_offset == slice_length {
+        true -> running_hash,
+        false -> {
+            let member_value: u64 = values[start_offset + member_offset];
+            let next_hash: u64 = mix_qualification_key(running_hash ^ member_value);
+            hash_qualification_slice_step(values, start_offset, slice_length, member_offset + 1u64, next_hash)
+        }
+    }
+}
+
+machine clear_qualification_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = QUAL_EMPTY_SLOT;
+            clear_qualification_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_qualification_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == QUAL_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_qualification_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_scalar_binding_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    bindings: @[ScalarDomainBinding],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= bindings.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = mix_qualification_key(bindings[entry_index].symbol_id) % slot_count;
+            _ = place_qualification_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_scalar_binding_slots_step(entry_index + 1u64, entry_limit, slot_count, bindings, slots)
+        }
+    }
+}
+
+public machine push_scalar_domain_binding(
+    index_state: @mutable QualificationOpenIndex,
+    bindings: @mutable [ScalarDomainBinding],
+    slots: @mutable [u64],
+    symbol_id: u64,
+    domain_id: u64
+) -> bool {
+    let entry_index: u64 = index_state.entry_count;
+    match entry_index < bindings.length {
+        false -> false,
+        true -> {
+            bindings[entry_index] = ScalarDomainBinding { symbol_id: symbol_id, domain_id: domain_id };
+            let next_count: u64 = entry_index + 1u64;
+            index_state.entry_count = next_count;
+            match next_count > QUAL_INLINE_THRESHOLD && slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match index_state.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = mix_qualification_key(symbol_id) % slots.length;
+                            place_qualification_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                        },
+                        false -> {
+                            _ = clear_qualification_slots_step(0u64, slots.length, slots);
+                            _ = rebuild_scalar_binding_slots_step(0u64, next_count, slots.length, @bindings[..], slots);
+                            index_state.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_scalar_binding_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    bindings: @[ScalarDomainBinding],
+    symbol_id: u64
+) -> FoundIdx
+    requires entry_limit <= bindings.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false ->
+            match bindings[entry_index].symbol_id == symbol_id {
+                true -> FoundIdx { found: true, index: bindings[entry_index].domain_id },
+                false -> find_scalar_binding_inline_step(entry_index + 1u64, entry_limit, bindings, symbol_id)
+            }
+    }
+}
+
+machine find_scalar_binding_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    bindings: @[ScalarDomainBinding],
+    slots: @[u64],
+    symbol_id: u64
+) -> FoundIdx
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= bindings.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == QUAL_EMPTY_SLOT {
+                true -> FoundIdx { found: false, index: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < bindings.length {
+                        false -> FoundIdx { found: false, index: 0u64 },
+                        true ->
+                            match bindings[stored_entry_index].symbol_id == symbol_id {
+                                true -> FoundIdx { found: true, index: bindings[stored_entry_index].domain_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_scalar_binding_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, bindings, slots, symbol_id)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_scalar_domain_binding_indexed(
+    index_state: QualificationOpenIndex,
+    bindings: @[ScalarDomainBinding],
+    slots: @[u64],
+    symbol_id: u64
+) -> FoundIdx {
+    let entry_limit: u64 = match index_state.entry_count <= bindings.length {
+        true -> index_state.entry_count,
+        false -> bindings.length
+    };
+    match index_state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = mix_qualification_key(symbol_id) % slots.length;
+            find_scalar_binding_open_step(0u64, start_slot, slots.length, entry_limit, bindings, slots, symbol_id)
+        },
+        false -> find_scalar_binding_inline_step(0u64, entry_limit, bindings, symbol_id)
+    }
+}
+
+machine rebuild_structural_binding_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    bindings: @[StructuralDomainBinding],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= bindings.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let row: StructuralDomainBinding = bindings[entry_index];
+            let start_slot: u64 = hash_qualification_pair(row.symbol_id, row.carrier) % slot_count;
+            _ = place_qualification_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_structural_binding_slots_step(entry_index + 1u64, entry_limit, slot_count, bindings, slots)
+        }
+    }
+}
+
+public machine push_structural_domain_binding(
+    index_state: @mutable QualificationOpenIndex,
+    bindings: @mutable [StructuralDomainBinding],
+    slots: @mutable [u64],
+    symbol_id: u64,
+    carrier: u64,
+    domain_id: u64
+) -> bool {
+    let entry_index: u64 = index_state.entry_count;
+    match entry_index < bindings.length {
+        false -> false,
+        true -> {
+            bindings[entry_index] = StructuralDomainBinding { symbol_id: symbol_id, carrier: carrier, domain_id: domain_id };
+            let next_count: u64 = entry_index + 1u64;
+            index_state.entry_count = next_count;
+            match next_count > QUAL_INLINE_THRESHOLD && slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match index_state.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = hash_qualification_pair(symbol_id, carrier) % slots.length;
+                            place_qualification_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                        },
+                        false -> {
+                            _ = clear_qualification_slots_step(0u64, slots.length, slots);
+                            _ = rebuild_structural_binding_slots_step(0u64, next_count, slots.length, @bindings[..], slots);
+                            index_state.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_structural_binding_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    bindings: @[StructuralDomainBinding],
+    symbol_id: u64,
+    carrier: u64
+) -> FoundIdx
+    requires entry_limit <= bindings.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let row: StructuralDomainBinding = bindings[entry_index];
+            match row.symbol_id == symbol_id && row.carrier == carrier {
+                true -> FoundIdx { found: true, index: row.domain_id },
+                false -> find_structural_binding_inline_step(entry_index + 1u64, entry_limit, bindings, symbol_id, carrier)
+            }
+        }
+    }
+}
+
+machine find_structural_binding_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    bindings: @[StructuralDomainBinding],
+    slots: @[u64],
+    symbol_id: u64,
+    carrier: u64
+) -> FoundIdx
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= bindings.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == QUAL_EMPTY_SLOT {
+                true -> FoundIdx { found: false, index: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < bindings.length {
+                        false -> FoundIdx { found: false, index: 0u64 },
+                        true -> {
+                            let row: StructuralDomainBinding = bindings[stored_entry_index];
+                            match row.symbol_id == symbol_id && row.carrier == carrier {
+                                true -> FoundIdx { found: true, index: row.domain_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_structural_binding_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        bindings,
+                                        slots,
+                                        symbol_id,
+                                        carrier
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_structural_domain_binding_indexed(
+    index_state: QualificationOpenIndex,
+    bindings: @[StructuralDomainBinding],
+    slots: @[u64],
+    symbol_id: u64,
+    carrier: u64
+) -> FoundIdx {
+    let entry_limit: u64 = match index_state.entry_count <= bindings.length {
+        true -> index_state.entry_count,
+        false -> bindings.length
+    };
+    match index_state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = hash_qualification_pair(symbol_id, carrier) % slots.length;
+            find_structural_binding_open_step(0u64, start_slot, slots.length, entry_limit, bindings, slots, symbol_id, carrier)
+        },
+        false -> find_structural_binding_inline_step(0u64, entry_limit, bindings, symbol_id, carrier)
+    }
+}
+
+machine rebuild_issuer_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    issuers: @[IssuerBinding],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= issuers.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let row: IssuerBinding = issuers[entry_index];
+            let start_slot: u64 = hash_qualification_pair(row.machine_id, row.domain_id) % slot_count;
+            _ = place_qualification_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_issuer_slots_step(entry_index + 1u64, entry_limit, slot_count, issuers, slots)
+        }
+    }
+}
+
+public machine push_issuer_binding(
+    index_state: @mutable QualificationOpenIndex,
+    issuers: @mutable [IssuerBinding],
+    slots: @mutable [u64],
+    machine_id: u64,
+    domain_id: u64,
+    route_ordinal: u64
+) -> bool {
+    let entry_index: u64 = index_state.entry_count;
+    match entry_index < issuers.length {
+        false -> false,
+        true -> {
+            issuers[entry_index] = IssuerBinding {
+                machine_id: machine_id,
+                domain_id: domain_id,
+                route_ordinal: route_ordinal
+            };
+            let next_count: u64 = entry_index + 1u64;
+            index_state.entry_count = next_count;
+            match next_count > QUAL_INLINE_THRESHOLD && slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match index_state.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = hash_qualification_pair(machine_id, domain_id) % slots.length;
+                            place_qualification_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                        },
+                        false -> {
+                            _ = clear_qualification_slots_step(0u64, slots.length, slots);
+                            _ = rebuild_issuer_slots_step(0u64, next_count, slots.length, @issuers[..], slots);
+                            index_state.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_issuer_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    issuers: @[IssuerBinding],
+    machine_id: u64,
+    domain_id: u64
+) -> FoundIdx
+    requires entry_limit <= issuers.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let row: IssuerBinding = issuers[entry_index];
+            match row.machine_id == machine_id && row.domain_id == domain_id {
+                true -> FoundIdx { found: true, index: row.route_ordinal },
+                false -> find_issuer_inline_step(entry_index + 1u64, entry_limit, issuers, machine_id, domain_id)
+            }
+        }
+    }
+}
+
+machine find_issuer_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    issuers: @[IssuerBinding],
+    slots: @[u64],
+    machine_id: u64,
+    domain_id: u64
+) -> FoundIdx
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= issuers.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == QUAL_EMPTY_SLOT {
+                true -> FoundIdx { found: false, index: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < issuers.length {
+                        false -> FoundIdx { found: false, index: 0u64 },
+                        true -> {
+                            let row: IssuerBinding = issuers[stored_entry_index];
+                            match row.machine_id == machine_id && row.domain_id == domain_id {
+                                true -> FoundIdx { found: true, index: row.route_ordinal },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_issuer_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, issuers, slots, machine_id, domain_id)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_issuer_route_indexed(
+    index_state: QualificationOpenIndex,
+    issuers: @[IssuerBinding],
+    slots: @[u64],
+    machine_id: u64,
+    domain_id: u64
+) -> FoundIdx {
+    let entry_limit: u64 = match index_state.entry_count <= issuers.length {
+        true -> index_state.entry_count,
+        false -> issuers.length
+    };
+    match index_state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = hash_qualification_pair(machine_id, domain_id) % slots.length;
+            find_issuer_open_step(0u64, start_slot, slots.length, entry_limit, issuers, slots, machine_id, domain_id)
+        },
+        false -> find_issuer_inline_step(0u64, entry_limit, issuers, machine_id, domain_id)
+    }
+}
+
+machine rebuild_scalar_set_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= sets.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let row: ScalarSetRow = sets[entry_index];
+            match row.start <= set_members.length && row.len <= set_members.length - row.start {
+                false -> rebuild_scalar_set_slots_step(entry_index + 1u64, entry_limit, slot_count, sets, set_members, slots),
+                true -> {
+                    let set_hash: u64 = hash_qualification_slice_step(set_members, row.start, row.len, 0u64, row.len);
+                    let start_slot: u64 = set_hash % slot_count;
+                    _ = place_qualification_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+                    rebuild_scalar_set_slots_step(entry_index + 1u64, entry_limit, slot_count, sets, set_members, slots)
+                }
+            }
+        }
+    }
+}
+
+public machine index_scalar_set_row(
+    index_state: @mutable QualificationOpenIndex,
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    slots: @mutable [u64]
+) -> bool {
+    let entry_index: u64 = index_state.entry_count;
+    match entry_index < sets.length {
+        false -> false,
+        true -> {
+            let next_count: u64 = entry_index + 1u64;
+            index_state.entry_count = next_count;
+            match next_count > QUAL_INLINE_THRESHOLD && slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match index_state.using_open_slots {
+                        true -> {
+                            let row: ScalarSetRow = sets[entry_index];
+                            match row.start <= set_members.length && row.len <= set_members.length - row.start {
+                                false -> false,
+                                true -> {
+                                    let set_hash: u64 = hash_qualification_slice_step(set_members, row.start, row.len, 0u64, row.len);
+                                    let start_slot: u64 = set_hash % slots.length;
+                                    place_qualification_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                                }
+                            }
+                        },
+                        false -> {
+                            _ = clear_qualification_slots_step(0u64, slots.length, slots);
+                            _ = rebuild_scalar_set_slots_step(0u64, next_count, slots.length, sets, set_members, slots);
+                            index_state.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_existing_set_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    candidate: @[u64],
+    cand_len: u64,
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    slots: @[u64]
+) -> FoundIdx
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires cand_len <= candidate.length
+    requires entry_limit <= sets.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == QUAL_EMPTY_SLOT {
+                true -> FoundIdx { found: false, index: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < sets.length {
+                        false -> FoundIdx { found: false, index: 0u64 },
+                        true -> {
+                            let row: ScalarSetRow = sets[stored_entry_index];
+                            let is_match: bool = match row.len == cand_len && row.start <= set_members.length && row.len <= set_members.length - row.start {
+                                false -> false,
+                                true -> slices_equal_loop(candidate, set_members, row.start, cand_len, 0u64)
+                            };
+                            match is_match {
+                                true -> FoundIdx { found: true, index: row.id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_existing_set_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        candidate,
+                                        cand_len,
+                                        sets,
+                                        set_members,
+                                        slots
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_existing_set_indexed(
+    index_state: QualificationOpenIndex,
+    candidate: @[u64],
+    cand_len: u64,
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    slots: @[u64]
+) -> FoundIdx
+    requires cand_len <= candidate.length
+{
+    let entry_limit: u64 = match index_state.entry_count <= sets.length {
+        true -> index_state.entry_count,
+        false -> sets.length
+    };
+    match index_state.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let set_hash: u64 = hash_qualification_slice_step(candidate, 0u64, cand_len, 0u64, cand_len);
+            let start_slot: u64 = set_hash % slots.length;
+            find_existing_set_open_step(0u64, start_slot, slots.length, entry_limit, candidate, cand_len, sets, set_members, slots)
+        },
+        false -> find_existing_set_loop(candidate, cand_len, sets, entry_limit, set_members, 0u64)
+    }
+}

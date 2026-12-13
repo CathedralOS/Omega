@@ -15,8 +15,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -29,8 +28,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -582,4 +580,527 @@ public machine test_scalar_sets_differ_and_sorted_intern_fast_paths()
     assert_eq_u64(hit.status, |c|::QUAL_OK);
     assert_eq_u64(hit.set_id, 1u64);
     assert_true(!hit.is_new);
+}
+
+machine populate_open_qualification_tables_step(
+    ordinal: u64,
+    limit: u64,
+    scalar_index: @mutable |c|::QualificationOpenIndex,
+    scalar_bindings: @mutable [|c|::ScalarDomainBinding],
+    scalar_slots: @mutable [u64],
+    structural_index: @mutable |c|::QualificationOpenIndex,
+    structural_bindings: @mutable [|c|::StructuralDomainBinding],
+    structural_slots: @mutable [u64],
+    issuer_index: @mutable |c|::QualificationOpenIndex,
+    issuers: @mutable [|c|::IssuerBinding],
+    issuer_slots: @mutable [u64],
+    set_index: @mutable |c|::QualificationOpenIndex,
+    sets: @mutable [|c|::ScalarSetRow],
+    set_members: @mutable [u64],
+    set_slots: @mutable [u64]
+) -> bool
+    requires ordinal <= limit
+    requires limit <= 1000u64
+    requires limit <= sets.length
+    requires limit <= set_members.length
+    terminates by limit - ordinal
+{
+    transition ordinal == limit {
+        true -> true,
+        false -> {
+            let symbol_id: u64 = 100u64 + ordinal;
+            let domain_id: u64 = 1u64 + ordinal;
+            let carrier: u64 = 7u64;
+            let machine_id: u64 = 1u64 + ordinal;
+            let route_ordinal: u64 = 10u64 + ordinal;
+            let ok_scalar: bool = |c|::push_scalar_domain_binding(scalar_index, scalar_bindings, scalar_slots, symbol_id, domain_id);
+            let ok_struct: bool = |c|::push_structural_domain_binding(structural_index, structural_bindings, structural_slots, symbol_id, carrier, domain_id);
+            let ok_issuer: bool = |c|::push_issuer_binding(issuer_index, issuers, issuer_slots, machine_id, domain_id, route_ordinal);
+            set_members[ordinal] = domain_id;
+            sets[ordinal] = |c|::ScalarSetRow { id: domain_id, start: ordinal, len: 1u64 };
+            let ok_set: bool = |c|::index_scalar_set_row(set_index, @sets[..], @set_members[..], set_slots);
+            match ok_scalar && ok_struct && ok_issuer && ok_set {
+                false -> false,
+                true ->
+                    populate_open_qualification_tables_step(
+                        ordinal + 1u64,
+                        limit,
+                        scalar_index,
+                        scalar_bindings,
+                        scalar_slots,
+                        structural_index,
+                        structural_bindings,
+                        structural_slots,
+                        issuer_index,
+                        issuers,
+                        issuer_slots,
+                        set_index,
+                        sets,
+                        set_members,
+                        set_slots
+                    )
+            }
+        }
+    }
+}
+
+machine verify_open_qualification_tables_step(
+    ordinal: u64,
+    limit: u64,
+    scalar_index: |c|::QualificationOpenIndex,
+    scalar_bindings: @[|c|::ScalarDomainBinding],
+    scalar_slots: @[u64],
+    structural_index: |c|::QualificationOpenIndex,
+    structural_bindings: @[|c|::StructuralDomainBinding],
+    structural_slots: @[u64],
+    issuer_index: |c|::QualificationOpenIndex,
+    issuers: @[|c|::IssuerBinding],
+    issuer_slots: @[u64],
+    set_index: |c|::QualificationOpenIndex,
+    sets: @[|c|::ScalarSetRow],
+    set_members: @[u64],
+    set_slots: @[u64]
+) -> bool
+    requires ordinal <= limit
+    requires limit <= 1000u64
+    terminates by limit - ordinal
+{
+    transition ordinal == limit {
+        true -> true,
+        false -> {
+            let symbol_id: u64 = 100u64 + ordinal;
+            let domain_id: u64 = 1u64 + ordinal;
+            let carrier: u64 = 7u64;
+            let machine_id: u64 = 1u64 + ordinal;
+            let route_ordinal: u64 = 10u64 + ordinal;
+            let s_hit: |c|::FoundIdx = |c|::find_scalar_domain_binding_indexed(scalar_index, scalar_bindings, scalar_slots, symbol_id);
+            let st_hit: |c|::FoundIdx = |c|::find_structural_domain_binding_indexed(structural_index, structural_bindings, structural_slots, symbol_id, carrier);
+            let is_hit: |c|::FoundIdx = |c|::find_issuer_route_indexed(issuer_index, issuers, issuer_slots, machine_id, domain_id);
+            let candidate: [u64; 1] = [domain_id];
+            let set_hit: |c|::FoundIdx = |c|::find_existing_set_indexed(set_index, @candidate[..], 1u64, sets, set_members, set_slots);
+            let all_ok: bool = s_hit.found && s_hit.index == domain_id && st_hit.found && st_hit.index == domain_id && is_hit.found && is_hit.index == route_ordinal
+                && set_hit.found && set_hit.index == domain_id;
+            match all_ok {
+                false -> false,
+                true ->
+                    verify_open_qualification_tables_step(
+                        ordinal + 1u64,
+                        limit,
+                        scalar_index,
+                        scalar_bindings,
+                        scalar_slots,
+                        structural_index,
+                        structural_bindings,
+                        structural_slots,
+                        issuer_index,
+                        issuers,
+                        issuer_slots,
+                        set_index,
+                        sets,
+                        set_members,
+                        set_slots
+                    )
+            }
+        }
+    }
+}
+
+public machine test_open_addressed_qualification_tables_inline_and_spill()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let z_s: |c|::ScalarDomainBinding = |c|::ScalarDomainBinding { symbol_id: 0u64, domain_id: 0u64 };
+    mutable scalar_index: |c|::QualificationOpenIndex = |c|::new_qualification_open_index();
+    mutable scalar_bindings: [|c|::ScalarDomainBinding; 20] = [
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s,
+        z_s
+    ];
+    let e: u64 = 0u64;
+    mutable scalar_slots: [u64; 32] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+
+    let z_st: |c|::StructuralDomainBinding = |c|::StructuralDomainBinding { symbol_id: 0u64, carrier: 0u64, domain_id: 0u64 };
+    mutable structural_index: |c|::QualificationOpenIndex = |c|::new_qualification_open_index();
+    mutable structural_bindings: [|c|::StructuralDomainBinding; 20] = [
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st,
+        z_st
+    ];
+    mutable structural_slots: [u64; 32] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+
+    let z_i: |c|::IssuerBinding = |c|::IssuerBinding { machine_id: 0u64, domain_id: 0u64, route_ordinal: 0u64 };
+    mutable issuer_index: |c|::QualificationOpenIndex = |c|::new_qualification_open_index();
+    mutable issuers: [|c|::IssuerBinding; 20] = [
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i,
+        z_i
+    ];
+    mutable issuer_slots: [u64; 32] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+
+    let z_set: |c|::ScalarSetRow = |c|::ScalarSetRow { id: 0u64, start: 0u64, len: 0u64 };
+    mutable set_index: |c|::QualificationOpenIndex = |c|::new_qualification_open_index();
+    mutable sets: [|c|::ScalarSetRow; 20] = [
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set,
+        z_set
+    ];
+    mutable set_members: [u64; 20] = [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e];
+    mutable set_slots: [u64; 32] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+
+    // First 16 entries remain in inline mode.
+    let ok_inline: bool = populate_open_qualification_tables_step(
+        0u64,
+        16u64,
+        @mutable scalar_index,
+        @mutable scalar_bindings[..],
+        @mutable scalar_slots[..],
+        @mutable structural_index,
+        @mutable structural_bindings[..],
+        @mutable structural_slots[..],
+        @mutable issuer_index,
+        @mutable issuers[..],
+        @mutable issuer_slots[..],
+        @mutable set_index,
+        @mutable sets[..],
+        @mutable set_members[..],
+        @mutable set_slots[..]
+    );
+    assert_true(ok_inline);
+    assert_true(!scalar_index.using_open_slots);
+    assert_true(!structural_index.using_open_slots);
+    assert_true(!issuer_index.using_open_slots);
+    assert_true(!set_index.using_open_slots);
+
+    let inline_ok: bool = verify_open_qualification_tables_step(
+        0u64,
+        16u64,
+        |c|::QualificationOpenIndex {
+            entry_count: scalar_index.entry_count,
+            using_open_slots: scalar_index.using_open_slots
+        },
+        @scalar_bindings[..],
+        @scalar_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: structural_index.entry_count,
+            using_open_slots: structural_index.using_open_slots
+        },
+        @structural_bindings[..],
+        @structural_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: issuer_index.entry_count,
+            using_open_slots: issuer_index.using_open_slots
+        },
+        @issuers[..],
+        @issuer_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: set_index.entry_count,
+            using_open_slots: set_index.using_open_slots
+        },
+        @sets[..],
+        @set_members[..],
+        @set_slots[..]
+    );
+    assert_true(inline_ok);
+
+    // Entries 16..20 spill all four tables into open-addressed slots.
+    let ok_spill: bool = populate_open_qualification_tables_step(
+        16u64,
+        20u64,
+        @mutable scalar_index,
+        @mutable scalar_bindings[..],
+        @mutable scalar_slots[..],
+        @mutable structural_index,
+        @mutable structural_bindings[..],
+        @mutable structural_slots[..],
+        @mutable issuer_index,
+        @mutable issuers[..],
+        @mutable issuer_slots[..],
+        @mutable set_index,
+        @mutable sets[..],
+        @mutable set_members[..],
+        @mutable set_slots[..]
+    );
+    assert_true(ok_spill);
+    assert_true(scalar_index.using_open_slots);
+    assert_true(structural_index.using_open_slots);
+    assert_true(issuer_index.using_open_slots);
+    assert_true(set_index.using_open_slots);
+
+    let spill_ok: bool = verify_open_qualification_tables_step(
+        0u64,
+        20u64,
+        |c|::QualificationOpenIndex {
+            entry_count: scalar_index.entry_count,
+            using_open_slots: scalar_index.using_open_slots
+        },
+        @scalar_bindings[..],
+        @scalar_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: structural_index.entry_count,
+            using_open_slots: structural_index.using_open_slots
+        },
+        @structural_bindings[..],
+        @structural_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: issuer_index.entry_count,
+            using_open_slots: issuer_index.using_open_slots
+        },
+        @issuers[..],
+        @issuer_slots[..],
+        |c|::QualificationOpenIndex {
+            entry_count: set_index.entry_count,
+            using_open_slots: set_index.using_open_slots
+        },
+        @sets[..],
+        @set_members[..],
+        @set_slots[..]
+    );
+    assert_true(spill_ok);
+
+    // Missing lookups return found=false.
+    let missing_scalar: |c|::FoundIdx = |c|::find_scalar_domain_binding_indexed(
+        |c|::QualificationOpenIndex {
+            entry_count: scalar_index.entry_count,
+            using_open_slots: scalar_index.using_open_slots
+        },
+        @scalar_bindings[..],
+        @scalar_slots[..],
+        999u64
+    );
+    assert_true(!missing_scalar.found);
+    let missing_struct: |c|::FoundIdx = |c|::find_structural_domain_binding_indexed(
+        |c|::QualificationOpenIndex {
+            entry_count: structural_index.entry_count,
+            using_open_slots: structural_index.using_open_slots
+        },
+        @structural_bindings[..],
+        @structural_slots[..],
+        100u64,
+        99u64
+    );
+    assert_true(!missing_struct.found);
+    let missing_issuer: |c|::FoundIdx = |c|::find_issuer_route_indexed(
+        |c|::QualificationOpenIndex {
+            entry_count: issuer_index.entry_count,
+            using_open_slots: issuer_index.using_open_slots
+        },
+        @issuers[..],
+        @issuer_slots[..],
+        999u64,
+        1u64
+    );
+    assert_true(!missing_issuer.found);
+    let missing_cand: [u64; 1] = [999u64];
+    let missing_set: |c|::FoundIdx = |c|::find_existing_set_indexed(
+        |c|::QualificationOpenIndex {
+            entry_count: set_index.entry_count,
+            using_open_slots: set_index.using_open_slots
+        },
+        @missing_cand[..],
+        1u64,
+        @sets[..],
+        @set_members[..],
+        @set_slots[..]
+    );
+    assert_true(!missing_set.found);
 }
