@@ -358,17 +358,12 @@ pub fn collect_fact(operation: &AbstractOperation, facts: &mut Vec<OptimizationF
         });
     }
     if let Some(support) = operation.psi_operation() {
-        facts.extend(
-            operation
-                .runtime_indices()
-                .into_iter()
-                .map(
-                    |(_, obligation)| OptimizationFact::OperationObligationReference {
-                        obligation,
-                        support,
-                    },
-                ),
-        );
+        operation.for_each_runtime_index(|_, obligation| {
+            facts.push(OptimizationFact::OperationObligationReference {
+                obligation,
+                support,
+            });
+        });
     }
     match operation {
         abstract_operations::establish_record_or_case_pattern!(psi_operation, fields, ..) => {
@@ -716,9 +711,7 @@ pub fn operation_uses(operation: &AbstractOperation) -> Vec<ValueId> {
 
 fn for_each_operation_use(operation: &AbstractOperation, mut visit: impl FnMut(ValueId)) {
     for_each_direct_use(operation, &mut visit);
-    for (index, _) in operation.runtime_indices() {
-        visit(index);
-    }
+    operation.for_each_runtime_index(|index, _| visit(index));
 }
 
 fn for_each_direct_use(operation: &AbstractOperation, visit: &mut impl FnMut(ValueId)) {

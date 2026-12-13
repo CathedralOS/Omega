@@ -48,11 +48,11 @@ fn mutable_paths_visit_every_runtime_index_in_order() {
         path: vec![index(1)],
         cases: vec![case(1, 2, 4), case(2, 3, 5)],
     };
-    let reported = operation
-        .runtime_indices()
-        .into_iter()
-        .map(|(value, _)| value.get())
-        .collect::<Vec<_>>();
+    let mut reported = Vec::new();
+    operation.for_each_runtime_index(|value, obligation| {
+        assert_eq!(value.get(), obligation.get());
+        reported.push(value.get());
+    });
     assert_eq!(reported, [1, 2, 3, 4, 5]);
     let mut visited = Vec::new();
     operation.for_each_runtime_index_mut(|value| {
@@ -64,8 +64,33 @@ fn mutable_paths_visit_every_runtime_index_in_order() {
         operation
             .runtime_indices()
             .into_iter()
-            .map(|(value, _)| value.get())
+            .map(|(value, obligation)| (value.get(), obligation.get()))
             .collect::<Vec<_>>(),
-        [11, 12, 13, 14, 15]
+        [(11, 1), (12, 2), (13, 3), (14, 4), (15, 5)]
+    );
+}
+
+#[test]
+fn repeated_runtime_indices_keep_their_own_obligations() {
+    let mut operation = AbstractOperation::EliminateEmpty {
+        psi_edge: EdgeId::new(1).unwrap(),
+        source: PlaceId::new(1).unwrap(),
+        path: vec![
+            StructuralPathSegment::FixedIndex(3),
+            index(3),
+            StructuralPathSegment::RuntimeIndex {
+                index: ValueId::new(3).unwrap(),
+                obligation: ObligationId::new(7).unwrap(),
+            },
+        ],
+    };
+    operation.for_each_runtime_index_mut(|value| *value = ValueId::new(9).unwrap());
+    let mut visited = Vec::new();
+    operation
+        .for_each_runtime_index(|value, obligation| visited.push((value.get(), obligation.get())));
+    assert_eq!(visited, [(9, 3), (9, 7)]);
+    assert_eq!(
+        operation.terminator_read_path().unwrap()[0],
+        StructuralPathSegment::FixedIndex(3)
     );
 }

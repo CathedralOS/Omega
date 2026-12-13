@@ -10,7 +10,7 @@ via `AbstractOperation::structural_result_metadata` (`OwnedValue`,
 `PrimitiveLocalStorage`, or `ViewRecipe`) so downstream stages share one
 authoritative table instead of guessing storage custody from variant names.
 Every runtime-selected path element (`RuntimeIndex { index, obligation }`) is
-collected in operand order by `AbstractOperation::runtime_indices` so optimizer
+visited in operand order by `AbstractOperation::for_each_runtime_index` so optimizer
 rewrites preserve the exact selector values named by discharged bounds
 proof_evidence.
 */
@@ -836,8 +836,8 @@ define_abstract_operations! {
 // body serves the shared and the mutable accessor so a substitution visits
 // exactly the runtime indices that `runtime_indices` reports. An operation's
 // own paths come first, then its call arguments, then its edge cleanup paths.
-macro_rules! structural_paths_of {
-    ($operation:expr, $as:ident, $iter:ident, $location:ident, $($mut:tt)?) => {{
+macro_rules! visit_structural_paths {
+    ($operation:expr, $visit:ident, $as:ident, $iter:ident, $location:ident, $($mut:tt)?) => {{
         fn cleanup_path(action: &$($mut)? CleanupAction) -> &$($mut)? [StructuralPathSegment] {
             match action {
                 CleanupAction::DiscardRoot(_) | CleanupAction::RetireHome(_) => &$($mut)? [],
@@ -854,34 +854,43 @@ macro_rules! structural_paths_of {
             }
         }
         match $operation {
-            AbstractOperation::AtomicEvent { event, .. } => event
-                .$location()
-                .map(|location| vec![location.path.$as()])
-                .unwrap_or_default(),
+            AbstractOperation::AtomicEvent { event, .. } => {
+                if let Some(location) = event.$location() {
+                    $visit(location.path.$as());
+                }
+            }
             AbstractOperation::ActivateTaskRegister {
                 gdt,
                 task_state,
                 scratch,
                 ..
-            } => vec![gdt.path.$as(), task_state.path.$as(), scratch.path.$as()],
+            } => {
+                $visit(gdt.path.$as());
+                $visit(task_state.path.$as());
+                $visit(scratch.path.$as());
+            }
             AbstractOperation::ReloadSegmentDescriptors { gdt, scratch, .. } => {
-                vec![gdt.path.$as(), scratch.path.$as()]
+                $visit(gdt.path.$as());
+                $visit(scratch.path.$as());
             }
             AbstractOperation::ReadTaskRegister { .. }
-            | AbstractOperation::ReadSegmentSelector { .. } => vec![],
+            | AbstractOperation::ReadSegmentSelector { .. } => {},
             AbstractOperation::IntegerConstant { observed: Some(source), .. }
             | AbstractOperation::GlobalDescriptorTable { source, .. }
             | AbstractOperation::FxState { source, .. }
             | AbstractOperation::PrivilegeExit { restored_registers: Some(source), .. }
             | AbstractOperation::PackedIntegerUnary { source, .. }
-            | AbstractOperation::PackedFloatUnary { source, .. } => vec![source.path.$as()],
+            | AbstractOperation::PackedFloatUnary { source, .. } => $visit(source.path.$as()),
             AbstractOperation::PackedIntegerBinary { left, right, .. }
             | AbstractOperation::PackedFloatBinary { left, right, .. } => {
-                vec![left.path.$as(), right.path.$as()]
+                $visit(left.path.$as());
+                $visit(right.path.$as());
             }
             AbstractOperation::PackedIntegerTernary { a, b, c, .. }
             | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-                vec![a.path.$as(), b.path.$as(), c.path.$as()]
+                $visit(a.path.$as());
+                $visit(b.path.$as());
+                $visit(c.path.$as());
             }
             AbstractOperation::EliminateEmpty { path, .. }
             | AbstractOperation::ObserveStorageLocation { path, .. }
@@ -895,33 +904,38 @@ macro_rules! structural_paths_of {
             | AbstractOperation::StructuralByteViewFieldStore { path, .. }
             | AbstractOperation::StructuralByteSequenceFieldLength { path, .. }
             | AbstractOperation::StructuralByteSequenceFieldRead { path, .. }
-            | AbstractOperation::MoveStructuralField { path, .. } => vec![path.$as()],
+            | AbstractOperation::MoveStructuralField { path, .. } => $visit(path.$as()),
             AbstractOperation::ElementViewRead { source, path, .. }
             | AbstractOperation::ElementViewWrite {
                 destination: source,
                 path,
                 ..
-            } => vec![source.path.$as(), path.$as()],
+            } => {
+                $visit(source.path.$as());
+                $visit(path.$as());
+            }
             AbstractOperation::DecomposeStructuralValue {
                 subject: source, ..
             }
             | AbstractOperation::MoveStructuralValue { source, .. }
             | AbstractOperation::ReleaseActivationClaim { source, .. }
-            | AbstractOperation::SplitActivationClaim { source, .. } => vec![source.path.$as()],
+            | AbstractOperation::SplitActivationClaim { source, .. } => $visit(source.path.$as()),
             AbstractOperation::MergeActivationClaim { lower, upper, .. } => {
-                vec![lower.path.$as(), upper.path.$as()]
+                $visit(lower.path.$as());
+                $visit(upper.path.$as());
             }
             AbstractOperation::TransformContent {
                 source, parents, ..
             } => std::iter::once(source.path.$as())
                 .chain(parents.$iter().map(|parent| parent.path.$as()))
-                .collect(),
+                .for_each(&mut $visit),
             AbstractOperation::StructuralLeafCopy { path, .. } => match path {
-                super::StructuralCopyPath::Ordinary(path) => vec![path.$as()],
-                super::StructuralCopyPath::Case(_) => Vec::new(),
+                super::StructuralCopyPath::Ordinary(path) => $visit(path.$as()),
+                super::StructuralCopyPath::Case(_) => {},
             },
             AbstractOperation::StoreStructuralField { path, value, .. } => {
-                vec![path.$as(), value.path.$as()]
+                $visit(path.$as());
+                $visit(value.path.$as());
             }
             AbstractOperation::EstablishRecord { fields, .. }
             | AbstractOperation::EstablishCase { fields, .. } => fields
@@ -932,13 +946,14 @@ macro_rules! structural_paths_of {
                     }
                     terminal_psi::RecordFieldValue::Uninitialized | terminal_psi::RecordFieldValue::Scalar { .. } | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
                 })
-                .collect(),
+                .for_each(&mut $visit),
             AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. }
             | AbstractOperation::ByteSequenceEqual { left, right, .. } => {
-                vec![byte_operand_path(left), byte_operand_path(right)]
+                $visit(byte_operand_path(left));
+                $visit(byte_operand_path(right));
             }
             AbstractOperation::ByteSequencePredicate { operand, .. } => {
-                vec![byte_operand_path(operand)]
+                $visit(byte_operand_path(operand))
             }
             AbstractOperation::Jump {
                 structural_bindings,
@@ -948,7 +963,7 @@ macro_rules! structural_paths_of {
                 .$iter()
                 .map(|binding| binding.argument.path.$as())
                 .chain(cleanup_actions.$iter().map(cleanup_path))
-                .collect(),
+                .for_each(&mut $visit),
             AbstractOperation::Conditional {
                 when_true,
                 when_false,
@@ -965,20 +980,19 @@ macro_rules! structural_paths_of {
                         .chain(when_false.cleanup_actions.$iter())
                         .map(cleanup_path),
                 )
-                .collect(),
+                .for_each(&mut $visit),
             AbstractOperation::StructuralCase { path, cases, .. } => {
-                let mut paths = vec![path.$as()];
-                let mut cleanups = Vec::new();
+                $visit(path.$as());
+                // All case bindings precede all edge cleanups. Walking cases twice
+                // avoids staging the cleanup paths in a separate buffer.
                 for case in cases.$iter() {
-                    paths.extend(
-                        case.structural_bindings
-                            .$iter()
-                            .map(|binding| binding.argument.path.$as()),
-                    );
-                    cleanups.extend(case.cleanup_actions.$iter().map(cleanup_path));
+                    for binding in case.structural_bindings.$iter() {
+                        $visit(binding.argument.path.$as());
+                    }
                 }
-                paths.extend(cleanups);
-                paths
+                for case in cases.$iter() {
+                    case.cleanup_actions.$iter().map(cleanup_path).for_each(&mut $visit);
+                }
             }
             AbstractOperation::Return {
                 cleanup_actions, ..
@@ -988,7 +1002,7 @@ macro_rules! structural_paths_of {
             }
             | AbstractOperation::ReturnStructural {
                 cleanup_actions, ..
-            } => cleanup_actions.$iter().map(cleanup_path).collect(),
+            } => cleanup_actions.$iter().map(cleanup_path).for_each(&mut $visit),
             AbstractOperation::UpgradeMutability { source, .. }
             | AbstractOperation::EstablishReference { source, .. }
             | AbstractOperation::EstablishAccessReference { source, .. }
@@ -997,7 +1011,7 @@ macro_rules! structural_paths_of {
             | AbstractOperation::ByteSequenceLength { source, .. }
             | AbstractOperation::ByteSequenceSubslice { source, .. }
             | AbstractOperation::ElementViewSubslice { source, .. }
-            | AbstractOperation::ElementViewFixedArray { source, .. } => vec![source.path.$as()],
+            | AbstractOperation::ElementViewFixedArray { source, .. } => $visit(source.path.$as()),
             AbstractOperation::EstablishStructuralArray {
                 elements: structural_arguments,
                 ..
@@ -1020,8 +1034,8 @@ macro_rules! structural_paths_of {
             } => structural_arguments
                 .$iter()
                 .map(|argument| argument.path.$as())
-                .collect(),
-            _ => Vec::new(),
+                .for_each(&mut $visit),
+            _ => {},
         }
     }};
 }
@@ -1295,33 +1309,46 @@ impl AbstractOperation {
         }
     }
 
+    /// Visit paths in operand order, including empty paths and edge cleanups.
+    pub fn for_each_structural_path(&self, mut visit: impl FnMut(&[StructuralPathSegment])) {
+        visit_structural_paths!(self, visit, as_slice, iter, location,);
+    }
+
+    /// Visit the same paths as [`Self::for_each_structural_path`] for substitution.
+    pub fn for_each_structural_path_mut(
+        &mut self,
+        mut visit: impl FnMut(&mut [StructuralPathSegment]),
+    ) {
+        visit_structural_paths!(self, visit, as_mut_slice, iter_mut, location_mut, mut);
+    }
+
+    pub fn for_each_runtime_index(
+        &self,
+        mut visit: impl FnMut(ValueId, semantic_vocabulary::ObligationId),
+    ) {
+        self.for_each_structural_path(|path| {
+            for (index, obligation) in path.iter().filter_map(StructuralPathSegment::runtime_index)
+            {
+                visit(index, obligation);
+            }
+        });
+    }
+
     pub fn runtime_indices(&self) -> Vec<(ValueId, semantic_vocabulary::ObligationId)> {
-        self.structural_paths()
-            .into_iter()
-            .flatten()
-            .filter_map(StructuralPathSegment::runtime_index)
-            .collect()
-    }
-
-    pub fn structural_paths(&self) -> Vec<&[StructuralPathSegment]> {
-        structural_paths_of!(self, as_slice, iter, location,)
-    }
-
-    /// The same paths as [`Self::structural_paths`], in the same order, for a
-    /// rewrite that substitutes a scalar inside a runtime index.
-    pub fn structural_paths_mut(&mut self) -> Vec<&mut [StructuralPathSegment]> {
-        structural_paths_of!(self, as_mut_slice, iter_mut, location_mut, mut)
+        let mut indices = Vec::new();
+        self.for_each_runtime_index(|index, obligation| indices.push((index, obligation)));
+        indices
     }
 
     /// Visits each runtime index scalar that [`Self::runtime_indices`] reports.
     pub fn for_each_runtime_index_mut(&mut self, mut visit: impl FnMut(&mut ValueId)) {
-        for path in self.structural_paths_mut() {
+        self.for_each_structural_path_mut(|path| {
             for segment in path {
                 if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
                     visit(index);
                 }
             }
-        }
+        });
     }
 
     pub fn psi_operation(&self) -> Option<OperationId> {

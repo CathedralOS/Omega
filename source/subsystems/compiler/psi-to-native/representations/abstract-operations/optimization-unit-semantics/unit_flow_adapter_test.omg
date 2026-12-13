@@ -226,6 +226,7 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
+    mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
     mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
     mutable empty_params: [|flow_ops|::StructuralParameterRow; 1];
@@ -303,6 +304,7 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -336,6 +338,7 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -364,6 +367,7 @@ public machine test_place_lookup_and_five_pass_registration(
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
+    mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
     mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
 
@@ -454,6 +458,7 @@ public machine test_place_lookup_and_five_pass_registration(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -689,6 +694,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
+    mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
     mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
 
@@ -713,6 +719,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -762,6 +769,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -794,6 +802,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -1178,6 +1187,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     mutable empty_block_params: [|flow_ops|::StructuralParameterRow; 1];
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
+    mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
 
     let cohort_status: u8 = |adapter|::adapt_cohort_units(
@@ -1200,6 +1210,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         empty_call_arguments[0..0],
         successor_edges[0..2],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         cleanup_actions[0..10]
     );
@@ -1272,6 +1283,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         empty_call_arguments[0..0],
         successor_edges[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         cleanup_actions[0..0]
     );
@@ -1301,6 +1313,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         empty_call_arguments[0..0],
         successor_edges[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         cleanup_actions[0..0]
     );
@@ -1484,6 +1497,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     mutable empty_params: [|flow_ops|::StructuralParameterRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
+    mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
     mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
 
@@ -1551,6 +1565,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         closed_args[0..1],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -1623,6 +1638,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         closed_args[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
+        empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
@@ -1633,12 +1649,12 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
 // Group 6: Successors, runtime-index case dispatch, returns, & index literals
 // ============================================================================
 
-public machine test_successors_case_dispatch_returns_and_index_literals(
-    test_buffers: @mutable UnitFlowTestBuffers
-)
-    satisfies UnitFlowAdapterTests::run
-    crashes? Trap
-{
+machine adapt_case_dispatch(
+    test_buffers: @mutable UnitFlowTestBuffers,
+    nodes: @[|flow_ops|::UnitNodeInputRow],
+    binding: |flow_ops|::StructuralBindingInputRow,
+    binding_indices: @[u64]
+) -> u8 {
     // Types: 1 = Sum with reference slot (tracks_returns == true), 2 = Other non-matching type.
     mutable sum_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
     sum_type.contains_case = true;
@@ -1716,6 +1732,50 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
             node_count: 1u64
         }
     ];
+    let case_successors: [|flow_ops|::CaseSuccessorInputRow; 1] = [|flow_ops|::CaseSuccessorInputRow { psi_edge_id: 1u64, target_block_id: 2u64, case_id: 1u64, payload_count: 0u64, payloads_match_target_scalars: true }];
+    let successor_edges: [|flow_ops|::SuccessorEdgeInputRow; 1] = [|flow_ops|::SuccessorEdgeInputRow { psi_edge_id: 1u64, target_block_id: 2u64, scalar_binding_count: 0u64, scalar_bindings_match_target: true, structural_binding_offset: 0u64, structural_binding_count: 1u64, cleanup_offset: 0u64, cleanup_count: 0u64 }];
+    let structural_bindings: [|flow_ops|::StructuralBindingInputRow; 1] = [binding];
+    mutable empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 1];
+    mutable empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 1];
+    mutable empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 1];
+    mutable empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 1];
+    mutable empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 1];
+    mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
+    mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
+
+    |adapter|::adapt_function_unit(
+        @mutable test_buffers.outputs[0],
+        @mutable test_buffers.scratch,
+        types[0..2],
+        empty_zeroed[0..0],
+        empty_sum_slots[0..0],
+        empty_boundaries[0..0],
+        cohort_fns[0..1],
+        empty_formal_scalars[0..0],
+        empty_actual_scalars[0..0],
+        fn_with_return,
+        |flow_ops|::SLOT_KIND_REFERENCES,
+        false,
+        place_declarations[0..3],
+        fn_params[0..2],
+        blocks[0..2],
+        block_params[0..1],
+        nodes,
+        empty_call_arguments[0..0],
+        successor_edges[0..1],
+        structural_bindings[0..1],
+        binding_indices,
+        case_successors[0..1],
+        empty_cleanups[0..0]
+    )
+}
+
+public machine test_successors_case_dispatch_returns_and_index_literals(
+    test_buffers: @mutable UnitFlowTestBuffers
+)
+    satisfies UnitFlowAdapterTests::run
+    crashes? Trap
+{
     mutable const_20: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_INTEGER_CONSTANT_UNSIGNED);
     const_20.unsigned_value_id = 20u64;
     const_20.unsigned_literal_value = 200u64;
@@ -1742,41 +1802,16 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
     ret_structural.source_place_id = 3u64;
 
     let nodes: [|flow_ops|::UnitNodeInputRow; 5] = [const_20, const_5, const_10, case_dispatch, ret_structural];
-    let case_successors: [|flow_ops|::CaseSuccessorInputRow; 1] = [|flow_ops|::CaseSuccessorInputRow { psi_edge_id: 1u64, target_block_id: 2u64, case_id: 1u64, payload_count: 0u64, payloads_match_target_scalars: true }];
-    let successor_edges: [|flow_ops|::SuccessorEdgeInputRow; 1] = [|flow_ops|::SuccessorEdgeInputRow { psi_edge_id: 1u64, target_block_id: 2u64, scalar_binding_count: 0u64, scalar_bindings_match_target: true, structural_binding_offset: 0u64, structural_binding_count: 1u64, cleanup_offset: 0u64, cleanup_count: 0u64 }];
-    let structural_bindings: [|flow_ops|::StructuralBindingInputRow; 1] = [|flow_ops|::StructuralBindingInputRow { parameter_place_id: 3u64, argument_place_id: 1u64, argument_access: |storage_access|::ACCESS_MUTABLE_BORROW, argument_exact_location: false, has_runtime_index: true }];
-    mutable empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 1];
-    mutable empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 1];
-    mutable empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 1];
-    mutable empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 1];
-    mutable empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 1];
-    mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
-    mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
-
-    let status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
-        types[0..2],
-        empty_zeroed[0..0],
-        empty_sum_slots[0..0],
-        empty_boundaries[0..0],
-        cohort_fns[0..1],
-        empty_formal_scalars[0..0],
-        empty_actual_scalars[0..0],
-        fn_with_return,
-        |flow_ops|::SLOT_KIND_REFERENCES,
-        false,
-        place_declarations[0..3],
-        fn_params[0..2],
-        blocks[0..2],
-        block_params[0..1],
-        nodes[0..5],
-        empty_call_arguments[0..0],
-        successor_edges[0..1],
-        structural_bindings[0..1],
-        case_successors[0..1],
-        empty_cleanups[0..0]
-    );
+    mutable binding: |flow_ops|::StructuralBindingInputRow = |flow_ops|::StructuralBindingInputRow {
+        parameter_place_id: 3u64,
+        argument_place_id: 1u64,
+        argument_access: |storage_access|::ACCESS_MUTABLE_BORROW,
+        argument_exact_location: false,
+        argument_path_offset: 1u64,
+        argument_path_count: 2u64
+    };
+    let binding_indices: [u64; 4] = [10u64, 0u64, 5u64, 20u64];
+    let status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, binding_indices[0..4]);
     require_true(status == |flow_ops|::ADAPT_STATUS_OK);
     // Fallthrough edge from (1, 0) -> (1, 1) has has_psi_edge == false.
     require_true(test_buffers.outputs[0].flow_edges[0].has_psi_edge == false);
@@ -1788,7 +1823,7 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
     require_true(test_buffers.outputs[0].case_successors[0].selector_value_id == 5u64);
     require_true(test_buffers.outputs[0].case_successors[0].case_id == 1u64);
     require_true(test_buffers.outputs[0].case_successors[0].truth);
-    // Explicit edge captured runtime index storage!
+    // The explicit edge captures the second segment of the binding path.
     require_true(test_buffers.outputs[0].flow_edges[3].has_psi_edge);
     require_true(test_buffers.outputs[0].flow_edges[3].has_runtime_index_capture);
     // ReturnStructural recorded return + normal exit + exclusive-borrow handback (2 slots from param 1).
@@ -1802,91 +1837,40 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
     require_true(test_buffers.outputs[0].index_literals[1].value_id == 10u64);
     require_true(test_buffers.outputs[0].index_literals[2].value_id == 20u64);
 
+    // Nonzero neighbors must not leak into a fixed path.
+    let static_indices: [u64; 4] = [10u64, 0u64, 0u64, 20u64];
+    let static_status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, static_indices[0..4]);
+    require_true(static_status == |flow_ops|::ADAPT_STATUS_OK);
+    require_true(!test_buffers.outputs[0].flow_edges[3].has_runtime_index_capture);
+
+    binding.argument_exact_location = true;
+    let exact_status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, binding_indices[0..4]);
+    require_true(exact_status == |flow_ops|::ADAPT_STATUS_OK);
+    require_true(!test_buffers.outputs[0].flow_edges[3].has_runtime_index_capture);
+    binding.argument_exact_location = false;
+
+    let truncated_status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, binding_indices[0..2]);
+    require_true(truncated_status == |flow_ops|::ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING);
+    let invalid_offset_status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, binding_indices[0..0]);
+    require_true(invalid_offset_status == |flow_ops|::ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING);
+
     // Negative twin 6a: structural binding access mismatch refuses.
-    let bad_access_bindings: [|flow_ops|::StructuralBindingInputRow; 1] = [|flow_ops|::StructuralBindingInputRow { parameter_place_id: 3u64, argument_place_id: 1u64, argument_access: |storage_access|::ACCESS_SHARED_BORROW, argument_exact_location: true, has_runtime_index: false }];
-    let bad_binding_status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
-        types[0..2],
-        empty_zeroed[0..0],
-        empty_sum_slots[0..0],
-        empty_boundaries[0..0],
-        cohort_fns[0..1],
-        empty_formal_scalars[0..0],
-        empty_actual_scalars[0..0],
-        fn_with_return,
-        |flow_ops|::SLOT_KIND_REFERENCES,
-        false,
-        place_declarations[0..3],
-        fn_params[0..2],
-        blocks[0..2],
-        block_params[0..1],
-        nodes[0..5],
-        empty_call_arguments[0..0],
-        successor_edges[0..1],
-        bad_access_bindings[0..1],
-        case_successors[0..1],
-        empty_cleanups[0..0]
-    );
+    mutable bad_access: |flow_ops|::StructuralBindingInputRow = binding;
+    bad_access.argument_access = |storage_access|::ACCESS_SHARED_BORROW;
+    let bad_binding_status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], bad_access, binding_indices[0..4]);
     require_true(bad_binding_status == |flow_ops|::ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING);
 
     // Negative twin 6b: ReturnStructural with mismatched type (place 2 has type 2 != return type 1) refuses.
     mutable mismatched_return: |flow_ops|::UnitNodeInputRow = ret_structural;
     mismatched_return.source_place_id = 2u64;
     let mismatched_return_nodes: [|flow_ops|::UnitNodeInputRow; 5] = [const_20, const_5, const_10, case_dispatch, mismatched_return];
-    let return_mismatch_status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
-        types[0..2],
-        empty_zeroed[0..0],
-        empty_sum_slots[0..0],
-        empty_boundaries[0..0],
-        cohort_fns[0..1],
-        empty_formal_scalars[0..0],
-        empty_actual_scalars[0..0],
-        fn_with_return,
-        |flow_ops|::SLOT_KIND_REFERENCES,
-        false,
-        place_declarations[0..3],
-        fn_params[0..2],
-        blocks[0..2],
-        block_params[0..1],
-        mismatched_return_nodes[0..5],
-        empty_call_arguments[0..0],
-        successor_edges[0..1],
-        structural_bindings[0..1],
-        case_successors[0..1],
-        empty_cleanups[0..0]
-    );
+    let return_mismatch_status: u8 = adapt_case_dispatch(test_buffers, mismatched_return_nodes[0..5], binding, binding_indices[0..4]);
     require_true(return_mismatch_status == |flow_ops|::ADAPT_STATUS_RETURN_TYPE_MISMATCH);
 
     // Negative twin 6c: duplicate ValueId in unsigned_index_literals refuses.
     mutable dup_const_5: |flow_ops|::UnitNodeInputRow = const_10;
     dup_const_5.unsigned_value_id = 5u64;
     let dup_literal_nodes: [|flow_ops|::UnitNodeInputRow; 5] = [const_20, const_5, dup_const_5, case_dispatch, ret_structural];
-    let dup_literal_status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
-        types[0..2],
-        empty_zeroed[0..0],
-        empty_sum_slots[0..0],
-        empty_boundaries[0..0],
-        cohort_fns[0..1],
-        empty_formal_scalars[0..0],
-        empty_actual_scalars[0..0],
-        fn_with_return,
-        |flow_ops|::SLOT_KIND_REFERENCES,
-        false,
-        place_declarations[0..3],
-        fn_params[0..2],
-        blocks[0..2],
-        block_params[0..1],
-        dup_literal_nodes[0..5],
-        empty_call_arguments[0..0],
-        successor_edges[0..1],
-        structural_bindings[0..1],
-        case_successors[0..1],
-        empty_cleanups[0..0]
-    );
+    let dup_literal_status: u8 = adapt_case_dispatch(test_buffers, dup_literal_nodes[0..5], binding, binding_indices[0..4]);
     require_true(dup_literal_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL);
 }
