@@ -284,9 +284,10 @@ machine search_capture_entries(
                                     match ord < 0i8 {
                                         true -> {
                                             let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> search_capture_entries(pool, entries, target, mid + 1u64, rem - 1u64),
-                                                false -> PathSearchResult { found: false, index: mid + 1u64 }
+                                            let next: u64 = mid + 1u64;
+                                            match rem > 0u64 && next <= entries.length && rem - 1u64 <= entries.length - next {
+                                                true -> search_capture_entries(pool, entries, target, next, rem - 1u64),
+                                                false -> PathSearchResult { found: false, index: next }
                                             }
                                         },
                                         false -> search_capture_entries(pool, entries, target, lo, half)
@@ -302,7 +303,8 @@ machine search_capture_entries(
     }
 }
 
-machine shift_entries_right(
+machine insert_entry(
+    value: CaptureEntry,
     entries: @mutable [CaptureEntry],
     insert_at: u64,
     cursor: u64
@@ -315,9 +317,10 @@ machine shift_entries_right(
         true -> {
             let prev: u64 = cursor - 1u64;
             entries[cursor] = entries[prev];
-            shift_entries_right(entries, insert_at, prev)
+            insert_entry(value, entries, insert_at, prev)
         },
         false -> {
+            entries[cursor] = value;
         }
     }
 }
@@ -397,8 +400,7 @@ public machine register_capture_entry(
                 false ->
                     match len < entries.length && search.index <= len {
                         true -> {
-                            shift_entries_right(entries, search.index, len);
-                            entries[search.index] = CaptureEntry { path: path, obligation: obligation };
+                            insert_entry(CaptureEntry { path: path, obligation: obligation }, entries, search.index, len);
                             RequestInsertResult { status: REQ_OK, new_len: len + 1u64 }
                         },
                         false -> RequestInsertResult { status: REQ_ERR_CAPACITY, new_len: len }
