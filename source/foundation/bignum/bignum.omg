@@ -218,8 +218,7 @@ public machine bi_from_u64(
             r.limbs[0] = v;
             r.len = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     r
 }
@@ -279,8 +278,7 @@ public machine bi_from_u128_parts(
                     r.limbs[0] = lo;
                     r.len = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -356,8 +354,7 @@ public machine bi_from_canonical_words(
                 r.limbs[idx] = words[idx];
                 copy_words(words, r, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -441,8 +438,7 @@ public machine bi_normalize(
         true -> {
             a.neg = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine trim(
@@ -502,8 +498,7 @@ public machine bi_negate(
                 _ -> 1
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     r
 }
@@ -649,9 +644,23 @@ public machine bi_cmp_mag(
         b: BigInt,
         n: u64
     ) -> u8 {
-        transition n <= 16 {
-            true -> walk(a, b, n),
-            _ -> CMP_EQ
+        match n {
+            0 -> CMP_EQ,
+            1 ->
+                match a.limbs[0] < b.limbs[0] {
+                    true -> CMP_LT,
+                    _ ->
+                        match a.limbs[0] > b.limbs[0] {
+                            true -> CMP_GT,
+                            _ -> CMP_EQ
+                        }
+                },
+            _ -> {
+                transition n <= 16 {
+                    true -> walk(a, b, n),
+                    _ -> CMP_EQ
+                }
+            }
         }
     }
     machine walk(
@@ -764,35 +773,64 @@ machine bi_add_mag(
     a: BigInt,
     b: BigInt
 ) -> BigInt {
-    mutable r: BigInt = bi_zero();
-    let la: u64 = match (a.len as u64) <= 16 {
-        true -> a.len as u64,
-        _ -> 16
-    };
-    let lb: u64 = match (b.len as u64) <= 16 {
-        true -> b.len as u64,
-        _ -> 16
-    };
-    let max_l: u64 = match la >= lb {
-        true -> la,
-        _ -> lb
-    };
-    let carry: u64 = walk(a, b, @mutable r, 0, max_l, 0);
-    match carry != 0 {
-        true -> {
-            match max_l < 16 {
-                true -> set_top(@mutable r, max_l, carry),
-                _ -> {
-                    r.overflow = 1;
-                }
-            };
-        },
-        _ -> {
-            r.len = max_l as u16;
+    match a.len == 0 {
+        true -> bi_abs(b),
+        _ ->
+            match b.len == 0 {
+                true -> bi_abs(a),
+                _ ->
+                    match a.len == 1 && b.len == 1 {
+                        true -> add_one_limb(a.limbs[0], b.limbs[0]),
+                        _ -> add_multi(a, b)
+                    }
+            }
+    }
+
+    machine add_one_limb(
+        va: u64,
+        vb: u64
+    ) -> BigInt {
+        let s: u64 = u64_wrap_add(va, vb);
+        match s < va {
+            true -> bi_from_u128_parts(s, 1u64),
+            _ -> bi_from_u64(s)
         }
-    };
-    bi_normalize(@mutable r);
-    r
+    }
+
+    machine add_multi(
+        a: BigInt,
+        b: BigInt
+    ) -> BigInt {
+        mutable r: BigInt = bi_zero();
+        let la: u64 = match (a.len as u64) <= 16 {
+            true -> a.len as u64,
+            _ -> 16
+        };
+        let lb: u64 = match (b.len as u64) <= 16 {
+            true -> b.len as u64,
+            _ -> 16
+        };
+        let max_l: u64 = match la >= lb {
+            true -> la,
+            _ -> lb
+        };
+        let carry: u64 = walk(a, b, @mutable r, 0, max_l, 0);
+        match carry != 0 {
+            true -> {
+                match max_l < 16 {
+                    true -> set_top(@mutable r, max_l, carry),
+                    _ -> {
+                        r.overflow = 1;
+                    }
+                };
+            },
+            _ -> {
+                r.len = max_l as u16;
+            }
+        };
+        bi_normalize(@mutable r);
+        r
+    }
 
     machine set_top(
         r: @mutable BigInt,
@@ -861,15 +899,29 @@ machine bi_sub_mag(
     a: BigInt,
     b: BigInt
 ) -> BigInt {
-    mutable r: BigInt = bi_zero();
-    let la: u64 = match (a.len as u64) <= 16 {
-        true -> a.len as u64,
-        _ -> 16
-    };
-    walk(a, b, @mutable r, 0, la, 0);
-    r.len = la as u16;
-    bi_normalize(@mutable r);
-    r
+    match b.len == 0 {
+        true -> bi_abs(a),
+        _ ->
+            match a.len == 1 && b.len == 1 {
+                true -> bi_from_u64(u64_wrap_sub(a.limbs[0], b.limbs[0])),
+                _ -> sub_multi(a, b)
+            }
+    }
+
+    machine sub_multi(
+        a: BigInt,
+        b: BigInt
+    ) -> BigInt {
+        mutable r: BigInt = bi_zero();
+        let la: u64 = match (a.len as u64) <= 16 {
+            true -> a.len as u64,
+            _ -> 16
+        };
+        walk(a, b, @mutable r, 0, la, 0);
+        r.len = la as u16;
+        bi_normalize(@mutable r);
+        r
+    }
 
     machine walk(
         a: BigInt,
@@ -884,8 +936,7 @@ machine bi_sub_mag(
     {
         transition i < lim {
             true -> step(a, b, r, i, lim, borrow),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -929,7 +980,20 @@ public machine bi_add(
 ) -> BigInt {
     transition a.overflow != 0 || b.overflow != 0 {
         true -> bi_overflow(),
-        _ -> dispatch(a, b)
+        _ -> check_zero(a, b)
+    }
+    machine check_zero(
+        a: BigInt,
+        b: BigInt
+    ) -> BigInt {
+        match a.len == 0 {
+            true -> b,
+            _ ->
+                match b.len == 0 {
+                    true -> a,
+                    _ -> dispatch(a, b)
+                }
+        }
     }
     machine dispatch(
         a: BigInt,
@@ -942,8 +1006,7 @@ public machine bi_add(
                     true -> {
                         r.neg = a.neg;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 r
             },
@@ -963,8 +1026,7 @@ public machine bi_add(
                     true -> {
                         r.neg = a.neg;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 r
             },
@@ -974,8 +1036,7 @@ public machine bi_add(
                     true -> {
                         r.neg = b.neg;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 r
             }
@@ -1018,10 +1079,29 @@ public machine bi_mul(
                                     true -> bi_negate(a),
                                     _ -> a
                                 },
-                            _ -> mul_body(a, b)
+                            _ ->
+                                match a.len == 1 && b.len == 1 {
+                                    true -> mul_one_limb(a.limbs[0], b.limbs[0], a.neg != b.neg),
+                                    _ -> mul_body(a, b)
+                                }
                         }
                 }
         }
+    }
+    machine mul_one_limb(
+        va: u64,
+        vb: u64,
+        neg_res: bool
+    ) -> BigInt {
+        let prod: Mul64Pair = u64_mul_wide(va, vb);
+        mutable r: BigInt = bi_from_u128_parts(prod.lo, prod.hi);
+        match r.len > 0 && neg_res {
+            true -> {
+                r.neg = 1;
+            },
+            _ -> {}
+        };
+        r
     }
     machine mul_body(
         a: BigInt,
@@ -1040,7 +1120,11 @@ public machine bi_mul(
         match ov {
             true -> bi_overflow(),
             _ -> {
-                r.len = 16;
+                let max_len: u64 = match la + lb <= 16 {
+                    true -> la + lb,
+                    _ -> 16
+                };
+                r.len = max_len as u16;
                 bi_normalize(@mutable r);
                 match r.len > 0 {
                     true -> {
@@ -1049,8 +1133,7 @@ public machine bi_mul(
                             _ -> 0
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 r
             }
@@ -1251,27 +1334,33 @@ public machine bi_shl_bits(
             _ -> 16
         };
         let carry: u64 = walk(a, @mutable r, 0, la, ws, bs, 0);
+        let top_idx: u64 = ws + la;
         match carry != 0 {
             true -> {
-                let top_idx: u64 = ws + la;
                 match top_idx < 16 {
-                    true -> put_top(@mutable r, top_idx, carry),
+                    true -> {
+                        put_top(@mutable r, top_idx, carry);
+                        r.len = (top_idx + 1) as u16;
+                    },
                     _ -> {
                         r.overflow = 1;
                     }
                 };
             },
             _ -> {
+                let capped: u64 = match top_idx <= 16 {
+                    true -> top_idx,
+                    _ -> 16
+                };
+                r.len = capped as u16;
+                bi_normalize(@mutable r);
             }
         };
-        r.len = 16;
-        bi_normalize(@mutable r);
         match r.len > 0 && r.overflow == 0 {
             true -> {
                 r.neg = a.neg;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         r
     }
@@ -1325,8 +1414,7 @@ public machine bi_shl_bits(
         };
         match dst < 16 {
             true -> put_top(r, dst, out_v),
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk(a, r, i + 1, la, ws, bs, next_c)
@@ -1403,8 +1491,7 @@ public machine bi_shr_bits_mag(
     {
         transition i < cnt {
             true -> step(a, r, i, cnt, ws, bs, la),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -1492,8 +1579,7 @@ machine bi_set_bit(
         true -> {
             a.len = (w + 1) as u16;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1531,15 +1617,13 @@ public machine bi_div_rem(
                                     true -> {
                                         q.neg = 1;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 match rem.len > 0 && a.neg != 0 {
                                     true -> {
                                         rem.neg = 1;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 BigDivRem { q: q, r: rem, ok: true }
                             },
@@ -1563,8 +1647,7 @@ public machine bi_div_rem(
                             true -> {
                                 q1.neg = 1;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         BigDivRem { q: q1, r: bi_zero(), ok: true }
                     },
@@ -1592,15 +1675,13 @@ public machine bi_div_rem(
             true -> {
                 q.neg = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match rem.len > 0 && a.neg != 0 {
             true -> {
                 rem.neg = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         BigDivRem { q: q, r: rem, ok: true }
     }
@@ -1627,8 +1708,7 @@ public machine bi_div_rem(
         mutable rem: BigInt = bi_zero();
         match bits >= 1 && bits <= 1024 {
             true -> div_loop(abs_a, abs_b, @mutable q, @mutable rem, bits - 1),
-            _ -> {
-            }
+            _ -> {}
         };
         bi_normalize(@mutable q);
         bi_normalize(@mutable rem);
@@ -1636,15 +1716,13 @@ public machine bi_div_rem(
             true -> {
                 q.neg = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match rem.len > 0 && a.neg != 0 {
             true -> {
                 rem.neg = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         BigDivRem { q: q, r: rem, ok: true }
     }
@@ -1668,25 +1746,21 @@ public machine bi_div_rem(
                     true -> {
                         rem.len = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match bi_cmp_mag($rem, b) != CMP_LT {
             true -> {
                 $rem = bi_sub_mag($rem, b);
                 bi_set_bit(q, bit);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition bit > 0 {
             true -> div_loop(a, b, q, rem, bit - 1),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
