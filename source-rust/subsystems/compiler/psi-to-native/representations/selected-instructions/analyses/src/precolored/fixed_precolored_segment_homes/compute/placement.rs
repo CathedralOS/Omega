@@ -159,18 +159,38 @@ fn incident_edges(incident: &AffinityAdjacency, domain_index: usize) -> &[(usize
 }
 
 #[inline]
-fn view_count_increment(counts: &mut Vec<(RegisterViewId, usize)>, view: RegisterViewId) {
-    if let Some((last_view, count)) = counts.last_mut()
-        && *last_view == view
-    {
-        *count += 1;
-    } else if counts.last().is_none_or(|&(last_view, _)| last_view < view) {
-        counts.push((view, 1));
-    } else {
-        match counts.binary_search_by_key(&view, |&(existing_view, _)| existing_view) {
-            Ok(view_index) => counts[view_index].1 += 1,
-            Err(insert_index) => counts.insert(insert_index, (view, 1)),
+fn compact_view_counts(counts: &mut Vec<(RegisterViewId, usize)>) {
+    if counts.len() <= 1 {
+        return;
+    }
+    let mut needs_sort = false;
+    let mut needs_merge = false;
+    for pair in counts.windows(2) {
+        match pair[0].0.cmp(&pair[1].0) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => needs_merge = true,
+            std::cmp::Ordering::Greater => {
+                needs_sort = true;
+                needs_merge = true;
+                break;
+            }
         }
+    }
+    if needs_sort {
+        counts.sort_unstable_by_key(|&(view, _)| view);
+    }
+    if needs_merge {
+        let mut write_index = 0usize;
+        for read_index in 0..counts.len() {
+            let (view, count) = counts[read_index];
+            if write_index > 0 && counts[write_index - 1].0 == view {
+                counts[write_index - 1].1 += count;
+            } else {
+                counts[write_index] = (view, count);
+                write_index += 1;
+            }
+        }
+        counts.truncate(write_index);
     }
 }
 
@@ -300,10 +320,11 @@ fn assigned_partner_views(
             work.iterations(1)?;
             let other = if lower == member { upper } else { lower };
             if let Some(home) = assigned.get(other).copied().flatten() {
-                view_count_increment(&mut counts, home);
+                counts.push((home, 1));
             }
         }
         if !counts.is_empty() {
+            compact_view_counts(&mut counts);
             views.push((member, counts));
         }
     }
@@ -375,38 +396,46 @@ fn partner_outlooks(
             && assigned.get(partner).copied().flatten().is_none()
             && !conflicts.domains(domains[partner].id, domains[domain_index].id)
         {
-            if let Some((last_partner, outlook)) = outlooks.last_mut()
-                && *last_partner == partner
-            {
-                outlook.pending += 1;
-            } else if outlooks
-                .last()
-                .is_none_or(|&(last_partner, _)| last_partner < partner)
-            {
-                outlooks.push((
-                    partner,
-                    PartnerOutlook {
-                        pending: 1,
-                        ..PartnerOutlook::default()
-                    },
-                ));
-            } else {
-                match outlooks
-                    .binary_search_by_key(&partner, |&(existing_partner, _)| existing_partner)
-                {
-                    Ok(partner_index) => outlooks[partner_index].1.pending += 1,
-                    Err(insert_index) => outlooks.insert(
-                        insert_index,
-                        (
-                            partner,
-                            PartnerOutlook {
-                                pending: 1,
-                                ..PartnerOutlook::default()
-                            },
-                        ),
-                    ),
+            outlooks.push((
+                partner,
+                PartnerOutlook {
+                    pending: 1,
+                    ..PartnerOutlook::default()
+                },
+            ));
+        }
+    }
+    if outlooks.len() > 1 {
+        let mut needs_sort = false;
+        let mut needs_merge = false;
+        for pair in outlooks.windows(2) {
+            match pair[0].0.cmp(&pair[1].0) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => needs_merge = true,
+                std::cmp::Ordering::Greater => {
+                    needs_sort = true;
+                    needs_merge = true;
+                    break;
                 }
             }
+        }
+        if needs_sort {
+            outlooks.sort_unstable_by_key(|&(partner, _)| partner);
+        }
+        if needs_merge {
+            let mut write_index = 0usize;
+            for read_index in 0..outlooks.len() {
+                let partner = outlooks[read_index].0;
+                if write_index > 0 && outlooks[write_index - 1].0 == partner {
+                    outlooks[write_index - 1].1.pending += outlooks[read_index].1.pending;
+                } else {
+                    if write_index != read_index {
+                        outlooks.swap(write_index, read_index);
+                    }
+                    write_index += 1;
+                }
+            }
+            outlooks.truncate(write_index);
         }
     }
     debug_assert!(outlooks.is_sorted_by_key(|&(member, _)| member));
@@ -416,9 +445,10 @@ fn partner_outlooks(
             work.iterations(1)?;
             let other = if lower == *member { upper } else { lower };
             if let Some(home) = assigned.get(other).copied().flatten() {
-                view_count_increment(&mut outlook.assigned, home);
+                outlook.assigned.push((home, 1));
             }
         }
+        compact_view_counts(&mut outlook.assigned);
     }
     for (partner_domain, outlook) in &mut outlooks {
         let Some(viable) = viables.get(*partner_domain).and_then(Option::as_ref) else {
@@ -619,5 +649,28 @@ mod tests {
             assert!(!set.insert(FixedPrecoloredHomeDomainId(id)));
         }
         assert!(set.overflow_words.len() >= 3);
+    }
+
+    #[test]
+    fn compact_view_counts_merges_unsorted_duplicates() {
+        let mut counts = vec![
+            (RegisterViewId(5), 1),
+            (RegisterViewId(1), 1),
+            (RegisterViewId(5), 1),
+            (RegisterViewId(3), 1),
+            (RegisterViewId(1), 1),
+            (RegisterViewId(5), 1),
+        ];
+        compact_view_counts(&mut counts);
+        assert_eq!(
+            counts,
+            vec![
+                (RegisterViewId(1), 2),
+                (RegisterViewId(3), 1),
+                (RegisterViewId(5), 3),
+            ]
+        );
+        assert_eq!(view_count_get(&counts, RegisterViewId(5)), 3);
+        assert_eq!(view_count_get(&counts, RegisterViewId(2)), 0);
     }
 }

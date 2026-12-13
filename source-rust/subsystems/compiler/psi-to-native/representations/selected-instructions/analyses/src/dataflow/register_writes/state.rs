@@ -36,6 +36,12 @@ impl<'homes> HomeIndex<'homes> {
         register: selected_instructions::VirtualRegisterId,
     ) -> Result<&'homes register_homes::VirtualRegisterHome, AllocatedCalleeSavedRequirementError>
     {
+        let dense_index = register.0 as usize;
+        if let Some(home) = self.sorted.get(dense_index)
+            && home.virtual_register == register
+        {
+            return Ok(home);
+        }
         let start = self
             .sorted
             .partition_point(|home| home.virtual_register < register);
@@ -46,6 +52,57 @@ impl<'homes> HomeIndex<'homes> {
                 virtual_register: register,
             }),
         }
+    }
+}
+
+/// Accumulates callee-saved modification witnesses keyed by `RegisterUnitId`
+/// using a stack-resident O(1) dense lookup table for units `< 128` and a
+/// single sort at finalization instead of per-unit sorted-vector shifts.
+pub(crate) struct ModifiedUnitWitnesses {
+    dense_slots: [u16; 128],
+    units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+}
+
+impl ModifiedUnitWitnesses {
+    fn new() -> Self {
+        Self {
+            dense_slots: [u16::MAX; 128],
+            units: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, unit: RegisterUnitId, witness: CalleeSavedModificationWitness) {
+        let raw = unit.0 as usize;
+        if raw < self.dense_slots.len() {
+            let slot = self.dense_slots[raw];
+            if slot != u16::MAX {
+                self.units[slot as usize].1.push(witness);
+                return;
+            }
+            if let Ok(new_slot) = u16::try_from(self.units.len())
+                && new_slot != u16::MAX
+            {
+                self.dense_slots[raw] = new_slot;
+                self.units.push((unit, vec![witness]));
+                return;
+            }
+        }
+        if let Some((_, witnesses)) = self
+            .units
+            .iter_mut()
+            .find(|(existing_unit, _)| *existing_unit == unit)
+        {
+            witnesses.push(witness);
+        } else {
+            self.units.push((unit, vec![witness]));
+        }
+    }
+
+    fn into_sorted_units(mut self) -> Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)> {
+        if self.units.len() > 1 && !self.units.is_sorted_by_key(|(unit, _)| *unit) {
+            self.units.sort_unstable_by_key(|(unit, _)| *unit);
+        }
+        self.units
     }
 }
 
@@ -154,7 +211,7 @@ impl<'model> DirectTraversal<'model> {
         }
         let homes = HomeIndex::new(homes)?;
         self.function_count = add(self.function_count, 1)?;
-        let mut units = Vec::new();
+        let mut units = ModifiedUnitWitnesses::new();
         for block in &function.blocks {
             self.block_count = add(self.block_count, 1)?;
             for instruction in block
@@ -165,7 +222,7 @@ impl<'model> DirectTraversal<'model> {
                 self.scan_instruction(function.machine, block.id, instruction, &homes, &mut units)?;
             }
         }
-        self.finish(function.machine, units);
+        self.finish(function.machine, units.into_sorted_units());
         Ok(())
     }
 
@@ -175,7 +232,7 @@ impl<'model> DirectTraversal<'model> {
         block: SelectedBlockId,
         instruction: &SelectedInstruction,
         homes: &HomeIndex<'_>,
-        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+        units: &mut ModifiedUnitWitnesses,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         self.instruction_count = add(self.instruction_count, 1)?;
         for operand in &instruction.operands {
@@ -229,7 +286,7 @@ impl<'model> DirectTraversal<'model> {
         instruction: selected_instructions::SelectedInstructionId,
         definitions: &[RegisterUnitId],
         clobbers: &[RegisterUnitId],
-        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+        units: &mut ModifiedUnitWitnesses,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         self.scan_units(
             definitions,
@@ -247,24 +304,13 @@ impl<'model> DirectTraversal<'model> {
         &mut self,
         writes: &[RegisterUnitId],
         witness: CalleeSavedModificationWitness,
-        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
+        units: &mut ModifiedUnitWitnesses,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         for &unit in writes {
             self.write_count = add(self.write_count, 1)?;
             if self.is_callee_saved(unit) {
                 self.witness_count = add(self.witness_count, 1)?;
-                if let Some((last_unit, witnesses)) = units.last_mut()
-                    && *last_unit == unit
-                {
-                    witnesses.push(witness);
-                } else if units.last().is_none_or(|(last_unit, _)| *last_unit < unit) {
-                    units.push((unit, vec![witness]));
-                } else {
-                    match units.binary_search_by_key(&unit, |(existing_unit, _)| *existing_unit) {
-                        Ok(unit_index) => units[unit_index].1.push(witness),
-                        Err(insert_index) => units.insert(insert_index, (unit, vec![witness])),
-                    }
-                }
+                units.push(unit, witness);
             }
         }
         Ok(())
@@ -275,4 +321,31 @@ pub(crate) fn add(value: u64, increment: u64) -> Result<u64, AllocatedCalleeSave
     value
         .checked_add(increment)
         .ok_or(AllocatedCalleeSavedRequirementError::WorkOverflow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modified_unit_witnesses_indexes_dense_and_high_units_in_sorted_order() {
+        let mut witnesses = ModifiedUnitWitnesses::new();
+        let make_witness = |id: u32| CalleeSavedModificationWitness::ImplicitClobber {
+            block: SelectedBlockId(0),
+            instruction: selected_instructions::SelectedInstructionId(id),
+        };
+        witnesses.push(RegisterUnitId(200), make_witness(1));
+        witnesses.push(RegisterUnitId(12), make_witness(2));
+        witnesses.push(RegisterUnitId(4), make_witness(3));
+        witnesses.push(RegisterUnitId(12), make_witness(4));
+        witnesses.push(RegisterUnitId(200), make_witness(5));
+        let sorted = witnesses.into_sorted_units();
+        assert_eq!(sorted.len(), 3);
+        assert_eq!(sorted[0].0, RegisterUnitId(4));
+        assert_eq!(sorted[0].1.len(), 1);
+        assert_eq!(sorted[1].0, RegisterUnitId(12));
+        assert_eq!(sorted[1].1.len(), 2);
+        assert_eq!(sorted[2].0, RegisterUnitId(200));
+        assert_eq!(sorted[2].1.len(), 2);
+    }
 }
