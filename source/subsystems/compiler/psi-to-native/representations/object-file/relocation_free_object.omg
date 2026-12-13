@@ -158,7 +158,7 @@ machine check_requirements_and_images(
                             }
                     }
             },
-        _ ->
+        2u8 ->
             match image_addrs.length == 0u64 && fixed_activations_len == 0u64 {
                 true -> ERR_IMAGE_ADDRESSES_MISSING,
                 _ ->
@@ -177,7 +177,8 @@ machine check_requirements_and_images(
                             }
                         }
                     }
-            }
+            },
+        _ -> ERR_NON_CANONICAL_TARGET
     }
 
     machine check_images(
@@ -556,7 +557,7 @@ public machine validate_relocation_free_object(
     requires imports.length <= used_scratch.length
 {
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);
-    match hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {
+    match hdr.arch > 3u8 || hdr.object_format > 4u8 || hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {
         true -> ERR_NON_CANONICAL_TARGET,
         _ ->
             match !|tm|::text_section_name_matches_policy(hdr.arch, hdr.object_format, text_section_name) {

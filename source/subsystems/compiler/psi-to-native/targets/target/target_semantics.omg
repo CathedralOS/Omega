@@ -208,7 +208,7 @@ public machine guarantee_admits_demand(
     bytes: u64,
     alignment: u64
 ) -> bool {
-    transition is_power_of_two_u64(alignment) {
+    transition guarantee.ok && is_power_of_two_u64(alignment) {
         true -> {
             let align_ok: bool = (guarantee.required_alignment % alignment) == 0u64;
             let reserve: u64 = guarantee.admission_reserve_bytes;

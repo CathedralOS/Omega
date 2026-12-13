@@ -673,6 +673,10 @@ machine test_target_semantics(
     require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 32u64));
     require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 0u64));
 
+    // Invalid guarantee (`ok == false`) must never admit even a zero-byte demand.
+    let bad_g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
+    require_true(!bad_g.ok && !|ts|::guarantee_admits_demand(@bad_g, 0u64, 16u64));
+
     mutable t_bytes: |ts|::TargetEntryStackGuarantee = g;
     t_bytes.guaranteed_available_bytes = 131073u64;
     require_true(!|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @t_bytes));
