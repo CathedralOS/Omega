@@ -766,7 +766,7 @@ machine walk_declarations(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    lim: u64,
+    visited: u64,
     did: u64,
     round: u64,
     mode: u8,
@@ -792,8 +792,15 @@ machine walk_declarations(
     reaches |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let in_b: bool = did <= lim && did < |arena|::MAX_DECLS;
-    let step_ok: bool = match did <= lim && did < |arena|::MAX_DECLS {
+    // Lowering a call can append an executable specialization. Follow the
+    // growing declaration table before reusing the source window. Imported
+    // signatures have no body and are skipped by visit_declaration.
+    let in_b: bool = did <= prog.decl_count && did < |arena|::MAX_DECLS;
+    let pass: u64 = match did > visited {
+        true -> 0,
+        _ -> round
+    };
+    let step_ok: bool = match did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true ->
             blocks? visit_declaration(
                 pool,
@@ -807,7 +814,7 @@ machine walk_declarations(
                 pkg_id,
                 fhash,
                 did,
-                round,
+                pass,
                 mode,
                 target,
                 disable_opt,
@@ -842,7 +849,7 @@ machine walk_declarations(
                 fidx,
                 pkg_id,
                 fhash,
-                lim,
+                visited,
                 did + 1,
                 round,
                 mode,
@@ -877,7 +884,7 @@ machine retry_deferred(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    lim: u64,
+    visited: u64,
     round: u64,
     mode: u8,
     target: u8,
@@ -914,7 +921,7 @@ machine retry_deferred(
         fidx,
         pkg_id,
         fhash,
-        lim,
+        visited,
         1,
         round,
         mode,
@@ -935,6 +942,7 @@ machine retry_deferred(
         fp,
         ft
     );
+    let walked_end: u64 = prog.decl_count;
     transition {
         !ok_r && mode != |loader|::STREAM_MODE_SCAN -> false,
         retry.pending_count > 0 && retry.round_passed > 0 && round < 4 ->
@@ -949,7 +957,7 @@ machine retry_deferred(
                 fidx,
                 pkg_id,
                 fhash,
-                lim,
+                walked_end,
                 round + 1,
                 mode,
                 target,
@@ -969,7 +977,7 @@ machine retry_deferred(
                 fp,
                 ft
             ),
-        retry.pending_count > 0 -> (|lr_pol|::flush_pending(src, prog, stats, fidx, lim, 1, retry, mode) && ok_r),
+        retry.pending_count > 0 -> (|lr_pol|::flush_pending(src, prog, stats, fidx, walked_end, 1, retry, mode) && ok_r),
         _ -> ok_r
     }
 }
@@ -1026,7 +1034,7 @@ machine compile_batch_machines(
         fidx,
         pkg_id,
         fhash,
-        orig_decls,
+        0,
         0,
         mode,
         target,
@@ -1046,8 +1054,15 @@ machine compile_batch_machines(
         fp,
         ft
     );
-    |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
-    let term_ok: bool = walked && |chk|::verify_private_termination(prog, cs);
+    // The executable walk drains first. The direct driver can then reuse
+    // these instances and check remaining admissible rows as proof-only.
+    let term_ok: bool = walked && |driver|::check_finite_types(src, prog, prov, @mutable ms.mt, ts, ir, cs) && |chk|::verify_private_termination(prog, cs);
+    match term_ok {
+        true -> {
+            |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
+        },
+        _ -> {}
+    };
     let fl_ok: bool = match term_ok && link.enabled {
         true -> blocks? |lr_pol|::flush_batch_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fk, fp, ft),
         _ -> true
