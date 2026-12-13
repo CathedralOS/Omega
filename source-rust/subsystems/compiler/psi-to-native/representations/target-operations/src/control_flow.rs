@@ -84,9 +84,10 @@ impl TargetControlBlock {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> Option<&terminal_psi::StructuralParameterDeclaration> {
-        self.structural_parameters
-            .iter()
-            .find(|parameter| parameter.place == place)
+        terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &self.structural_parameters,
+            place,
+        )
     }
 }
 
@@ -284,5 +285,82 @@ impl TargetControlSuccessor {
         self.structural_bindings
             .iter()
             .find(|binding| binding.parameter == parameter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::EffectLink;
+    use operation_operands::values::AbstractStructuralBinding;
+    use semantic_vocabulary::PlaceId;
+    use terminal_psi::{
+        StructuralAccess, StructuralArgument, StructuralMultiplicity,
+        StructuralParameterDeclaration,
+    };
+
+    #[test]
+    fn structural_lookups_borrow_the_first_matching_row_from_the_owner() {
+        assert!(MachineId::new(0).is_none());
+        assert!(PlaceId::new(0).is_none());
+        let place = |number| PlaceId::new(number).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        let parameter = |number, position| StructuralParameterDeclaration {
+            place: place(number),
+            position,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let block = TargetControlBlock {
+            block: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: vec![parameter(10, 0), parameter(20, 1), parameter(10, 2)],
+            operations: Vec::new(),
+            terminator: TargetControlTerminator::Return {
+                psi_edge: edge,
+                cleanup_actions: Vec::new(),
+            },
+            terminator_metadata: TargetOperationMetadata {
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 0,
+                },
+                ownership: Vec::new(),
+            },
+        };
+        let binding = |parameter, source| AbstractStructuralBinding {
+            parameter: place(parameter),
+            argument: StructuralArgument {
+                place: place(source),
+                path: Vec::new(),
+                access: StructuralAccess::SharedBorrow,
+            },
+        };
+        let successor = TargetControlSuccessor {
+            psi_edge: edge,
+            target: block.block,
+            bindings: Vec::new(),
+            structural_bindings: vec![binding(10, 100), binding(20, 200), binding(10, 300)],
+            structural_indices: Vec::new(),
+            work: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+        for (number, index) in [(10, 0), (20, 1)] {
+            assert_eq!(
+                block.structural_parameter(place(number)),
+                Some(&block.structural_parameters[index])
+            );
+            assert_eq!(
+                successor.structural_binding(place(number)),
+                Some(&successor.structural_bindings[index])
+            );
+        }
+        assert!(block.structural_parameter(place(30)).is_none());
+        assert!(successor.structural_binding(place(30)).is_none());
     }
 }

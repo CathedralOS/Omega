@@ -88,16 +88,11 @@ public data TargetControlBlock [copy] {
 
 public data TargetFunctionDesc [copy] {
     machine_id: u64;
-    has_attachment: bool;
+    // Zero is the absent structural type, matching Rust's Option<StructuralTypeId>.
     attachment: u64;
     entry_block: u64;
     block_start: u64;
     block_len: u64;
-}
-
-public data LookupIndex [copy] {
-    found: bool;
-    index: u64;
 }
 
 // Mirrors `TargetStructuralCaseSource::place`.
@@ -130,76 +125,74 @@ public machine case_source_layout(
     }
 }
 
-// Mirrors `TargetControlBlock::structural_parameter`.
-public machine find_structural_parameter(
+// Structural lookups return one-based handles into the supplied pool.
+// Zero means the requested identity or span was invalid or absent.
+// Mirrors TargetControlBlock::structural_parameter.
+public machine structural_parameter(
     block: TargetControlBlock,
-    params: @[StructuralParameterDesc],
+    parameters: @[StructuralParameterDesc],
     place: u64
-) -> LookupIndex {
-    transition block.struct_param_start > params.length {
-        true -> LookupIndex { found: false, index: 0u64 },
-        _ -> {
-            transition block.struct_param_len > params.length - block.struct_param_start {
-                true -> LookupIndex { found: false, index: 0u64 },
-                _ -> scan(params, block.struct_param_start, block.struct_param_start + block.struct_param_len, place)
-            }
-        }
+) -> u64
+    ensures result <= parameters.length
+{
+    let start: u64 = block.struct_param_start;
+    let count: u64 = block.struct_param_len;
+    transition {
+        place == 0u64 || block.block == 0u64 -> 0u64,
+        start > parameters.length || count > parameters.length - start -> 0u64,
+        _ -> scan(parameters, start, start + count, place)
     }
 
     machine scan(
-        params: @[StructuralParameterDesc],
-        i: u64,
+        parameters: @[StructuralParameterDesc],
+        index: u64,
         end: u64,
         place: u64
-    ) -> LookupIndex
-        requires i <= end && end <= params.length
-        terminates by end - i
+    ) -> u64
+        requires index <= end && end <= parameters.length
+        ensures result <= end && result <= parameters.length
+        terminates by end - index
     {
-        transition i < end {
-            true -> {
-                transition params[i].place == place {
-                    true -> LookupIndex { found: true, index: i },
-                    _ -> scan(params, i + 1u64, end, place)
-                }
-            },
-            _ -> LookupIndex { found: false, index: 0u64 }
+        transition {
+            index == end -> 0u64,
+            parameters[index].place != place -> scan(parameters, index + 1u64, end, place),
+            parameters[index].structural_type == 0u64 -> 0u64,
+            _ -> index + 1u64
         }
     }
 }
 
-// Mirrors `TargetControlSuccessor::structural_binding`.
-public machine find_structural_binding(
-    succ: TargetControlSuccessor,
+// Mirrors TargetControlSuccessor::structural_binding.
+public machine structural_binding(
+    successor: TargetControlSuccessor,
     bindings: @[StructuralBindingDesc],
     parameter: u64
-) -> LookupIndex {
-    transition succ.binding_start > bindings.length {
-        true -> LookupIndex { found: false, index: 0u64 },
-        _ -> {
-            transition succ.binding_len > bindings.length - succ.binding_start {
-                true -> LookupIndex { found: false, index: 0u64 },
-                _ -> scan(bindings, succ.binding_start, succ.binding_start + succ.binding_len, parameter)
-            }
-        }
+) -> u64
+    ensures result <= bindings.length
+{
+    let start: u64 = successor.binding_start;
+    let count: u64 = successor.binding_len;
+    transition {
+        parameter == 0u64 || successor.target == 0u64 || successor.psi_edge == 0u64 -> 0u64,
+        start > bindings.length || count > bindings.length - start -> 0u64,
+        _ -> scan(bindings, start, start + count, parameter)
     }
 
     machine scan(
         bindings: @[StructuralBindingDesc],
-        i: u64,
+        index: u64,
         end: u64,
         parameter: u64
-    ) -> LookupIndex
-        requires i <= end && end <= bindings.length
-        terminates by end - i
+    ) -> u64
+        requires index <= end && end <= bindings.length
+        ensures result <= end && result <= bindings.length
+        terminates by end - index
     {
-        transition i < end {
-            true -> {
-                transition bindings[i].parameter == parameter {
-                    true -> LookupIndex { found: true, index: i },
-                    _ -> scan(bindings, i + 1u64, end, parameter)
-                }
-            },
-            _ -> LookupIndex { found: false, index: 0u64 }
+        transition {
+            index == end -> 0u64,
+            bindings[index].parameter != parameter -> scan(bindings, index + 1u64, end, parameter),
+            bindings[index].source_place == 0u64 -> 0u64,
+            _ -> index + 1u64
         }
     }
 }
