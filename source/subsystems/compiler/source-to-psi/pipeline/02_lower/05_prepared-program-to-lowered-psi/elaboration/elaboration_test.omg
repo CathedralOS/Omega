@@ -15,8 +15,7 @@ machine require_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -408,10 +407,129 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
         completes_normally: false,
         fixed_inputs: false
     };
-    mutable rows: [|prg|::CalleeSummaryRow; 4] = [zero, zero, zero, zero];
+    mutable rows: [|prg|::CalleeSummaryRow; 48] = [
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero,
+        zero
+    ];
+    let e: u64 = |prg|::SUMMARY_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |prg|::CalleeSummaryTable = |prg|::new_callee_summary_table();
+
     let r0: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
         @mutable rows[..],
-        0u64,
+        @mutable slots[..],
         |prg|::CalleeSummaryRow {
             key: 2u64,
             present: true,
@@ -419,10 +537,11 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
             fixed_inputs: true
         }
     );
-    require_true(r0.path_kind == |prg|::SUMMARY_INSERT_APPENDED_TAIL && r0.new_count == 1u64);
+    require_true(r0.path_kind == |prg|::SUMMARY_INSERT_INLINE_APPENDED && r0.new_count == 1u64);
     let r1: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
         @mutable rows[..],
-        r0.new_count,
+        @mutable slots[..],
         |prg|::CalleeSummaryRow {
             key: 5u64,
             present: true,
@@ -430,11 +549,12 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
             fixed_inputs: true
         }
     );
-    require_true(r1.path_kind == |prg|::SUMMARY_INSERT_APPENDED_TAIL && r1.new_count == 2u64);
-    // Tail merge downgrades fixed_inputs while preserving present=true.
+    require_true(r1.path_kind == |prg|::SUMMARY_INSERT_INLINE_APPENDED && r1.new_count == 2u64);
+    // Inline merge downgrades fixed_inputs while preserving present=true.
     let r2: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
         @mutable rows[..],
-        r1.new_count,
+        @mutable slots[..],
         |prg|::CalleeSummaryRow {
             key: 5u64,
             present: true,
@@ -442,12 +562,14 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
             fixed_inputs: false
         }
     );
-    require_true(r2.path_kind == |prg|::SUMMARY_INSERT_MERGED_TAIL && r2.new_count == 2u64);
-    require_true(rows[1u64].present && !rows[1u64].fixed_inputs);
-    // Out-of-order insert + block.
+    require_true(r2.path_kind == |prg|::SUMMARY_INSERT_INLINE_MERGED && r2.new_count == 2u64);
+    let hit_five: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 5u64);
+    require_true(hit_five.found && hit_five.present && !hit_five.fixed_inputs);
+    // Out-of-order insert + block while inline.
     let r3: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
         @mutable rows[..],
-        r2.new_count,
+        @mutable slots[..],
         |prg|::CalleeSummaryRow {
             key: 3u64,
             present: true,
@@ -455,10 +577,11 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
             fixed_inputs: true
         }
     );
-    require_true(r3.path_kind == |prg|::SUMMARY_INSERT_BINARY && r3.new_count == 3u64);
+    require_true(r3.path_kind == |prg|::SUMMARY_INSERT_INLINE_APPENDED && r3.new_count == 3u64);
     let r4: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
         @mutable rows[..],
-        r3.new_count,
+        @mutable slots[..],
         |prg|::CalleeSummaryRow {
             key: 3u64,
             present: false,
@@ -466,5 +589,89 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
             fixed_inputs: false
         }
     );
-    require_true(r4.path_kind == |prg|::SUMMARY_INSERT_BINARY && !rows[1u64].present);
+    require_true(r4.path_kind == |prg|::SUMMARY_INSERT_INLINE_MERGED && !table.using_open_slots);
+    let hit_three: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 3u64);
+    require_true(hit_three.found && !hit_three.present);
+
+    // Spill past 16 rows in reverse order and verify open-addressed merge/block/lookup.
+    _ = insert_reverse_callee_summaries_step(30u64, @mutable table, @mutable rows[..], @mutable slots[..]);
+    require_true(table.using_open_slots && table.row_count == 33u64);
+
+    let r_open_merge: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
+        @mutable rows[..],
+        @mutable slots[..],
+        |prg|::CalleeSummaryRow {
+            key: 25u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: false
+        }
+    );
+    require_true(r_open_merge.path_kind == |prg|::SUMMARY_INSERT_OPEN_MERGED && table.row_count == 33u64);
+    let r_open_block: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
+        @mutable rows[..],
+        @mutable slots[..],
+        |prg|::CalleeSummaryRow {
+            key: 26u64,
+            present: false,
+            completes_normally: false,
+            fixed_inputs: false
+        }
+    );
+    require_true(r_open_block.path_kind == |prg|::SUMMARY_INSERT_OPEN_MERGED);
+    let r_open_new: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable table,
+        @mutable rows[..],
+        @mutable slots[..],
+        |prg|::CalleeSummaryRow {
+            key: 120u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: true
+        }
+    );
+    require_true(r_open_new.path_kind == |prg|::SUMMARY_INSERT_OPEN_APPENDED && table.row_count == 34u64);
+
+    let hit_two: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 2u64);
+    let hit_25: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 25u64);
+    let hit_26: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 26u64);
+    let hit_120: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 120u64);
+    let hit_missing: |prg|::CalleeSummaryLookup = |prg|::lookup_callee_summary_row(table, @rows[..], @slots[..], 999u64);
+    require_true(hit_two.found && hit_two.present && hit_two.fixed_inputs);
+    require_true(hit_25.found && hit_25.present && !hit_25.fixed_inputs);
+    require_true(hit_26.found && !hit_26.present);
+    require_true(hit_120.found && hit_120.present && hit_120.fixed_inputs);
+    require_true(!hit_missing.found);
+}
+
+machine insert_reverse_callee_summaries_step(
+    remaining: u64,
+    table: @mutable |prg|::CalleeSummaryTable,
+    rows: @mutable [|prg|::CalleeSummaryRow],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let summary_key: u64 = remaining + 9u64;
+            _ = |prg|::insert_callee_summary_row(
+                table,
+                rows,
+                slots,
+                |prg|::CalleeSummaryRow {
+                    key: summary_key,
+                    present: true,
+                    completes_normally: true,
+                    fixed_inputs: true
+                }
+            );
+            insert_reverse_callee_summaries_step(remaining - 1u64, table, rows, slots)
+        }
+    }
 }
