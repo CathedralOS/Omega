@@ -97,18 +97,18 @@ public data CallerSiteEligibilityInput [copy] {
 }
 
 public data MultiPredJoinInput [copy] {
-    is_entry_block: bool;
     pred_count: u64;
-    block_in_cycle: bool;
     callee_inst_count: u64;
     callee_block_count: u64;
-    has_case_payload: bool;
-    has_frame_load_store_rows: bool;
     copy_class_id: u64;
     param_count: u64;
     param_classes: [u64; 8];
-    param_can_copy: [bool; 8];
     remaining_slot_budget: u64;
+    is_entry_block: bool;
+    block_in_cycle: bool;
+    has_case_payload: bool;
+    has_frame_load_store_rows: bool;
+    param_can_copy: [bool; 8];
 }
 
 public data MultiPredJoinDecision [copy] {
@@ -137,27 +137,27 @@ public data DemotedTailCallResult [copy] {
 
 public data InlineSafetyInstructionInput [copy] {
     frame_slot_kind: u64;
-    slot_present_in_map: bool;
-    allows_incoming: bool;
     incoming_abi_stack_byte_offset: u64;
     incoming_byte_offset: u64;
+    image_ref_kind: u64;
+    slot_present_in_map: bool;
+    allows_incoming: bool;
     is_dedicated_local: bool;
     is_normalized_foreign_call: bool;
-    image_ref_kind: u64;
 }
 
 public data CopyEnvCaps [copy] {
     gp_copy_class: u64;
-    has_f32_bits_pair: bool;
     f32_class: u64;
-    has_f64_bits_pair: bool;
     f64_class: u64;
-    has_copy_128: bool;
     copy_128_class: u64;
-    has_copy_256: bool;
     copy_256_class: u64;
-    has_copy_512: bool;
     copy_512_class: u64;
+    has_f32_bits_pair: bool;
+    has_f64_bits_pair: bool;
+    has_copy_128: bool;
+    has_copy_256: bool;
+    has_copy_512: bool;
 }
 
 // =========================================================================
@@ -551,8 +551,7 @@ public machine compute_callee_cycles_csr(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 counts[block_index] = 0u64;
                 zero_counts(block_count, counts, block_index + 1u64)
@@ -588,8 +587,7 @@ public machine compute_callee_cycles_csr(
                             true -> {
                                 pred_counts_out[dst_block] = current_count + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         match dst_block == src_block {
                             true -> self_loop_mask | (1u64 << src_block),

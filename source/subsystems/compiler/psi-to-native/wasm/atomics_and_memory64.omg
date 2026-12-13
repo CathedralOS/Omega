@@ -146,10 +146,10 @@ public data AtomicsCapabilities [copy] {
 }
 
 public data Memory64Config [copy] {
-    is_memory64: bool;
     initial_pages: u64;
-    has_maximum_pages: bool;
     maximum_pages: u64;
+    is_memory64: bool;
+    has_maximum_pages: bool;
 }
 
 public data PassiveSegmentDescriptor [copy] {

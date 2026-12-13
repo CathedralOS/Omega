@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -304,4 +303,113 @@ public machine test_flat_sorted_runs_and_single_boundary_fast_path()
     require_ok(sorted_count == 2u64);
     require_ok(sorted_out[0u64].has_shared_exit && sorted_out[0u64].member_count == 2u64 && sorted_out[0u64].exit_source_block == 1u32);
     require_ok(!sorted_out[1u64].has_shared_exit && sorted_out[1u64].member_count == 1u64);
+}
+
+public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinations()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+{
+    // Interleaved unsorted groups: Group C (vreg 9, shared exit), Group A (vreg 1, mismatched exits),
+    // Group B (vreg 5, single), Group C (vreg 9, shared exit), Group A (vreg 1, mismatched exits).
+    // Must preserve first-appearance order: [Group C (1 shared, count 2), Group A (2 individual), Group B (1 individual)].
+    let c0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 9u32,
+        source_segment: 0u32,
+        source_domain: 30u32,
+        from_view: 1u16,
+        dest_segment: 1u32,
+        dest_domain: 31u32,
+        block_id: 2u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 7u32,
+        connector_terminator: 70u32,
+        site_instruction: 90u32,
+        site_operand: 1u16
+    };
+    let a0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 2u32,
+        dest_domain: 11u32,
+        block_id: 3u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 1u32,
+        connector_terminator: 50u32,
+        site_instruction: 10u32,
+        site_operand: 0u16
+    };
+    let b0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 5u32,
+        source_segment: 0u32,
+        source_domain: 20u32,
+        from_view: 3u16,
+        dest_segment: 3u32,
+        dest_domain: 21u32,
+        block_id: 4u32,
+        to_view: 4u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 50u32,
+        site_operand: 2u16
+    };
+    let c1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 9u32,
+        source_segment: 0u32,
+        source_domain: 30u32,
+        from_view: 1u16,
+        dest_segment: 4u32,
+        dest_domain: 32u32,
+        block_id: 5u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 7u32,
+        connector_terminator: 70u32,
+        site_instruction: 40u32,
+        site_operand: 0u16
+    };
+    let a1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 5u32,
+        dest_domain: 12u32,
+        block_id: 6u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 2u32,
+        connector_terminator: 50u32,
+        site_instruction: 20u32,
+        site_operand: 0u16
+    };
+    let interleaved: [|fvc|::AuthenticatedBoundary; 5] = [c0, a0, b0, c1, a1];
+    let zero_summary: |fvc|::CopyEmissionSummary = |fvc|::CopyEmissionSummary {
+        member_count: 0u64,
+        has_shared_exit: false,
+        exit_source_block: 0u32,
+        exit_terminator: 0u32
+    };
+    mutable out: [|fvc|::CopyEmissionSummary; 5] = [
+        zero_summary,
+        zero_summary,
+        zero_summary,
+        zero_summary,
+        zero_summary
+    ];
+    let emitted: u64 = |fvc|::plan_copy_emissions(@interleaved[..], @mutable out[..]);
+    require_ok(emitted == 4u64);
+    require_ok(out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 7u32 && out[0u64].exit_terminator == 70u32);
+    require_ok(!out[1u64].has_shared_exit && out[1u64].member_count == 1u64);
+    require_ok(!out[2u64].has_shared_exit && out[2u64].member_count == 1u64);
+    require_ok(!out[3u64].has_shared_exit && out[3u64].member_count == 1u64);
+
+    // Unsorted distinct destinations must pass; unsorted duplicate must fail.
+    require_ok(|fvc|::destinations_are_canonical(@interleaved[..]));
+    let with_dup: [|fvc|::AuthenticatedBoundary; 4] = [c0, a0, b0, a0];
+    require_ok(!|fvc|::destinations_are_canonical(@with_dup[..]));
 }

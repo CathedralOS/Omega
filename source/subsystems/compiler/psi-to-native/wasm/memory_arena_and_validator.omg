@@ -24,16 +24,16 @@ public const COMP_IMP_AMBIENT: u8 = 1u8;
 public const COMP_IMP_MISSING: u8 = 2u8;
 
 public data WasmMemoryLayout [copy] {
-    is_memory64: bool;
-    is_shared: bool;
     data_start: u64;
     data_end: u64;
     stack_limit: u64;
     stack_base: u64;
     heap_base: u64;
     initial_pages: u64;
-    has_max_pages: bool;
     max_pages: u64;
+    is_memory64: bool;
+    is_shared: bool;
+    has_max_pages: bool;
 }
 
 public data StaticBlobEntry [copy] {

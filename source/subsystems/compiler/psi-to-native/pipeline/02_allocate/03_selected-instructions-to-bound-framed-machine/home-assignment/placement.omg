@@ -71,8 +71,7 @@ machine fill_tree_empty(
             tree[idx] = PACKED_EMPTY;
             fill_tree_empty(tree, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -90,8 +89,7 @@ machine copy_leaves_loop(
             tree[base + idx] = keys[idx];
             copy_leaves_loop(keys, base, idx + 1u64, tree)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -110,13 +108,11 @@ machine build_internal_nodes_loop(
                 true -> {
                     tree[idx] = u64_min(tree[left_idx], tree[right_idx]);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             build_internal_nodes_loop(idx - 1u64, tree)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -147,20 +143,17 @@ machine sift_up_loop(
                 true -> {
                     let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
                     match tree[idx] == winner {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             tree[idx] = winner;
                             sift_up_loop(idx >> 1u64, tree, depth - 1u64)
                         }
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -192,13 +185,11 @@ machine sift_up_increased_loop(
             match idx < tree.length && left_idx < tree.length && right_idx < tree.length {
                 true -> {
                     match tree[idx] != old_key {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
                             match tree[idx] == winner {
-                                true -> {
-                                },
+                                true -> {},
                                 _ -> {
                                     tree[idx] = winner;
                                     sift_up_increased_loop(idx >> 1u64, old_key, tree, depth - 1u64)
@@ -207,12 +198,10 @@ machine sift_up_increased_loop(
                         }
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -258,8 +247,8 @@ public machine tree_pop_first(
 
 public data DomainSpec [copy] {
     viable_mask: u64;
-    first_point: u32;
     conflict_mask: u64;
+    first_point: u32;
     affinity_partner: u32;
 }
 
@@ -441,13 +430,11 @@ machine update_neighbors_loop(
                         }
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             update_neighbors_loop(domain_count, base, conflict_mask, view_bit, specs, active, viable_masks, degrees, tree, scan + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -481,8 +468,7 @@ machine init_domains_loop(
             homes[idx] = VIEW_NONE;
             init_domains_loop(specs, idx + 1u64, active, viable_masks, degrees, init_keys, homes)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

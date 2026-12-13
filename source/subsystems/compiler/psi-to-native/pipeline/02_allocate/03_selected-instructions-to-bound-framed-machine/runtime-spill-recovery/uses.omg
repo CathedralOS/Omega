@@ -17,9 +17,9 @@ public const ROLE_WRITE_PLACE: u8 = 2u8;
 
 public data MemoryAccessRow [copy] {
     instruction_id: u32;
-    has_operation_origin: bool;
     operation_id: u32;
     place_id: u32;
+    has_operation_origin: bool;
     role: u8;
 }
 
