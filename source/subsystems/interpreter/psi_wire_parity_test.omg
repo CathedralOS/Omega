@@ -2533,3 +2533,102 @@ machine link_psi_packages_sorted_and_unsorted_exports(
     require_true(unsorted_rc == 0 && unsorted_view.len == 32);
     require_true(unsorted_out[17] == 243 && unsorted_out[22] == 230 && unsorted_out[27] == 229);
 }
+
+// A FieldInfo descriptor carries its stable number in the third word. A write
+// to the following local must leave that word intact, including a real tag 0.
+machine reflected_field_number_survives_neighbor_write(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    checks: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    check_number(program, terminal, checks, module, state, 51, 0);
+    check_number(program, terminal, checks, module, state, 0, 51);
+    machine check_number(
+        program: @mutable |pops|::ProgramArena,
+        terminal: @mutable |psi|::TerminalMachine,
+        checks: @mutable |cst|::CheckState,
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        number: u64,
+        neighbor_value: u64
+    )
+        crashes? Trap
+    {
+        reset_clean(program, terminal, checks, module, 1, |psi|::TY_U64);
+        let descriptor: u64 = claim_test_place(terminal, |psi|::TY_FIELD_INFO, 24);
+        let neighbor: u64 = claim_test_place(terminal, |psi|::TY_U64, 8);
+        let tag: u64 = add_c(terminal, |psi|::TY_U64, number);
+        let overwrite: u64 = add_c(terminal, |psi|::TY_U64, neighbor_value);
+        _ = |psi|::push_inst(
+            terminal,
+            |psi|::Inst {
+                op: |psi|::OP_FIELD_WRITE,
+                type_id: |psi|::TY_U64,
+                dst: descriptor,
+                arg0: tag,
+                arg1: 3,
+                imm: 16,
+                src_tok: 0
+            },
+            0
+        );
+        _ = |psi|::push_inst(
+            terminal,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_U64,
+                dst: neighbor,
+                arg0: overwrite,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
+        let observed: u64 = add_v(terminal, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+        _ = |psi|::push_inst(
+            terminal,
+            |psi|::Inst {
+                op: |psi|::OP_FIELD_READ,
+                type_id: |psi|::TY_U64,
+                dst: observed,
+                arg0: descriptor,
+                arg1: 3,
+                imm: 16,
+                src_tok: 0
+            },
+            0
+        );
+        let last: u64 = |psi|::push_inst(
+            terminal,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: |psi|::TY_U64,
+                dst: 0,
+                arg0: observed,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
+        _ = |psi|::push_block(terminal, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+        module.entry_machine_id = 1;
+        require_true(|evidence|::bind_local(program, terminal, @mutable checks.local_progress));
+        require_true(|psi_wire|::append_checked_ir_to_psi(program, terminal, checks, module));
+        program.ok = true;
+        require_true(|psi_wire|::prepare_execution(program, module));
+        let direct: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        require_true(direct.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && direct.exit_code == number);
+        mutable wire: |pw_cod|::PsiBuffer;
+        require_true(|psi_wire|::encode_psi_module(program, module, @mutable wire));
+        require_true(|psi_wire|::decode_psi_module(@mutable wire, |pw_cod|::PSI_MAX_BYTES, module));
+        let restored: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        require_true(restored.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && restored.exit_code == number);
+    }
+}
