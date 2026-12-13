@@ -1,0 +1,6 @@
+use values.omg;
+public boundary trait Execution {
+    machine open_image(session: @mutable |values|::Session, locator: @|values|::Locator) -> u64
+        reaches none
+        terminates?;
+}

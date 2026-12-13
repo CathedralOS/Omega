@@ -165,6 +165,18 @@ machine OmegaScalarCompiler::check_ordinary_trait(@mutable self, source: @[u8], 
     machine unsupported() { self.record_incomplete(4, item.keyword.start); return 0; }
 }
 
+// The syntax table retains the question mark in the clause member span.
+// A bare termination clause is retired. Absence promises termination.
+machine OmegaScalarCompiler::optional_termination(@mutable self, source: @[u8], row: OmegaMachineClauseSyntax) -> i32 {
+    transition row.member_count {
+        1 -> marker(self.parser.members[row.first_member])
+        _ -> return 0
+    }
+    machine marker(span: OmegaRelativeSpan) {
+        return (span.end > span.start) && (span.end <= source.len) && (source[span.end - 1] == '?');
+    }
+}
+
 machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
     transition true { true -> clauses(first, 0) }
     machine clauses(index: i32, flags: i32) {
@@ -176,7 +188,13 @@ machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], f
     machine clause(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
-            OmegaMachineClauseKind::EventualTermination -> add(index, flags, 2)
+            OmegaMachineClauseKind::EventualTermination -> termination(index, flags, row)
+            _ -> return -1
+        }
+    }
+    machine termination(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition self.optional_termination(source, row) {
+            1 -> add(index, flags, 2)
             _ -> return -1
         }
     }

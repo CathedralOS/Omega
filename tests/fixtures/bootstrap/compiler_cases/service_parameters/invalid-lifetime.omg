@@ -1,0 +1,16 @@
+public data Session { handle: u64; }
+public data Locator { id: u64; }
+public boundary trait External {}
+public boundary trait Execution {
+    machine supported() -> bool reaches none;
+    machine open_image(session: @mutable Session, index: u64, locator: @'a Locator) -> u64
+        reaches External
+        terminates?;
+    machine invoke(session: @mutable Session, request: @mutable Locator) -> bool
+        reaches External
+        terminates?;
+    machine finish(session: @mutable Session)
+        reaches External
+        terminates?;
+}
+machine main() -> u8 { 42 }

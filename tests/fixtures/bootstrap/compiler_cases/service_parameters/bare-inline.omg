@@ -1,0 +1,10 @@
+trait Counter { machine next(stop: bool) -> u8 terminates?; }
+Worker satisfies Counter {
+    machine next(stop: bool) -> u8 terminates {
+        transition stop {
+            true -> 42,
+            _ -> Worker::next(true)
+        }
+    }
+}
+machine main() -> u8 terminates? { Worker::next(false) }

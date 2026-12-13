@@ -3736,7 +3736,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_termination_clause() {
-        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) || (self.in_implementation == 1) {
+        // An inline implementation owns an executable state. Retain its
+        // divergence flag or ranking witness just as for a free machine.
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> requirement_termination_clause()
             _ -> begin_private_termination_clause()
         }
