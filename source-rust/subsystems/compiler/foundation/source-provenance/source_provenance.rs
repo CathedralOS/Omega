@@ -295,16 +295,9 @@ pub fn toolchain_owned_identity_digest(
             && !matches!(component, "." | "..")
             && !component.contains(['/', '\\'])
     };
-    if !canonical_component(namespace)
-        || relative_path.is_empty()
-        || relative_path
-            .iter()
-            .any(|component| !canonical_component(component))
-    {
+    if !canonical_component(namespace) || relative_path.is_empty() {
         return Err("toolchain-owned source has a noncanonical namespace or relative path");
     }
-    let byte_count = u64::try_from(source.len()).map_err(|_| "source byte length exceeds u64")?;
-    let content_digest = source_content_digest(source);
     let mut entry_len: usize = 1 // kind = ToolchainOwned (3)
         + 1 // package = None (0)
         + 1 // namespace = Some (1)
@@ -313,8 +306,13 @@ pub fn toolchain_owned_identity_digest(
         + 8 // byte_count
         + 8 + 32; // content_digest
     for component in &relative_path {
+        if !canonical_component(component) {
+            return Err("toolchain-owned source has a noncanonical namespace or relative path");
+        }
         entry_len += 8 + component.len();
     }
+    let byte_count = u64::try_from(source.len()).map_err(|_| "source byte length exceeds u64")?;
+    let content_digest = source_content_digest(source);
     let mut digest = wire::crypto::blake3::Hasher::new();
     digest.update(b"OMEGA-PACKAGE-REVIEW-TOOLCHAIN-SOURCE\0");
     digest.update(
