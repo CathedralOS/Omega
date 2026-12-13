@@ -15,6 +15,30 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_quotient.
 // runtime constants before the machine reaches the checker.
 public const PENDING_LAYOUT_CONSTANT: u8 = 255;
 
+// The input itself is a stable snapshot for a direct read of an
+// immutable by-value record. Use the same test at argument evaluation
+// and when resolving a field of the substituted argument.
+public machine record_input_place(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    ty: u16
+) -> u64 {
+    let definition: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
+    transition definition > 0 && definition <= ir.inst_count && definition < |psi|::MAX_INSTS && |llfp|::available_to_clause(ir, definition) {
+        true -> {
+            let read: |psi|::Inst = ir.insts[definition];
+            let pid: u64 = read.arg0;
+            transition read.op == |psi|::OP_READ && read.dst == value && read.type_id == ty && |psi|::is_data_type(ty) && pid > 0 && pid <= ir.place_count
+                    && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == ty && ir.places[pid].copy_kind == |arena|::COPY_COPY
+                    && ir.places[pid].mutable_flag == 0 && (ir.place_flags[pid] & (|psi|::PLACE_ERASED | |psi|::PLACE_COLLAPSE_SLOTS)) == 0 {
+                true -> pid,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 // A substituted clause belongs to its declaration, even when the caller and
 // the active source file are different.
 public machine contract_file(
@@ -2310,8 +2334,13 @@ machine lower_contract_plain_leaf(
                 true -> 1,
                 _ -> |llfp|::count_data_leaves(src, prog, did)
             };
-            let prev_pid: u64 = match ir.erased_mode != 0 {
-                true -> find_existing_spill(ir, rv, rty, fc, ir.inst_count),
+            let input: u64 = match ir.erased_mode != 0 && !is_sum {
+                true -> record_input_place(ir, rv, rty),
+                _ -> 0
+            };
+            let prev_pid: u64 = match {
+                input > 0 && input < |psi|::MAX_PLACES && ir.places[input].field_count == fc -> input,
+                ir.erased_mode != 0 -> find_existing_spill(ir, rv, rty, fc, ir.inst_count),
                 _ -> 0
             };
             transition prev_pid > 0 {

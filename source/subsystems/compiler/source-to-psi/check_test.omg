@@ -5257,6 +5257,30 @@ machine check_arrays_and_borrows(
     require_true(test_check_arrays_and_borrows(ts, prog, mono, ir, cs));
 }
 
+machine check_contract_record_inputs(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Each arm used to reserve 21 more field slots for the same inputs.
+    let repeated: @[u8] = "data R [copy] { dst:u64; a:u64; b:u64; c:u64; d:u64; e:u64; f:u64; } machine g(a:R,b:R,c:R)->bool requires a.dst < 1024 { true } machine f(a:R,b:R,c:R,x:u64)->bool requires a.dst < 1024 { transition x { 1 -> g(a,b,c), 2 -> g(a,b,c), 3 -> g(a,b,c), 4 -> g(a,b,c), 5 -> g(a,b,c), 6 -> g(a,b,c), 7 -> g(a,b,c), _ -> false } } machine main() {}";
+    require_true(compile_and_check_mono(repeated, ts, prog, mono, ir, cs));
+    let safe_case: @[u8] = "data R [copy] { v:u64; w:u64; a:u64; b:u64; } machine bump(r:@mutable R)->u64 { r.v=9; 0 } machine accept(r:R,n:u64)->bool requires r.v < 4 { true } machine f(r:R)->bool { mutable x:R=R {v:1,..}; accept(x,bump(@mutable x)) } machine main() {}";
+    require_true(compile_and_check_mono(safe_case, ts, prog, mono, ir, cs));
+    let bad_case: @[u8] = "data R [copy] { v:u64; w:u64; a:u64; b:u64; } machine reset(r:@mutable R)->u64 { r.v=1; 0 } machine accept(r:R,n:u64)->bool requires r.v < 4 { true } machine f(r:R)->bool { mutable x:R=R {v:5,..}; accept(x,reset(@mutable x)) } machine main() {}";
+    require_true(!compile_and_check_mono(bad_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let reversed_case: @[u8] = "data R [copy] { v:u64; w:u64; a:u64; b:u64; } machine accept(r:R,n:u64)->bool requires r.v < 4 { true } machine f(r:R)->bool requires r.w < 4 { accept(r,0) } machine main() {}";
+    require_true(!compile_and_check_mono(reversed_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unproven_case: @[u8] = "data R [copy] { v:u64; w:u64; a:u64; b:u64; } machine accept(r:R,n:u64)->bool requires r.v < 4 { true } machine f(r:R)->bool { accept(r,0) } machine main() {}";
+    require_true(!compile_and_check_mono(unproven_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_record_caller(
     source: @[u8],
     tokens: @mutable |lex|::TokenStream,
