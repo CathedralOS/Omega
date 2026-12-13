@@ -1,0 +1,2 @@
+trait Start { machine main() -> u8; }
+Owner satisfies Start { machine main() -> u8 { 9 } }

@@ -1,0 +1,18 @@
+public data Queue { count: u64; }
+public data Batch { count: u64; }
+public trait Executor {
+    machine execute(q: @mutable Queue, batch: @Batch) -> u64 terminates?;
+}
+
+public Sequential satisfies Executor {
+    machine execute(q: @mutable Queue, batch: @Batch) -> u64 terminates? {
+        transition batch.count == 42 {
+            true -> do_seq(q, batch),
+            _ -> 0
+        }
+        machine do_seq(q: @mutable Queue, batch: @Batch) -> u64 terminates? {
+            q.count = true;
+            batch.count
+        }
+    }
+}

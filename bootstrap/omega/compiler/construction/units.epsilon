@@ -93,6 +93,9 @@ data OmegaConstructionDirectory {
     arrays: [OmegaConstructionArray; 73728];
     element_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 4096];
+    member_traits: [i32; 4096];
+    member_slots: [i32; 4096];
+    pooled_inline_count: i32;
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
     data_lifetime_counts: [i32; 4096];
@@ -174,9 +177,15 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         parser.parse_unit_set(source, 0, preflight);
         self.parser = parser;
         transition self.parser.status {
+            OmegaParserStatus::Complete -> members()
             OmegaParserStatus::ResourceFailure -> retry_multi_unit()
             _ -> return
         }
+    }
+    machine members() {
+        let free_count: i32 = self.parser.machine_count;
+        self.collect_ordinary_members(source, 0, 0, 0, 0);
+        self.construction.pooled_inline_count = self.parser.machine_count - free_count;
     }
     machine retry_multi_unit() {
         transition self.parser.sources.unit_count > 1 {
@@ -191,6 +200,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.release_unit_syntax();
     self.construction.pooled_expressions = 0;
     self.construction.pooled_members = 0;
+    self.construction.pooled_inline_count = 0;
     self.construction.active = 0;
     self.construction.prefix_import_count = 0;
     self.construction.prefix_member_count = 0;
@@ -271,6 +281,10 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition true { true -> units(unit + 1, 0) }
     }
     machine index_unit(unit: i32, eligible: i32) {
+        // Every supported subject block adds one machine for its existing
+        // implementation root. Any uncollected block still fails the root sum.
+        self.collect_ordinary_members(source, self.construction.total.machine_count,
+            self.construction.total.implementation_count, 0, 0);
         self.construction.pooled_expressions = self.construction.pooled_expressions + self.parser.expression_count;
         self.construction.pooled_members = self.construction.pooled_members + self.parser.member_count;
         self.retain_import_prefix(unit);
@@ -707,7 +721,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine entry_name(index: i32, name: OmegaRelativeSpan) {
-        transition self.span_equals(source, name.start, name.end, entry) {
+        transition (self.inline_member(index) == 0) && (self.span_equals(source, name.start, name.end, entry) == 1) {
             1 -> select(index)
             _ -> entry_machine(index + 1)
         }
@@ -796,7 +810,15 @@ machine OmegaScalarCompiler::parse_construction_unit(@mutable self, source: @[u8
     self.parser.unit_index = unit;
     let resume: i32 = self.restore_import_prefix(unit);
     self.parse_construction_suffix(source, unit, resume);
-    self.finish_construction_unit(unit);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> members()
+        _ -> return
+    }
+    machine members() {
+        self.collect_ordinary_members(source, 0, 0, self.construction.units[unit].implementation_count,
+            self.construction.units[unit].machine_count);
+        self.finish_construction_unit(unit);
+    }
 }
 
 machine OmegaScalarCompiler::finish_construction_unit(@mutable self, unit: i32) {

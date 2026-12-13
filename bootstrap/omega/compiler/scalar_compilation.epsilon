@@ -4998,7 +4998,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_root_kinds() {
-        transition self.parser.root_count == self.parser.machine_count + self.parser.data_count + self.parser.use_count +
+        transition self.parser.root_count + self.construction.pooled_inline_count ==
+            self.parser.machine_count + self.parser.data_count + self.parser.use_count +
             self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
             self.parser.const_count + self.parser.type_alias_count + self.parser.domain_count {
             true -> imports()
@@ -5507,8 +5508,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine executable_header(index: i32, item: OmegaMachineSyntax) {
         transition (item.bound_operator.end == 0) && (item.file_qualifier.end == 0) &&
             (item.path_member_count == 1) && (item.state_count >= 1) && (item.has_target == 0) {
-            true -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
+            true -> member_contract(index, item)
             _ -> incomplete(4, item.start)
+        }
+    }
+    machine member_contract(index: i32, item: OmegaMachineSyntax) {
+        transition self.check_inline_member(source, index, item) {
+            1 -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
+            _ -> return
         }
     }
 
@@ -5589,6 +5596,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // The per-file path emits the entry adapter before checking the first
     // body. Both paths need a concrete signature before reserving labels.
     machine signature_ready(index: i32, name: OmegaRelativeSpan) {
+        transition self.inline_member(index) {
+            1 -> check_declarations(index + 1)
+            _ -> free_signature(index, name)
+        }
+    }
+    machine free_signature(index: i32, name: OmegaRelativeSpan) {
         transition (self.matches_selection(index, -1) == 0) &&
             (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
             (self.span_equals(source, name.start, name.end, entry) == 1) {
@@ -6320,7 +6333,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine finished_private_arrivals(index: i32) {
         let name: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Machine, index);
-        transition (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
+        transition (self.inline_member(index) == 0) && (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
             (self.span_equals(source, name.start, name.end, entry) == 1) {
             true -> select(index)
             _ -> check_machine(index + 1)

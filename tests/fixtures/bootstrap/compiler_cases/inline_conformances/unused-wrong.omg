@@ -1,0 +1,13 @@
+data Queue { count: u64; }
+data Batch { count: u64; }
+trait Executor {
+    machine execute(q: @mutable Queue, batch: @Batch) -> u64 terminates?;
+}
+
+Sequential satisfies Executor {
+    machine execute(q: @mutable Queue, batch: @Batch) -> u64 terminates? {
+        q.count = true;
+        batch.count
+    }
+}
+machine main() -> u8 terminates? { 42 }

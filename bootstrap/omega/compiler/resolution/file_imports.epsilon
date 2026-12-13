@@ -239,6 +239,13 @@ machine OmegaScalarCompiler::matching_in_file(
     machine scope(index: i32, selected: i32) {
         transition kind {
             OmegaDeclarationKind::Const -> owner(index, selected, self.const_owner(index))
+            OmegaDeclarationKind::Machine -> machine_scope(index, selected)
+            _ -> found(index, selected)
+        }
+    }
+    machine machine_scope(index: i32, selected: i32) {
+        transition self.inline_member(index) {
+            1 -> advance(index, selected)
             _ -> found(index, selected)
         }
     }

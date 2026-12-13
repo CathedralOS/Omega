@@ -1,0 +1,5 @@
+trait Value { machine get() -> u8; }
+First satisfies Value { machine get() -> u8 { 10 } }
+First satisfies Value { machine get() -> u8 { 30 } }
+machine get() -> u8 { 2 }
+machine main() -> u8 { First::get() + Second::get() + get() }
