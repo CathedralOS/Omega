@@ -1,3 +1,4 @@
+use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/digest_encoder.omg as dde;
 use anonymous_owner.omg as ao;
 use canonical_fs.omg as cfs;
@@ -55,15 +56,32 @@ machine bytes_eq(
     }
 }
 
+machine test_revisions_are_an_ordered_set()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable inputs: |ao|::SemanticInputs;
+    inputs.count = 0;
+    let first: [u8; 32] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let last: [u8; 32] = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    require_true(|ao|::retain_revision(@mutable inputs, last));
+    require_true(|ao|::retain_revision(@mutable inputs, first));
+    require_true(|ao|::retain_revision(@mutable inputs, last));
+    require_true(inputs.count == 2 && bytes_eq(@inputs.rows[0][..], @first[..]) && bytes_eq(@inputs.rows[1][..], @last[..]));
+}
+
 machine test_anonymous_owner_domains_and_edge_binding()
     satisfies AnonymousOwnerTests::run
     crashes? Trap
 {
     mutable enc: |dde|::DomainDigestEncoder;
     let pool: @[u8] = "build.omgmachine build() {}kittool";
-    let entries: [|ao|::CapturedSnapshotEntryRow; 1] = [|ao|::CapturedSnapshotEntryRow { rel_start: 0u64, rel_len: 9u64, // "build.omg"
-    kind: |ao|::NODE_KIND_FILE, executable: false, payload_start: 9u64, payload_len: 18u64 // "machine build() {}"
+    let entries: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0u64, path_len: 9u64, // "build.omg"
+    kind: |tree|::ENTRY_FILE, executable: false, payload_start: 9u64, payload_len: 18u64 // "machine build() {}"
     }];
+    let duplicate: [|tree|::TreeEntryRef; 2] = [entries[0], entries[0]];
+    let invalid: |ao|::OwnerDigestResult = |ao|::core_snapshot_identity(@mutable enc, pool, @duplicate[..]);
+    require_true(invalid.status == |ao|::ANON_OWNER_ERR_UNORDERED_ENTRIES);
     let core_d: [[u8; 32]; 1] = [|dde|::content_identity("core-1")];
     let owner_a: [u8; 32] = |dde|::content_identity("owner-a");
     let res_1: [u8; 32] = |dde|::content_identity("res-1");

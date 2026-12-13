@@ -2842,10 +2842,11 @@ machine cli_find_next_needed(
 public data PsiDestination [copy] {
     case Execution;
     case ExecutionWithLayouts;
-    case Artifact;
+    case Artifact(package_key: [u8; 32]);
 }
 
 public data PsiPublication {
+    artifact_requested: bool;
     bytes: |pw_cod|::PsiBuffer;
     canonical: |pub_canon|::CanonicalStage03Module;
     layouts: NativeLayoutRetention;
@@ -2896,10 +2897,15 @@ public machine cli_publish_loaded_psi(
         PsiDestination::ExecutionWithLayouts -> true,
         _ -> false
     };
-    match destination {
-        PsiDestination::Artifact -> |pub_canon|::canonical_stage03_init(@mutable publication.canonical),
+    publication.artifact_requested = match destination {
+        PsiDestination::Artifact { package_key } -> {
+            |pub_canon|::canonical_stage03_init(@mutable publication.canonical);
+            publication.canonical.input.package_key = package_key;
+            true
+        },
         _ -> {
             publication.canonical.ok = false;
+            false
         }
     };
     match publication.layouts.enabled {
@@ -3150,27 +3156,17 @@ public machine cli_publish_loaded_psi(
         terminates?
     {
         let do_emit: bool = emitted[did];
-        let ok: bool = match do_emit {
-            true ->
-                optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi_wire|::append_checked_ir_to_psi(
-                    prog,
-                    ir,
-                    cs,
-                    psi_mod
-                ),
-            _ -> true
-        };
-        // Both representations consume exactly this checked, optimized body.
-        // Keep the execution module available for bodies outside the artifact codec.
-        match ok && do_emit && publication.canonical.ok {
-            true -> {
-                // Progress evidence includes the open-slot policy. Seal with the
-                // exact table used by the checker. Stage 03 still resolves every
-                // boundary demand and finish_check_encode checks the entry closure.
-                let supported: bool = |pub_canon|::canonical_stage03_append_checked(@mutable publication.canonical, src, prog, check_prov, ir, cs);
-                publication.canonical.ok = supported;
-            },
-            _ -> {}
+        let ok: bool = match {
+            !do_emit -> true,
+            !optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) -> false,
+            !publication.artifact_requested -> |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+            _ -> {
+                // Stage 03 seals the body against the exact checker providers.
+                // Its failure is sticky. Finish checking the remaining source
+                // before reporting an unsupported publication.
+                _ = |pub_canon|::canonical_stage03_append_checked(@mutable publication.canonical, src, prog, check_prov, ir, cs);
+                true
+            }
         };
         match ok && do_emit && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
             true -> {
@@ -3379,20 +3375,13 @@ public machine cli_publish_loaded_psi(
     ) -> bool
         terminates?
     {
-        module.entry_machine_id = entry;
         transition {
-            entry == 0 -> false,
-            publication.canonical.ok && publication.canonical.input.machine_count == module.machine_count -> {
-                let error: u8 = |psi_wire|::publication_error(program, module);
-                transition error == |pw_cod|::PSI_ERR_NONE {
-                    true -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
-                    _ -> {
-                        publication.bytes.err_code = error;
-                        false
-                    }
-                }
-            },
-            _ -> |psi_wire|::encode_psi_module(program, module, @mutable publication.bytes)
+            entry == 0 || !program.ok -> false,
+            publication.artifact_requested -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
+            _ -> {
+                module.entry_machine_id = entry;
+                |psi_wire|::encode_psi_module(program, module, @mutable publication.bytes)
+            }
         }
     }
     machine encode_artifact(

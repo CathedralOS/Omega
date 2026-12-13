@@ -33,41 +33,17 @@ public machine test_excluded_from_capture_and_root_control_file()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    mutable name: [u8; 64] = |lc|::zero64();
-
-    // ".git" excluded at root and nested under LocalPackage, NEVER under ExactMaterialized
-    name[0u64] = 46u8;
-    name[1u64] = 103u8;
-    name[2u64] = 105u8;
-    name[3u64] = 116u8;
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 4u64));
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3u64, @name, 4u64));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0u64, @name, 4u64));
-
-    // "target" excluded only at root under LocalPackage
-    name[0u64] = 116u8;
-    name[1u64] = 97u8;
-    name[2u64] = 114u8;
-    name[3u64] = 103u8;
-    name[4u64] = 101u8;
-    name[5u64] = 116u8;
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 6u64));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 4u64, @name, 6u64));
-
-    // "OmEgA.LoCk" (case-insensitive) excluded only at root under LocalPackage
-    name[0u64] = 79u8;
-    name[1u64] = 109u8;
-    name[2u64] = 69u8;
-    name[3u64] = 103u8;
-    name[4u64] = 65u8;
-    name[5u64] = 46u8;
-    name[6u64] = 76u8;
-    name[7u64] = 111u8;
-    name[8u64] = 67u8;
-    name[9u64] = 107u8;
-    assert_true(|lc|::is_root_control_file(@name, 10u64));
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 10u64));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 2u64, @name, 10u64));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".git"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3, ".git"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0, ".git"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 4, "build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "target"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "Build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".github"));
+    assert_true(|lc|::is_root_control_file("OmEgA.LoCk"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "omega.lock"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 2, "OmEgA.LoCk"));
 }
 
 public machine test_canonical_relative_path_bytes_single_alloc()

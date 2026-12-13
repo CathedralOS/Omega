@@ -1,0 +1,611 @@
+// Capture the bundled core tree and retain its exact bytes until the
+// anonymous owner encoder consumes them. Paths are relative to the core
+// root. No host prefix or directory enumeration order enters the digest.
+use {omega}/language/core/collections/byte_observation.omg as obs;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/filesystem.omg as fs;
+use {source_admission}/custody.omg as admit;
+use {backend_target}/entry_contract.omg;
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as policy;
+use {system}/filesystem_host.omg as fshost;
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/digest_encoder.omg as digest;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
+
+const MAX_FILES: u64 = 1024;
+const MAX_BYTES: u64 = 2097152;
+const MAX_PATH: u64 = 1024;
+
+data Capture {
+    pool: [u8; 2097152];
+    rows: [|tree|::TreeEntryRef; 1024];
+    count: u64;
+    used: u64;
+}
+
+// Compute both the core revision and the default Build revision from
+// the same capture. Reading the default Build again could mix snapshots.
+machine retain_core(
+    inputs: @mutable |owner|::SemanticInputs,
+    root: @[u8]
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable snapshot: Capture;
+    snapshot.count = 0;
+    snapshot.used = 0;
+    let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", @mutable snapshot) && blocks? capture_entries(root, @mutable snapshot, 0);
+    transition ok && snapshot.used <= MAX_BYTES && snapshot.count <= MAX_FILES {
+        true -> {
+            sort_entries(@snapshot.pool[..], @mutable snapshot.rows[0..snapshot.count], 0);
+            retain_snapshot(inputs, @snapshot.pool[0..snapshot.used], @snapshot.rows[0..snapshot.count])
+        },
+        _ -> false
+    }
+
+    machine retain_snapshot(
+        inputs: @mutable |owner|::SemanticInputs,
+        pool: @[u8],
+        entries: @[|tree|::TreeEntryRef]
+    ) -> bool {
+        mutable enc: |digest|::DomainDigestEncoder;
+        let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable enc, pool, entries);
+        let found: |tree|::LookupResult = |tree|::lookup_entry(entries, pool, "defaults/build.omg");
+        transition core.status == |owner|::ANON_OWNER_OK && found.found && found.index < entries.length {
+            true -> {
+                let row: |tree|::TreeEntryRef = entries[found.index];
+                let start: u64 = row.payload_start;
+                let len: u64 = row.payload_len;
+                row.kind == |tree|::ENTRY_FILE && start <= pool.length && len <= pool.length - start && |owner|::retain_revision(inputs, core.digest)
+                    && retain_source(inputs, "<default-build>", "", |admit|::SOURCE_ORIGIN_TOOLCHAIN, @pool[start..start + len])
+            },
+            _ -> false
+        }
+    }
+}
+
+// The rows double as the traversal queue. Close the directory before
+// advancing, including after an error or exhausted storage.
+machine enumerate(
+    path: @[u8],
+    relative: @[u8],
+    capture: @mutable Capture
+) -> bool
+    requires |obs|::no_nul(path)
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let opened: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(path as + |fshost|::Path);
+    transition opened {
+        |fs|::OpenDirResult::Ok { directory } -> {
+            mutable cursor: |fs|::ReadDir = directory;
+            let ok: bool = blocks? drain(@mutable cursor, relative, capture);
+            let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(cursor);
+            match closed {
+                |fs|::UnitResult::Ok -> ok,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine drain(
+        cursor: @mutable |fs|::ReadDir,
+        relative: @[u8],
+        capture: @mutable Capture
+    ) -> bool
+        blocks?
+        reaches |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let next: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(cursor);
+        transition next {
+            |fs|::DirEntryResult::End -> true,
+            |fs|::DirEntryResult::Ok { entry } -> {
+                let name_length: u64 = entry.name_len;
+                transition name_length > 0 && name_length <= 765 && (|policy|::excluded_from_capture(
+                        |policy|::POLICY_LOCAL_PACKAGE,
+                        relative.length,
+                        @entry.name[0..name_length]
+                    ) || enqueue(capture, relative, @entry.name[0..name_length])) {
+                    true -> blocks? drain(cursor, relative, capture),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine enqueue(
+    capture: @mutable Capture,
+    parent: @[u8],
+    name: @[u8]
+) -> bool {
+    let start: u64 = capture.used;
+    let at: u64 = capture.count;
+    let directory: |bytes|::WriteResult = |bytes|::write_bytes(@mutable capture.pool[..], start, parent);
+    let separator: |bytes|::WriteResult = match directory.ok && parent.length != 0 {
+        true -> |bytes|::write_byte(@mutable capture.pool[..], directory.next_pos, 47),
+        _ -> directory
+    };
+    let written: |bytes|::WriteResult = match separator.ok {
+        true -> |bytes|::write_bytes(@mutable capture.pool[..], separator.next_pos, name),
+        _ -> separator
+    };
+    transition written.ok && written.next_pos > start && written.next_pos <= MAX_BYTES && at < MAX_FILES {
+        true -> {
+            capture.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
+            capture.count = at + 1;
+            capture.used = written.next_pos;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine capture_entries(
+    root: @[u8],
+    capture: @mutable Capture,
+    at: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        at == capture.count -> true,
+        at < MAX_FILES && at < capture.count && blocks? capture_entry(root, capture, at) -> blocks? capture_entries(root, capture, at + 1),
+        _ -> false
+    }
+}
+
+machine capture_entry(
+    root: @[u8],
+    capture: @mutable Capture,
+    at: u64
+) -> bool
+    requires at < MAX_FILES
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let row: |tree|::TreeEntryRef = capture.rows[at];
+    let path_start: u64 = row.path_start;
+    let path_length: u64 = row.path_len;
+    mutable path: [u8; 1024];
+    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, root);
+    let separator: |bytes|::WriteResult = match base.ok {
+        true -> |bytes|::write_byte(@mutable path[..], base.next_pos, 47),
+        _ -> base
+    };
+    let written: |bytes|::WriteResult = match separator.ok && path_start <= MAX_BYTES && path_length <= MAX_BYTES - path_start {
+        true -> |bytes|::write_bytes(@mutable path[..], separator.next_pos, @capture.pool[path_start..path_start + path_length]),
+        _ -> |bytes|::WriteResult { ok: false, next_pos: 0 }
+    };
+    transition written.ok && separator.next_pos <= written.next_pos && written.next_pos <= MAX_PATH {
+        true -> blocks? inspect_entry(@path[0..written.next_pos], @path[separator.next_pos..written.next_pos], capture, at),
+        _ -> false
+    }
+}
+
+machine inspect_entry(
+    path: @[u8],
+    relative: @[u8],
+    capture: @mutable Capture,
+    at: u64
+) -> bool
+    requires at < MAX_FILES
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition |obs|::no_nul(path) {
+        true -> {
+            blocks? read_entry(path, relative, capture, at)
+        },
+        _ -> false
+    }
+    machine read_entry(
+        path: @[u8],
+        relative: @[u8],
+        capture: @mutable Capture,
+        at: u64
+    ) -> bool
+        requires at < MAX_FILES, |obs|::no_nul(path)
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(path as + |fshost|::Path);
+        transition info {
+            |fs|::MetadataResult::Ok { meta } ->
+                match meta.kind {
+                    |fs|::FileKind::Directory -> {
+                        capture.rows[at].kind = |tree|::ENTRY_DIRECTORY;
+                        blocks? enumerate(path, relative, capture)
+                    },
+                    |fs|::FileKind::File -> blocks? capture_file(path, @meta, capture, at),
+                    _ -> false
+                },
+            _ -> false
+        }
+    }
+}
+
+machine executable(
+    meta: @|fs|::Metadata
+) -> bool {
+    match meta.permissions {
+        |fs|::Permissions::Posix { mode } -> (mode & 73) != 0,
+        _ -> false
+    }
+}
+
+machine capture_file(
+    path: @[u8],
+    meta: @|fs|::Metadata,
+    capture: @mutable Capture,
+    at: u64
+) -> bool
+    requires at < MAX_FILES, |obs|::no_nul(path)
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let start: u64 = capture.used;
+    transition start <= MAX_BYTES && meta.length >= 0 && (meta.length as u64) < MAX_BYTES - start {
+        true -> {
+            let size: u64 = meta.length as u64;
+            let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |fshost|::Path, @mutable capture.pool[start..MAX_BYTES], size + 1);
+            transition read {
+                |fs|::IoResult::Ok { count } ->
+                    match count == size && count <= MAX_BYTES - start {
+                        true -> {
+                            capture.rows[at].kind = |tree|::ENTRY_FILE;
+                            capture.rows[at].executable = executable(meta);
+                            capture.rows[at].payload_start = start;
+                            capture.rows[at].payload_len = count;
+                            capture.used = start + count;
+                            true
+                        },
+                        _ -> false
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine sort_entries(
+    pool: @[u8],
+    rows: @mutable [|tree|::TreeEntryRef],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length {
+        true -> {
+            insert(pool, rows, index);
+            sort_entries(pool, rows, index + 1)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert(
+        pool: @[u8],
+        rows: @mutable [|tree|::TreeEntryRef],
+        index: u64
+    )
+        requires index < rows.length
+        terminates by index
+    {
+        transition index > 0 && before(pool, rows[index], rows[index - 1]) {
+            true -> {
+                let current: |tree|::TreeEntryRef = rows[index];
+                rows[index] = rows[index - 1];
+                rows[index - 1] = current;
+                insert(pool, rows, index - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine before(
+        pool: @[u8],
+        left: |tree|::TreeEntryRef,
+        right: |tree|::TreeEntryRef
+    ) -> bool {
+        let left_start: u64 = left.path_start;
+        let right_start: u64 = right.path_start;
+        left_start <= pool.length && right_start <= pool.length && left.path_len <= pool.length - left_start && right.path_len <= pool.length - right_start
+            && |tree|::cmp_bytes(@pool[left_start..left_start + left.path_len], @pool[right_start..right_start + right.path_len]) < 0
+    }
+}
+
+// Selected project sources already live in the loader's pool. Keep spans
+// into that exact inventory, including the ancestor directory of each member.
+// A new read of a source path could name different bytes from those checked.
+public data Selection {
+    rows: [|tree|::TreeEntryRef; 1024];
+    count: u64;
+}
+
+public machine retain_file(
+    selected: @mutable Selection,
+    source: @[u8],
+    disk_path: @[u8],
+    name_start: u64,
+    name_len: u64,
+    start: u64,
+    len: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition name_start <= source.length && name_len > 0 && name_len <= source.length - name_start && start <= source.length && len <= source.length - start
+            && |obs|::no_nul(disk_path) {
+        true -> blocks? record(selected, source, disk_path, name_start, name_len, start, len),
+        _ -> false
+    }
+
+    machine record(
+        selected: @mutable Selection,
+        source: @[u8],
+        disk_path: @[u8],
+        name_start: u64,
+        name_len: u64,
+        start: u64,
+        len: u64
+    ) -> bool
+        requires name_start <= source.length, name_len <= source.length - name_start, |obs|::no_nul(disk_path)
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(disk_path as + |fshost|::Path);
+        transition info {
+            |fs|::MetadataResult::Ok { meta } -> {
+                let valid: bool = |fs|::metadata_is_file(@meta) && meta.length >= 0 && (meta.length as u64) == len && parents(
+                    selected,
+                    source,
+                    name_start,
+                    name_len,
+                    0
+                );
+                let at: u64 = selected.count;
+                transition valid && at < MAX_FILES {
+                    true -> {
+                        selected.rows[at] = |tree|::TreeEntryRef {
+                            path_start: name_start,
+                            path_len: name_len,
+                            kind: |tree|::ENTRY_FILE,
+                            executable: executable(@meta),
+                            payload_start: start,
+                            payload_len: len
+                        };
+                        selected.count = at + 1;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine parents(
+        selected: @mutable Selection,
+        source: @[u8],
+        start: u64,
+        len: u64,
+        offset: u64
+    ) -> bool
+        requires start <= source.length, len <= source.length - start, offset <= len
+        terminates by len - offset
+    {
+        transition {
+            offset == len -> true,
+            source[start + offset] == 47 && !(offset <= source.length - start && directory(selected, source, start, offset, 0)) -> false,
+            _ -> parents(selected, source, start, len, offset + 1)
+        }
+    }
+
+    machine directory(
+        selected: @mutable Selection,
+        source: @[u8],
+        start: u64,
+        len: u64,
+        index: u64
+    ) -> bool
+        requires start <= source.length, len <= source.length - start, index <= MAX_FILES
+        terminates by MAX_FILES - index
+    {
+        transition {
+            index >= MAX_FILES || len == 0 -> false,
+            index == selected.count -> {
+                selected.rows[index] = |tree|::TreeEntryRef {
+                    path_start: start,
+                    path_len: len,
+                    kind: |tree|::ENTRY_DIRECTORY,
+                    ..
+                };
+                selected.count = index + 1;
+                true
+            },
+            _ -> {
+                let row: |tree|::TreeEntryRef = selected.rows[index];
+                let path_start: u64 = row.path_start;
+                transition row.kind == |tree|::ENTRY_DIRECTORY && row.path_len == len && path_start <= source.length && len <= source.length - path_start
+                        && |tree|::cmp_bytes(@source[start..start + len], @source[path_start..path_start + len]) == 0 {
+                    true -> true,
+                    _ -> directory(selected, source, start, len, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// Use the source admission encoder for installed and virtual sources so
+// neither the host library prefix nor a local file number enters the owner.
+machine retain_source(
+    inputs: @mutable |owner|::SemanticInputs,
+    path: @[u8],
+    root: @[u8],
+    origin: u8,
+    content: @[u8]
+) -> bool {
+    mutable unit: [u8; 131072];
+    let path_end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable unit[..], 0, path);
+    let root_end: |bytes|::WriteResult = match path_end.ok {
+        true -> |bytes|::write_bytes(@mutable unit[..], path_end.next_pos, root),
+        _ -> path_end
+    };
+    let content_end: |bytes|::WriteResult = match root_end.ok {
+        true -> |bytes|::write_bytes(@mutable unit[..], root_end.next_pos, content),
+        _ -> root_end
+    };
+    transition content_end.ok && content_end.next_pos <= 131072 {
+        true -> {
+            let file: |admit|::SourceFile = |admit|::SourceFile {
+                path: |admit|::TextSpan { start: 0, len: path.length },
+                package_root: |admit|::TextSpan { start: path_end.next_pos, len: root.length },
+                source: |admit|::TextSpan { start: root_end.next_pos, len: content.length },
+                origin: origin,
+                ..
+            };
+            mutable enc: |digest|::DomainDigestEncoder;
+            mutable entry: [u8; 2048];
+            mutable starts: [u64; 64];
+            mutable lengths: [u64; 64];
+            let result: |admit|::DigestResult = |admit|::toolchain_source_identity_digest(
+                @mutable enc,
+                file,
+                @unit[0..content_end.next_pos],
+                @mutable entry[..],
+                @mutable starts[..],
+                @mutable lengths[..]
+            );
+            result.status == |admit|::CUSTODY_OK && |owner|::retain_revision(inputs, result.digest)
+        },
+        _ -> false
+    }
+}
+
+// Capture the target contract sources under the same logical namespace
+// as the compiler-supplied installation. The physical system path is
+// used only for reading the selected files.
+machine retain_contracts(
+    inputs: @mutable |owner|::SemanticInputs,
+    root: @[u8]
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable contracts: Capture;
+    blocks? walk(inputs, root, @mutable contracts, 0)
+
+    machine walk(
+        inputs: @mutable |owner|::SemanticInputs,
+        root: @[u8],
+        contracts: @mutable Capture,
+        index: u64
+    ) -> bool
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+        terminates?
+    {
+        transition index < |entry_contract|::CONTRACT_SOURCE_COUNT {
+            true -> {
+                let relative: @[u8] = |entry_contract|::contract_source(index);
+                contracts.used = 0;
+                contracts.count = 0;
+                transition relative.length > 0 && enqueue(contracts, "", relative) && blocks? capture_entry(root, contracts, 0) && admit_contract(
+                        inputs,
+                        contracts,
+                        relative
+                    ) {
+                    true -> blocks? walk(inputs, root, contracts, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine admit_contract(
+        inputs: @mutable |owner|::SemanticInputs,
+        contracts: @Capture,
+        relative: @[u8]
+    ) -> bool {
+        let row: |tree|::TreeEntryRef = contracts.rows[0];
+        let start: u64 = row.payload_start;
+        let length: u64 = row.payload_len;
+        mutable path: [u8; 1024];
+        let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, ".target-entry-contracts/");
+        let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], base.next_pos, relative);
+        row.kind == |tree|::ENTRY_FILE && start <= MAX_BYTES && length <= MAX_BYTES - start && base.ok && end.ok && end.next_pos <= MAX_PATH && retain_source(
+            inputs,
+            @path[0..end.next_pos],
+            ".target-entry-contracts",
+            |admit|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+            @contracts.pool[start..start + length]
+        )
+    }
+}
+
+public machine default_owner(
+    selected: @mutable Selection,
+    source: @[u8],
+    prefix: @[u8]
+) -> |owner|::OwnerDigestResult
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable inputs: |owner|::SemanticInputs;
+    inputs.count = 0;
+    mutable path: [u8; 1024];
+    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, prefix);
+    let root: |bytes|::WriteResult = match base.ok {
+        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "source/library/core"),
+        _ -> base
+    };
+    let core_ok: bool = root.ok && root.next_pos <= MAX_PATH && blocks? retain_core(@mutable inputs, @path[0..root.next_pos]);
+    let system: |bytes|::WriteResult = match core_ok {
+        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "source/library/system"),
+        _ -> |bytes|::WriteResult { ok: false, next_pos: 0 }
+    };
+    let retained: bool = system.ok && system.next_pos <= MAX_PATH && blocks? retain_contracts(@mutable inputs, @path[0..system.next_pos]);
+    transition retained && inputs.count <= |owner|::MAX_SEMANTIC_INPUTS {
+        true -> selected_owner(selected, source, @inputs.rows[0..inputs.count]),
+        _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_ERR_INVALID_SPAN, .. }
+    }
+}
+
+machine selected_owner(
+    selected: @mutable Selection,
+    source: @[u8],
+    semantic_inputs: @[[u8; 32]]
+) -> |owner|::OwnerDigestResult {
+    let count: u64 = selected.count;
+    transition count > 0 && count <= MAX_FILES {
+        true -> {
+            sort_entries(source, @mutable selected.rows[0..count], 0);
+            mutable enc: |digest|::DomainDigestEncoder;
+            let edges: [|owner|::ResolvedDependencyEdgeRow; 0] = [];
+            |owner|::derive_anonymous_content_owner(@mutable enc, source, @selected.rows[0..count], @edges[..], semantic_inputs)
+        },
+        _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_ERR_INVALID_SPAN, .. }
+    }
+}

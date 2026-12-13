@@ -1512,7 +1512,14 @@ machine batch_check_one_project(
     reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     terminates?
 {
-    let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, @mutable project.program, @mutable project.declarations);
+    let loaded: bool = blocks? |loader|::load_project_from_disk(
+        path,
+        |loader|::ProjectLoad { target: |cli|::TGT_NONE, capture_owner: false },
+        pool,
+        ts,
+        @mutable project.program,
+        @mutable project.declarations
+    );
     let plen: u64 = pool.len;
     let admitted: bool = loaded && |loader|::admit_declarations(pool, @project.program);
     let ok: bool = match admitted && plen <= |loader|::POOL_CAP {

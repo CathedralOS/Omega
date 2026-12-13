@@ -69,6 +69,31 @@ public machine entry_pkg_relative_source(
     }
 }
 
+// Product source admission seeds all physical entry contracts together.
+// Name the union of their import closures once, including the shared ABI
+// and the additional sources required by the firmware entry.
+public const CONTRACT_SOURCE_COUNT: u64 = ENTRY_PKG_COUNT + 8;
+
+public machine contract_source(
+    index: u64
+) -> @[u8] {
+    transition index < ENTRY_PKG_COUNT {
+        true -> entry_pkg_relative_source((index + 1) as u8),
+        _ ->
+            match index - ENTRY_PKG_COUNT {
+                0 -> "calling.omg",
+                1 -> "entry_shapes.omg",
+                2 -> "targets/windows_x86_64/calling.omg",
+                3 -> "targets/uefi_x86_64/calling.omg",
+                4 -> "targets/uefi_x86_64/tables.omg",
+                5 -> "targets/uefi_x86_64/session.omg",
+                6 -> "targets/uefi_x86_64/table_views.omg",
+                7 -> "targets/uefi_x86_64/handoff.omg",
+                _ -> ""
+            }
+    }
+}
+
 public machine entry_pkg_contract_name(
     pkg: u8
 ) -> @[u8] {

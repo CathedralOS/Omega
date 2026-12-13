@@ -26,6 +26,7 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
@@ -1986,7 +1987,7 @@ public machine os_publish_loaded_psi(
     cs.err_kind = 0;
     cs.err_pos = 0;
     let ok0: bool = |cli|::cli_publish_loaded_psi(
-        |cli|::PsiDestination::Artifact,
+        |cli|::PsiDestination::Artifact { package_key: pool.root_owner.digest },
         src,
         entry_fid,
         entry_name_s,
@@ -2015,6 +2016,18 @@ public machine os_publish_loaded_psi(
     };
     let ok: bool = ok0 && excl_rc == 0;
     transition {
+        ir.ok && cs.ok && pool.root_owner.status != |owner|::ANON_OWNER_OK -> {
+            let reason: @[u8] = match pool.root_owner.status == |owner|::ANON_OWNER_NOT_SELECTED {
+                true -> "Psi publication requires a default Build with root-package sources and the compiler library",
+                _ -> "cannot capture the default Build inputs for Psi publication"
+            };
+            |lr_hlp|::report_err_simple(command, path, reason);
+            1
+        },
+        !ok && ir.ok && cs.ok && !publication.canonical.ok -> {
+            |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
+            1
+        },
         !ok -> {
             |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs);
             1
@@ -2023,7 +2036,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        selected_did != 0 && pm.entry_machine_id != selected_did -> {
+        selected_did != 0 && publication.canonical.entry_decl_id != selected_did -> {
             |lr_hlp|::report_err_simple(command, selected, "published entry does not match the selected machine");
             1
         },

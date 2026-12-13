@@ -64,6 +64,14 @@ machine build(
     );
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bignum" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/local-capture-policy-and-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-native/targets/target" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/source-files/custody" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution_policy" }));

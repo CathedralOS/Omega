@@ -11,6 +11,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/canonical_publish.omg as canon;
@@ -19,6 +20,13 @@ use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as pub_seal;
 public data CanonicalStage03Module {
     input: |canon|::CanonicalPublishInput;
     decl_to_machine_id: [u64; 4096];
+    // Registration assigns forward-call identities. Assembly consumes the
+    // same sequence exactly once under one progress and provider snapshot.
+    assembled: u64;
+    last_decl_id: u64;
+    progress_root: u64;
+    progress: |cst|::AssemblyProgress;
+    entry_decl_id: u64;
     ok: bool;
 }
 
@@ -50,6 +58,10 @@ public machine canonical_stage03_init(
 ) {
     |canon|::reset_publish_input(@mutable module.input);
     clear_decl_map(@mutable module.decl_to_machine_id, 0u64);
+    module.assembled = 0;
+    module.last_decl_id = 0;
+    module.progress_root = 0;
+    module.entry_decl_id = 0;
     module.ok = true;
 
     machine clear_decl_map(
@@ -224,22 +236,32 @@ public machine canonical_stage03_append_checked(
         _ -> {
             let meta: |pub_seal|::PublishedBodyMeta = |pub_seal|::publish_checked_body_with_providers(prog, prov, ir, cs);
             let decl_id: u64 = ir.decl_id;
-            transition !meta.ok || decl_id == 0u64 || decl_id >= |arena|::MAX_DECLS || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
+            transition !ir.ok || !meta.ok || decl_id == 0u64 || decl_id <= module.last_decl_id || decl_id >= |arena|::MAX_DECLS || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
                 true -> {
                     module.ok = false;
                     false
                 },
                 _ -> {
                     let machine_id: u64 = module.decl_to_machine_id[decl_id];
-                    transition machine_id == 0u64 || machine_id > module.input.machine_count || machine_id > |canon|::CANONICAL_MAX_MACHINES {
+                    transition machine_id == 0u64 || machine_id > module.input.machine_count || machine_id > |canon|::CANONICAL_MAX_MACHINES
+                            || machine_id - 1 != module.assembled || (module.assembled != 0 && module.progress_root != cs.replay_root) {
                         true -> {
                             module.ok = false;
                             false
                         },
                         _ -> {
-                            let supported: bool = lower_graph(module, src, prog, ir, cs, decl_id, machine_id);
-                            module.ok = supported;
-                            supported
+                            let accepted: bool = |evidence|::extend_assembly(prog, ir, cs, module.assembled == 0, @mutable module.progress)
+                                && lower_graph(module, src, prog, ir, cs, decl_id, machine_id);
+                            module.ok = accepted;
+                            match accepted {
+                                true -> {
+                                    module.progress_root = cs.replay_root;
+                                    module.last_decl_id = decl_id;
+                                    module.assembled = machine_id;
+                                },
+                                _ -> {}
+                            };
+                            accepted
                         }
                     }
                 }
@@ -993,7 +1015,7 @@ public machine canonical_stage03_encode_psiart_v4(
 ) -> |canon|::CanonicalPublishResult {
     mutable zero_fp: [u8; 32];
     let fail: |canon|::CanonicalPublishResult = |canon|::CanonicalPublishResult { ok: false, written: 0u64, fingerprint: zero_fp };
-    transition !module.ok {
+    transition !module.ok || module.assembled != module.input.machine_count || (module.progress_root != 0 && module.progress_root != entry_decl_id) {
         true -> fail,
         _ -> {
             let entry_mid: u64 = match entry_decl_id > 0u64 && entry_decl_id < |arena|::MAX_DECLS {
@@ -1003,6 +1025,7 @@ public machine canonical_stage03_encode_psiart_v4(
             transition entry_decl_id != 0u64 && entry_mid == 0u64 {
                 true -> fail,
                 _ -> {
+                    module.entry_decl_id = entry_decl_id;
                     module.input.entry = match entry_mid != 0u64 {
                         true -> |prefix|::CallableEntry::Machine { id: entry_mid },
                         _ -> |prefix|::CallableEntry::None
