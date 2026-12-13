@@ -232,22 +232,14 @@ fn infer<'a>(
                             &tables.values,
                             &mut local_activity,
                         );
-                        let mut seen: Vec<(
-                            ValueId,
-                            (
-                                Option<semantic_vocabulary::IntegerValue>,
-                                Option<semantic_vocabulary::IntegerValue>,
-                            ),
-                        )> = Vec::with_capacity(int_args.len());
+                        let mut seen = ArgumentBoundsLookup::with_capacity(int_args.len());
                         let mut edge_bounds = Vec::new();
                         for (&(_, param_id, integer), &arg_id) in int_params.iter().zip(&int_args) {
-                            let (lower, upper) = if let Some(&(_, cached)) =
-                                seen.iter().find(|&&(id, _)| id == arg_id)
-                            {
-                                cached
+                            let (lower, upper) = if let Some(reused) = seen.get(arg_id) {
+                                reused
                             } else {
                                 let computed = prover.literal_bounds(arg_id);
-                                seen.push((arg_id, computed));
+                                seen.insert(arg_id, computed);
                                 computed
                             };
                             let subject = ScalarTerm::value(param_id, ScalarType::Integer(integer));
@@ -1623,6 +1615,86 @@ fn recurrence_input_invariant(
     (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
+type LiteralBoundPair = (
+    Option<semantic_vocabulary::IntegerValue>,
+    Option<semantic_vocabulary::IntegerValue>,
+);
+
+struct ArgumentBoundsLookup {
+    entries: Vec<(ValueId, LiteralBoundPair)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ArgumentBoundsLookup {
+    const INLINE_LIMIT: usize = 16;
+
+    fn hash_value_id(value_id: ValueId) -> usize {
+        let mixed = value_id.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: Vec::new(),
+        }
+    }
+
+    fn rebuild(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(value_id, _)) in self.entries.iter().enumerate() {
+            let mut bucket = Self::hash_value_id(value_id) & slot_mask;
+            while next_slots[bucket].is_some() {
+                bucket = (bucket + 1) & slot_mask;
+            }
+            next_slots[bucket] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn get(&self, value_id: ValueId) -> Option<LiteralBoundPair> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|&&(known, _)| known == value_id)
+                .map(|&(_, bounds)| bounds);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_value_id(value_id) & slot_mask;
+        while let Some(entry_index) = self.slots[bucket] {
+            let (known, bounds) = self.entries[entry_index];
+            if known == value_id {
+                return Some(bounds);
+            }
+            bucket = (bucket + 1) & slot_mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, value_id: ValueId, bounds: LiteralBoundPair) {
+        let entry_index = self.entries.len();
+        self.entries.push((value_id, bounds));
+        if self.slots.is_empty() {
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild(64);
+            }
+            return;
+        }
+        if self.entries.len() * 10 >= self.slots.len() * 7 {
+            self.rebuild(self.slots.len() * 2);
+            return;
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_value_id(value_id) & slot_mask;
+        while self.slots[bucket].is_some() {
+            bucket = (bucket + 1) & slot_mask;
+        }
+        self.slots[bucket] = Some(entry_index);
+    }
+}
+
 /// Computes literal integer bounds for each incoming argument and states them on its
 /// join parameter. Unfolding expressions like `(x & 32) as u8 as u64` into block
 /// assumptions loses their operation axioms, so we derive inclusive bounds at the edge
@@ -1664,13 +1736,7 @@ fn argument_bounds(
         &tables.values,
         activity,
     );
-    let mut seen: Vec<(
-        ValueId,
-        (
-            Option<semantic_vocabulary::IntegerValue>,
-            Option<semantic_vocabulary::IntegerValue>,
-        ),
-    )> = Vec::with_capacity(int_args.len());
+    let mut seen = ArgumentBoundsLookup::with_capacity(int_args.len());
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
         let ScalarType::Integer(integer) = parameter.scalar_type else {
             continue;
@@ -1680,14 +1746,13 @@ fn argument_bounds(
             scalar_type: integer,
             value,
         };
-        let (lower, upper) =
-            if let Some(&(_, cached)) = seen.iter().find(|&&(id, _)| id == *argument) {
-                cached
-            } else {
-                let computed = prover.literal_bounds(*argument);
-                seen.push((*argument, computed));
-                computed
-            };
+        let (lower, upper) = if let Some(reused) = seen.get(*argument) {
+            reused
+        } else {
+            let computed = prover.literal_bounds(*argument);
+            seen.insert(*argument, computed);
+            computed
+        };
         if let Some(lower) = lower {
             bounds.push(Proposition::LessOrEqual(literal(lower), subject.clone()));
         }
@@ -2163,6 +2228,40 @@ terminates?
                 Some(ViewRoot::None),
                 Some(ViewRoot::None),
             ]
+        );
+    }
+
+    #[test]
+    fn argument_bounds_lookup_matches_inline_and_open_spill() {
+        let mut lookup = super::ArgumentBoundsLookup::with_capacity(40);
+        for raw in 1u64..=40u64 {
+            let value_id = semantic_vocabulary::ValueId::new(raw).unwrap();
+            let bound = (
+                Some(semantic_vocabulary::IntegerValue::Unsigned(u128::from(raw))),
+                Some(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                    raw + 10,
+                ))),
+            );
+            assert_eq!(lookup.get(value_id), None);
+            lookup.insert(value_id, bound);
+            assert_eq!(lookup.get(value_id), Some(bound));
+        }
+        assert!(!lookup.slots.is_empty());
+        for raw in 1u64..=40u64 {
+            let value_id = semantic_vocabulary::ValueId::new(raw).unwrap();
+            assert_eq!(
+                lookup.get(value_id),
+                Some((
+                    Some(semantic_vocabulary::IntegerValue::Unsigned(u128::from(raw))),
+                    Some(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                        raw + 10
+                    ))),
+                ))
+            );
+        }
+        assert_eq!(
+            lookup.get(semantic_vocabulary::ValueId::new(999).unwrap()),
+            None
         );
     }
 }
