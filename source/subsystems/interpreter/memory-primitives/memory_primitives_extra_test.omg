@@ -1,0 +1,630 @@
+use activation_storage.omg as act;
+use runtime_indexes.omg as ridx;
+use overlay.omg as ovl;
+use primitive_storage.omg as ps;
+use aggregate_projection.omg as agp;
+
+public trait InterpreterMemoryPrimitivesExtraTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_activation_storage_lifecycle_split_merge_and_loans()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. contains_sorted_place: dense fast path, sparse binary search, boundaries.
+    let dense_places: [u64; 5] = [10u64, 11u64, 12u64, 13u64, 14u64];
+    expect_true(|act|::contains_sorted_place(@dense_places[..], 5u64, 10u64));
+    expect_true(|act|::contains_sorted_place(@dense_places[..], 5u64, 12u64));
+    expect_true(|act|::contains_sorted_place(@dense_places[..], 5u64, 14u64));
+    expect_true(!|act|::contains_sorted_place(@dense_places[..], 5u64, 9u64));
+    expect_true(!|act|::contains_sorted_place(@dense_places[..], 5u64, 15u64));
+    expect_true(!|act|::contains_sorted_place(@dense_places[..], 0u64, 10u64));
+
+    let sparse_places: [u64; 5] = [2u64, 10u64, 25u64, 40u64, 99u64];
+    expect_true(|act|::contains_sorted_place(@sparse_places[..], 5u64, 25u64));
+    expect_true(|act|::contains_sorted_place(@sparse_places[..], 5u64, 40u64));
+    expect_true(!|act|::contains_sorted_place(@sparse_places[..], 5u64, 11u64));
+    expect_true(!|act|::contains_sorted_place(@sparse_places[..], 5u64, 30u64));
+
+    // 2. Establish activation storage, duplicate site rejection, over-bound rejection.
+    mutable storage: |act|::RuntimeActivationStorage = |act|::runtime_activation_storage_new();
+    let established: |act|::EstablishActivationOutcome = |act|::establish_activation_storage(
+        @mutable storage,
+        1u64,
+        7u64,
+        100u64,
+        64u64,
+        40u64,
+        3u64,
+        11u64,
+        12u64
+    );
+    expect_true(established.status == |act|::ACTIVATION_OK && established.established);
+    expect_true(established.published_case_id == 11u64);
+    expect_true(|act|::is_live_activation_descriptor(@storage, established.descriptor_id));
+
+    let duplicate_site: |act|::EstablishActivationOutcome = |act|::establish_activation_storage(
+        @mutable storage,
+        1u64,
+        7u64,
+        100u64,
+        64u64,
+        8u64,
+        4u64,
+        11u64,
+        12u64
+    );
+    expect_true(duplicate_site.status == |act|::ACTIVATION_ALREADY_ESTABLISHED && !duplicate_site.established);
+
+    let over_bound: |act|::EstablishActivationOutcome = |act|::establish_activation_storage(
+        @mutable storage,
+        1u64,
+        7u64,
+        101u64,
+        64u64,
+        32u64,
+        5u64,
+        11u64,
+        12u64
+    );
+    expect_true(over_bound.status == |act|::ACTIVATION_OK && !over_bound.established && over_bound.published_case_id == 12u64);
+
+    // Unreleased claims block frame completion.
+    expect_true(|act|::complete_activation_storage(@mutable storage, 1u64, 7u64) == |act|::ACTIVATION_UNRELEASED_ON_EXIT);
+
+    // 3. Split activation claim: over-split fails; valid split retires parent and mints lower/upper.
+    let no_retired: [u64; 1] = [0u64];
+    let bad_split: |act|::SplitActivationOutcome = |act|::execute_split_activation_claim(
+        @mutable storage,
+        1u64,
+        established.home_id,
+        41u64,
+        21u64,
+        22u64,
+        6u64,
+        7u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(!bad_split.covered && bad_split.status == |act|::ACTIVATION_SPLIT_REJECTED && bad_split.published_case_id == 22u64);
+
+    let good_split: |act|::SplitActivationOutcome = |act|::execute_split_activation_claim(
+        @mutable storage,
+        1u64,
+        established.home_id,
+        16u64,
+        21u64,
+        22u64,
+        6u64,
+        7u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(good_split.status == |act|::ACTIVATION_OK && good_split.covered && good_split.published_case_id == 21u64);
+    expect_true(!|act|::is_live_activation_descriptor(@storage, established.descriptor_id));
+    expect_true(|act|::is_live_activation_descriptor(@storage, good_split.lower_descriptor_id));
+    expect_true(|act|::is_live_activation_descriptor(@storage, good_split.upper_descriptor_id));
+
+    // 4. Merge activation claim: swapped order fails; matching pair restores parent home.
+    let bad_merge: |act|::MergeActivationOutcome = |act|::execute_merge_activation_claim(
+        @mutable storage,
+        1u64,
+        good_split.upper_home_id,
+        good_split.lower_home_id,
+        31u64,
+        32u64,
+        8u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(!bad_merge.covered && bad_merge.status == |act|::ACTIVATION_MERGE_HOME_MISMATCH);
+
+    let good_merge: |act|::MergeActivationOutcome = |act|::execute_merge_activation_claim(
+        @mutable storage,
+        1u64,
+        good_split.lower_home_id,
+        good_split.upper_home_id,
+        31u64,
+        32u64,
+        8u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(good_merge.status == |act|::ACTIVATION_OK && good_merge.covered && good_merge.merged_home_id == established.home_id);
+    expect_true(!|act|::is_live_activation_descriptor(@storage, good_split.lower_descriptor_id));
+    expect_true(!|act|::is_live_activation_descriptor(@storage, good_split.upper_descriptor_id));
+    expect_true(|act|::is_live_activation_descriptor(@storage, good_merge.merged_descriptor_id));
+
+    // 5. Retained byte loan honoring retired_places vs frame mismatch vs reference loan.
+    expect_true(|act|::execute_release_activation_claim(@mutable storage, 2u64, good_merge.merged_home_id, @no_retired[..], 0u64) == |act|::ACTIVATION_FRAME_MISMATCH);
+
+    expect_true(|act|::record_byte_loan(@mutable storage, 1u64, 50u64, good_merge.merged_home_id, false) == |act|::ACTIVATION_OK);
+    expect_true(|act|::execute_release_activation_claim(@mutable storage, 1u64, good_merge.merged_home_id, @no_retired[..], 0u64) == |act|::ACTIVATION_RETAINED_BYTE_LOAN);
+
+    // Retiring holder place 50 in frame 1 unblocks release.
+    let retired_list: [u64; 2] = [20u64, 50u64];
+    expect_true(|act|::execute_release_activation_claim(@mutable storage, 1u64, good_merge.merged_home_id, @retired_list[..], 2u64) == |act|::ACTIVATION_OK);
+    expect_true(!|act|::is_live_activation_descriptor(@storage, good_merge.merged_descriptor_id));
+    expect_true(|act|::complete_activation_storage(@mutable storage, 1u64, 7u64) == |act|::ACTIVATION_OK);
+
+    // 6. Live reference loan and structural byte loan block release even with retired_places.
+    let second_grant: |act|::EstablishActivationOutcome = |act|::establish_activation_storage(
+        @mutable storage,
+        2u64,
+        9u64,
+        200u64,
+        32u64,
+        16u64,
+        10u64,
+        11u64,
+        12u64
+    );
+    expect_true(second_grant.established);
+    expect_true(|act|::record_byte_loan(@mutable storage, 2u64, 50u64, second_grant.home_id, true) == |act|::ACTIVATION_OK);
+    expect_true(|act|::execute_release_activation_claim(@mutable storage, 2u64, second_grant.home_id, @retired_list[..], 2u64) == |act|::ACTIVATION_RETAINED_BYTE_LOAN);
+
+    expect_true(|act|::record_reference_loan(@mutable storage, second_grant.home_id, 2u64) == |act|::ACTIVATION_OK);
+    expect_true(|act|::execute_release_activation_claim(@mutable storage, 2u64, second_grant.home_id, @retired_list[..], 2u64) == |act|::ACTIVATION_LIVE_REFERENCE_LOAN);
+}
+
+machine test_runtime_indexes_and_case_guards()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. Pure scalar operations bypass structural projection resolution (borrowed).
+    expect_true(|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_BINARY_SCALAR));
+    expect_true(|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_CALL_MACHINE));
+    expect_true(|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_MEMORY_FENCE));
+    expect_true(!|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_LOAD_PROJECTION));
+
+    mutable context: |ridx|::RuntimeProjectionContext = |ridx|::runtime_projection_context_new();
+    let root_array_place: u64 = 1u64;
+    let empty_prefix: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    expect_true(|ridx|::context_bind_shape(@mutable context, root_array_place, empty_prefix, |ridx|::SHAPE_FIXED_ARRAY_LITERAL, 2u64));
+
+    // Mirrors Rust test `indexed_case_guards_follow_the_selected_element`:
+    // Element 0 has active case 10, element 1 has active case 20.
+    mutable elem0_prefix: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    elem0_prefix.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_FIXED_INDEX, value: 0u64 };
+    elem0_prefix.segment_count = 1u64;
+    mutable elem1_prefix: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    elem1_prefix.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_FIXED_INDEX, value: 1u64 };
+    elem1_prefix.segment_count = 1u64;
+    expect_true(|ridx|::context_bind_active_case(@mutable context, root_array_place, elem0_prefix, 10u64));
+    expect_true(|ridx|::context_bind_active_case(@mutable context, root_array_place, elem1_prefix, 20u64));
+
+    expect_true(|ridx|::context_bind_unsigned_scalar(@mutable context, 100u64, 0u64));
+    expect_true(|ridx|::context_bind_unsigned_scalar(@mutable context, 101u64, 1u64));
+    expect_true(|ridx|::context_bind_unsigned_scalar(@mutable context, 102u64, 2u64));
+    expect_true(|ridx|::context_bind_signed_scalar(@mutable context, 103u64, -1i64));
+
+    // Fixed index [1].case(20) -> borrowed (was_owned == false) and OK.
+    mutable fixed_path: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    fixed_path.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_FIXED_INDEX, value: 1u64 };
+    fixed_path.segments[1u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_CASE, value: 20u64 };
+    fixed_path.segment_count = 2u64;
+
+    mutable fixed_op: |ridx|::OperationProjectionSet;
+    fixed_op.operation_kind = |ridx|::OP_KIND_LOAD_PROJECTION;
+    fixed_op.operand_count = 1u64;
+    fixed_op.operands[0u64] = |ridx|::OperationOperand { root_place: root_array_place, path: fixed_path };
+    let fixed_outcome: |ridx|::OperationProjectionOutcome = |ridx|::select_operation_projections(@context, @fixed_op);
+    expect_true(fixed_outcome.status == |ridx|::PROJECTION_STATUS_OK && !fixed_outcome.was_owned);
+
+    // Runtime index 1 with case(20) -> owned, rewritten to FixedIndex(1), OK.
+    mutable runtime_ok_path: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    runtime_ok_path.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_RUNTIME_INDEX, value: 101u64 };
+    runtime_ok_path.segments[1u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_CASE, value: 20u64 };
+    runtime_ok_path.segment_count = 2u64;
+    mutable runtime_ok_op: |ridx|::OperationProjectionSet = fixed_op;
+    runtime_ok_op.operands[0u64] = |ridx|::OperationOperand { root_place: root_array_place, path: runtime_ok_path };
+    let runtime_ok_outcome: |ridx|::OperationProjectionOutcome = |ridx|::select_operation_projections(@context, @runtime_ok_op);
+    expect_true(runtime_ok_outcome.status == |ridx|::PROJECTION_STATUS_OK && runtime_ok_outcome.was_owned);
+    expect_true(runtime_ok_outcome.operation.operands[0u64].path.segments[0u64].kind == |ridx|::SEGMENT_FIXED_INDEX);
+    expect_true(runtime_ok_outcome.operation.operands[0u64].path.segments[0u64].value == 1u64);
+
+    // Runtime index 0 with case(20) -> rejected with CASE_MISMATCH (elem 0 has case 10).
+    mutable runtime_case_bad_path: |ridx|::ProjectionPath = runtime_ok_path;
+    runtime_case_bad_path.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_RUNTIME_INDEX, value: 100u64 };
+    mutable runtime_case_bad_op: |ridx|::OperationProjectionSet = fixed_op;
+    runtime_case_bad_op.operands[0u64] = |ridx|::OperationOperand { root_place: root_array_place, path: runtime_case_bad_path };
+    let case_bad_outcome: |ridx|::OperationProjectionOutcome = |ridx|::select_operation_projections(@context, @runtime_case_bad_op);
+    expect_true(case_bad_outcome.status == |ridx|::PROJECTION_ERROR_CASE_MISMATCH);
+
+    // Runtime index 2 -> rejected with INDEX_OUT_OF_BOUNDS.
+    mutable runtime_oob_path: |ridx|::ProjectionPath = runtime_ok_path;
+    runtime_oob_path.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_RUNTIME_INDEX, value: 102u64 };
+    mutable runtime_oob_op: |ridx|::OperationProjectionSet = fixed_op;
+    runtime_oob_op.operands[0u64] = |ridx|::OperationOperand { root_place: root_array_place, path: runtime_oob_path };
+    expect_true(|ridx|::select_operation_projections(@context, @runtime_oob_op).status == |ridx|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
+
+    // Error precedence: operand 0 has case mismatch, operand 1 has OOB index -> index error wins!
+    mutable multi_op: |ridx|::OperationProjectionSet;
+    multi_op.operation_kind = |ridx|::OP_KIND_COPY_PROJECTION;
+    multi_op.operand_count = 2u64;
+    multi_op.operands[0u64] = |ridx|::OperationOperand { root_place: root_array_place, path: runtime_case_bad_path };
+    multi_op.operands[1u64] = |ridx|::OperationOperand { root_place: root_array_place, path: runtime_oob_path };
+    expect_true(|ridx|::select_operation_projections(@context, @multi_op).status == |ridx|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative signed index rejected.
+    expect_true(|ridx|::select_runtime_index(@context, root_array_place, @empty_prefix, 103u64).status == |ridx|::PROJECTION_ERROR_INDEX_NEGATIVE);
+    // Missing scalar binding rejected.
+    expect_true(|ridx|::select_runtime_index(@context, root_array_place, @empty_prefix, 999u64).status == |ridx|::PROJECTION_ERROR_INDEX_MISSING);
+    // Pure scalar op with bad operand is still skipped immediately (fast path).
+    mutable fast_op: |ridx|::OperationProjectionSet = runtime_oob_op;
+    fast_op.operation_kind = |ridx|::OP_KIND_BINARY_SCALAR;
+    let fast_outcome: |ridx|::OperationProjectionOutcome = |ridx|::select_operation_projections(@context, @fast_op);
+    expect_true(fast_outcome.status == |ridx|::PROJECTION_STATUS_OK && !fast_outcome.was_owned);
+}
+
+machine make_contiguous_overlay_field(
+    field_id: u64,
+    scalar_type: u8,
+    start_bit: u8,
+    bit_count: u8
+) -> |ovl|::OverlayFieldDescriptor {
+    mutable descriptor: |ovl|::OverlayFieldDescriptor = |ovl|::overlay_field_descriptor_empty();
+    descriptor.field_id = field_id;
+    descriptor.scalar_type = scalar_type;
+    descriptor.bit_count = bit_count;
+    fill_overlay_positions(@mutable descriptor, start_bit, 0u64, bit_count as u64);
+    descriptor
+}
+
+machine fill_overlay_positions(
+    descriptor: @mutable |ovl|::OverlayFieldDescriptor,
+    start_bit: u8,
+    bit_index: u64,
+    total_bits: u64
+)
+    requires bit_index <= 64u64
+    terminates by 64u64 - bit_index
+{
+    match bit_index >= total_bits || bit_index >= 64u64 {
+        true -> {},
+        false -> {
+            let offset_u64: u64 = (start_bit as u64) + bit_index;
+            match offset_u64 < 64u64 {
+                true -> {
+                    descriptor.bit_positions[bit_index] = offset_u64 as u8;
+                },
+                false -> {}
+            };
+            fill_overlay_positions(descriptor, start_bit, bit_index + 1u64, total_bits)
+        }
+    }
+}
+
+machine test_overlay_bit_storage_groups_and_subtree()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // Word16 overlaid with low_byte [0..8) and high_byte [8..16).
+    let word_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(1u64, |ovl|::OVERLAY_SCALAR_U16, 0u8, 16u8);
+    let low_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(2u64, |ovl|::OVERLAY_SCALAR_U8, 0u8, 8u8);
+    let high_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(3u64, |ovl|::OVERLAY_SCALAR_U8, 8u8, 8u8);
+    let group_fields: [|ovl|::OverlayFieldDescriptor; 3] = [word_field, low_field, high_field];
+
+    mutable store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    // Consistent initial values: word = 0x3412 (13330), low = 0x12 (18), high = 0x34 (52).
+    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 18u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 52u64, true) == |ovl|::OVERLAY_OK);
+
+    let bind_outcome: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable store, 10u64, 5u64, @group_fields[..], 3u64);
+    expect_true(bind_outcome.status == |ovl|::OVERLAY_OK && bind_outcome.bit_extent == 16u8);
+
+    let backing_slot: u64 = |ovl|::overlay_store_find_backing(@store, bind_outcome.backing_id);
+    match backing_slot < |ovl|::MAX_OVERLAY_BACKINGS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable backing: |ovl|::OverlayBitBacking = store.backings[backing_slot];
+            expect_true(|ovl|::overlay_scalar_read(@backing, @word_field).raw_bits == 13330u64);
+            expect_true(|ovl|::overlay_scalar_read(@backing, @low_field).raw_bits == 18u64);
+            expect_true(|ovl|::overlay_scalar_read(@backing, @high_field).raw_bits == 52u64);
+
+            // Mutate high byte to 0xAB (171) -> word becomes 0xAB12 (43794).
+            expect_true(|ovl|::overlay_scalar_write(@mutable backing, @high_field, 171u64) == |ovl|::OVERLAY_OK);
+            expect_true(|ovl|::overlay_scalar_read(@backing, @word_field).raw_bits == 43794u64);
+            expect_true(|ovl|::overlay_scalar_read(@backing, @low_field).raw_bits == 18u64);
+
+            // Out-of-range write rejected.
+            expect_true(|ovl|::overlay_scalar_write(@mutable backing, @low_field, 256u64) == |ovl|::OVERLAY_SCALAR_RANGE_INVALID);
+        }
+    };
+
+    // Contradictory overlapping initial values fail with STRUCTURAL_CONTENTS_INVALID.
+    mutable bad_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    expect_true(|ovl|::overlay_store_add_cell(@mutable bad_store, 11u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::overlay_store_add_cell(@mutable bad_store, 11u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 99u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::bind_overlay_group(@mutable bad_store, 11u64, 5u64, @group_fields[..], 3u64).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
+
+    // Non-overlay resident cell fails with NON_OVERLAY_RESIDENT.
+    mutable resident_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    expect_true(|ovl|::overlay_store_add_cell(
+        @mutable resident_store,
+        12u64,
+        5u64,
+        1u64,
+        |ovl|::CELL_KIND_NON_OVERLAY_SCALAR,
+        0u64,
+        |ovl|::OVERLAY_SCALAR_U16,
+        0u64,
+        false
+    ) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::bind_overlay_group(@mutable resident_store, 12u64, 5u64, @group_fields[..], 3u64).status == |ovl|::OVERLAY_NON_OVERLAY_RESIDENT);
+
+    // bind_overlay_subtree sorts, deduplicates, and binds groups under a root.
+    mutable group_def: |ovl|::OverlayGroupDefinition;
+    group_def.parent_type_id = 5u64;
+    group_def.first_field_id = 1u64;
+    group_def.field_count = 3u64;
+    group_def.fields[0u64] = word_field;
+    group_def.fields[1u64] = low_field;
+    group_def.fields[2u64] = high_field;
+    let group_defs: [|ovl|::OverlayGroupDefinition; 1] = [group_def];
+
+    mutable subtree_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    expect_true(|ovl|::overlay_store_add_cell(@mutable subtree_store, 20u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 7u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::overlay_store_add_cell(@mutable subtree_store, 20u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 1u64, true) == |ovl|::OVERLAY_OK);
+    expect_true(|ovl|::bind_overlay_subtree(@mutable subtree_store, 20u64, @group_defs[..], 1u64) == |ovl|::OVERLAY_OK);
+    expect_true(subtree_store.backing_count == 1u64);
+    expect_true(subtree_store.cells[0u64].cell_kind == |ovl|::CELL_KIND_OVERLAY_SCALAR);
+    expect_true(subtree_store.cells[0u64].backing_id == subtree_store.cells[1u64].backing_id);
+}
+
+machine test_primitive_storage_plans_endpoints_and_staged_writes()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. PrimitiveStorePlan UTF-8 vs ASCII predicate rule.
+    let plan_utf8: |ps|::PrimitiveStorePlan = |ps|::build_primitive_store_plan(1u64, true, 10u64, |ps|::PREDICATE_FLAG_VALID_UTF8);
+    expect_true(plan_utf8.validates_utf8);
+    let plan_both: |ps|::PrimitiveStorePlan = |ps|::build_primitive_store_plan(
+        1u64,
+        true,
+        10u64,
+        |ps|::PREDICATE_FLAG_VALID_UTF8 | |ps|::PREDICATE_FLAG_ASCII_ONLY
+    );
+    expect_true(!plan_both.validates_utf8);
+
+    // 2. scalar_field_projection splitting with and without preceding Case segment.
+    let segs_with_case: [|ps|::StoragePathSegment; 3] = [
+        |ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_FIELD, value: 1u64 },
+        |ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_CASE, value: 7u64 },
+        |ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_FIELD, value: 4u64 }
+    ];
+    let split_case: |ps|::ScalarFieldProjectionSplit = |ps|::scalar_field_projection(@segs_with_case[..], 3u64);
+    expect_true(split_case.valid && split_case.carrier_prefix_length == 1u64 && split_case.has_case_segment && split_case.case_id == 7u64 && split_case.field_id == 4u64);
+
+    let segs_plain: [|ps|::StoragePathSegment; 2] = [
+        |ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_FIXED_INDEX, value: 2u64 },
+        |ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_FIELD, value: 9u64 }
+    ];
+    let split_plain: |ps|::ScalarFieldProjectionSplit = |ps|::scalar_field_projection(@segs_plain[..], 2u64);
+    expect_true(split_plain.valid && split_plain.carrier_prefix_length == 1u64 && !split_plain.has_case_segment && split_plain.field_id == 9u64);
+
+    let segs_invalid: [|ps|::StoragePathSegment; 1] = [|ps|::StoragePathSegment { kind: |ps|::STORAGE_SEGMENT_CASE, value: 3u64 }];
+    expect_true(!|ps|::scalar_field_projection(@segs_invalid[..], 1u64).valid);
+
+    // 3. Contiguous address endpoint check.
+    mutable scalar_ep: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    scalar_ep.endpoint_kind = |ps|::ENDPOINT_SCALAR;
+    scalar_ep.place_id = 42u64;
+    let contiguous_frag: |ps|::PrimitiveStorageFragment = |ps|::PrimitiveStorageFragment {
+        endpoint: scalar_ep,
+        stored_scalar_type: |ps|::SCALAR_TYPE_U32,
+        addressable_cell: true,
+        source_bit_offset: 0u8,
+        destination_bit_offset: 0u8,
+        bit_length: 32u8
+    };
+    expect_true(|ps|::fragment_contiguous_address_endpoint(@contiguous_frag).valid);
+    let partial_frag: |ps|::PrimitiveStorageFragment = |ps|::PrimitiveStorageFragment {
+        endpoint: scalar_ep,
+        stored_scalar_type: |ps|::SCALAR_TYPE_U32,
+        addressable_cell: true,
+        source_bit_offset: 8u8,
+        destination_bit_offset: 0u8,
+        bit_length: 16u8
+    };
+    expect_true(!|ps|::fragment_contiguous_address_endpoint(@partial_frag).valid);
+
+    // 4. original_scalar_storage_endpoint ViewByte -> ArrayElement resolution.
+    let view_ep: |ps|::PrimitiveStorageEndpointRecord = |ps|::PrimitiveStorageEndpointRecord {
+        endpoint_kind: |ps|::ENDPOINT_VIEW_BYTE,
+        home_kind: |ps|::HOME_FRAME_LOCAL,
+        home_id: 1u64,
+        place_id: 77u64,
+        field_id: 0u64,
+        element_index: 2u64,
+        projection_id: 0u64,
+        has_original_array: true,
+        original_array_place: 5u64,
+        original_array_length: 10u64,
+        view_window_offset: 4u64,
+        view_window_length: 4u64,
+        view_bytes_length: 4u64
+    };
+    let resolved_view: |ps|::EndpointResolveOutcome = |ps|::original_scalar_storage_endpoint(view_ep);
+    expect_true(resolved_view.status == |ps|::STORAGE_OK);
+    expect_true(resolved_view.endpoint.endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT);
+    expect_true(resolved_view.endpoint.place_id == 5u64 && resolved_view.endpoint.element_index == 6u64);
+
+    mutable oob_view: |ps|::PrimitiveStorageEndpointRecord = view_ep;
+    oob_view.element_index = 4u64;
+    expect_true(|ps|::original_scalar_storage_endpoint(oob_view).status == |ps|::STORAGE_ERROR_VIEW_OUT_OF_BOUNDS);
+
+    // 5. Staged writes validation + commit + observation.
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+
+    let view_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(view_ep, |ps|::SCALAR_TYPE_U8, false);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @view_storage, |ps|::SCALAR_TYPE_U8, 65u64, 10u64) == |ps|::STORAGE_ERROR_READ_ONLY_ENDPOINT);
+
+    mutable guest_ep: |ps|::PrimitiveStorageEndpointRecord = scalar_ep;
+    guest_ep.home_kind = |ps|::HOME_GUEST_STORAGE;
+    let guest_ro: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(guest_ep, |ps|::SCALAR_TYPE_U32, false);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @guest_ro, |ps|::SCALAR_TYPE_U32, 99u64, 0u64) == |ps|::STORAGE_ERROR_GUEST_IMMUTABLE);
+
+    let array_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(resolved_view.endpoint, |ps|::SCALAR_TYPE_U8, true);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @array_storage, |ps|::SCALAR_TYPE_U8, 65u64, 10u64) == |ps|::STORAGE_OK);
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(writes.write_count == 0u64);
+
+    // Observe byte 2 of view_ep -> reads original array element 6 -> 65.
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@view_storage, @cells);
+    expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 65u64);
+
+    // 6. primitive_local_type_matches.
+    let good_local: |ps|::PrimitiveLocalDeclaration = |ps|::PrimitiveLocalDeclaration {
+        operation_kind: |ps|::PRIMITIVE_OP_ESTABLISH_LOCAL,
+        place_id: 3u64,
+        scalar_type: |ps|::SCALAR_TYPE_U64,
+        is_unrestricted: true,
+        qualification_count: 0u64,
+        claim_count: 0u64
+    };
+    expect_true(|ps|::primitive_local_type_matches(good_local, 3u64, |ps|::SCALAR_TYPE_U64));
+    let qualified_local: |ps|::PrimitiveLocalDeclaration = |ps|::PrimitiveLocalDeclaration {
+        operation_kind: |ps|::PRIMITIVE_OP_ESTABLISH_LOCAL,
+        place_id: 3u64,
+        scalar_type: |ps|::SCALAR_TYPE_U64,
+        is_unrestricted: true,
+        qualification_count: 1u64,
+        claim_count: 0u64
+    };
+    expect_true(!|ps|::primitive_local_type_matches(qualified_local, 3u64, |ps|::SCALAR_TYPE_U64));
+}
+
+machine test_aggregate_projection_planning_reading_and_staging()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. bit_mask_u64 edge cases.
+    expect_true(!|agp|::bit_mask_u64(0u8).valid);
+    expect_true(!|agp|::bit_mask_u64(65u8).valid);
+    let mask8: |agp|::BitMaskOutcome = |agp|::bit_mask_u64(8u8);
+    expect_true(mask8.valid && mask8.mask == 255u64);
+    let mask64: |agp|::BitMaskOutcome = |agp|::bit_mask_u64(64u8);
+    expect_true(mask64.valid && mask64.mask == 18446744073709551615u64);
+
+    // 2. Two adjacent 16-bit backing fields at bits [0..16) and [16..32);
+    // project a 16-bit scalar spanning byte offset 1 (bits [8..24)).
+    mutable ep_low: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    ep_low.endpoint_kind = |ps|::ENDPOINT_SCALAR_FIELD;
+    ep_low.place_id = 1u64;
+    ep_low.field_id = 10u64;
+
+    mutable ep_high: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    ep_high.endpoint_kind = |ps|::ENDPOINT_SCALAR_FIELD;
+    ep_high.place_id = 1u64;
+    ep_high.field_id = 11u64;
+
+    let geometry: [|agp|::AggregateGeometryFragment; 2] = [
+        |agp|::AggregateGeometryFragment {
+            endpoint: ep_low,
+            stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+            logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+            bit_offset: 0u64,
+            bit_length: 16u8,
+            is_tag_byte: false,
+            addressable_cell: true
+        },
+        |agp|::AggregateGeometryFragment {
+            endpoint: ep_high,
+            stored_scalar_type: |ps|::SCALAR_TYPE_U16,
+            logical_scalar_type: |ps|::SCALAR_TYPE_U16,
+            bit_offset: 16u64,
+            bit_length: 16u8,
+            is_tag_byte: false,
+            addressable_cell: true
+        }
+    ];
+
+    // Wrong byte width rejected.
+    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16, 1u64, 4u64, false, @geometry[..], 2u64).status == |agp|::PROJECTION_BYTE_WIDTH_MISMATCH);
+
+    // Valid spanning plan over [8..24).
+    let plan_outcome: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+        |ps|::SCALAR_TYPE_U16,
+        |ps|::SCALAR_TYPE_U16,
+        1u64,
+        2u64,
+        true,
+        @geometry[..],
+        2u64
+    );
+    expect_true(plan_outcome.status == |agp|::PROJECTION_OK);
+    expect_true(plan_outcome.plan.fragment_count == 2u64 && !plan_outcome.plan.shared);
+    expect_true(plan_outcome.plan.fragments[0u64].source_bit_offset == 8u8 && plan_outcome.plan.fragments[0u64].destination_bit_offset == 0u8
+        && plan_outcome.plan.fragments[0u64].bit_length == 8u8);
+    expect_true(plan_outcome.plan.fragments[1u64].source_bit_offset == 0u8 && plan_outcome.plan.fragments[1u64].destination_bit_offset == 8u8
+        && plan_outcome.plan.fragments[1u64].bit_length == 8u8);
+
+    // Tag byte permits reading (shared = true) but refuses writing.
+    mutable tag_geometry: [|agp|::AggregateGeometryFragment; 1] = [|agp|::AggregateGeometryFragment { endpoint: ep_low, stored_scalar_type: |ps|::SCALAR_TYPE_U8, logical_scalar_type: |ps|::SCALAR_TYPE_U8, bit_offset: 0u64, bit_length: 8u8, is_tag_byte: true, addressable_cell: false }];
+    let tag_read_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+        |ps|::SCALAR_TYPE_U8,
+        |ps|::SCALAR_TYPE_U8,
+        0u64,
+        1u64,
+        false,
+        @tag_geometry[..],
+        1u64
+    );
+    expect_true(tag_read_plan.status == |agp|::PROJECTION_OK && tag_read_plan.plan.shared);
+    let tag_write_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+        |ps|::SCALAR_TYPE_U8,
+        |ps|::SCALAR_TYPE_U8,
+        0u64,
+        1u64,
+        true,
+        @tag_geometry[..],
+        1u64
+    );
+    expect_true(tag_write_plan.status == |agp|::PROJECTION_READ_ONLY_TAG_BYTE);
+
+    // 3. Seed backing cells: ep_low = 0x2211 (8721), ep_high = 0x4433 (17459).
+    // Projected middle 16 bits [8..24) = 0x3322 (13090).
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, ep_low, |ps|::SCALAR_TYPE_U16, 8721u64) == |ps|::STORAGE_OK);
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, ep_high, |ps|::SCALAR_TYPE_U16, 17459u64) == |ps|::STORAGE_OK);
+
+    let initial_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@plan_outcome.plan, @cells, |ps|::SCALAR_TYPE_U16);
+    expect_true(initial_read.status == |agp|::PROJECTION_OK && initial_read.raw_bits == 13090u64);
+
+    // 4. Stage projection write of 0xBBAA (48042) across [8..24).
+    // Expected ep_low = 0xAA11 (43537), ep_high = 0x44BB (17595).
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    expect_true(|agp|::stage_projection(@mutable writes, @cells, @plan_outcome.plan, 48042u64, |ps|::SCALAR_TYPE_U16, true, 0u64) == |agp|::PROJECTION_OK);
+
+    // pending_storage_value sees staged ep_low before commit!
+    let pending_low: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, ep_low, |ps|::empty_storage_encoding());
+    expect_true(pending_low.status == |agp|::PROJECTION_OK && pending_low.from_staged_write && pending_low.raw_bits == 43537u64);
+
+    // Commit and verify both backing cells preserved untouched neighbor bytes.
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(|ps|::primitive_storage_cells_get(@cells, ep_low).raw_bits == 43537u64);
+    expect_true(|ps|::primitive_storage_cells_get(@cells, ep_high).raw_bits == 17595u64);
+
+    let after_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@plan_outcome.plan, @cells, |ps|::SCALAR_TYPE_U16);
+    expect_true(after_read.status == |agp|::PROJECTION_OK && after_read.raw_bits == 48042u64);
+}

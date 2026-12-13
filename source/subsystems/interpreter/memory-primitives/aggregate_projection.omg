@@ -1,0 +1,588 @@
+// Aggregate bit-level projection planning, bit-slice assembly, pending staged
+// write observation, and read-modify-write projection staging.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/primitive_storage/aggregate_projection.rs`.
+
+use primitive_storage.omg as ps;
+
+public const PROJECTION_OK: u8 = 0u8;
+public const PROJECTION_INVALID_BIT_MASK: u8 = 1u8;
+public const PROJECTION_BYTE_WIDTH_MISMATCH: u8 = 2u8;
+public const PROJECTION_OFFSET_OVERFLOW: u8 = 3u8;
+public const PROJECTION_READ_ONLY_TAG_BYTE: u8 = 4u8;
+public const PROJECTION_SCALAR_MISMATCH: u8 = 5u8;
+public const PROJECTION_INCOMPLETE_COVERAGE: u8 = 6u8;
+public const PROJECTION_CAPACITY_EXCEEDED: u8 = 7u8;
+public const PROJECTION_FRAGMENT_OUT_OF_RANGE: u8 = 8u8;
+public const PROJECTION_READ_FAILED: u8 = 9u8;
+public const PROJECTION_STAGE_FAILED: u8 = 10u8;
+
+public const MAX_PROJECTION_FRAGMENTS: u64 = 8u64;
+public const MAX_GEOMETRY_FRAGMENTS: u64 = 16u64;
+
+public data BitMaskOutcome [copy] {
+    valid: bool;
+    mask: u64;
+}
+
+public data AggregateGeometryFragment [copy] {
+    endpoint: |ps|::PrimitiveStorageEndpointRecord;
+    stored_scalar_type: u8;
+    logical_scalar_type: u8;
+    bit_offset: u64;
+    bit_length: u8;
+    is_tag_byte: bool;
+    addressable_cell: bool;
+}
+
+public data AggregateProjectionPlan [copy] {
+    stored_scalar_type: u8;
+    logical_scalar_type: u8;
+    shared: bool;
+    fragments: [|ps|::PrimitiveStorageFragment; 8];
+    fragment_count: u64;
+}
+
+public data AggregateProjectionOutcome [copy] {
+    status: u8;
+    plan: AggregateProjectionPlan;
+}
+
+public data ProjectionBitsOutcome [copy] {
+    status: u8;
+    bits: u64;
+}
+
+public data ProjectionReadOutcome [copy] {
+    status: u8;
+    raw_bits: u64;
+}
+
+public data PendingValueOutcome [copy] {
+    status: u8;
+    from_staged_write: bool;
+    raw_bits: u64;
+}
+
+// Mirrors `bit_mask`: rejects 0 or >64 bits; returns `u64::MAX` for 64 bits
+// and `(1u64 << bit_count) - 1` otherwise.
+public machine bit_mask_u64(
+    bit_count: u8
+) -> BitMaskOutcome {
+    match bit_count == 0u8 || bit_count > 64u8 {
+        true -> BitMaskOutcome { valid: false, mask: 0u64 },
+        false ->
+            match bit_count == 64u8 {
+                true -> BitMaskOutcome { valid: true, mask: 18446744073709551615u64 },
+                false -> {
+                    let shift_amount: u64 = bit_count as u64;
+                    BitMaskOutcome { valid: true, mask: (1u64 << shift_amount) - 1u64 }
+                }
+            }
+    }
+}
+
+public machine empty_projection_plan(
+) -> AggregateProjectionPlan {
+    mutable plan: AggregateProjectionPlan;
+    plan.stored_scalar_type = |ps|::SCALAR_TYPE_U64;
+    plan.logical_scalar_type = |ps|::SCALAR_TYPE_U64;
+    plan
+}
+
+machine shift_left_u64_bits(
+    value: u64,
+    shift_bits: u64
+) -> u64
+    requires shift_bits <= 64u64
+    terminates by shift_bits
+{
+    match shift_bits == 0u64 {
+        true -> value,
+        false -> {
+            let shifted_once: u64 = match value > 9223372036854775807u64 {
+                true -> (value - 9223372036854775808u64) * 2u64,
+                false -> value * 2u64
+            };
+            shift_left_u64_bits(shifted_once, shift_bits - 1u64)
+        }
+    }
+}
+
+machine projection_bits_loop(
+    fragments: @[|ps|::PrimitiveStorageFragment],
+    fragment_count: u64,
+    fragment_values: @[u64],
+    fragment_index: u64,
+    accumulated_bits: u64
+) -> ProjectionBitsOutcome
+    requires fragment_index <= MAX_PROJECTION_FRAGMENTS
+    terminates by MAX_PROJECTION_FRAGMENTS - fragment_index
+{
+    match fragment_index >= fragment_count || fragment_index >= fragments.length || fragment_index >= fragment_values.length || fragment_index >= MAX_PROJECTION_FRAGMENTS {
+        true -> ProjectionBitsOutcome { status: PROJECTION_OK, bits: accumulated_bits },
+        false -> {
+            let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
+            let mask_outcome: BitMaskOutcome = bit_mask_u64(fragment.bit_length);
+            match !mask_outcome.valid || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 {
+                true -> ProjectionBitsOutcome { status: PROJECTION_INVALID_BIT_MASK, bits: 0u64 },
+                false -> {
+                    let source_shift: u64 = fragment.source_bit_offset as u64;
+                    let destination_shift: u64 = fragment.destination_bit_offset as u64;
+                    let extracted_bits: u64 = (fragment_values[fragment_index] >> source_shift) & mask_outcome.mask;
+                    let placed_bits: u64 = shift_left_u64_bits(extracted_bits, destination_shift);
+                    let next_bits: u64 = accumulated_bits | placed_bits;
+                    projection_bits_loop(fragments, fragment_count, fragment_values, fragment_index + 1u64, next_bits)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `projection_bits`: extracts each fragment's source slice and ORs it
+// at `destination_bit_offset` into the assembled scalar word.
+public machine projection_bits(
+    fragments: @[|ps|::PrimitiveStorageFragment],
+    fragment_count: u64,
+    fragment_values: @[u64]
+) -> ProjectionBitsOutcome {
+    match fragment_count > fragments.length || fragment_count > fragment_values.length {
+        true -> ProjectionBitsOutcome { status: PROJECTION_FRAGMENT_OUT_OF_RANGE, bits: 0u64 },
+        false -> projection_bits_loop(fragments, fragment_count, fragment_values, 0u64, 0u64)
+    }
+}
+
+machine max_bit_offset(
+    left_offset: u64,
+    right_offset: u64
+) -> u64 {
+    match left_offset >= right_offset {
+        true -> left_offset,
+        false -> right_offset
+    }
+}
+
+machine min_bit_offset(
+    left_offset: u64,
+    right_offset: u64
+) -> u64 {
+    match left_offset <= right_offset {
+        true -> left_offset,
+        false -> right_offset
+    }
+}
+
+data BuildPlanState [copy] {
+    status: u8;
+    plan: AggregateProjectionPlan;
+    covered_bits: u64;
+}
+
+machine collect_geometry_fragments_loop(
+    geometry_fragments: @[AggregateGeometryFragment],
+    geometry_count: u64,
+    first_bit: u64,
+    end_bit: u64,
+    writing: bool,
+    geometry_index: u64,
+    state: BuildPlanState
+) -> BuildPlanState
+    requires geometry_index <= MAX_GEOMETRY_FRAGMENTS
+    terminates by MAX_GEOMETRY_FRAGMENTS - geometry_index
+{
+    match state.status != PROJECTION_OK || geometry_index >= geometry_count || geometry_index >= geometry_fragments.length || geometry_index >= MAX_GEOMETRY_FRAGMENTS {
+        true -> state,
+        false -> {
+            let geometry: AggregateGeometryFragment = geometry_fragments[geometry_index];
+            let fragment_width: u64 = geometry.bit_length as u64;
+            match fragment_width == 0u64 || geometry.bit_offset > 18446744073709551615u64 - fragment_width {
+                true -> BuildPlanState {
+                        status: PROJECTION_OFFSET_OVERFLOW,
+                        plan: state.plan,
+                        covered_bits: state.covered_bits
+                    },
+                false -> {
+                    let fragment_end: u64 = geometry.bit_offset + fragment_width;
+                    let overlaps: bool = geometry.bit_offset < end_bit && first_bit < fragment_end;
+                    match !overlaps {
+                        true -> collect_geometry_fragments_loop(geometry_fragments, geometry_count, first_bit, end_bit, writing, geometry_index + 1u64, state),
+                        false ->
+                            match geometry.is_tag_byte && writing {
+                                true -> BuildPlanState {
+                                        status: PROJECTION_READ_ONLY_TAG_BYTE,
+                                        plan: state.plan,
+                                        covered_bits: state.covered_bits
+                                    },
+                                false ->
+                                    match !geometry.is_tag_byte && geometry.logical_scalar_type != state.plan.logical_scalar_type {
+                                        true -> BuildPlanState {
+                                                status: PROJECTION_SCALAR_MISMATCH,
+                                                plan: state.plan,
+                                                covered_bits: state.covered_bits
+                                            },
+                                        false -> {
+                                            let overlap_start: u64 = max_bit_offset(first_bit, geometry.bit_offset);
+                                            let overlap_end: u64 = min_bit_offset(end_bit, fragment_end);
+                                            match overlap_start > overlap_end || overlap_start < geometry.bit_offset || overlap_start < first_bit {
+                                                true ->
+                                                    BuildPlanState {
+                                                        status: PROJECTION_FRAGMENT_OUT_OF_RANGE,
+                                                        plan: state.plan,
+                                                        covered_bits: state.covered_bits
+                                                    },
+                                                false -> {
+                                                    let selected_length: u64 = overlap_end - overlap_start;
+                                                    let source_bit_offset: u64 = overlap_start - geometry.bit_offset;
+                                                    let destination_bit_offset: u64 = overlap_start - first_bit;
+                                                    let stored_bits: u64 = |ps|::scalar_bit_width(geometry.stored_scalar_type) as u64;
+                                                    let fits_fragment: bool = selected_length > 0u64 && selected_length <= 64u64 && source_bit_offset <= 64u64
+                                                        && destination_bit_offset <= 64u64 && source_bit_offset <= stored_bits && selected_length <= stored_bits - source_bit_offset;
+                                                    match !fits_fragment {
+                                                        true ->
+                                                            BuildPlanState {
+                                                                status: PROJECTION_FRAGMENT_OUT_OF_RANGE,
+                                                                plan: state.plan,
+                                                                covered_bits: state.covered_bits
+                                                            },
+                                                        false ->
+                                                            match state.plan.fragment_count >= MAX_PROJECTION_FRAGMENTS || state.covered_bits > 18446744073709551615u64 - selected_length {
+                                                                true ->
+                                                                    BuildPlanState {
+                                                                        status: PROJECTION_CAPACITY_EXCEEDED,
+                                                                        plan: state.plan,
+                                                                        covered_bits: state.covered_bits
+                                                                    },
+                                                                false -> {
+                                                                    mutable next_plan: AggregateProjectionPlan = state.plan;
+                                                                    let slot_index: u64 = next_plan.fragment_count;
+                                                                    next_plan.fragments[slot_index] = |ps|::PrimitiveStorageFragment {
+                                                                        endpoint: geometry.endpoint,
+                                                                        stored_scalar_type: geometry.stored_scalar_type,
+                                                                        addressable_cell: geometry.addressable_cell,
+                                                                        source_bit_offset: source_bit_offset as u8,
+                                                                        destination_bit_offset: destination_bit_offset as u8,
+                                                                        bit_length: selected_length as u8
+                                                                    };
+                                                                    next_plan.fragment_count = slot_index + 1u64;
+                                                                    match geometry.is_tag_byte {
+                                                                        true -> {
+                                                                            next_plan.shared = true;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    let next_state: BuildPlanState = BuildPlanState {
+                                                                        status: PROJECTION_OK,
+                                                                        plan: next_plan,
+                                                                        covered_bits: state.covered_bits + selected_length
+                                                                    };
+                                                                    collect_geometry_fragments_loop(
+                                                                        geometry_fragments,
+                                                                        geometry_count,
+                                                                        first_bit,
+                                                                        end_bit,
+                                                                        writing,
+                                                                        geometry_index + 1u64,
+                                                                        next_state
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `aggregate_projection_storage`: validates byte width, clips overlapping
+// geometry fragments to `[byte_offset * 8, (byte_offset + byte_length) * 8)`,
+// rejects writes through tag bytes, and enforces complete bit coverage.
+public machine aggregate_projection_storage(
+    stored_scalar_type: u8,
+    logical_scalar_type: u8,
+    byte_offset: u64,
+    byte_length: u64,
+    writing: bool,
+    geometry_fragments: @[AggregateGeometryFragment],
+    geometry_count: u64
+) -> AggregateProjectionOutcome {
+    let expected_bytes: u64 = |ps|::reference_storage_byte_width(stored_scalar_type);
+    match expected_bytes == 0u64 || expected_bytes != byte_length {
+        true -> AggregateProjectionOutcome {
+                status: PROJECTION_BYTE_WIDTH_MISMATCH,
+                plan: empty_projection_plan()
+            },
+        false ->
+            match byte_offset > 2305843009213693951u64 || byte_length > 2305843009213693951u64 {
+                true -> AggregateProjectionOutcome {
+                        status: PROJECTION_OFFSET_OVERFLOW,
+                        plan: empty_projection_plan()
+                    },
+                false -> {
+                    let first_bit: u64 = byte_offset * 8u64;
+                    let total_bits: u64 = byte_length * 8u64;
+                    match first_bit > 18446744073709551615u64 - total_bits {
+                        true -> AggregateProjectionOutcome {
+                                status: PROJECTION_OFFSET_OVERFLOW,
+                                plan: empty_projection_plan()
+                            },
+                        false -> {
+                            let end_bit: u64 = first_bit + total_bits;
+                            mutable initial_plan: AggregateProjectionPlan = empty_projection_plan();
+                            initial_plan.stored_scalar_type = stored_scalar_type;
+                            initial_plan.logical_scalar_type = logical_scalar_type;
+                            let initial_state: BuildPlanState = BuildPlanState {
+                                status: PROJECTION_OK,
+                                plan: initial_plan,
+                                covered_bits: 0u64
+                            };
+                            let built_state: BuildPlanState = collect_geometry_fragments_loop(
+                                geometry_fragments,
+                                geometry_count,
+                                first_bit,
+                                end_bit,
+                                writing,
+                                0u64,
+                                initial_state
+                            );
+                            match built_state.status != PROJECTION_OK {
+                                true -> AggregateProjectionOutcome { status: built_state.status, plan: empty_projection_plan() },
+                                false ->
+                                    match built_state.covered_bits != total_bits {
+                                        true -> AggregateProjectionOutcome {
+                                                status: PROJECTION_INCOMPLETE_COVERAGE,
+                                                plan: empty_projection_plan()
+                                            },
+                                        false -> AggregateProjectionOutcome { status: PROJECTION_OK, plan: built_state.plan }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data FragmentValuesBuffer [copy] {
+    values: [u64; 8];
+}
+
+machine read_plan_fragments_loop(
+    plan: @AggregateProjectionPlan,
+    cells: @|ps|::PrimitiveStorageCells,
+    buffer: @mutable FragmentValuesBuffer,
+    fragment_index: u64
+) -> u8
+    requires fragment_index <= MAX_PROJECTION_FRAGMENTS
+    terminates by MAX_PROJECTION_FRAGMENTS - fragment_index
+{
+    match fragment_index >= plan.fragment_count || fragment_index >= MAX_PROJECTION_FRAGMENTS {
+        true -> PROJECTION_OK,
+        false -> {
+            let fragment: |ps|::PrimitiveStorageFragment = plan.fragments[fragment_index];
+            let cell_read: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_cells_get(cells, fragment.endpoint);
+            match cell_read.status != |ps|::STORAGE_OK {
+                true -> PROJECTION_READ_FAILED,
+                false -> {
+                    buffer.values[fragment_index] = cell_read.raw_bits;
+                    read_plan_fragments_loop(plan, cells, buffer, fragment_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `read_storage_projection`: reads each fragment cell, assembles bits
+// via `projection_bits`, and validates against `expected_scalar_type`.
+public machine read_storage_projection(
+    plan: @AggregateProjectionPlan,
+    cells: @|ps|::PrimitiveStorageCells,
+    expected_scalar_type: u8
+) -> ProjectionReadOutcome {
+    mutable values_buffer: FragmentValuesBuffer;
+    let read_status: u8 = read_plan_fragments_loop(plan, cells, @mutable values_buffer, 0u64);
+    match read_status != PROJECTION_OK {
+        true -> ProjectionReadOutcome { status: read_status, raw_bits: 0u64 },
+        false -> {
+            let bits_outcome: ProjectionBitsOutcome = projection_bits(@plan.fragments[..], plan.fragment_count, @values_buffer.values[..]);
+            match bits_outcome.status != PROJECTION_OK {
+                true -> ProjectionReadOutcome { status: bits_outcome.status, raw_bits: 0u64 },
+                false ->
+                    match !|ps|::scalar_raw_bits_valid(plan.stored_scalar_type, bits_outcome.bits) || !|ps|::scalar_raw_bits_valid(
+                            expected_scalar_type,
+                            bits_outcome.bits
+                        ) {
+                        true -> ProjectionReadOutcome { status: PROJECTION_SCALAR_MISMATCH, raw_bits: 0u64 },
+                        false -> ProjectionReadOutcome { status: PROJECTION_OK, raw_bits: bits_outcome.bits }
+                    }
+            }
+        }
+    }
+}
+
+machine find_latest_staged_write_loop(
+    writes: @|ps|::PrimitiveStorageWrites,
+    endpoint: |ps|::PrimitiveStorageEndpointRecord,
+    remaining_entries: u64
+) -> u64
+    requires remaining_entries <= |ps|::MAX_STAGED_WRITES
+    terminates by remaining_entries
+{
+    match remaining_entries == 0u64 {
+        true -> |ps|::MAX_STAGED_WRITES,
+        false -> {
+            let candidate_index: u64 = remaining_entries - 1u64;
+            let entry: |ps|::PrimitiveStorageWriteEntry = writes.entries[candidate_index];
+            match entry.active && |ps|::endpoints_match(entry.endpoint, endpoint) {
+                true -> candidate_index,
+                false -> find_latest_staged_write_loop(writes, endpoint, candidate_index)
+            }
+        }
+    }
+}
+
+// Mirrors `pending_storage_value`: checks staged writes in reverse order so
+// the most recent pending write shadows backing storage, applying `encoding`.
+public machine pending_storage_value(
+    writes: @|ps|::PrimitiveStorageWrites,
+    cells: @|ps|::PrimitiveStorageCells,
+    endpoint: |ps|::PrimitiveStorageEndpointRecord,
+    encoding: |ps|::PrimitiveStorageEncoding
+) -> PendingValueOutcome {
+    let clamped_count: u64 = match writes.write_count <= |ps|::MAX_STAGED_WRITES {
+        true -> writes.write_count,
+        false -> |ps|::MAX_STAGED_WRITES
+    };
+    let staged_slot: u64 = find_latest_staged_write_loop(writes, endpoint, clamped_count);
+    match staged_slot < |ps|::MAX_STAGED_WRITES {
+        true -> {
+            let converted: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_encoding_source_value(encoding, writes.entries[staged_slot].raw_bits);
+            match converted.status != |ps|::STORAGE_OK {
+                true -> PendingValueOutcome {
+                        status: PROJECTION_READ_FAILED,
+                        from_staged_write: true,
+                        raw_bits: 0u64
+                    },
+                false -> PendingValueOutcome {
+                        status: PROJECTION_OK,
+                        from_staged_write: true,
+                        raw_bits: converted.raw_bits
+                    }
+            }
+        },
+        false -> {
+            let cell_read: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_cells_get(cells, endpoint);
+            match cell_read.status != |ps|::STORAGE_OK {
+                true -> PendingValueOutcome {
+                        status: PROJECTION_READ_FAILED,
+                        from_staged_write: false,
+                        raw_bits: 0u64
+                    },
+                false -> {
+                    let converted: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_encoding_source_value(encoding, cell_read.raw_bits);
+                    match converted.status != |ps|::STORAGE_OK {
+                        true -> PendingValueOutcome {
+                                status: PROJECTION_READ_FAILED,
+                                from_staged_write: false,
+                                raw_bits: 0u64
+                            },
+                        false -> PendingValueOutcome {
+                                status: PROJECTION_OK,
+                                from_staged_write: false,
+                                raw_bits: converted.raw_bits
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stage_projection_fragments_loop(
+    writes: @mutable |ps|::PrimitiveStorageWrites,
+    cells: @|ps|::PrimitiveStorageCells,
+    plan: @AggregateProjectionPlan,
+    encoded_bits: u64,
+    guest_mutable: bool,
+    array_length: u64,
+    fragment_index: u64
+) -> u8
+    requires fragment_index <= MAX_PROJECTION_FRAGMENTS
+    terminates by MAX_PROJECTION_FRAGMENTS - fragment_index
+{
+    match fragment_index >= plan.fragment_count || fragment_index >= MAX_PROJECTION_FRAGMENTS {
+        true -> PROJECTION_OK,
+        false -> {
+            let fragment: |ps|::PrimitiveStorageFragment = plan.fragments[fragment_index];
+            let mask_outcome: BitMaskOutcome = bit_mask_u64(fragment.bit_length);
+            let stored_bits: u8 = |ps|::scalar_bit_width(fragment.stored_scalar_type);
+            match !mask_outcome.valid || stored_bits == 0u8 || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 {
+                true -> PROJECTION_INVALID_BIT_MASK,
+                false -> {
+                    let is_full_overwrite: bool = fragment.source_bit_offset == 0u8 && fragment.bit_length == stored_bits;
+                    let existing_outcome: PendingValueOutcome = match is_full_overwrite {
+                        true -> PendingValueOutcome {
+                                status: PROJECTION_OK,
+                                from_staged_write: false,
+                                raw_bits: 0u64
+                            },
+                        false -> pending_storage_value(writes, cells, fragment.endpoint, |ps|::empty_storage_encoding())
+                    };
+                    match existing_outcome.status != PROJECTION_OK {
+                        true -> existing_outcome.status,
+                        false -> {
+                            let source_shift: u64 = fragment.source_bit_offset as u64;
+                            let destination_shift: u64 = fragment.destination_bit_offset as u64;
+                            let selected_mask: u64 = shift_left_u64_bits(mask_outcome.mask, source_shift);
+                            let incoming_bits: u64 = (encoded_bits >> destination_shift) & mask_outcome.mask;
+                            let incoming_slice: u64 = shift_left_u64_bits(incoming_bits, source_shift);
+                            let spliced_bits: u64 = (existing_outcome.raw_bits & (18446744073709551615u64 ^ selected_mask)) | incoming_slice;
+                            let fragment_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(
+                                fragment.endpoint,
+                                fragment.stored_scalar_type,
+                                guest_mutable
+                            );
+                            let stage_status: u8 = |ps|::primitive_storage_writes_stage(
+                                writes,
+                                @fragment_storage,
+                                fragment.stored_scalar_type,
+                                spliced_bits,
+                                array_length
+                            );
+                            match stage_status != |ps|::STORAGE_OK {
+                                true -> PROJECTION_STAGE_FAILED,
+                                false -> stage_projection_fragments_loop(writes, cells, plan, encoded_bits, guest_mutable, array_length, fragment_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `stage_projection`: splices `value_bits` into each fragment of `plan`
+// (skipping reads on full-width overwrites and honoring prior staged writes for
+// partial overwrites) and stages each resulting fragment write.
+public machine stage_projection(
+    writes: @mutable |ps|::PrimitiveStorageWrites,
+    cells: @|ps|::PrimitiveStorageCells,
+    plan: @AggregateProjectionPlan,
+    value_bits: u64,
+    value_scalar_type: u8,
+    guest_mutable: bool,
+    array_length: u64
+) -> u8 {
+    match value_scalar_type != plan.logical_scalar_type {
+        true -> PROJECTION_SCALAR_MISMATCH,
+        false ->
+            match !|ps|::scalar_raw_bits_valid(plan.stored_scalar_type, value_bits) {
+                true -> PROJECTION_SCALAR_MISMATCH,
+                false -> stage_projection_fragments_loop(writes, cells, plan, value_bits, guest_mutable, array_length, 0u64)
+            }
+    }
+}
