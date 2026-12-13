@@ -1,0 +1,128 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use structural_stores.omg as stores;
+use storage_operations/storage_operations.omg as so;
+
+public trait StructuralStoreTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_structural_store_optional_field_and_value()
+    satisfies StructuralStoreTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 64];
+    mutable store: |stores|::StructuralStore;
+    store.disposition = |so|::DISPOSITION_VACANT;
+    store.destination = 3;
+    store.value.place = 5;
+    store.value.access = |tags|::ACCESS_OWNED;
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    assert_true(|stores|::encode_store_structural_field(@mutable writer, @mutable bytes[..], @store) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 34 && bytes[0] == 78 && bytes[1] == 3 && bytes[9] == 0 && bytes[13] == 0 && bytes[21] == 5 && bytes[29] == 1);
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable decoded: |stores|::StructuralStore;
+    assert_true(|stores|::decode_store_structural_field(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 34 && decoded.disposition == |so|::DISPOSITION_VACANT && !decoded.streaming && decoded.field == 0 && decoded.value.place == 5);
+
+    writer.offset = 0;
+    store.disposition = |so|::DISPOSITION_REPLACE_DISCARDABLE;
+    store.streaming = true;
+    store.field = 4294967303u64;
+    store.value.path.len = 1;
+    store.value.path.segments[0].tag = |places|::SEG_REFERENT;
+    assert_true(|stores|::encode_store_structural_field(@mutable writer, @mutable bytes[..], @store) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 35 && bytes[0] == 157 && bytes[13] == 7 && bytes[17] == 1 && bytes[21] == 5 && bytes[30] == 1 && bytes[34] == 3);
+    reader.offset = 0;
+    assert_true(|stores|::decode_store_structural_field(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 35 && decoded.disposition == |so|::DISPOSITION_REPLACE_DISCARDABLE && decoded.streaming && decoded.field == 4294967303u64);
+    assert_true(decoded.value.path.len == 1 && decoded.value.path.segments[0].tag == |places|::SEG_REFERENT);
+    writer.offset = 0;
+    store.disposition = |so|::DISPOSITION_VACANT;
+    assert_true(|stores|::encode_store_structural_field(@mutable writer, @mutable bytes[..], @store) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_true(writer.offset == 0);
+}
+
+public machine test_structural_store_runtime_index_and_truncations()
+    satisfies StructuralStoreTests::run
+    crashes? Trap
+{
+    // First generics_heavy Rust store, between two unrelated bytes.
+    mutable bytes: [u8; 58];
+    bytes[1] = 118;
+    bytes[2] = 1;
+    bytes[10] = 2;
+    bytes[14] = 1;
+    bytes[15] = 6;
+    bytes[19] = 6;
+    bytes[20] = 1;
+    bytes[28] = 1;
+    bytes[44] = 3;
+    bytes[52] = 1;
+    bytes[57] = 255;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+    mutable store: |stores|::StructuralStore;
+    assert_true(|stores|::decode_store_structural_field(@mutable reader, @bytes[..], @mutable store) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 57 && store.destination == 1 && !store.streaming && store.disposition == |so|::DISPOSITION_REPLACE_DISCARDABLE);
+    assert_true(store.path.len == 2 && store.path.segments[0].tag == |places|::SEG_FIELD && store.path.segments[0].field_index == 6);
+    assert_true(store.path.segments[1].tag == |places|::SEG_RUNTIME_INDEX && store.path.segments[1].u64_a == 1 && store.path.segments[1].u64_b == 1);
+    assert_true(store.field == 0 && store.value.place == 3 && store.value.access == |tags|::ACCESS_OWNED && store.value.path.len == 0);
+    assert_true(reject_prefixes(@bytes[..], 56));
+    bytes[52] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+    bytes[52] = 1;
+    bytes[44] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[44] = 3;
+    bytes[28] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[28] = 1;
+    bytes[19] = |places|::SEG_ALL_ELEMENTS;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[19] = |places|::SEG_RUNTIME_INDEX;
+    bytes[2] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[1] = 75;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+
+    machine reject(
+        input: @[u8],
+        expected: u8
+    ) -> bool {
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+        mutable store: |stores|::StructuralStore;
+        store.destination = 17;
+        let status: u8 = |stores|::decode_store_structural_field(@mutable reader, input, @mutable store);
+        status == expected && reader.offset == 1 && store.destination == 17
+    }
+
+    machine reject_prefixes(
+        input: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= input.length
+        terminates by length
+    {
+        transition {
+            length == 0 -> true,
+            !reject(@input[..length], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
+            _ -> reject_prefixes(input, length - 1)
+        }
+    }
+}
