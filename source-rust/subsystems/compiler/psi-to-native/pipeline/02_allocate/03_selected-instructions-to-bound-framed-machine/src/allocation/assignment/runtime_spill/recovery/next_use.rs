@@ -4,15 +4,20 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use selected_instructions::{
-    BlockPointDomain, FunctionLiveRanges, LiveRangePoint, SelectedBlockId, VirtualLiveRange,
-    VirtualRegisterId,
+    BlockPointDomain, EdgeRegisterTransfer, FunctionLiveRanges, LiveRangeEdgeConnector,
+    LiveRangePoint, SelectedBlockId, VirtualLiveRange, VirtualOccurrence, VirtualRegisterId,
 };
+
+const BINARY_SEARCH_THRESHOLD: usize = 16;
 
 #[derive(Default)]
 struct DistanceScratch {
     generation: u32,
     entries: Vec<(u32, (u32, u64))>,
     queue: BinaryHeap<Reverse<(u32, u64, usize, SelectedBlockId, LiveRangePoint)>>,
+    transfers_indexed: bool,
+    transfers_by_argument: Vec<(VirtualRegisterId, SelectedBlockId, SelectedBlockId)>,
+    sorted_connectors: Vec<(SelectedBlockId, SelectedBlockId)>,
 }
 
 impl DistanceScratch {
@@ -28,6 +33,130 @@ impl DistanceScratch {
             self.generation += 1;
         }
         self.generation
+    }
+
+    fn ensure_transfers(&mut self, edge_transfers: &[EdgeRegisterTransfer]) {
+        if self.transfers_indexed {
+            return;
+        }
+        self.transfers_indexed = true;
+        if edge_transfers.is_empty() {
+            return;
+        }
+        self.transfers_by_argument.reserve(edge_transfers.len());
+        self.transfers_by_argument.extend(
+            edge_transfers
+                .iter()
+                .map(|transfer| (transfer.argument, transfer.source, transfer.target)),
+        );
+        if !self
+            .transfers_by_argument
+            .is_sorted_by_key(|&(argument, source, _)| (argument, source))
+        {
+            self.transfers_by_argument
+                .sort_unstable_by_key(|&(argument, source, _)| (argument, source));
+        }
+    }
+
+    fn transfers_for(
+        &self,
+        argument: VirtualRegisterId,
+        source: SelectedBlockId,
+    ) -> &[(VirtualRegisterId, SelectedBlockId, SelectedBlockId)] {
+        if self.transfers_by_argument.is_empty() {
+            return &[];
+        }
+        let start = self
+            .transfers_by_argument
+            .partition_point(|&(reg, blk, _)| (reg, blk) < (argument, source));
+        let len = self.transfers_by_argument[start..]
+            .partition_point(|&(reg, blk, _)| (reg, blk) == (argument, source));
+        &self.transfers_by_argument[start..start + len]
+    }
+}
+
+fn first_occurrence_in_span(
+    occurrences: &[VirtualOccurrence],
+    sorted: bool,
+    start: LiveRangePoint,
+    end: LiveRangePoint,
+    site_point: LiveRangePoint,
+    at_site_start: bool,
+) -> Option<&VirtualOccurrence> {
+    if sorted {
+        let mut cursor = occurrences.partition_point(|occurrence| occurrence.point < start);
+        let mut chosen: Option<&VirtualOccurrence> = None;
+        while let Some(occurrence) = occurrences.get(cursor) {
+            if occurrence.point >= end {
+                break;
+            }
+            if !at_site_start || occurrence.point != site_point || occurrence.access.reads() {
+                match chosen {
+                    None => chosen = Some(occurrence),
+                    Some(previous) if occurrence.point == previous.point => {
+                        if occurrence.access.reads() && !previous.access.reads() {
+                            chosen = Some(occurrence);
+                        }
+                    }
+                    Some(_) => break,
+                }
+            }
+            cursor += 1;
+        }
+        chosen
+    } else {
+        occurrences
+            .iter()
+            .filter(|occurrence| occurrence.point >= start && occurrence.point < end)
+            .filter(|occurrence| {
+                !at_site_start || occurrence.point != site_point || occurrence.access.reads()
+            })
+            .min_by_key(|occurrence| (occurrence.point, !occurrence.access.reads()))
+    }
+}
+
+enum ConnectorLookup<'a> {
+    Linear(&'a [LiveRangeEdgeConnector]),
+    SortedSlice(&'a [LiveRangeEdgeConnector]),
+    SortedScratch,
+}
+
+impl<'a> ConnectorLookup<'a> {
+    fn for_each_target(
+        &self,
+        scratch_connectors: &[(SelectedBlockId, SelectedBlockId)],
+        source: SelectedBlockId,
+        mut visit: impl FnMut(SelectedBlockId),
+    ) {
+        match *self {
+            Self::Linear(connectors) => {
+                for edge in connectors {
+                    if edge.source == source {
+                        visit(edge.target);
+                    }
+                }
+            }
+            Self::SortedSlice(connectors) => {
+                let mut cursor = connectors.partition_point(|edge| edge.source < source);
+                while let Some(edge) = connectors.get(cursor) {
+                    if edge.source != source {
+                        break;
+                    }
+                    visit(edge.target);
+                    cursor += 1;
+                }
+            }
+            Self::SortedScratch => {
+                let mut cursor = scratch_connectors.partition_point(|&(blk, _)| blk < source);
+                while let Some(&(blk, target)) = scratch_connectors.get(cursor) {
+                    if blk != source {
+                        break;
+                    }
+                    visit(target);
+                    cursor += 1;
+                }
+            }
+        }
     }
 }
 
@@ -105,91 +234,96 @@ impl<'a> PressureSite<'a> {
         };
         // Fast path: check the starting partial block before touching or
         // allocating any Dijkstra scratch state.
-        let first_next = range
-            .occurrences
-            .iter()
-            .filter(|o| o.point >= self.point && o.point < start_domain.end)
-            .filter(|o| o.point != self.point || o.access.reads())
-            .min_by_key(|o| (o.point, !o.access.reads()));
-        if let Some(occ) = first_next {
+        let occurrences_sorted = range.occurrences.len() > BINARY_SEARCH_THRESHOLD
+            && range.occurrences.is_sorted_by_key(|o| o.point);
+        if let Some(occ) = first_occurrence_in_span(
+            &range.occurrences,
+            occurrences_sorted,
+            self.point,
+            start_domain.end,
+            self.point,
+            true,
+        ) {
             if occ.access.reads() {
                 best = (0, u64::from(occ.point.0 - self.point.0));
             }
             return Some(best);
         }
         let start_end = u64::from(start_domain.end.0 - self.point.0);
-        let has_range_transfers = !self.ranges.edge_transfers.is_empty()
-            && self
-                .ranges
-                .edge_transfers
-                .iter()
-                .any(|t| t.argument == range.virtual_register);
-        if has_range_transfers {
-            for transfer in
-                self.ranges.edge_transfers.iter().filter(|t| {
-                    t.source == self.block.block && t.argument == range.virtual_register
-                })
-            {
+        let mut scratch = self.scratch.borrow_mut();
+        if !self.ranges.edge_transfers.is_empty() {
+            scratch.ensure_transfers(&self.ranges.edge_transfers);
+            for &(_, _, target) in scratch.transfers_for(range.virtual_register, self.block.block) {
                 best = best.min((
-                    self.topology.exits_on((self.block.block, transfer.target)),
+                    self.topology.exits_on((self.block.block, target)),
                     start_end,
                 ));
             }
         }
-        if !range
-            .edge_connectors
-            .iter()
-            .any(|e| e.source == self.block.block)
-        {
+        let connectors = if range.edge_connectors.len() <= BINARY_SEARCH_THRESHOLD {
+            ConnectorLookup::Linear(&range.edge_connectors)
+        } else if range.edge_connectors.is_sorted_by_key(|e| e.source) {
+            ConnectorLookup::SortedSlice(&range.edge_connectors)
+        } else {
+            scratch.sorted_connectors.clear();
+            scratch
+                .sorted_connectors
+                .extend(range.edge_connectors.iter().map(|e| (e.source, e.target)));
+            scratch.sorted_connectors.sort_unstable_by_key(|&(s, _)| s);
+            ConnectorLookup::SortedScratch
+        };
+        let mut has_start_connector = false;
+        connectors.for_each_target(&scratch.sorted_connectors, self.block.block, |_| {
+            has_start_connector = true;
+        });
+        if !has_start_connector {
             return Some(best);
         }
 
-        let mut scratch = self.scratch.borrow_mut();
         let generation = scratch.reset(self.ranges.block_domains.len());
-        for edge in range
-            .edge_connectors
-            .iter()
-            .filter(|e| e.source == self.block.block)
-        {
-            let Some((idx, target)) = find_block_domain(self.ranges, edge.target) else {
-                continue;
+        let DistanceScratch {
+            entries,
+            queue,
+            transfers_by_argument,
+            sorted_connectors,
+            ..
+        } = &mut *scratch;
+        let has_range_transfers = !transfers_by_argument.is_empty();
+        connectors.for_each_target(sorted_connectors, self.block.block, |edge_target| {
+            let Some((idx, target)) = find_block_domain(self.ranges, edge_target) else {
+                return;
             };
             let cost = (
                 self.topology.exits_on((self.block.block, target.block)),
                 start_end,
             );
             if cost < best {
-                let entry = &mut scratch.entries[idx];
+                let entry = &mut entries[idx];
                 if entry.0 != generation || cost < entry.1 {
                     *entry = (generation, cost);
-                    scratch
-                        .queue
-                        .push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
+                    queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
                 }
             }
-        }
+        });
 
-        while let Some(Reverse((exits, steps, block_idx, block, start))) = scratch.queue.pop() {
+        while let Some(Reverse((exits, steps, block_idx, block, start))) = queue.pop() {
             if (exits, steps) >= best {
                 break;
             }
-            let prior = scratch.entries[block_idx];
+            let prior = entries[block_idx];
             if prior.0 == generation && (exits, steps) > prior.1 {
                 continue;
             }
             let domain = &self.ranges.block_domains[block_idx];
-            let next = range
-                .occurrences
-                .iter()
-                .filter(|o| o.point >= start && o.point < domain.end)
-                .filter(|o| {
-                    o.point != self.point
-                        || block != self.block.block
-                        || steps != 0
-                        || o.access.reads()
-                })
-                .min_by_key(|o| (o.point, !o.access.reads()));
-            if let Some(occ) = next {
+            let at_site_start = block == self.block.block && steps == 0;
+            if let Some(occ) = first_occurrence_in_span(
+                &range.occurrences,
+                occurrences_sorted,
+                start,
+                domain.end,
+                self.point,
+                at_site_start,
+            ) {
                 if occ.access.reads() {
                     best = best.min((exits, steps + u64::from(occ.point.0 - start.0)));
                 }
@@ -197,37 +331,30 @@ impl<'a> PressureSite<'a> {
             }
             let end = steps + u64::from(domain.end.0 - start.0);
             if has_range_transfers {
-                for transfer in self
-                    .ranges
-                    .edge_transfers
-                    .iter()
-                    .filter(|t| t.source == block && t.argument == range.virtual_register)
-                {
-                    best = best.min((
-                        exits + self.topology.exits_on((block, transfer.target)),
-                        end,
-                    ));
+                let t_start = transfers_by_argument
+                    .partition_point(|&(reg, blk, _)| (reg, blk) < (range.virtual_register, block));
+                let mut cursor = t_start;
+                while let Some(&(reg, blk, target)) = transfers_by_argument.get(cursor) {
+                    if reg != range.virtual_register || blk != block {
+                        break;
+                    }
+                    best = best.min((exits + self.topology.exits_on((block, target)), end));
+                    cursor += 1;
                 }
             }
-            for edge in range.edge_connectors.iter().filter(|e| e.source == block) {
-                let Some((idx, target)) = find_block_domain(self.ranges, edge.target) else {
-                    continue;
+            connectors.for_each_target(sorted_connectors, block, |edge_target| {
+                let Some((idx, target)) = find_block_domain(self.ranges, edge_target) else {
+                    return;
                 };
                 let cost = (exits + self.topology.exits_on((block, target.block)), end);
                 if cost < best {
-                    let entry = &mut scratch.entries[idx];
+                    let entry = &mut entries[idx];
                     if entry.0 != generation || cost < entry.1 {
                         *entry = (generation, cost);
-                        scratch.queue.push(Reverse((
-                            cost.0,
-                            cost.1,
-                            idx,
-                            target.block,
-                            target.start,
-                        )));
+                        queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
                     }
                 }
-            }
+            });
         }
         Some(best)
     }
@@ -455,5 +582,102 @@ mod tests {
             }],
         };
         assert_eq!(site.distance(&range_c), Some((0, 15)));
+    }
+
+    #[test]
+    fn indexed_occurrences_connectors_and_transfers_match_above_binary_search_threshold() {
+        let block_count = 24u32;
+        let domains: Vec<BlockPointDomain> = (0..block_count)
+            .map(|b| BlockPointDomain {
+                block: SelectedBlockId(b),
+                source_block: BlockId::new(u64::from(b + 1)).unwrap(),
+                start: LiveRangePoint(b * 10),
+                end: LiveRangePoint((b + 1) * 10),
+            })
+            .collect();
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: domains.clone(),
+            virtual_registers: vec![],
+            tied_pairs: vec![],
+            edge_transfers: (0..20u32)
+                .rev()
+                .map(|i| selected_instructions::EdgeRegisterTransfer {
+                    source: SelectedBlockId(i + 1),
+                    target: SelectedBlockId(i + 2),
+                    psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    argument: VirtualRegisterId(if i == 19 { 7 } else { 99 }),
+                    parameter: VirtualRegisterId(100),
+                    class: RegisterClassId(0),
+                })
+                .collect(),
+            copy_affinities: vec![],
+            consecutive_tuples: vec![],
+            early_clobbers: vec![],
+            architectural_units: vec![],
+            interference: vec![].into(),
+        };
+        let topology = super::super::candidates::LoopTopology::default();
+        let site = PressureSite {
+            ranges: &ranges,
+            topology: &topology,
+            block: domains[0],
+            point: LiveRangePoint(4),
+            scratch: RefCell::new(DistanceScratch::default()),
+        };
+        let occurrence = |point, access| VirtualOccurrence {
+            point: LiveRangePoint(point),
+            position: LivenessPosition(point),
+            instruction: SelectedInstructionId(point),
+            operand: 0,
+            access,
+        };
+        // Unsorted >16 connectors forming chain b0 -> b1 -> ... -> b20, plus >16 sorted occurrences
+        // where block 18 has BOTH Def and Use at point 183 (Use must win at same point!).
+        let mut connectors: Vec<LiveRangeEdgeConnector> = (0..20u32)
+            .rev()
+            .map(|b| LiveRangeEdgeConnector {
+                source: SelectedBlockId(b),
+                target: SelectedBlockId(b + 1),
+                terminator: SelectedInstructionId(b * 10 + 9),
+                polarity_ordinal: 0,
+                psi_edge: None,
+            })
+            .collect();
+        let mut occs: Vec<VirtualOccurrence> = (0..17u32)
+            .map(|k| occurrence(210 + k, RegisterOperandAccess::Use))
+            .collect();
+        occs.insert(0, occurrence(183, RegisterOperandAccess::Def));
+        occs.insert(1, occurrence(183, RegisterOperandAccess::Use));
+        let range = VirtualLiveRange {
+            virtual_register: VirtualRegisterId(7),
+            class: RegisterClassId(0),
+            occurrences: occs,
+            fixed_constraints: vec![],
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            }],
+            edge_connectors: connectors.clone(),
+        };
+        // From point 4 in b0: 6 steps to b1, 17*10=170 steps through b1..b17, +3 steps into b18 = 179.
+        assert_eq!(site.distance(&range), Some((0, 179)));
+
+        // Sorted >16 connectors hitting edge transfer at end of b20 (steps = 6 + 20*10 = 206).
+        connectors.sort_by_key(|e| e.source);
+        let range_transfer = VirtualLiveRange {
+            virtual_register: VirtualRegisterId(7),
+            class: RegisterClassId(0),
+            occurrences: vec![],
+            fixed_constraints: vec![],
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            }],
+            edge_connectors: connectors,
+        };
+        assert_eq!(site.distance(&range_transfer), Some((0, 206)));
     }
 }
