@@ -45,7 +45,7 @@ impl DescriptorResidenceRules {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ResidenceName {
     Storage(DescriptorLocation),
     AddressContents(DescriptorLocation),
@@ -59,6 +59,168 @@ impl ResidenceName {
     }
 }
 
+type ResidenceOccurrence = (DescriptorPosition, ResidenceName);
+
+const OCCURRENCE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_residence_occurrence(occurrence: &ResidenceOccurrence) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(occurrence)
+}
+
+#[derive(Default)]
+struct OccurrenceInterner {
+    entries: Vec<ResidenceOccurrence>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl OccurrenceInterner {
+    #[cold]
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let mut slot_index = (entry_hash as usize) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn intern(
+        &mut self,
+        occurrence: ResidenceOccurrence,
+        pred_head: &mut Vec<u32>,
+        visited: &mut Vec<bool>,
+    ) -> (usize, bool) {
+        let hash = hash_residence_occurrence(&occurrence);
+        if self.slots.is_none() {
+            for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+                if entry_hash == hash && self.entries[entry_index] == occurrence {
+                    return (entry_index, false);
+                }
+            }
+            let entry_index = self.entries.len();
+            self.entries.push(occurrence);
+            self.hashes.push(hash);
+            pred_head.push(u32::MAX);
+            visited.push(false);
+            if self.entries.len() > OCCURRENCE_INLINE_LIMIT {
+                self.rebuild_slots((OCCURRENCE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return (entry_index, true);
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(entry_index) => {
+                    if self.hashes[entry_index] == hash && self.entries[entry_index] == occurrence {
+                        return (entry_index, false);
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(occurrence);
+                    self.hashes.push(hash);
+                    pred_head.push(u32::MAX);
+                    visited.push(false);
+                    slots[slot_index] = Some(entry_index);
+                    return (entry_index, true);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct SeenEscapePositions {
+    inline: Vec<DescriptorPosition>,
+    slots: Option<Box<[Option<DescriptorPosition>]>>,
+    occupied: usize,
+}
+
+impl SeenEscapePositions {
+    const INLINE_LIMIT: usize = 16;
+
+    #[inline]
+    fn mix_position(position: DescriptorPosition) -> usize {
+        let mut mixed =
+            position.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(position.1);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn promote_or_grow(&mut self, next_slot_count: usize) {
+        let mut next_slots = vec![None; next_slot_count].into_boxed_slice();
+        let mask = next_slot_count - 1;
+        if let Some(previous) = self.slots.take() {
+            for entry in previous.iter().flatten().copied() {
+                let mut slot_index = Self::mix_position(entry) & mask;
+                while next_slots[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_slots[slot_index] = Some(entry);
+            }
+        } else {
+            for entry in self.inline.drain(..) {
+                let mut slot_index = Self::mix_position(entry) & mask;
+                while next_slots[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_slots[slot_index] = Some(entry);
+            }
+        }
+        self.slots = Some(next_slots);
+    }
+
+    fn insert(&mut self, position: DescriptorPosition) -> bool {
+        if self.slots.is_none() {
+            if self.inline.contains(&position) {
+                return false;
+            }
+            self.inline.push(position);
+            self.occupied += 1;
+            if self.inline.len() > Self::INLINE_LIMIT {
+                self.promote_or_grow((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.occupied + 1) * 4 > slots.len() * 3
+        {
+            self.promote_or_grow(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::mix_position(position) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == position => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(position);
+                    self.occupied += 1;
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn descriptor_residence_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     rules: &DescriptorResidenceRules,
@@ -67,61 +229,18 @@ pub(crate) fn descriptor_residence_live_positions(
     at_entry: bool,
     observes: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> Vec<DescriptorPosition> {
-    type Occurrence = (DescriptorPosition, ResidenceName);
-    let mut occurrences: Vec<Occurrence> = Vec::new();
-    let mut by_occurrence: Vec<(Occurrence, usize)> = Vec::new();
+    let mut occurrences = OccurrenceInterner::default();
     let mut pred_head: Vec<u32> = Vec::new();
     let mut pred_src: Vec<u32> = Vec::new();
     let mut pred_next: Vec<u32> = Vec::new();
     let mut visited: Vec<bool> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
 
-    let intern_occ = |occurrences: &mut Vec<Occurrence>,
-                      by_occurrence: &mut Vec<(Occurrence, usize)>,
-                      pred_head: &mut Vec<u32>,
-                      visited: &mut Vec<bool>,
-                      occ: Occurrence|
-     -> (usize, bool) {
-        if let Some((last_occ, last_id)) = by_occurrence.last() {
-            if occ > *last_occ {
-                let id = occurrences.len();
-                occurrences.push(occ.clone());
-                by_occurrence.push((occ, id));
-                pred_head.push(u32::MAX);
-                visited.push(false);
-                return (id, true);
-            }
-            if occ == *last_occ {
-                return (*last_id, false);
-            }
-        } else {
-            let id = occurrences.len();
-            occurrences.push(occ.clone());
-            by_occurrence.push((occ, id));
-            pred_head.push(u32::MAX);
-            visited.push(false);
-            return (id, true);
-        }
-        match by_occurrence.binary_search_by(|(existing, _)| existing.cmp(&occ)) {
-            Ok(slot) => (by_occurrence[slot].1, false),
-            Err(slot) => {
-                let id = occurrences.len();
-                occurrences.push(occ.clone());
-                by_occurrence.insert(slot, (occ, id));
-                pred_head.push(u32::MAX);
-                visited.push(false);
-                (id, true)
-            }
-        }
-    };
-
     if at_entry {
-        let (id, _) = intern_occ(
-            &mut occurrences,
-            &mut by_occurrence,
+        let (id, _) = occurrences.intern(
+            (birth, ResidenceName::Storage(residence.clone())),
             &mut pred_head,
             &mut visited,
-            (birth, ResidenceName::Storage(residence.clone())),
         );
         pending.push(id);
     } else if let Some(step) = steps.get(&birth) {
@@ -129,12 +248,10 @@ pub(crate) fn descriptor_residence_live_positions(
             return Vec::new();
         }
         for edge in &step.successors {
-            let (id, inserted) = intern_occ(
-                &mut occurrences,
-                &mut by_occurrence,
+            let (id, inserted) = occurrences.intern(
+                (edge.target, ResidenceName::Storage(residence.clone())),
                 &mut pred_head,
                 &mut visited,
-                (edge.target, ResidenceName::Storage(residence.clone())),
             );
             if inserted {
                 pending.push(id);
@@ -153,7 +270,7 @@ pub(crate) fn descriptor_residence_live_positions(
             continue;
         }
         visited[occ_id] = true;
-        let (position, name) = occurrences[occ_id].clone();
+        let (position, name) = occurrences.entries[occ_id].clone();
         let Some(step) = steps.get(&position) else {
             continue;
         };
@@ -242,12 +359,10 @@ pub(crate) fn descriptor_residence_live_positions(
                     }
                 }
                 for destination in destinations.drain(..) {
-                    let (next_id, _) = intern_occ(
-                        &mut occurrences,
-                        &mut by_occurrence,
+                    let (next_id, _) = occurrences.intern(
+                        (edge.target, destination),
                         &mut pred_head,
                         &mut visited,
-                        (edge.target, destination),
                     );
                     let edge_idx = pred_src.len() as u32;
                     pred_src.push(occ_id as u32);
@@ -263,12 +378,12 @@ pub(crate) fn descriptor_residence_live_positions(
     if observations.is_empty() {
         return Vec::new();
     }
-    let mut observed = vec![false; occurrences.len()];
+    let mut observed = vec![false; occurrences.entries.len()];
     let mut live: Vec<DescriptorPosition> = Vec::new();
     while let Some(occ_id) = observations.pop() {
         if !observed[occ_id] {
             observed[occ_id] = true;
-            live.push(occurrences[occ_id].0);
+            live.push(occurrences.entries[occ_id].0);
             let mut edge_idx = pred_head[occ_id];
             while edge_idx != u32::MAX {
                 let src = pred_src[edge_idx as usize] as usize;
@@ -280,21 +395,9 @@ pub(crate) fn descriptor_residence_live_positions(
         }
     }
     if !escaped.is_empty() {
-        let mut escaped_positions: Vec<DescriptorPosition> = Vec::new();
+        let mut escaped_positions = SeenEscapePositions::default();
         while let Some(position) = escaped.pop() {
-            let insert_pos = if let Some(&last) = escaped_positions.last() {
-                if position > last {
-                    Some(escaped_positions.len())
-                } else if position == last {
-                    None
-                } else {
-                    escaped_positions.binary_search(&position).err()
-                }
-            } else {
-                Some(0)
-            };
-            if let Some(pos) = insert_pos {
-                escaped_positions.insert(pos, position);
+            if escaped_positions.insert(position) {
                 live.push(position);
                 if let Some(step) = steps.get(&position) {
                     escaped.extend(step.successors.iter().map(|edge| edge.target));
@@ -309,4 +412,49 @@ pub(crate) fn descriptor_residence_live_positions(
         live.dedup();
     }
     live
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OccurrenceInterner, ResidenceName, SeenEscapePositions};
+    use crate::descriptor_lifetimes::DescriptorLocation;
+    use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn occurrence_interner_and_escape_positions_promote_past_inline_threshold() {
+        let mut interner = OccurrenceInterner::default();
+        let mut pred_head = Vec::new();
+        let mut visited = Vec::new();
+        for step in (1u32..=32u32).rev() {
+            let pos = (BlockId::new(u64::from(step)).unwrap(), step);
+            let loc = DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap());
+            let (id, inserted) = interner.intern(
+                (pos, ResidenceName::Storage(loc.clone())),
+                &mut pred_head,
+                &mut visited,
+            );
+            assert!(inserted);
+            let (dup_id, dup_inserted) = interner.intern(
+                (pos, ResidenceName::Storage(loc)),
+                &mut pred_head,
+                &mut visited,
+            );
+            assert!(!dup_inserted);
+            assert_eq!(id, dup_id);
+        }
+        assert!(interner.slots.is_some());
+        assert_eq!(interner.entries.len(), 32);
+
+        let mut escaped = SeenEscapePositions::default();
+        for step in (1u32..=32u32).rev() {
+            let pos = (BlockId::new(u64::from(step)).unwrap(), step * 2);
+            assert!(escaped.insert(pos));
+            assert!(!escaped.insert(pos));
+        }
+        assert!(escaped.slots.is_some());
+        for step in 1u32..=32u32 {
+            let pos = (BlockId::new(u64::from(step)).unwrap(), step * 2);
+            assert!(!escaped.insert(pos));
+        }
+    }
 }
