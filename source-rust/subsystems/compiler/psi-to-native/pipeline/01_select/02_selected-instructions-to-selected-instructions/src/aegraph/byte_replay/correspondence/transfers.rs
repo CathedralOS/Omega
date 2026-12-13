@@ -353,60 +353,7 @@ pub(crate) fn verify(
                 || (row.kind.starts_with("MaterializeI64{value:Unsigned(")
                     && row.kind != "MaterializeI64{value:Unsigned(0)}")
         });
-    // Saving a live raw input in a fresh temporary is not itself a
-    // computation or a result. Such a copy has no references. The first
-    // computation or result carries the union, even if it is a scratch
-    // computation. All subsequent outputs carry their own original lists.
-    let carrier = retained
-        .iter()
-        .position(|row| {
-            !mixed
-                || row.kind != "CopyI64"
-                || original
-                    .iter()
-                    .any(|prior| prior.destination == row.destination)
-        })
-        .ok_or(Invalid("missing transfer reference carrier"))?;
-    let mut references = incoming
-        .split_terminator(';')
-        .flat_map(|row| row.split('~').next_back().unwrap().split_terminator(','))
-        .collect::<Vec<_>>();
-    references.sort_unstable();
-    references.dedup();
-    for (index, record) in emitted.split_terminator(';').enumerate() {
-        let found = record.split('~').next_back().unwrap();
-        if index < carrier {
-            let [source] = retained[index].reads.as_slice() else {
-                return Err(Invalid("malformed saved input"));
-            };
-            if !found.is_empty()
-                || !original.iter().any(|row| row.reads.contains(source))
-                || original.iter().any(|row| {
-                    row.destination == *source || row.reads.contains(&retained[index].destination)
-                })
-            {
-                return Err(Invalid("invalid saved input"));
-            }
-        } else if index == carrier {
-            let mut actual = found.split_terminator(',').collect::<Vec<_>>();
-            actual.sort_unstable();
-            if actual != references {
-                return Err(Invalid("wrong transfer references"));
-            }
-        } else {
-            let id = record.split('~').next();
-            let mut originals = incoming
-                .split_terminator(';')
-                .filter(|text| text.split('~').next() == id);
-            let prior = originals.next().and_then(|row| row.split('~').next_back());
-            if (!mixed && prior.is_none())
-                || prior.unwrap_or("") != found
-                || originals.next().is_some()
-            {
-                return Err(Invalid("changed output references"));
-            }
-        }
-    }
+    references(&original, &retained, incoming, emitted, mixed)?;
     for text in [incoming, emitted] {
         for instruction in text.split_terminator(';') {
             let fields = instruction.split('~').collect::<Vec<_>>();
@@ -432,47 +379,15 @@ pub(crate) fn verify(
         if initial <= placed || bytes(before) != Some(initial) || bytes(after) != Some(placed) {
             return Err(Invalid("wrong mixed transfer cost"));
         }
-        let mut identities = Vec::new();
-        for (index, instruction) in retained.iter().enumerate() {
-            let id = emitted
-                .split_terminator(';')
-                .nth(index)
-                .unwrap()
-                .split('~')
-                .next();
-            let number = id
-                .and_then(|text| text.parse::<u32>().ok())
-                .ok_or(Invalid("invalid mixed instruction identity"))?;
-            if id != Some(number.to_string().as_str()) || identities.contains(&number) {
-                return Err(Invalid("ambiguous mixed instruction identity"));
-            }
-            identities.push(number);
-            let original_index = original
-                .iter()
-                .position(|item| item.destination == instruction.destination);
-            if let Some(position) = original_index {
-                if incoming
-                    .split_terminator(';')
-                    .nth(position)
-                    .unwrap()
-                    .split('~')
-                    .next()
-                    != id
-                {
-                    return Err(Invalid("wrong mixed output identity"));
-                }
-            } else if !retained[index + 1..]
-                .iter()
-                .any(|later| later.reads.contains(&instruction.destination))
-                || incoming
-                    .split_terminator(';')
-                    .any(|row| row.split('~').next() == id)
-            {
-                return Err(Invalid("reused scratch instruction"));
-            }
-        }
-        if super::verify_with_transfers(witness, width, observation, premises, false, &sources)?
-            != [0; 3]
+        identities(&original, &retained, incoming, emitted)?;
+        if super::verify_with_transfers(
+            witness,
+            width,
+            observation,
+            premises,
+            false,
+            Some((0, &sources)),
+        )? != [0; 3]
         {
             return Err(Invalid("unproved exact transfer"));
         }
@@ -734,6 +649,116 @@ pub(crate) fn verify(
     }
     if total >= initial || bytes(before) != Some(initial) || bytes(after) != Some(total) {
         return Err(Invalid("unproved transfer saving"));
+    }
+    Ok(())
+}
+pub(super) fn references(
+    original: &[Row<'_>],
+    retained: &[Row<'_>],
+    incoming: &str,
+    emitted: &str,
+    mixed: bool,
+) -> Check<()> {
+    // Saving a live raw input in a fresh temporary is not itself a
+    // computation or a result. Such a copy has no references. The first
+    // computation or result carries the union, even if it is a scratch
+    // computation. All subsequent outputs carry their own original lists.
+    let carrier = retained
+        .iter()
+        .position(|row| {
+            !mixed
+                || row.kind != "CopyI64"
+                || original
+                    .iter()
+                    .any(|prior| prior.destination == row.destination)
+        })
+        .ok_or(Invalid("missing transfer reference carrier"))?;
+    let mut references = incoming
+        .split_terminator(';')
+        .flat_map(|row| row.split('~').next_back().unwrap().split_terminator(','))
+        .collect::<Vec<_>>();
+    references.sort_unstable();
+    references.dedup();
+    for (index, record) in emitted.split_terminator(';').enumerate() {
+        let found = record.split('~').next_back().unwrap();
+        if index < carrier {
+            let [source] = retained[index].reads.as_slice() else {
+                return Err(Invalid("malformed saved input"));
+            };
+            if !found.is_empty()
+                || !original.iter().any(|row| row.reads.contains(source))
+                || original.iter().any(|row| {
+                    row.destination == *source || row.reads.contains(&retained[index].destination)
+                })
+            {
+                return Err(Invalid("invalid saved input"));
+            }
+        } else if index == carrier {
+            let mut actual = found.split_terminator(',').collect::<Vec<_>>();
+            actual.sort_unstable();
+            if actual != references {
+                return Err(Invalid("wrong transfer references"));
+            }
+        } else {
+            let id = record.split('~').next();
+            let mut originals = incoming
+                .split_terminator(';')
+                .filter(|text| text.split('~').next() == id);
+            let prior = originals.next().and_then(|row| row.split('~').next_back());
+            if (!mixed && prior.is_none())
+                || prior.unwrap_or("") != found
+                || originals.next().is_some()
+            {
+                return Err(Invalid("changed output references"));
+            }
+        }
+    }
+    Ok(())
+}
+pub(super) fn identities(
+    original: &[Row<'_>],
+    retained: &[Row<'_>],
+    incoming: &str,
+    emitted: &str,
+) -> Check<()> {
+    let mut identities = Vec::new();
+    for (index, instruction) in retained.iter().enumerate() {
+        let id = emitted
+            .split_terminator(';')
+            .nth(index)
+            .unwrap()
+            .split('~')
+            .next();
+        let number = id
+            .and_then(|text| text.parse::<u32>().ok())
+            .ok_or(Invalid("invalid mixed instruction identity"))?;
+        if id != Some(number.to_string().as_str()) || identities.contains(&number) {
+            return Err(Invalid("ambiguous mixed instruction identity"));
+        }
+        identities.push(number);
+        let original_index = original
+            .iter()
+            .position(|item| item.destination == instruction.destination);
+        if let Some(position) = original_index {
+            if incoming
+                .split_terminator(';')
+                .nth(position)
+                .unwrap()
+                .split('~')
+                .next()
+                != id
+            {
+                return Err(Invalid("wrong mixed output identity"));
+            }
+        } else if !retained[index + 1..]
+            .iter()
+            .any(|later| later.reads.contains(&instruction.destination))
+            || incoming
+                .split_terminator(';')
+                .any(|row| row.split('~').next() == id)
+        {
+            return Err(Invalid("reused scratch instruction"));
+        }
     }
     Ok(())
 }
