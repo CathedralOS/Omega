@@ -1,0 +1,171 @@
+//! Distinct same-type inputs remain distinct even when only one edge
+//! changes. Compare the whole call, including repeated argument positions,
+//! effects, placements and required obligations.
+use super::*;
+
+fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {
+    let plan = dummy_call_plan(vec![ValueShape::integer(8, 8); 3]);
+    let arguments = values
+        .into_iter()
+        .zip(&plan.parameters)
+        .map(|(value, placement)| LegalizedScalarArgument::Scalar {
+            source: AbstractResult {
+                value,
+                scalar_type: u64_ty().into(),
+            },
+            placement: placement.clone(),
+        })
+        .collect();
+    LegalizedScalarInstruction {
+        operation: id(18),
+        result: None,
+        kind: Kind::Call(LegalizedScalarCall {
+            suspension_crossing: None,
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(id(132)),
+            call_plan: plan,
+            arguments,
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: vec![id(3), id(7)],
+            crash_continuations: Vec::new(),
+        }),
+        work: Vec::new(),
+        effect: EffectLink {
+            input: 8,
+            output: 9,
+        },
+        ownership: Vec::new(),
+    }
+}
+
+fn edge(edge: u64, target: u64, pairs: &[(u64, u64)]) -> LegalizedScalarSuccessor {
+    LegalizedScalarSuccessor {
+        edge: id(edge),
+        target: id(target),
+        bindings: pairs
+            .iter()
+            .map(|&(parameter, argument)| ValueBinding {
+                parameter: id(parameter),
+                argument: id(argument),
+                scalar_type: u64_ty().into(),
+            })
+            .collect(),
+        structural_bindings: Vec::new(),
+        work: Vec::new(),
+        cleanup_calls: Vec::new(),
+    }
+}
+
+fn block(number: u64, parameters: &[u64], terminator: Terminator) -> LegalizedScalarBlock {
+    LegalizedScalarBlock {
+        id: id(number),
+        parameters: parameters
+            .iter()
+            .enumerate()
+            .map(|(position, &value)| {
+                make_block_scalar_param(id(value), id(number), position as u32)
+            })
+            .collect(),
+        structural_parameters: Vec::new().into(),
+        instructions: Vec::new(),
+        terminator,
+    }
+}
+
+fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
+    let plan = dummy_call_plan(vec![
+        ValueShape::integer(8, 8),
+        ValueShape::integer(8, 8),
+        ValueShape::integer(1, 1),
+        ValueShape::integer(1, 1),
+    ]);
+    let mut parameters = vec![
+        make_scalar_param(id(1), 0, plan.parameters[0].clone()),
+        make_scalar_param(id(2), 1, plan.parameters[1].clone()),
+    ];
+    for position in [2, 3] {
+        parameters.push(LegalizedScalarParameter {
+            value: id(position as u64 + 1),
+            scalar_type: ClosedScalarType::Boolean,
+            definition_site: ValueDefinitionSite::FunctionParameter(position),
+            placement: plan.parameters[position as usize].clone(),
+        });
+    }
+    let jump = |successor| Terminator::Jump {
+        successor,
+        effect: effect(),
+        ownership: Vec::new(),
+    };
+    // The loop swaps its two values at each backedge. Neither outer
+    // parameter is equivalent to a single function parameter. Value 14
+    // forwards 35 along the left path to 17, which also has a direct path.
+    let mut body = block(
+        5,
+        &[17],
+        cond_term(id(4), edge(6, 19, &[(35, 5), (5, 35)]), edge(7, 24, &[])),
+    );
+    body.instructions.push(call([id(17), id(5), id(17)]));
+    LegalizedScalarFunction {
+        machine: id(51),
+        attachment: None,
+        provenance: provenance(),
+        call_plan: plan,
+        parameters,
+        structural: None,
+        entry_block: id(1),
+        blocks: vec![
+            block(1, &[], jump(edge(1, 19, &[(35, 1), (5, 2)]))),
+            block(4, &[14], jump(edge(4, 23, &[]))),
+            body,
+            block(
+                19,
+                &[35, 5],
+                cond_term(id(3), edge(2, 4, &[(14, left)]), edge(3, 5, &[(17, right)])),
+            ),
+            block(23, &[], jump(edge(5, 5, &[(17, 14)]))),
+            block(24, &[], return_unit(id(8))),
+        ],
+    }
+}
+
+#[test]
+fn each_reachable_edge_must_supply_the_same_call_operand() {
+    for (left, right, expected) in [(35, 35, 35), (5, 5, 5), (5, 35, 17), (35, 5, 17)] {
+        let mut function = loop_call(left, right);
+        let entry = function.block(id(1)).unwrap().clone();
+        let header = function.block(id(19)).unwrap().parameters.clone();
+        let backedge = function.block(id(5)).unwrap().terminator.clone();
+        eliminate(&mut function);
+        let body = function.block(id(5)).unwrap();
+        assert_eq!(function.block(id(1)).unwrap(), &entry);
+        assert_eq!(function.block(id(19)).unwrap().parameters, header);
+        assert_eq!(body.terminator, backedge);
+        assert_eq!(
+            body.instructions,
+            [call([id(expected), id(5), id(expected)])]
+        );
+        assert_eq!(body.parameters.is_empty(), left == right);
+
+        let Terminator::Jump { successor, .. } = &function.block(id(23)).unwrap().terminator else {
+            panic!("missing forwarded edge")
+        };
+
+        let Terminator::Conditional { when_false, .. } =
+            &function.block(id(19)).unwrap().terminator
+        else {
+            panic!("missing direct edge")
+        };
+        if left == right {
+            assert!(when_false.bindings.is_empty());
+            assert!(successor.bindings.is_empty());
+        } else {
+            assert_eq!(body.parameters, [make_block_scalar_param(id(17), id(5), 0)]);
+            assert_eq!(successor.bindings, edge(5, 5, &[(17, left)]).bindings);
+            assert_eq!(when_false.bindings, edge(3, 5, &[(17, right)]).bindings);
+        }
+    }
+}
