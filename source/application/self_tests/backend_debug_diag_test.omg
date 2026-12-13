@@ -664,7 +664,7 @@ machine m22_g6_diagnostics_renderer(
     |fix|::require_true(test_g6_diagnostics_renderer(ts, prog, ir, cs));
 }
 
-machine m22_subtraction_diagnostics(
+machine m22_exact_arithmetic_diagnostics(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -679,13 +679,28 @@ machine m22_subtraction_diagnostics(
     |fix|::require_true(!unsigned_ok && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && slice_contains(
         @buf.bytes[..],
         buf.len,
-        "exact arithmetic may overflow `u64` in this subtraction"
+        "exact arithmetic in machine `main` state `entry` return value may overflow `u64`"
     ));
     let signed_ok: bool = |cli|::cli_check_source_diag("signed.omg", "machine main() -> i8 { 127i8 - (-1i8) }", ts, prog, ir, cs, @mutable buf);
     |fix|::require_true(!signed_ok && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && slice_contains(
         @buf.bytes[..],
         buf.len,
-        "exact arithmetic may overflow `i8` in this subtraction"
+        "exact arithmetic in machine `main` state `entry` return value may overflow `i8`"
+    ));
+    let local: @[u8] = "machine increase(x: i32) -> i32 { let next: i32 = x + 1; next }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("local.omg", local, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW
+        && slice_contains(@buf.bytes[..], buf.len, "exact arithmetic in machine `increase` state `entry` local `next` may overflow `i32`"));
+    let deferred: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message("", deferred, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "exact arithmetic may overflow `i32`"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "next"));
+    let product: @[u8] = "machine scale(x: u16) -> u16 { x * 2 }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("product.omg", product, ts, prog, ir, cs, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "return value may overflow `u16`"
     ));
     let safe: bool = |cli|::cli_check_source_diag("safe.omg", "machine main(a: u8) -> u8 { a - 0u8 }", ts, prog, ir, cs, @mutable buf);
     |fix|::require_true(safe && buf.len == 0);
