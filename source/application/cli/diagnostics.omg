@@ -89,6 +89,35 @@ public machine resolve_source_site(
 
 // --- Zero-Allocation Byte-Offset -> Line/Col Resolver (LF & CRLF) ---
 
+// A refill can split a line or even the two bytes of a CRLF.
+public data SourceCursor [copy] {
+    line: u32;
+    col: u16;
+    after_cr: bool;
+}
+
+public machine start_cursor(
+) -> SourceCursor {
+    SourceCursor { line: 1, col: 1, after_cr: false }
+}
+
+public machine advance_cursor(
+    origin: SourceCursor,
+    prefix: @[u8]
+) -> SourceCursor {
+    transition prefix.length == 0 {
+        true -> origin,
+        _ -> {
+            let span: LineSpan = resolve_from(origin, prefix, prefix.length);
+            SourceCursor {
+                line: span.line,
+                col: span.col,
+                after_cr: prefix[prefix.length - 1] == 13
+            }
+        }
+    }
+}
+
 public machine resolve_line_col(
     src: @[u8],
     byte_pos: u64
@@ -97,7 +126,20 @@ public machine resolve_line_col(
         true -> byte_pos,
         _ -> src.length
     };
-    walk(src, 0, 1, 1, 0, tgt)
+    resolve_from(start_cursor(), src, tgt)
+}
+
+machine resolve_from(
+    origin: SourceCursor,
+    src: @[u8],
+    tgt: u64
+) -> LineSpan
+    requires tgt <= src.length
+{
+    match origin.after_cr && tgt > 0 && src[0] == 10 {
+        true -> walk(src, 1, origin.line, origin.col, 1, tgt),
+        _ -> walk(src, 0, origin.line, origin.col, 0, tgt)
+    }
 
     machine walk(
         src: @[u8],

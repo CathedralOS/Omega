@@ -581,6 +581,51 @@ machine diagnostic_source_site()
     |fix|::require_true(!|diag|::resolve_source_site(@starts[..], @lengths[..], 5, 32782).found);
 }
 
+machine diagnostic_stream_cursor()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "abc\r\nxyz\nxy\rZ";
+    compare_splits(src, 0);
+
+    machine compare_splits(
+        src: @[u8],
+        split: u64
+    )
+        requires split <= src.length
+        crashes? Trap
+        terminates by src.length - split
+    {
+        let at_split: |diag|::SourceCursor = |diag|::advance_cursor(|diag|::start_cursor(), @src[0..split]);
+        let next: |diag|::SourceCursor = |diag|::advance_cursor(at_split, "");
+        compare_suffix(src, split, split, next);
+        match split < src.length {
+            true -> compare_splits(src, split + 1),
+            _ -> {}
+        }
+    }
+
+    machine compare_suffix(
+        src: @[u8],
+        split: u64,
+        offset: u64,
+        origin: |diag|::SourceCursor
+    )
+        requires split <= offset, offset <= src.length
+        crashes? Trap
+        terminates by src.length - offset
+    {
+        let location: |diag|::SourceCursor = |diag|::advance_cursor(origin, @src[split..offset]);
+        let direct: |diag|::LineSpan = |diag|::resolve_line_col(src, offset);
+        |fix|::require_true(location.line == direct.line && location.col == direct.col);
+        match offset < src.length {
+            true -> compare_suffix(src, split, offset + 1, origin),
+            _ -> {}
+        }
+    }
+}
+
 machine m22_g6_diagnostics_renderer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
