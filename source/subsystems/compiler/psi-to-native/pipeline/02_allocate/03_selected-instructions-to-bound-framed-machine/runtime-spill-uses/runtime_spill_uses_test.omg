@@ -1,4 +1,5 @@
 use runtime_spill_uses.omg as u;
+use dominance.omg as dom;
 
 public trait RuntimeSpillUsesTests {
     machine run()
@@ -11,8 +12,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -128,4 +128,50 @@ public machine test_post_def_use_retention_along_shared_span()
     let r3: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, true, true, @unpinned[..], @closes[..], @empty_pins[..], 4u64);
     require_ok(r3.retained_inst_count == 1u64);
     require_ok(r3.remaining_reloaded == 3u64);
+}
+
+public machine test_block_dominance_tree_and_require_dominated_uses()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    mutable ws: |dom|::BlockDominanceWorkspace;
+
+    // 1. Single-block fast path (`dominance.rs::tests`).
+    let single: [|dom|::DomBlockSuccs; 1] = [|dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }];
+    require_ok(|dom|::build_block_dominance(0u64, 0u64, 1u64, @single[..], @mutable ws) == |dom|::DOM_STATUS_OK);
+    require_ok(|dom|::dominance_is_reachable(@ws, 0u64));
+    require_ok(|dom|::dominance_dominates(@ws, 0u64, 0u64));
+
+    // 2. Diamond + loop back-edge + unreachable block 4:
+    //    b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
+    let cfg: [|dom|::DomBlockSuccs; 5] = [
+        |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
+        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 0u32, succ1: 3u32 },
+        |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    ];
+    require_ok(|dom|::build_block_dominance(2u64, 0u64, 5u64, @cfg[..], @mutable ws) == |dom|::DOM_STATUS_OK);
+    require_ok(ws.function_index == 2u64);
+    require_ok(|dom|::dominance_dominates(@ws, 0u64, 1u64));
+    require_ok(|dom|::dominance_dominates(@ws, 0u64, 2u64));
+    require_ok(|dom|::dominance_dominates(@ws, 0u64, 3u64));
+    require_ok(!|dom|::dominance_dominates(@ws, 1u64, 3u64));
+    require_ok(!|dom|::dominance_dominates(@ws, 2u64, 3u64));
+    require_ok(!|dom|::dominance_is_reachable(@ws, 4u64));
+    require_ok(!|dom|::dominance_dominates(@ws, 0u64, 4u64));
+
+    // Unreachable block 4 is admitted by require_dominated_uses; b1 does not dominate b3.
+    let ok_uses: [u64; 3] = [1u64, 3u64, 4u64];
+    require_ok(|dom|::require_dominated_uses(@ws, 2u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_OK);
+    let bad_uses: [u64; 1] = [3u64];
+    require_ok(|dom|::require_dominated_uses(@ws, 2u64, 5u64, 1u64, @bad_uses[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
+    // Function mismatch rejected.
+    require_ok(|dom|::require_dominated_uses(@ws, 9u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    // Out-of-bounds successor rejected during build.
+    let bad_cfg: [|dom|::DomBlockSuccs; 2] = [
+        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 9u32, succ1: 0u32 },
+        |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    ];
+    require_ok(|dom|::build_block_dominance(3u64, 0u64, 2u64, @bad_cfg[..], @mutable ws) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
 }
