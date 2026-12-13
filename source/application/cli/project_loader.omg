@@ -1719,7 +1719,7 @@ public machine load_project_from_disk(
         modules: @mutable |ptab|::ModuleTable,
         index: u64
     ) -> |pl_pool|::PublicationStatus
-        requires pool.len <= |pl_pool|::POOL_CAP, index <= pool.pkg_count, pool.pkg_count <= |pl_pool|::MAX_PKG_ROOTS, pool.pkg_count <= modules.package_keys.length
+        requires pool.len <= |pl_pool|::POOL_CAP, pool.pkg_count <= |pl_pool|::MAX_PKG_ROOTS, pool.pkg_count <= modules.package_keys.length
         blocks?
         reaches |fsauth|::FilesystemMetadataQuery
         terminates?
@@ -1729,6 +1729,7 @@ public machine load_project_from_disk(
                 modules.package_key_count = index;
                 |pl_pool|::PublicationStatus::Ready
             },
+            index >= pool.pkg_count -> |pl_pool|::PublicationStatus::Failed,
             pool.pkg_is_bundled[index] != 0 -> |pl_pool|::PublicationStatus::Unsupported,
             _ -> {
                 let name: u64 = pool.pkg_name_start[index];
