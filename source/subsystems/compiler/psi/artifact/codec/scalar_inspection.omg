@@ -121,9 +121,11 @@ machine close_scalar(
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         // A matching operand alone cannot prove site uniqueness, types or goal equality.
         layout.seal_count != 0 -> Inspection::UnsupportedShape,
-        !declaration_references(bytes, identities, @module.counts, @tables) || (layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables)) ->
+        !declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
