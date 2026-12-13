@@ -1,13 +1,20 @@
 use copies_and_result.omg as cr;
 
-// 1:1 Omega port of `ZeroedSubtree` path coverage, write exclusion, and branch
-// meet from `descriptors/dataflow/case_flow/zeroed.rs`.
+// 1:1 Omega port of `ZeroedSubtree` path coverage, write exclusion, widening
+// compaction, and canonical branch meet from `descriptors/dataflow/case_flow/zeroed.rs`.
+
+public const MAX_EXCLUDED_PATHS: u64 = 4u64;
 
 public data ZeroedSubtree [copy] {
     valid: bool;
     structural_type: u64;
     len: u64;
     excluded: [|cr|::CompactPath; 4];
+}
+
+data CompactResult [copy] {
+    valid: bool;
+    len: u64;
 }
 
 public machine zeroed_fresh(
@@ -37,28 +44,208 @@ public machine zeroed_invalid(
     }
 }
 
-machine pick_path(
-    cond: bool,
-    a: |cr|::CompactPath,
-    b: |cr|::CompactPath
-) -> |cr|::CompactPath {
-    transition (cond) {
-        true -> a,
-        false -> b
+machine seg_cmp(
+    left: |cr|::PathSeg,
+    right: |cr|::PathSeg
+) -> i64 {
+    transition (left.kind < right.kind) {
+        true -> -1i64,
+        false -> {
+            transition (left.kind > right.kind) {
+                true -> 1i64,
+                false -> {
+                    transition (left.id < right.id) {
+                        true -> -1i64,
+                        false -> {
+                            transition (left.id > right.id) {
+                                true -> 1i64,
+                                false -> 0i64
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine set_path_4(
-    arr: [|cr|::CompactPath; 4],
-    slot: u64,
-    val: |cr|::CompactPath
-) -> [|cr|::CompactPath; 4] {
-    [
-        pick_path(slot == 0u64, val, arr[0u64]),
-        pick_path(slot == 1u64, val, arr[1u64]),
-        pick_path(slot == 2u64, val, arr[2u64]),
-        pick_path(slot == 3u64, val, arr[3u64])
-    ]
+machine path_cmp_lex_loop(
+    left: |cr|::CompactPath,
+    right: |cr|::CompactPath,
+    segment_index: u64
+) -> i64
+    requires left.len <= 4u64
+    requires right.len <= 4u64
+    requires segment_index <= 4u64
+    terminates by 4u64 - segment_index
+{
+    transition (segment_index >= left.len || segment_index >= right.len) {
+        true -> {
+            transition (left.len < right.len) {
+                true -> -1i64,
+                false -> {
+                    transition (left.len > right.len) {
+                        true -> 1i64,
+                        false -> 0i64
+                    }
+                }
+            }
+        },
+        false -> {
+            let cmp: i64 = seg_cmp(left.segs[segment_index], right.segs[segment_index]);
+            transition (cmp != 0i64) {
+                true -> cmp,
+                false -> path_cmp_lex_loop(left, right, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine path_cmp_lex(
+    left: |cr|::CompactPath,
+    right: |cr|::CompactPath
+) -> i64
+    requires left.len <= 4u64
+    requires right.len <= 4u64
+{
+    path_cmp_lex_loop(left, right, 0u64)
+}
+
+public machine path_eq(
+    left: |cr|::CompactPath,
+    right: |cr|::CompactPath
+) -> bool {
+    transition (left.len <= 4u64 && right.len <= 4u64) {
+        true -> {
+            path_cmp_lex(left, right) == 0i64
+        },
+        false -> false
+    }
+}
+
+machine any_element_count_loop(
+    path: |cr|::CompactPath,
+    segment_index: u64,
+    count: u64
+) -> u64
+    requires path.len <= 4u64
+    requires segment_index <= path.len
+    requires count <= segment_index
+    ensures result <= 4u64
+    terminates by path.len - segment_index
+{
+    transition (segment_index == path.len) {
+        true -> count,
+        false -> {
+            transition (path.segs[segment_index].kind == 5u64) {
+                true -> any_element_count_loop(path, segment_index + 1u64, count + 1u64),
+                false -> any_element_count_loop(path, segment_index + 1u64, count)
+            }
+        }
+    }
+}
+
+machine any_element_count(
+    path: |cr|::CompactPath
+) -> u64
+    requires path.len <= 4u64
+    ensures result <= 4u64
+{
+    any_element_count_loop(path, 0u64, 0u64)
+}
+
+// Orders broader paths first: (len asc, any_element_count desc, lex asc).
+// If `path_covers(broad, narrow)` holds for distinct paths, `broad` strictly
+// precedes `narrow`, so a later path can never subsume an earlier path.
+machine path_cmp_broad_first(
+    left: |cr|::CompactPath,
+    right: |cr|::CompactPath
+) -> i64
+    requires left.len <= 4u64
+    requires right.len <= 4u64
+{
+    transition (left.len < right.len) {
+        true -> -1i64,
+        false -> {
+            transition (left.len > right.len) {
+                true -> 1i64,
+                false -> {
+                    let left_any: u64 = any_element_count(left);
+                    let right_any: u64 = any_element_count(right);
+                    transition (left_any > right_any) {
+                        true -> -1i64,
+                        false -> {
+                            transition (left_any < right_any) {
+                                true -> 1i64,
+                                false -> path_cmp_lex(left, right)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine path_starts_with_loop(
+    path: |cr|::CompactPath,
+    prefix: |cr|::CompactPath,
+    segment_index: u64
+) -> bool
+    requires path.len <= 4u64
+    requires prefix.len <= 4u64
+    requires prefix.len <= path.len
+    requires segment_index <= prefix.len
+    terminates by prefix.len - segment_index
+{
+    transition (segment_index == prefix.len) {
+        true -> true,
+        false -> {
+            transition (|cr|::seg_eq(path.segs[segment_index], prefix.segs[segment_index])) {
+                false -> false,
+                true -> path_starts_with_loop(path, prefix, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+machine path_starts_with(
+    path: |cr|::CompactPath,
+    prefix: |cr|::CompactPath
+) -> bool
+    requires path.len <= 4u64
+    requires prefix.len <= 4u64
+{
+    transition (prefix.len > path.len) {
+        true -> false,
+        false -> path_starts_with_loop(path, prefix, 0u64)
+    }
+}
+
+machine widen_segment(
+    seg: |cr|::PathSeg
+) -> |cr|::PathSeg {
+    transition (seg.kind == 2u64 || seg.kind == 3u64 || seg.kind == 4u64) {
+        true -> |cr|::seg_any_element(),
+        false -> seg
+    }
+}
+
+machine widen_path(
+    path: |cr|::CompactPath
+) -> |cr|::CompactPath
+    requires path.len <= 4u64
+    ensures result.len == path.len
+{
+    |cr|::CompactPath {
+        len: path.len,
+        segs: [
+            widen_segment(path.segs[0u64]),
+            widen_segment(path.segs[1u64]),
+            widen_segment(path.segs[2u64]),
+            widen_segment(path.segs[3u64])
+        ]
+    }
 }
 
 machine seg_covers(
@@ -81,20 +268,20 @@ machine seg_covers(
 machine path_covers_loop(
     broad: |cr|::CompactPath,
     narrow: |cr|::CompactPath,
-    idx: u64
+    segment_index: u64
 ) -> bool
     requires broad.len <= 4u64
     requires narrow.len <= 4u64
     requires broad.len <= narrow.len
-    requires idx <= broad.len
-    terminates by broad.len - idx
+    requires segment_index <= broad.len
+    terminates by broad.len - segment_index
 {
-    transition (idx < broad.len) {
+    transition (segment_index < broad.len) {
         false -> true,
         true -> {
-            transition (seg_covers(broad.segs[idx], narrow.segs[idx])) {
+            transition (seg_covers(broad.segs[segment_index], narrow.segs[segment_index])) {
                 false -> false,
-                true -> path_covers_loop(broad, narrow, idx + 1u64)
+                true -> path_covers_loop(broad, narrow, segment_index + 1u64)
             }
         }
     }
@@ -115,15 +302,15 @@ public machine path_covers(
 }
 
 machine is_whole_array_write(
-    p: |cr|::CompactPath
+    path: |cr|::CompactPath
 ) -> bool {
-    transition (p.len == 0u64) {
+    transition (path.len == 0u64) {
         true -> true,
         false -> {
-            transition (p.len == 1u64) {
+            transition (path.len == 1u64) {
                 false -> false,
                 true -> {
-                    p.segs[0u64].kind == 5u64
+                    path.segs[0u64].kind == 5u64
                 }
             }
         }
@@ -133,25 +320,47 @@ machine is_whole_array_write(
 machine any_covers_loop(
     tree: ZeroedSubtree,
     target: |cr|::CompactPath,
-    idx: u64
+    exclusion_index: u64
 ) -> bool
     requires tree.len <= 4u64
     requires target.len <= 4u64
-    requires idx <= tree.len
-    terminates by tree.len - idx
+    requires exclusion_index <= tree.len
+    terminates by tree.len - exclusion_index
 {
-    transition (idx < tree.len) {
+    transition (exclusion_index < tree.len) {
         false -> false,
         true -> {
-            let cur: |cr|::CompactPath = tree.excluded[idx];
-            transition (cur.len <= 4u64) {
+            let current: |cr|::CompactPath = tree.excluded[exclusion_index];
+            transition (current.len <= 4u64) {
                 false -> false,
                 true -> {
-                    transition (path_covers(cur, target)) {
+                    transition (path_covers(current, target)) {
                         true -> true,
-                        false -> any_covers_loop(tree, target, idx + 1u64)
+                        false -> any_covers_loop(tree, target, exclusion_index + 1u64)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine all_covered_by_loop(
+    covered_tree: ZeroedSubtree,
+    covering_tree: ZeroedSubtree,
+    exclusion_index: u64
+) -> bool
+    requires covered_tree.len <= 4u64
+    requires covering_tree.len <= 4u64
+    requires exclusion_index <= covered_tree.len
+    terminates by covered_tree.len - exclusion_index
+{
+    transition (exclusion_index == covered_tree.len) {
+        true -> true,
+        false -> {
+            let candidate: |cr|::CompactPath = covered_tree.excluded[exclusion_index];
+            transition (candidate.len <= 4u64 && any_covers_loop(covering_tree, candidate, 0u64)) {
+                true -> all_covered_by_loop(covered_tree, covering_tree, exclusion_index + 1u64),
+                false -> false
             }
         }
     }
@@ -173,23 +382,23 @@ public machine zeroed_write_is_noop(
 machine excludes_tag_loop(
     tree: ZeroedSubtree,
     rel_path: |cr|::CompactPath,
-    idx: u64
+    exclusion_index: u64
 ) -> bool
     requires tree.len <= 4u64
     requires rel_path.len <= 4u64
-    requires idx <= tree.len
-    terminates by tree.len - idx
+    requires exclusion_index <= tree.len
+    terminates by tree.len - exclusion_index
 {
-    transition (idx < tree.len) {
+    transition (exclusion_index < tree.len) {
         false -> false,
         true -> {
-            let cur: |cr|::CompactPath = tree.excluded[idx];
-            transition (cur.len <= 4u64) {
+            let current: |cr|::CompactPath = tree.excluded[exclusion_index];
+            transition (current.len <= 4u64) {
                 false -> false,
                 true -> {
-                    transition (|cr|::path_overwrites_tag(cur, rel_path)) {
+                    transition (|cr|::path_overwrites_tag(current, rel_path)) {
                         true -> true,
-                        false -> excludes_tag_loop(tree, rel_path, idx + 1u64)
+                        false -> excludes_tag_loop(tree, rel_path, exclusion_index + 1u64)
                     }
                 }
             }
@@ -210,45 +419,105 @@ public machine zeroed_excludes_tag(
     }
 }
 
-machine filter_uncovered_loop(
-    tree: ZeroedSubtree,
-    rel_write: |cr|::CompactPath,
-    idx: u64,
-    out_arr: [|cr|::CompactPath; 4],
-    out_len: u64
-) -> ZeroedSubtree
-    requires tree.len <= 4u64
-    requires rel_write.len <= 4u64
-    requires idx <= tree.len
-    requires out_len <= idx
-    ensures result.len <= 4u64
-    terminates by tree.len - idx
+machine zeroed_equal_loop(
+    left: ZeroedSubtree,
+    right: ZeroedSubtree,
+    exclusion_index: u64
+) -> bool
+    requires left.len <= 4u64
+    requires right.len <= 4u64
+    requires left.len == right.len
+    requires exclusion_index <= left.len
+    terminates by left.len - exclusion_index
 {
-    transition (idx < tree.len) {
+    transition (exclusion_index == left.len) {
+        true -> true,
         false -> {
-            transition (out_len < 4u64) {
-                false -> zeroed_invalid(),
-                true -> {
-                    let final_arr: [|cr|::CompactPath; 4] = set_path_4(out_arr, out_len, rel_write);
-                    ZeroedSubtree {
-                        valid: true,
-                        structural_type: tree.structural_type,
-                        len: out_len + 1u64,
-                        excluded: final_arr
+            let left_path: |cr|::CompactPath = left.excluded[exclusion_index];
+            let right_path: |cr|::CompactPath = right.excluded[exclusion_index];
+            transition (left_path.len <= 4u64 && right_path.len <= 4u64 && path_eq(left_path, right_path)) {
+                true -> zeroed_equal_loop(left, right, exclusion_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine zeroed_equal(
+    left: ZeroedSubtree,
+    right: ZeroedSubtree
+) -> bool
+    requires left.len <= 4u64
+    requires right.len <= 4u64
+{
+    transition (left.valid != right.valid) {
+        true -> false,
+        false -> {
+            transition (!left.valid) {
+                true -> true,
+                false -> {
+                    transition (left.structural_type != right.structural_type || left.len != right.len) {
+                        true -> false,
+                        false -> zeroed_equal_loop(left, right, 0u64)
                     }
                 }
             }
-        },
+        }
+    }
+}
+
+machine paths_valid_loop(
+    paths: @[|cr|::CompactPath],
+    len: u64,
+    path_index: u64
+) -> bool
+    requires len <= paths.length
+    requires path_index <= len
+    terminates by len - path_index
+{
+    transition (path_index == len) {
+        true -> true,
+        false -> {
+            transition (paths[path_index].len <= 4u64) {
+                true -> paths_valid_loop(paths, len, path_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine insert_path_ordered(
+    paths: @mutable [|cr|::CompactPath],
+    key: |cr|::CompactPath,
+    slot_index: u64,
+    broad_first: bool
+)
+    requires slot_index < paths.length
+    requires key.len <= 4u64
+    terminates by slot_index
+{
+    transition (slot_index == 0u64) {
         true -> {
-            let existing: |cr|::CompactPath = tree.excluded[idx];
-            transition (existing.len <= 4u64) {
-                false -> zeroed_invalid(),
+            paths[0u64] = key;
+        },
+        false -> {
+            let prev: |cr|::CompactPath = paths[slot_index - 1u64];
+            transition (prev.len <= 4u64) {
+                false -> {
+                    paths[slot_index] = key;
+                },
                 true -> {
-                    transition (path_covers(rel_write, existing)) {
-                        true -> filter_uncovered_loop(tree, rel_write, idx + 1u64, out_arr, out_len),
+                    let cmp: i64 = match broad_first {
+                        true -> path_cmp_broad_first(prev, key),
+                        false -> path_cmp_lex(prev, key)
+                    };
+                    transition (cmp > 0i64) {
+                        true -> {
+                            paths[slot_index] = prev;
+                            insert_path_ordered(paths, key, slot_index - 1u64, broad_first)
+                        },
                         false -> {
-                            let next_arr: [|cr|::CompactPath; 4] = set_path_4(out_arr, out_len, existing);
-                            filter_uncovered_loop(tree, rel_write, idx + 1u64, next_arr, out_len + 1u64)
+                            paths[slot_index] = key;
                         }
                     }
                 }
@@ -257,7 +526,310 @@ machine filter_uncovered_loop(
     }
 }
 
-// Mirrors `ZeroedSubtree::exclude_write` (with empty fast-path and subsumption).
+machine sort_paths_loop(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    sort_index: u64,
+    broad_first: bool
+)
+    requires len <= paths.length
+    requires sort_index <= len
+    terminates by len - sort_index
+{
+    transition (sort_index == len) {
+        true -> {},
+        false -> {
+            let key: |cr|::CompactPath = paths[sort_index];
+            transition (key.len <= 4u64) {
+                true -> {
+                    insert_path_ordered(paths, key, sort_index, broad_first);
+                    sort_paths_loop(paths, len, sort_index + 1u64, broad_first)
+                },
+                false -> sort_paths_loop(paths, len, sort_index + 1u64, broad_first)
+            }
+        }
+    }
+}
+
+machine dedup_sorted_paths_loop(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires len <= paths.length
+    requires read_index <= len
+    requires write_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition (read_index >= len || write_index >= len) {
+        true -> write_index,
+        false -> {
+            let candidate: |cr|::CompactPath = paths[read_index];
+            transition (write_index > 0u64) {
+                true -> {
+                    let prev: |cr|::CompactPath = paths[write_index - 1u64];
+                    transition (prev.len <= 4u64 && candidate.len <= 4u64 && path_eq(prev, candidate)) {
+                        true -> dedup_sorted_paths_loop(paths, len, read_index + 1u64, write_index),
+                        false -> {
+                            paths[write_index] = candidate;
+                            dedup_sorted_paths_loop(paths, len, read_index + 1u64, write_index + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    paths[write_index] = candidate;
+                    dedup_sorted_paths_loop(paths, len, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine any_slice_covers_loop(
+    paths: @[|cr|::CompactPath],
+    prefix_len: u64,
+    candidate: |cr|::CompactPath,
+    scan_index: u64
+) -> bool
+    requires prefix_len <= paths.length
+    requires scan_index <= prefix_len
+    requires candidate.len <= 4u64
+    terminates by prefix_len - scan_index
+{
+    transition (scan_index == prefix_len) {
+        true -> false,
+        false -> {
+            let existing: |cr|::CompactPath = paths[scan_index];
+            transition (existing.len <= 4u64 && path_covers(existing, candidate)) {
+                true -> true,
+                false -> any_slice_covers_loop(paths, prefix_len, candidate, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+// Forward subsumption pass over broad-first sorted paths: no backwards retain needed.
+machine forward_subsume_broad_first_loop(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires len <= paths.length
+    requires read_index <= len
+    requires write_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition (read_index >= len || write_index >= len) {
+        true -> write_index,
+        false -> {
+            let candidate: |cr|::CompactPath = paths[read_index];
+            transition (candidate.len <= 4u64 && any_slice_covers_loop(@paths[..], write_index, candidate, 0u64)) {
+                true -> forward_subsume_broad_first_loop(paths, len, read_index + 1u64, write_index),
+                false -> {
+                    paths[write_index] = candidate;
+                    forward_subsume_broad_first_loop(paths, len, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine widen_all_paths_loop(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    path_index: u64
+)
+    requires len <= paths.length
+    requires path_index <= len
+    terminates by len - path_index
+{
+    transition (path_index == len) {
+        true -> {},
+        false -> {
+            let current: |cr|::CompactPath = paths[path_index];
+            transition (current.len <= 4u64) {
+                true -> {
+                    paths[path_index] = widen_path(current);
+                    widen_all_paths_loop(paths, len, path_index + 1u64)
+                },
+                false -> widen_all_paths_loop(paths, len, path_index + 1u64)
+            }
+        }
+    }
+}
+
+// After widening, no concrete index segments remain so `path_covers` is exact
+// slice prefix matching (`path_starts_with`). In lexicographically sorted order,
+// only the immediately preceding retained path can be a prefix of the current
+// path, collapsing subsumption to a single O(N) in-place pass.
+machine subsume_sorted_prefixes_linear_loop(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires len <= paths.length
+    requires read_index <= len
+    requires write_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition (read_index >= len || write_index >= len) {
+        true -> write_index,
+        false -> {
+            let candidate: |cr|::CompactPath = paths[read_index];
+            transition (write_index > 0u64) {
+                true -> {
+                    let prev: |cr|::CompactPath = paths[write_index - 1u64];
+                    transition (prev.len <= 4u64 && candidate.len <= 4u64 && path_starts_with(candidate, prev)) {
+                        true -> subsume_sorted_prefixes_linear_loop(paths, len, read_index + 1u64, write_index),
+                        false -> {
+                            paths[write_index] = candidate;
+                            subsume_sorted_prefixes_linear_loop(paths, len, read_index + 1u64, write_index + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    paths[write_index] = candidate;
+                    subsume_sorted_prefixes_linear_loop(paths, len, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine any_empty_path_loop(
+    paths: @[|cr|::CompactPath],
+    len: u64,
+    path_index: u64
+) -> bool
+    requires len <= paths.length
+    requires path_index <= len
+    terminates by len - path_index
+{
+    transition (path_index == len) {
+        true -> false,
+        false -> {
+            transition (paths[path_index].len == 0u64) {
+                true -> true,
+                false -> any_empty_path_loop(paths, len, path_index + 1u64)
+            }
+        }
+    }
+}
+
+machine sort_paths(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64,
+    broad_first: bool
+)
+    requires len <= paths.length
+{
+    transition (len > 1u64) {
+        true -> sort_paths_loop(paths, len, 1u64, broad_first),
+        false -> {}
+    }
+}
+
+// Mirrors `zeroed::compact_exclusions`.
+machine compact_exclusions(
+    paths: @mutable [|cr|::CompactPath],
+    len: u64
+) -> CompactResult
+    requires len <= paths.length
+    ensures result.len <= MAX_EXCLUDED_PATHS
+{
+    transition (!paths_valid_loop(@paths[..], len, 0u64)) {
+        true -> CompactResult { valid: false, len: 0u64 },
+        false -> {
+            sort_paths(paths, len, false);
+            let deduped_len: u64 = dedup_sorted_paths_loop(paths, len, 0u64, 0u64);
+            transition (deduped_len <= MAX_EXCLUDED_PATHS) {
+                true -> CompactResult { valid: true, len: deduped_len },
+                false -> {
+                    widen_all_paths_loop(paths, deduped_len, 0u64);
+                    sort_paths(paths, deduped_len, false);
+                    let widened_deduped: u64 = dedup_sorted_paths_loop(paths, deduped_len, 0u64, 0u64);
+                    let compacted_len: u64 = subsume_sorted_prefixes_linear_loop(paths, widened_deduped, 0u64, 0u64);
+                    transition (compacted_len > MAX_EXCLUDED_PATHS || any_empty_path_loop(@paths[..], compacted_len, 0u64)) {
+                        true -> CompactResult { valid: false, len: 0u64 },
+                        false -> CompactResult { valid: true, len: compacted_len }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_zeroed_from_buffer(
+    structural_type: u64,
+    paths: @[|cr|::CompactPath],
+    len: u64
+) -> ZeroedSubtree
+    requires len <= MAX_EXCLUDED_PATHS
+    requires len <= paths.length
+    ensures result.len == len
+{
+    let empty: |cr|::CompactPath = |cr|::path_empty();
+    let p0: |cr|::CompactPath = match len > 0u64 {
+        true -> paths[0u64],
+        false -> empty
+    };
+    let p1: |cr|::CompactPath = match len > 1u64 {
+        true -> paths[1u64],
+        false -> empty
+    };
+    let p2: |cr|::CompactPath = match len > 2u64 {
+        true -> paths[2u64],
+        false -> empty
+    };
+    let p3: |cr|::CompactPath = match len > 3u64 {
+        true -> paths[3u64],
+        false -> empty
+    };
+    ZeroedSubtree {
+        valid: true,
+        structural_type: structural_type,
+        len: len,
+        excluded: [p0, p1, p2, p3]
+    }
+}
+
+machine copy_uncovered_into_buffer(
+    tree: ZeroedSubtree,
+    rel_write: |cr|::CompactPath,
+    exclusion_index: u64,
+    buffer: @mutable [|cr|::CompactPath],
+    write_index: u64
+) -> u64
+    requires tree.len <= 4u64
+    requires rel_write.len <= 4u64
+    requires exclusion_index <= tree.len
+    requires buffer.length >= 5u64
+    requires write_index <= exclusion_index
+    ensures result <= 4u64
+    terminates by tree.len - exclusion_index
+{
+    transition (exclusion_index == tree.len) {
+        true -> write_index,
+        false -> {
+            let existing: |cr|::CompactPath = tree.excluded[exclusion_index];
+            transition (existing.len <= 4u64 && !path_covers(rel_write, existing)) {
+                true -> {
+                    buffer[write_index] = existing;
+                    copy_uncovered_into_buffer(tree, rel_write, exclusion_index + 1u64, buffer, write_index + 1u64)
+                },
+                false -> copy_uncovered_into_buffer(tree, rel_write, exclusion_index + 1u64, buffer, write_index)
+            }
+        }
+    }
+}
+
+// Mirrors `ZeroedSubtree::exclude_write` (empty fast-path, subsumption, and canonical compaction).
 public machine zeroed_exclude_write(
     tree: ZeroedSubtree,
     rel_write: |cr|::CompactPath
@@ -271,12 +843,12 @@ public machine zeroed_exclude_write(
         false -> {
             transition (tree.len == 0u64) {
                 true -> {
-                    let next_arr: [|cr|::CompactPath; 4] = set_path_4(tree.excluded, 0u64, rel_write);
+                    let empty: |cr|::CompactPath = |cr|::path_empty();
                     ZeroedSubtree {
                         valid: true,
                         structural_type: tree.structural_type,
                         len: 1u64,
-                        excluded: next_arr
+                        excluded: [rel_write, empty, empty, empty]
                     }
                 },
                 false -> {
@@ -284,7 +856,14 @@ public machine zeroed_exclude_write(
                         true -> tree,
                         false -> {
                             let empty: |cr|::CompactPath = |cr|::path_empty();
-                            filter_uncovered_loop(tree, rel_write, 0u64, [empty, empty, empty, empty], 0u64)
+                            mutable buffer: [|cr|::CompactPath; 5] = [empty, empty, empty, empty, empty];
+                            let kept: u64 = copy_uncovered_into_buffer(tree, rel_write, 0u64, @mutable buffer[..], 0u64);
+                            buffer[kept] = rel_write;
+                            let compacted: CompactResult = compact_exclusions(@mutable buffer[..], kept + 1u64);
+                            transition (compacted.valid) {
+                                true -> build_zeroed_from_buffer(tree.structural_type, @buffer[..], compacted.len),
+                                false -> zeroed_invalid()
+                            }
                         }
                     }
                 }
@@ -293,33 +872,28 @@ public machine zeroed_exclude_write(
     }
 }
 
-machine intersect_merge_loop(
-    acc: ZeroedSubtree,
-    other: ZeroedSubtree,
-    idx: u64
-) -> ZeroedSubtree
-    requires acc.len <= 4u64
-    requires other.len <= 4u64
-    requires idx <= other.len
-    ensures result.len <= 4u64
-    terminates by other.len - idx
+machine copy_tree_paths(
+    tree: ZeroedSubtree,
+    exclusion_index: u64,
+    buffer: @mutable [|cr|::CompactPath],
+    write_offset: u64
+)
+    requires tree.len <= 4u64
+    requires exclusion_index <= tree.len
+    requires write_offset <= buffer.length
+    terminates by tree.len - exclusion_index
 {
-    transition (idx < other.len) {
-        false -> acc,
-        true -> {
-            let p: |cr|::CompactPath = other.excluded[idx];
-            transition (p.len <= 4u64) {
-                false -> zeroed_invalid(),
-                true -> {
-                    let next: ZeroedSubtree = zeroed_exclude_write(acc, p);
-                    intersect_merge_loop(next, other, idx + 1u64)
-                }
-            }
+    transition (exclusion_index >= tree.len || write_offset >= buffer.length) {
+        true -> {},
+        false -> {
+            buffer[write_offset] = tree.excluded[exclusion_index];
+            copy_tree_paths(tree, exclusion_index + 1u64, buffer, write_offset + 1u64)
         }
     }
 }
 
-// Mirrors `ZeroedSubtree::intersect`.
+// Mirrors `ZeroedSubtree::intersect`: fast subsumption shortcuts, canonical
+// broad-first forward subsumption, and O(N) post-widening prefix compaction.
 public machine zeroed_intersect(
     left: ZeroedSubtree,
     right: ZeroedSubtree
@@ -331,12 +905,31 @@ public machine zeroed_intersect(
     transition (!left.valid || !right.valid || left.structural_type != right.structural_type) {
         true -> zeroed_invalid(),
         false -> {
-            transition (right.len == 0u64) {
+            transition (right.len == 0u64 || all_covered_by_loop(right, left, 0u64)) {
                 true -> left,
                 false -> {
-                    transition (left.len == 0u64) {
+                    transition (left.len == 0u64 || all_covered_by_loop(left, right, 0u64)) {
                         true -> right,
-                        false -> intersect_merge_loop(left, right, 0u64)
+                        false -> {
+                            let empty: |cr|::CompactPath = |cr|::path_empty();
+                            mutable merged: [|cr|::CompactPath; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
+                            copy_tree_paths(left, 0u64, @mutable merged[..], 0u64);
+                            copy_tree_paths(right, 0u64, @mutable merged[..], left.len);
+                            let total_len: u64 = left.len + right.len;
+                            transition (!paths_valid_loop(@merged[..], total_len, 0u64)) {
+                                true -> zeroed_invalid(),
+                                false -> {
+                                    sort_paths(@mutable merged[..], total_len, true);
+                                    let deduped_len: u64 = dedup_sorted_paths_loop(@mutable merged[..], total_len, 0u64, 0u64);
+                                    let subsumed_len: u64 = forward_subsume_broad_first_loop(@mutable merged[..], deduped_len, 0u64, 0u64);
+                                    let compacted: CompactResult = compact_exclusions(@mutable merged[..], subsumed_len);
+                                    transition (compacted.valid) {
+                                        true -> build_zeroed_from_buffer(left.structural_type, @merged[..], compacted.len),
+                                        false -> zeroed_invalid()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
