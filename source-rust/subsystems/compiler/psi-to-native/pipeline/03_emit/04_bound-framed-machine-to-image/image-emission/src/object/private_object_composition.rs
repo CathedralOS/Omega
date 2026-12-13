@@ -1,6 +1,6 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::function_fragments::refuse_symbol_collision;
 use crate::{
     FunctionFragmentObjectArtifactError as Error, ObjectArtifact, ObjectCompilerPrivateFunction,
     PrivateFunctionObject, PrivateObjectSymbolBinding,
@@ -15,6 +15,14 @@ pub fn compose_private_function_objects(
     source: ObjectArtifact,
     private_objects: &[PrivateFunctionObject],
 ) -> Result<ObjectArtifact, Error> {
+    compose_private_function_objects_with_retention(source, private_objects, true)
+}
+
+pub fn compose_private_function_objects_with_retention(
+    source: ObjectArtifact,
+    private_objects: &[PrivateFunctionObject],
+    retain_composition_source: bool,
+) -> Result<ObjectArtifact, Error> {
     crate::object_artifact::installed_stack::validate_installed_stack_requirements(
         &source,
         private_objects,
@@ -28,12 +36,17 @@ pub fn compose_private_function_objects(
             "object composition requires an unlinked root",
         ));
     }
-    let source = Arc::new(source);
-    let mut linked = source.as_ref().clone();
-    linked.composition_source = Some(Arc::clone(&source));
+    let mut linked = if retain_composition_source {
+        let source = Arc::new(source);
+        let mut cloned = source.as_ref().clone();
+        cloned.composition_source = Some(source);
+        cloned
+    } else {
+        source
+    };
     let mut identities = Vec::with_capacity(private_objects.len());
     let mut demands = Vec::new();
-    for (_, reference) in source.object.layout.function_symbols.iter() {
+    for (_, reference) in linked.object.layout.function_symbols.iter() {
         demands.push(reference.identity);
     }
     let mut next_demand = 0;
@@ -49,6 +62,13 @@ pub fn compose_private_function_objects(
         }
         next_demand += 1;
     }
+    let mut symbol_names: HashSet<String> = linked
+        .object
+        .layout
+        .symbols
+        .iter()
+        .map(|(_, symbol)| symbol.name.clone())
+        .collect();
     for private in private_objects {
         if identities.contains(&private.identity)
             || !demands.contains(&private.identity)
@@ -65,7 +85,7 @@ pub fn compose_private_function_objects(
             ));
         }
         identities.push(private.identity);
-        private_symbol(&mut linked.object, private.identity)?;
+        private_symbol(&mut linked.object, &mut symbol_names, private.identity)?;
     }
     for private in private_objects {
         std::sync::Arc::make_mut(&mut linked.imports)
@@ -83,7 +103,7 @@ pub fn compose_private_function_objects(
             }
             linked.windows_internet = Some(code.clone());
         }
-        append_body(&mut linked, private)?;
+        append_body(&mut linked, &mut symbol_names, private)?;
     }
     require_definitions(&linked.object)?;
     let sections = linked
@@ -106,6 +126,7 @@ pub fn compose_private_function_objects(
 
 fn private_symbol(
     object: &mut ObjectPlan,
+    symbol_names: &mut HashSet<String>,
     identity: MachineFunctionIdentity,
 ) -> Result<ObjectSymbolHandle, Error> {
     if let Some((symbol, _)) = object_function_reference(object, identity) {
@@ -113,7 +134,10 @@ fn private_symbol(
     }
     let name = native_object::private_function_symbol_name(identity)
         .ok_or(Error::Mismatch("invalid private function identity"))?;
-    refuse_symbol_collision(object, &name, "private function symbol collision")?;
+    if symbol_names.contains(&name) {
+        return Err(Error::Mismatch("private function symbol collision"));
+    }
+    symbol_names.insert(name.clone());
     let symbol = object.layout.symbols.insert(SymbolPlan {
         name,
         kind: SymbolKind::Function,
@@ -126,12 +150,16 @@ fn private_symbol(
     Ok(symbol)
 }
 
-fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> Result<(), Error> {
+fn append_body(
+    linked: &mut ObjectArtifact,
+    symbol_names: &mut HashSet<String>,
+    private: &PrivateFunctionObject,
+) -> Result<(), Error> {
     let body = &private.body;
     let prefix = native_object::private_function_symbol_name(private.identity)
         .ok_or(Error::Mismatch("invalid private identity"))?;
-    let text_offset = align_section(linked, SectionKind::Text, &prefix)?;
-    let data_offset = align_section(linked, SectionKind::Data, &prefix)?;
+    let text_offset = align_section(linked, symbol_names, SectionKind::Text, &prefix)?;
+    let data_offset = align_section(linked, symbol_names, SectionKind::Data, &prefix)?;
     let mut bindings = arena::Arena::with_capacity(body.object.layout.symbols.len());
     let fn_symbols = &body.object.layout.function_symbols;
     let mut fn_by_slot: Vec<Option<(ObjectSymbolHandle, MachineFunctionIdentity)>> =
@@ -199,7 +227,7 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
         let linked_symbol = if local == body.object.layout.entry_symbol
             && private.entry_bridge.is_none()
         {
-            let handle = private_symbol(&mut linked.object, private.identity)?;
+            let handle = private_symbol(&mut linked.object, symbol_names, private.identity)?;
             let destination = linked.object.layout.symbols.get_mut(handle);
             if destination.section != SymbolSection::None {
                 return Err(Error::Mismatch("duplicate private function definition"));
@@ -215,10 +243,19 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
             if !linked.retained_entry_storage.is_valid() {
                 linked.retained_entry_storage =
                     published_object::declare_image_residence_symbol(&mut linked.object)?;
+                symbol_names.insert(
+                    linked
+                        .object
+                        .layout
+                        .symbols
+                        .get(linked.retained_entry_storage)
+                        .name
+                        .clone(),
+                );
             }
             linked.retained_entry_storage
         } else if let Some(identity) = private_reference {
-            private_symbol(&mut linked.object, identity)?
+            private_symbol(&mut linked.object, symbol_names, identity)?
         } else if symbol.kind == SymbolKind::Import {
             let direct_import = import_by_slot
                 .get(local_slot)
@@ -244,15 +281,10 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
                 import.symbol
             } else {
                 let name = native_object::normalized_import_symbol_name(locator.locator.as_ref());
-                if linked
-                    .object
-                    .layout
-                    .symbols
-                    .iter()
-                    .any(|(_, symbol)| symbol.name == name)
-                {
+                if symbol_names.contains(&name) {
                     return Err(Error::Mismatch("private import symbol name collision"));
                 }
+                symbol_names.insert(name.clone());
                 linked
                     .object
                     .layout
@@ -265,15 +297,10 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
                 .offset
                 .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
                 .ok_or(Error::Overflow)?;
-            if linked
-                .object
-                .layout
-                .symbols
-                .iter()
-                .any(|(_, other)| other.name == relocated.name)
-            {
+            if symbol_names.contains(&relocated.name) {
                 return Err(Error::Mismatch("private body symbol collision"));
             }
+            symbol_names.insert(relocated.name.clone());
             linked.object.layout.symbols.insert(relocated)
         };
         bindings.insert(PrivateObjectSymbolBinding {
@@ -364,8 +391,13 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
     );
     if let Some(bridge) = &private.entry_bridge {
         let body_symbol = function.symbol;
-        let bridge_offset = align_section(linked, SectionKind::Text, &format!("{prefix}_entry"))?;
-        let symbol = private_symbol(&mut linked.object, private.identity)?;
+        let bridge_offset = align_section(
+            linked,
+            symbol_names,
+            SectionKind::Text,
+            &format!("{prefix}_entry"),
+        )?;
+        let symbol = private_symbol(&mut linked.object, symbol_names, private.identity)?;
         let destination = linked.object.layout.symbols.get_mut(symbol);
         if destination.section != SymbolSection::None {
             return Err(Error::Mismatch("duplicate private entry definition"));
@@ -414,6 +446,7 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
 
 fn align_section(
     linked: &mut ObjectArtifact,
+    symbol_names: &mut HashSet<String>,
     section: SectionKind,
     prefix: &str,
 ) -> Result<usize, Error> {
@@ -424,8 +457,10 @@ fn align_section(
     };
     let padding = (16 - bytes.len() % 16) % 16;
     if padding != 0 {
+        let name = format!("{prefix}_{section:?}_alignment");
+        symbol_names.insert(name.clone());
         linked.object.layout.symbols.insert(SymbolPlan {
-            name: format!("{prefix}_{section:?}_alignment"),
+            name,
             section: SymbolSection::Section(section),
             offset: bytes.len(),
             size: padding,

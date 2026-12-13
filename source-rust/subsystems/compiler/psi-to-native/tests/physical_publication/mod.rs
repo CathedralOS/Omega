@@ -1205,6 +1205,7 @@ fn check_canonical_publication(
             hosted_entry: None,
             program_entry: None,
             private_functions: &[],
+            retain_composition_source: retain_native_stage_inputs,
         },
     )
     .expect("publish actual emitted object");

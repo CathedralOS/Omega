@@ -22,6 +22,7 @@ pub struct FragmentObjectPublicationRequest<'request> {
     pub private_functions: &'request [image_emission::PrivateFunctionObject],
     pub physical_entry: Option<image_emission::EncodedPhysicalEntry>,
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
+    pub retain_composition_source: bool,
 }
 
 pub struct CohortFragmentObject {
@@ -44,9 +45,12 @@ pub fn publish_cohort_fragment_object(
         ));
     }
     let FragmentObjectProjection { object, .. } = projection;
-    let base_object =
-        image_emission::compose_private_function_objects(object, request.private_functions)
-            .map_err(|error| native_artifact_error("private object composition", error))?;
+    let base_object = image_emission::compose_private_function_objects_with_retention(
+        object,
+        request.private_functions,
+        request.retain_composition_source,
+    )
+    .map_err(|error| native_artifact_error("private object composition", error))?;
     image_emission::require_installed_root_provision(&base_object)
         .map_err(|error| native_artifact_error("installed physical stack", error))?;
     let runtime = request.runtime;
@@ -110,9 +114,12 @@ pub fn publish_fragment_object(
     request: FragmentObjectPublicationRequest<'_>,
 ) -> Result<PublishedFragmentObject, Vec<Diagnostic>> {
     let FragmentObjectProjection { object, .. } = projection;
-    let mut object =
-        image_emission::compose_private_function_objects(object, request.private_functions)
-            .map_err(|error| native_artifact_error("private object composition", error))?;
+    let mut object = image_emission::compose_private_function_objects_with_retention(
+        object,
+        request.private_functions,
+        request.retain_composition_source,
+    )
+    .map_err(|error| native_artifact_error("private object composition", error))?;
     if let Some(hosted_entry) = request.hosted_entry {
         image_emission::bind_hosted_program_entry(&mut object, hosted_entry)
             .map_err(|error| vec![error])?;

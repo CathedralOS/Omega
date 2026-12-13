@@ -36,14 +36,3 @@ use FunctionFragmentObjectArtifactError as Error;
 fn host(value: u64) -> Result<usize, Error> {
     usize::try_from(value).map_err(|_| Error::Overflow)
 }
-
-pub(crate) fn refuse_symbol_collision(
-    object: &native_object::ObjectPlan,
-    name: &str,
-    reason: &'static str,
-) -> Result<(), Error> {
-    if object.layout.symbols.iter().any(|(_, s)| s.name == name) {
-        return Err(Error::Mismatch(reason));
-    }
-    Ok(())
-}
