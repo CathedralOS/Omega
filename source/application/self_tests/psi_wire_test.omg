@@ -38,6 +38,8 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe_a64;
 use cli/standalone.omg as cli;
+use cli/saved_psi.omg as saved;
+use cli/command_spec.omg as command;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
 
@@ -234,7 +236,7 @@ machine test_group3_psi_limits(
     pm.entry_machine_id = 1;
     let enc: bool = ok0 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf);
     let orig_len: u64 = buf.len;
-    let pos_ok: bool = enc && |psi_wire|::decode_psi_module(@mutable buf, orig_len, @mutable pm);
+    let pos_ok: bool = enc && |psi_wire|::decode_psi_module(@mutable buf, orig_len, @mutable pm) && saved_input_boundaries(@mutable buf, orig_len);
 
     // Negative twin A: exceeds max_input_bytes -> PSI_ERR_LIMIT
     let neg_lim: bool = orig_len > 1 && !|psi_wire|::decode_psi_module(@mutable buf, orig_len - 1, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_LIMIT;
@@ -255,6 +257,49 @@ machine test_group3_psi_limits(
     let neg_cnt: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_TRUNCATED;
 
     pos_ok && neg_lim && neg_trunc && neg_cnt
+}
+
+// Run and inspect must agree on the complete byte range. A permitted
+// length does not make an otherwise valid module with a suffix valid.
+machine saved_input_boundaries(
+    buf: @mutable |pw_cod|::PsiBuffer,
+    size: u64
+) -> bool {
+    transition size > 1 && size < |psi_wire|::PSI_MAX_BYTES {
+        true -> {
+            mutable argv: |command|::CliArgv;
+            mutable plan: |command|::SpecCliPlan;
+            mutable storage: |saved|::Workspace;
+            |command|::argv_reset(@mutable argv);
+            |command|::reset_spec_cli_plan(@mutable plan);
+            plan.has_max_psi_in = true;
+            plan.max_psi_input_bytes = size;
+            let exact: bool = match |saved|::decode(@buf.bytes[0..size], @argv, @plan, @mutable storage) {
+                |saved|::SavedInput::InterpreterModule { used, digest as _ } -> used == size && storage.interpreter.entry_machine_id == 1,
+                _ -> false
+            };
+            buf.bytes[size] = 1;
+            let excess: bool = match |saved|::decode(@buf.bytes[0..size + 1], @argv, @plan, @mutable storage) {
+                |saved|::SavedInput::Refused { reason } ->
+                    match reason {
+                        |saved|::Refusal::TooLarge -> true,
+                        _ -> false
+                    },
+                _ -> false
+            };
+            plan.has_max_psi_in = false;
+            let trailing: bool = match |saved|::decode(@buf.bytes[0..size + 1], @argv, @plan, @mutable storage) {
+                |saved|::SavedInput::Refused { reason } ->
+                    match reason {
+                        |saved|::Refusal::InvalidModule -> true,
+                        _ -> false
+                    },
+                _ -> false
+            };
+            exact && excess && trailing
+        },
+        _ -> false
+    }
 }
 
 // --- Group 4: `run_psi_module` Execution Agreement & Work-Budget Pause ---

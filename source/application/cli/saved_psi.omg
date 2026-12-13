@@ -1,0 +1,183 @@
+use cli/saved_psi_input.omg as input;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {wire}/codec_bytes.omg as codec;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {omega}/language/core/authority/filesystem_authority.omg as fa;
+use {system}/virtual_memory.omg as vm;
+use {system}/filesystem_host.omg as paths;
+
+use cli/command_spec.omg as cli;
+use cli/live_runner_helpers.omg as helpers;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as wire;
+use {omega_package_manager}/package_key.omg as key;
+use {psi_artifact_codec}/inspection_records.omg as records;
+
+// The file allocation dies before the command sees its result. Only the
+// selected representation in this caller-owned workspace is initialized.
+public data Workspace {
+    interpreter: |wire|::PsiModule;
+    parameters: [|scalar|::ScalarValue; 1024];
+    operations: [|scalar|::ScalarOperation; 2048];
+    arguments: [u64; 1024];
+}
+
+public data SavedInput {
+    case Portable(program: |inspect|::ScalarProgram);
+    case InterpreterModule(used: u64, digest: |key|::Digest32);
+    case Refused(reason: Refusal);
+}
+
+public data Refusal {
+    case ReadError;
+    case TooLarge;
+    case NoMemory;
+    case Verification(status: u8);
+    case InvalidModule;
+    case UnsupportedShape;
+    case Records(detail: |records|::InspectionRecords);
+}
+
+public machine read(
+    path: @[u8] in |paths|::Path,
+    argv: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    workspace: @mutable Workspace
+) -> SavedInput
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
+    match blocks? |input|::read_file(path, plan.has_max_psi_in, plan.max_psi_input_bytes) {
+        |input|::ReadResult::Loaded { buffer, used } -> {
+            let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
+            let result: SavedInput = match used <=
+            data.length {
+                true -> decode(@data [0..used], argv, plan, workspace), _ -> SavedInput::Refused { reason: Refusal::ReadError }
+            }
+            ;
+            |input|::release(move buffer);
+            result
+        },
+        |input|::ReadResult::TooLarge -> SavedInput::Refused { reason: Refusal::TooLarge },
+        |input|::ReadResult::NoMemory -> SavedInput::Refused { reason: Refusal::NoMemory },
+        _ -> SavedInput::Refused { reason: Refusal::ReadError }
+    }
+}
+
+public machine decode(
+    data: @[u8],
+    argv: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    workspace: @mutable Workspace
+) -> SavedInput {
+    transition plan.has_max_psi_in && data.length > plan.max_psi_input_bytes {
+        true -> SavedInput::Refused { reason: Refusal::TooLarge },
+        _ -> {
+            let private_module: bool = interpreter_header(data);
+            mutable digest: |key|::Digest32;
+            let status: u8 = match private_module || plan.has_trusted_artifact {
+                true -> |cli|::cli_verify_saved_psi(data, argv, plan, @mutable digest),
+                _ -> |cli|::EXIT_COMPLETE
+            };
+            transition {
+                status != |cli|::EXIT_COMPLETE -> SavedInput::Refused { reason: Refusal::Verification { status: status } },
+                private_module -> decode_interpreter(data, digest, @mutable workspace.interpreter),
+                _ -> decode_portable(data, workspace)
+            }
+        }
+    }
+}
+
+machine decode_interpreter(
+    data: @[u8],
+    digest: |key|::Digest32,
+    module: @mutable |wire|::PsiModule
+) -> SavedInput {
+    mutable buffer: |wire|::PsiBuffer;
+    let copy: |codec|::WriteResult = |codec|::write_bytes(@mutable buffer.bytes[..], 0, data);
+    buffer.len = data.length;
+    transition copy.ok && copy.next_pos == data.length && |psi_wire|::decode_psi_module(@mutable buffer, data.length, module) {
+        true -> SavedInput::InterpreterModule { used: data.length, digest: digest },
+        _ -> SavedInput::Refused { reason: Refusal::InvalidModule }
+    }
+}
+
+machine decode_portable(
+    data: @[u8],
+    workspace: @mutable Workspace
+) -> SavedInput {
+    let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    match |inspect|::read_with_arguments(data, limits, @mutable workspace.parameters[..], @mutable workspace.operations[..], @mutable workspace.arguments[..]) {
+        |inspect|::Inspection::Program { summary } -> SavedInput::Portable { program: summary },
+        |inspect|::Inspection::UnsupportedShape -> SavedInput::Refused { reason: Refusal::UnsupportedShape },
+        |inspect|::Inspection::RecordRefusal { reason } -> SavedInput::Refused { reason: Refusal::Records { detail: reason } }
+    }
+}
+
+public machine report(
+    command: @[u8],
+    path: @[u8],
+    reason: Refusal
+) -> i32
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    match reason {
+        Refusal::ReadError -> reject(command, path, "cannot read .psi artifact"),
+        Refusal::TooLarge -> reject(command, path, ".psi artifact exceeds --max-psi-input-bytes"),
+        Refusal::NoMemory -> reject(command, path, "cannot allocate saved Psi input"),
+        Refusal::Verification { status } -> {
+            |helpers|::report_err_simple(command, path, "saved .psi failed trust or size verification");
+            status as i32
+        },
+        Refusal::InvalidModule -> reject(command, path, "invalid .psi artifact wire format"),
+        Refusal::UnsupportedShape -> reject(command, path, "unsupported or invalid saved Psi module"),
+        Refusal::Records { detail } ->
+            match detail {
+                |records|::InspectionRecords::InvalidEnvelope -> reject(command, path, "invalid saved Psi envelope"),
+                |records|::InspectionRecords::InvalidSemanticPrefix -> reject(command, path, "invalid semantic module header or identities"),
+                |records|::InspectionRecords::InvalidOptimization -> reject(command, path, "invalid Psi optimization record"),
+                |records|::InspectionRecords::InvalidDeclarations -> reject(command, path, "invalid Psi publication declarations"),
+                |records|::InspectionRecords::InvalidEvidence -> reject(command, path, "invalid Psi operation evidence"),
+                |records|::InspectionRecords::ResourceLimit -> reject(command, path, "saved Psi exceeds inspector resources"),
+                |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> reject(command, path, "incomplete saved Psi validation")
+            }
+    }
+    machine reject(
+        command: @[u8],
+        path: @[u8],
+        message: @[u8]
+    ) -> i32
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        |helpers|::report_err_simple(command, path, message);
+        1
+    }
+}
+
+machine interpreter_header(
+    data: @[u8]
+) -> bool {
+    // A canonical present entry includes a callable tag before its nonzero ID.
+    // If that layout has a possible identity table, leave the naked payload
+    // with the envelope reader so it cannot enter the private decoder.
+    transition {
+        data.length < 17 -> false,
+        // PSITERM plus the NUL terminator, little endian.
+        |observation|::load_u64_le(data, 0) != 0x004d524554495350u64 -> false,
+        data [12] == 0 -> |observation|::load_u32_le(data, 13) == 0,
+        data [12] == 1 && data.length >= 26 -> {
+            let identities: u64 = |observation|::load_u32_le(data, 22) as u64;
+            let canonical: bool = (data [13] == 1 || data [13] == 2) && |observation|::load_u64_le(data, 14) != 0 && identities > 0 && identities <= (data.length - 26) / 4;
+            !canonical && |observation|::load_u32_le(data, 21) == 0
+        },
+        _ -> false
+    }
+}
