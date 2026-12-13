@@ -254,36 +254,41 @@ public machine check_read_inst(
             true -> cs.place_agg_key[pid],
             _ -> cs.place_key[slot]
         };
-        let ple_raw: u64 = cs.place_le_val[slot] as u64;
-        record_ple(ir, dst, ple_raw, cs);
-        let pge: u64 = cs.place_ge_val[slot] as u64;
-        match pge > 0 && pge < 1024 && !|crel|::has_rel_le_direct(ir, cs, pge, dst) {
-            true -> |crel|::record_rel_le(pge, dst, cs),
-            _ -> {}
-        };
+        record_bound(ir, dst, cs.place_le_val[slot] as u64, true, cs);
+        record_bound(ir, dst, cs.place_ge_val[slot] as u64, false, cs);
         let cur_v: u64 = cs.place_val[slot];
         transition {
             cs.place_live[slot] != 1 -> reject_or_empty(prog, ir, ins, idx, dst, pid, cs),
             cur_v > 0 && cur_v < 1024 && cs.val_known[cur_v] == 1 -> copy_exact(prog, ir, dst, pid, cur_v, cs),
             _ -> from_place(prog, ir, dst, pid, slot, cs)
         }
-        machine record_ple(
+        // Both directions store a value ID with the strict edge in bit 15.
+        machine record_bound(
             ir: @|psi|::TerminalMachine,
             dst: u64,
-            ple_raw: u64,
+            bound: u64,
+            upper: bool,
             cs: @mutable |cst|::CheckState
         )
             requires dst < |psi|::MAX_VALS
         {
-            let ple: u64 = ple_raw & 32767;
-            transition ple > 0 && ple < 1024 {
+            let peer: u64 = bound & 32767;
+            transition peer > 0 && peer < |psi|::MAX_VALS {
                 true -> {
-                    match !|crel|::has_rel_le_direct(ir, cs, dst, ple) {
-                        true -> |crel|::record_rel_le(dst, ple, cs),
+                    let left: u64 = match upper {
+                        true -> dst,
+                        _ -> peer
+                    };
+                    let right: u64 = match upper {
+                        true -> peer,
+                        _ -> dst
+                    };
+                    match !|crel|::has_rel_le_direct(ir, cs, left, right) {
+                        true -> |crel|::record_rel_le(left, right, cs),
                         _ -> {}
                     };
-                    match (ple_raw & 32768) != 0 {
-                        true -> |crel|::record_rel_lt(dst, ple, cs),
+                    match (bound & 32768) != 0 {
+                        true -> |crel|::record_rel_lt(left, right, cs),
                         _ -> {}
                     };
                 },
@@ -1746,7 +1751,14 @@ public machine check_store_inst(
             let base: u64 = decomposed.base;
             let has_nonneg_offset: bool = base > 0 && base < |psi|::MAX_VALS && base != vid && decomposed.off.neg == 0;
             transition has_nonneg_offset {
-                true -> from_base(ir, cs, pid, base),
+                true -> {
+                    let bound: u64 = from_base(ir, cs, pid, base);
+                    let ty: u16 = ir.vals[vid].type_id;
+                    match bound > 0 && decomposed.off.mag > 0 && !|psi|::is_signed_type(ty) && |psi|::int_bit_width(ty) > 1 {
+                        true -> bound | 32768,
+                        _ -> bound
+                    }
+                },
                 _ -> 0
             }
         }
@@ -1773,7 +1785,7 @@ public machine check_store_inst(
         ) -> u64
             requires pid < |psi|::MAX_PLACES, target < |psi|::MAX_VALS
         {
-            scan_ge_le(ir, cs, pid, target, 0)
+            scan_ge_lt(ir, cs, pid, target, 0)
         }
         machine scan_ge_le(
             ir: @|psi|::TerminalMachine,
@@ -1796,7 +1808,7 @@ public machine check_store_inst(
                         _ -> scan_ge_le(ir, cs, pid, vid, k + 1)
                     }
                 },
-                _ -> scan_ge_lt(ir, cs, pid, vid, 0)
+                _ -> 0
             }
         }
         machine is_const_int_bound(
@@ -1825,11 +1837,11 @@ public machine check_store_inst(
                     let hit: bool = lhs > 0 && lhs < |psi|::MAX_VALS && !is_const_int_bound(ir, lhs) && rhs > 0 && |crel|::same_val_cs(ir, cs, rhs, vid)
                         && !|crel|::val_reads_place(ir, lhs, pid);
                     transition hit {
-                        true -> lhs,
+                        true -> (lhs | 32768),
                         _ -> scan_ge_lt(ir, cs, pid, vid, k + 1)
                     }
                 },
-                _ -> 0
+                _ -> scan_ge_le(ir, cs, pid, vid, 0)
             }
         }
     }

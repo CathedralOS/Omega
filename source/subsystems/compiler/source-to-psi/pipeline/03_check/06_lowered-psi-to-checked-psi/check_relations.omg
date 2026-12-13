@@ -69,13 +69,11 @@ public machine record_nonzero(
                     state.nonzero_keys[index] = key;
                     state.nonzero_count = (index + 1) as u8;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             state.nonzero_active = state.nonzero_active | (1u32 << (index as u32));
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -101,8 +99,7 @@ public machine record_val_alias(
 ) {
     transition dst > 0 && dst < 1024 && src_v > 0 && src_v < 1024 && dst != src_v {
         true -> set_alias(dst, src_v, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine set_alias(
         dst: u64,
@@ -119,12 +116,10 @@ public machine record_val_alias(
                     true -> {
                         cs.dirty_vals = dst;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -162,8 +157,7 @@ public machine record_rel_le(
 ) {
     let cnt: u64 = cs.rel_le_count;
     transition a == b {
-        true -> {
-        },
+        true -> {},
         _ -> scan(0, cnt, 32, a, b, cs)
     }
     machine scan(
@@ -186,8 +180,7 @@ public machine record_rel_le(
                     _ -> free_s
                 };
                 transition lhs == a && rhs == b {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> scan(k + 1, cnt, nf, a, b, cs)
                 }
             },
@@ -917,8 +910,7 @@ machine db_prove_diff(
                         dist[idx] = cand;
                         chg[0] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 cnt
             },
@@ -1502,8 +1494,7 @@ public machine record_sum_bound(
     let cnt: u64 = cs.sum_count;
     transition cnt < 16 {
         true -> write_s(cnt, left, right, upper, one_past, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine write_s(
         idx: u64,
@@ -1660,8 +1651,7 @@ public machine record_rel_lt(
                     _ -> free_s
                 };
                 transition lhs == a && rhs == b {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> scan(k + 1, cnt, nf, a, b, cs)
                 }
             },
@@ -2400,13 +2390,11 @@ public machine invalidate_elem_cache_place(
                         cs.elem_idx[k] = 0;
                         cs.elem_val[k] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_ec(pid, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2438,13 +2426,11 @@ machine invalidate_cg_range(
                         cs.cg_guard2[k] = 0;
                         cs.cg_target[k] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_cg(lo_s, hi_s, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2495,13 +2481,11 @@ public machine copy_cg_witness(
                         cs.cg_hi[c] = hi;
                         cs.cg_cnt = cnt8 + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_cp(src_s, dst_s, orig, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2621,8 +2605,7 @@ machine push_cg_live(
                     cs.cg_hi[k] = cs.cg_hi[k + 1];
                     shift_cg_down(k + 1, cs)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2637,8 +2620,7 @@ public machine record_cmp_cg(
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS && g_slot > 0 && g_slot < 128 {
         true -> chk_root(ir, g_slot, wz, vid, ir.vals[vid].def_inst, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine chk_root(
         ir: @|psi|::TerminalMachine,
@@ -2652,8 +2634,7 @@ public machine record_cmp_cg(
     {
         transition di > 0 && di < |psi|::MAX_INSTS {
             true -> dispatch_root(ir, g_slot, wz, v, di, ir.insts[di], cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine dispatch_root(
@@ -2681,16 +2662,14 @@ public machine record_cmp_cg(
                 copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ins.arg0), cur_lim0, 0, cs);
                 match di >= 3 {
                     true -> peel_wl_cg(ir, g_slot, wz, v, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
             op == |psi|::OP_LOG_AND -> peel_wl_cg(ir, g_slot, wz, v, cs),
             is_cmp -> {
                 rec_cmp(ir, g_slot, wz, ins, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine is_const_one_cg(
             ir: @|psi|::TerminalMachine,
@@ -2724,8 +2703,7 @@ public machine record_cmp_cg(
                         },
                         _ -> peel_wl_cg(ir, g_slot, wz, u, cs)
                     },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2785,8 +2763,7 @@ public machine record_cmp_cg(
                         _ -> run_wl(ir, g_slot, wz, wl, ncnt, steps + 1, cs)
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine push_wl(
@@ -2929,8 +2906,7 @@ public machine record_cmp_cg(
                 eval_cmp(ir, g_slot, wz, ins.op, ins.arg0, ins.arg1, cs),
             ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES ->
                 copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ins.arg0), cur_lim, 0, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_cg_from_slot(
@@ -2966,13 +2942,11 @@ public machine record_cmp_cg(
                 };
                 match hit {
                     true -> push_cg_live(g_slot, tgt, wz, lo, hi, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 copy_cg_from_slot(g_slot, wz, src_sl, lim, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine eval_cmp(
@@ -3030,8 +3004,7 @@ public machine record_cmp_cg(
                 push_cg_live(g_slot, sa as u8, wz, lb, lb, cs);
                 match lb.neg == 1 || lb.mag > 0 {
                     true -> copy_cg_from_slot(g_slot, wz, sa, cur_lim, 0, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
             sb > 0 && sb < 128 && (sb as u8) != g_slot && ac && op == |psi|::OP_CMP_LE -> push_cg_live(g_slot, sb as u8, wz, la, cmaxb, cs),
@@ -3039,20 +3012,17 @@ public machine record_cmp_cg(
                 push_cg_live(g_slot, sb as u8, wz, ap1.val, cmaxb, cs);
                 match la.neg == 0 {
                     true -> copy_cg_from_slot(g_slot, wz, sb, cur_lim, 0, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
             sb > 0 && sb < 128 && (sb as u8) != g_slot && ac && op == |psi|::OP_CMP_EQ -> {
                 push_cg_live(g_slot, sb as u8, wz, la, la, cs);
                 match la.neg == 1 || la.mag > 0 {
                     true -> copy_cg_from_slot(g_slot, wz, sb, cur_lim, 0, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine val_place_or_field_slot(
@@ -3105,8 +3075,7 @@ public machine record_match_nz_cg(
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS && g_slot > 0 && g_slot < 128 {
         true -> chk_rd(ir, g_slot, ir.vals[vid].def_inst, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine chk_rd(
         ir: @|psi|::TerminalMachine,
@@ -3118,8 +3087,7 @@ public machine record_match_nz_cg(
     {
         transition di >= 4 && di < |psi|::MAX_INSTS {
             true -> chk_ins(ir, g_slot, di, ir.insts[di], cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_ins(
@@ -3133,8 +3101,7 @@ public machine record_match_nz_cg(
     {
         transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES {
             true -> chk_tail(ir, g_slot, di, ins.arg0, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_tail(
@@ -3157,8 +3124,7 @@ public machine record_match_nz_cg(
             && ir.insts[zdi].op == |psi|::OP_CONST_INT && ir.insts[zdi].imm == 0;
         transition ok2 {
             true -> find_br(ir, g_slot, res_p, ir.insts[jmp2].arg0, st2, st2 - 1, 0, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine find_br(
@@ -3186,13 +3152,11 @@ public machine record_match_nz_cg(
                 transition {
                     only_z && cond_v > 0 && cond_v < 1024 -> record_cmp_cg(ir, g_slot, 0, cond_v, cs),
                     k > 1 && steps < 96 -> find_br(ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
             k > 1 && steps < 96 -> find_br(ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -3216,12 +3180,10 @@ public machine invalidate_rel_place(
             };
             match base > 0 && base < 128 && span <= 16 {
                 true -> invalidate_cg_range(base, base + span, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk_ple(
         ir: @|psi|::TerminalMachine,
@@ -3239,21 +3201,18 @@ public machine invalidate_rel_place(
                     true -> {
                         cs.place_le_val[s] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
-                let lhs: u64 = cs.place_ge_val[s] as u64;
+                let lhs: u64 = (cs.place_ge_val[s] & 32767) as u64;
                 match lhs > 0 && val_reads_place(ir, lhs, pid) {
                     true -> {
                         cs.place_ge_val[s] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_ple(ir, pid, s + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk(
@@ -3278,8 +3237,7 @@ public machine invalidate_rel_place(
                 };
                 walk(ir, pid, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_le(
@@ -3304,8 +3262,7 @@ public machine invalidate_rel_place(
                 };
                 walk_le(ir, pid, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -3367,12 +3324,10 @@ public machine invalidate_rel_place_field(
             let base: u64 = |cint|::place_slot(ir, pid);
             match base > 0 && base < 128 && base + f_idx < 128 {
                 true -> invalidate_cg_range(base + f_idx, base + f_idx + 1, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         ir: @|psi|::TerminalMachine,
@@ -3397,8 +3352,7 @@ public machine invalidate_rel_place_field(
                 };
                 walk(ir, pid, f_idx, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_le(
@@ -3424,8 +3378,7 @@ public machine invalidate_rel_place_field(
                 };
                 walk_le(ir, pid, f_idx, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -4041,8 +3994,7 @@ public machine tighten_from_prior_index_reads(
             true -> {
                 _ = |cint|::set_val_bounds(dst, lo, hi, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
