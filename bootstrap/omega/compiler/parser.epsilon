@@ -846,6 +846,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             255 -> math_let_colon_token()
             256 -> public_boundary_implementation_machine()
             257 -> publish_match_arm()
+            258 -> match_wildcard_tail()
+            259 -> begin_guard_condition()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1134,6 +1136,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             242 -> type_missing_at_view_end()
             243 -> incomplete_at_end()
             257 -> incomplete_at_end()
+            258 -> incomplete_at_end()
+            259 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -7393,7 +7397,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.transition_has_subject = 1;
         self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(183) }
+        transition position {
+            OmegaMatchPosition::GuardedFallback -> begin_fallback_guards(frame)
+            _ -> scan_semantic(183)
+        }
+    }
+    machine begin_fallback_guards(frame: i32) {
+        self.match_frames[frame].guarded = 1;
+        self.transition_has_subject = 0;
+        transition true { true -> scan_semantic(259) }
     }
 
     machine match_head_token() {
@@ -7415,6 +7427,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(184) }
     }
     machine match_guard_token() {
+        transition self.match_frames[self.match_depth - 1].position {
+            OmegaMatchPosition::GuardedFallback -> match_false_guard_id()
+            _ -> match_predicate_token()
+        }
+    }
+    machine match_predicate_token() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
             1 -> match_false_guard_ok()
             _ -> begin_guard_condition()
@@ -7483,7 +7501,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine named_match_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
-            1 -> match_false_guard_ok()
+            1 -> match_wildcard()
             _ -> save_enclosing_pattern()
         }
     }
@@ -7520,7 +7538,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine integer_match_local() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
-            1 -> match_false_guard_ok()
+            1 -> match_wildcard()
             _ -> integer_match_binder()
         }
     }
@@ -7824,6 +7842,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_arm_block() {
         self.match_frames[self.match_depth - 1].reading_arm_body = 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition frame.position {
+            OmegaMatchPosition::GuardedFallback -> open_named_block()
+            _ -> ordinary_match_block(frame)
+        }
+    }
+    machine ordinary_match_block(frame: OmegaMatchExpressionFrame) {
         transition frame.named_patterns {
             1 -> open_named_block()
             _ -> scalar_match_block(frame)
@@ -8457,7 +8481,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine match_false_guard_id() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
-            1 -> match_false_guard_ok()
+            1 -> match_wildcard()
             _ -> incomplete_root()
         }
     }
@@ -8483,6 +8507,38 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    machine match_wildcard() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(258) }
+    }
+    machine match_wildcard_tail() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "if") {
+            1 -> fallback_guard(self.match_frames[self.match_depth - 1])
+            _ -> match_false_arrow()
+        }
+    }
+    // A suffix of guarded wildcards is a predicate match in the fallback
+    // of the subject match. Both finish at the same closing brace.
+    machine fallback_guard(frame: OmegaMatchExpressionFrame) {
+        transition frame.position {
+            OmegaMatchPosition::GuardedFallback -> next_fallback_guard()
+            _ -> first_fallback_guard(frame)
+        }
+    }
+    machine next_fallback_guard() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(259) }
+    }
+    machine first_fallback_guard(frame: OmegaMatchExpressionFrame) {
+        transition frame.block_test < 0 {
+            true -> suspend_fallback()
+            _ -> incomplete_root()
+        }
+    }
+    machine suspend_fallback() {
+        self.suspended_continuation = 7;
+        transition true { true -> suspended_operator_width(self.expression_frame_value_count) }
+    }
     machine match_false_guard_ok() {
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(171) }
@@ -8605,6 +8661,16 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_consumer = frame.consumer;
         self.transition_has_subject = frame.enclosing_has_subject;
         self.cursor = self.scan.next_cursor;
+        transition frame.position {
+            OmegaMatchPosition::GuardedFallback -> resume_fallback_match()
+            _ -> resume_value_match()
+        }
+    }
+    machine resume_fallback_match() {
+        self.suspended_continuation = 7;
+        transition true { true -> restore_suspended_frame() }
+    }
+    machine resume_value_match() {
         self.suspended_continuation = 3;
         transition true { true -> restore_suspended_frame() }
     }
@@ -9952,6 +10018,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             4 -> begin_match_after_save(OmegaMatchPosition::Statement)
             5 -> begin_match_after_save(OmegaMatchPosition::OtherwiseValue)
             6 -> begin_match_after_save(OmegaMatchPosition::TransitionTarget)
+            7 -> begin_match_after_save(OmegaMatchPosition::GuardedFallback)
             _ -> begin_call_arguments_after_save()
         }
     }
@@ -11202,6 +11269,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             4 -> scan_semantic(182)
             5 -> scan_semantic(221)
             6 -> finish_transition_match()
+            7 -> finish_match_expression(self.expression_result)
             _ -> finish_published_call_arguments_after_restore()
         }
     }

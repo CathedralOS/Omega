@@ -1155,6 +1155,7 @@ data OmegaValueMatchArm {
 
 // Each unfinished match owns its subject and arms until its closing brace.
 data OmegaMatchPosition {
+    case GuardedFallback;
     case Value;
     case Statement;
     case OtherwiseValue;

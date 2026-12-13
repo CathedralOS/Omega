@@ -1,0 +1,17 @@
+data Cell { visited: bool; }
+
+machine mark(cell: @mutable Cell) -> bool {
+    cell.visited = true;
+    true
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    let value: u8 = 3;
+    let result: u8 = match value {
+        3 -> 42,
+        _ if mark(@mutable cell) -> 8,
+        _ -> 9
+    };
+    match cell.visited { true -> 1, _ -> result }
+}

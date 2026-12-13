@@ -23,3 +23,10 @@ case-wrong-owner	refuse	1	0	in Other::Host
 case-missing	refuse	1	0	Unknown
 cast-at-arrow	exit	42
 cast-wrong-guard	refuse	1
+wildcard-first	exit	42
+wildcard-skip	exit	42
+wildcard-order	exit	42
+wildcard-block	exit	42
+wildcard-bad-type	refuse	1
+wildcard-bad-guard	refuse	1
+wildcard-missing	refuse	2
