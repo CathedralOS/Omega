@@ -1,0 +1,4 @@
+domain<T> T::Tag;
+data Tiny = Word in Tag;
+data Word = u7;
+machine main() -> u8 { 42 }

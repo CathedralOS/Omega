@@ -1089,17 +1089,12 @@ machine OmegaScalarCompiler::construction_value_type(@mutable self, source: @[u8
         OmegaTypeReferenceKind::Constrained -> qualified(self.parser.type_references[index])
         _ -> return self.primitive_type(source, index) > 0
     }
-    // A simple scalar qualification can refer to a declaration in a later
-    // file. The signature and field checkers resolve it after indexing.
+    // Either the carrier or its qualification can come from a later file.
+    // Keep the whole reference in the owning syntax. The signature and
+    // field checkers must resolve it before assigning a storage type.
     machine qualified(row: OmegaTypeReferenceSyntax) {
-        transition self.simple_type_domain(row) >= 0 {
-            true -> base(self.parser.type_references[row.payload0])
-            _ -> return 0
-        }
-    }
-    machine base(row: OmegaTypeReferenceSyntax) {
-        transition row.kind {
-            OmegaTypeReferenceKind::Named -> return self.scalar_name(source, row.payload0, row.payload1) > 0
+        transition self.parser.type_references[row.payload0].kind {
+            OmegaTypeReferenceKind::Named -> return 1
             _ -> return 0
         }
     }

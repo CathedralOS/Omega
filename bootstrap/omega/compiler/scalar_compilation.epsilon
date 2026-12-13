@@ -208,8 +208,8 @@ data OmegaAliasResolution {
     case Unresolved;
     case Carrier(value: i32);
     case Callable(owner: i32);
-    case Forward(target: i32);
-    case Visiting(target: i32);
+    case Forward(target: i32, qualification: i32);
+    case Visiting(previous: i32, qualification: i32);
 }
 
 data OmegaScalarCompiler {
@@ -1266,10 +1266,23 @@ machine omega_cast_carrier(kind: i32) -> i32 {
     }
 }
 
+machine OmegaScalarCompiler::family_policy(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> resolved(self.construction.carrier_families[index])
+        _ -> resolved(self.carrier_family(source, index))
+    }
+    machine resolved(family: i32) {
+        transition family {
+            1 -> return 16384 + 8 * index
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::word_qualification(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     let index: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Domain);
     transition index >= 0 {
-        true -> definition(index)
+        true -> resolved(self.family_policy(source, index))
         _ -> fallback(index)
     }
     machine fallback(index: i32) {
@@ -1278,15 +1291,9 @@ machine OmegaScalarCompiler::word_qualification(@mutable self, source: @[u8], na
             _ -> return 0
         }
     }
-    machine definition(index: i32) {
-        transition self.construction.active {
-            1 -> resolved(index, self.construction.carrier_families[index])
-            _ -> resolved(index, self.carrier_family(source, index))
-        }
-    }
-    machine resolved(index: i32, family: i32) {
-        transition family {
-            1 -> return 16384 + 8 * index
+    machine resolved(policy: i32) {
+        transition policy > 0 {
+            true -> return policy
             _ -> return self.word_policy(source, name.start, name.end)
         }
     }

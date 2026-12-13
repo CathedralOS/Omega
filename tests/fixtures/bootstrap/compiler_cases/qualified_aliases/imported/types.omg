@@ -1,0 +1,3 @@
+use tags.omg as owner;
+public data Tagged = Byte in |owner|::Id;
+public data Byte = u8;

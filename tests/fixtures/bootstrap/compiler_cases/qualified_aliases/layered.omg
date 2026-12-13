@@ -1,0 +1,5 @@
+domain<T> T::Tag;
+domain<T> T::Other;
+data A = B in Other;
+data B = u8 in Tag;
+machine main() -> u8 { 42 }

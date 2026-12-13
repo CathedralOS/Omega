@@ -1,0 +1,6 @@
+use bridge.omg as link;
+use types.omg as types;
+use tags.omg as kind;
+machine issue(x: |types|::Byte) -> |link|::Label { x as +|kind|::Id }
+machine read(x: |types|::Byte in |kind|::Id) -> u8 { x as -|kind|::Id }
+machine main() -> u8 { read(issue(42)) }
