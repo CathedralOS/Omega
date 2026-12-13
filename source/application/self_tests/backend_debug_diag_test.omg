@@ -655,20 +655,26 @@ machine contract_failure_sites(
     mutable buf: |diag|::DiagBuffer;
     let input: @[u8] = "machine check_input(n:u64) requires n > 0 {} machine main() { check_input(0); }";
     |fix|::require_true(!|cli|::cli_check_source_diag("input.omg", input, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_CALL_PRECOND
-        && slice_contains(@buf.bytes[..], buf.len, "cannot prove requires contract for call check_input from main"));
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove requires contract for call check_input from main: n > 0"));
     let detail: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
     |fix|::require_true(|diag|::format_check_message("", detail, @mutable buf) && slice_contains(@buf.bytes[..], buf.len, "cannot prove requires contract")
         && !slice_contains(@buf.bytes[..], buf.len, "from"));
+    let split: @[u8] = "machine check_input(n:u64) requires n >\n0 {} machine main() { check_input(0); }";
+    |fix|::require_true(|diag|::format_check_message(split, detail, @mutable buf) && slice_contains(@buf.bytes[..], buf.len, "from main") && !slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "\n"
+    ));
     let output: @[u8] = "machine observe() -> u64 ensures result > 0 { 0 }";
     |fix|::require_true(!|cli|::cli_check_source_diag("output.omg", output, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_POSTCOND
-        && slice_contains(@buf.bytes[..], buf.len, "cannot prove ensures contract for exit from observe"));
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove ensures contract for exit from observe: result > 0"));
     let invariant: @[u8] = "data Interval [copy] requires self.lo <= 10, self.lo <= self.hi { lo:u64; hi:u64; } machine main() { let span: Interval = Interval {lo: 9, hi: 3}; }";
     |fix|::require_true(!|cli|::cli_check_source_diag("interval.omg", invariant, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_CALL_PRECOND
         && slice_contains(@buf.bytes[..], buf.len, "cannot prove requires clause 2 of a data type in machine `main`") && slice_contains(
         @buf.bytes[..],
         buf.len,
         "Interval"
-    ));
+    ) && slice_contains(@buf.bytes[..], buf.len, "self.lo <= self.hi"));
     let valid: @[u8] = "machine check_input(n:u64) requires n > 0 {} machine main() { check_input(1); }";
     |fix|::require_true(|cli|::cli_check_source_diag("valid.omg", valid, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
 }
