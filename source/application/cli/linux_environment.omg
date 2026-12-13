@@ -1,0 +1,121 @@
+// Linux exposes the initial process environment as NUL-terminated entries.
+// Consume complete entries across short reads, retaining only the requested value.
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {system}/filesystem.omg;
+use {system}/filesystem_host.omg as paths;
+
+public data Lookup [copy] {
+    case Missing;
+    case Value(length: u64);
+    case Invalid;
+}
+
+public data Cursor {
+    skipping: bool;
+    matched: u64;
+    written: u64;
+}
+
+// The prefix includes '=' so a longer variable name cannot match.
+public machine scan(
+    prefix: @[u8],
+    chunk: @[u8],
+    cursor: @mutable Cursor,
+    output: @mutable [u8]
+) -> Lookup {
+    transition prefix.length > 1 && prefix[prefix.length - 1] == 61 {
+        true -> consume(prefix, chunk, cursor, output, 0),
+        _ -> Lookup::Invalid
+    }
+    machine consume(
+        prefix: @[u8],
+        chunk: @[u8],
+        cursor: @mutable Cursor,
+        output: @mutable [u8],
+        offset: u64
+    ) -> Lookup
+        requires offset <= chunk.length
+        terminates by chunk.length - offset
+    {
+        transition offset < chunk.length {
+            true -> {
+                let byte: u8 = chunk[offset];
+                let matched: u64 = cursor.matched;
+                let written: u64 = cursor.written;
+                transition {
+                    byte == 0 && !cursor.skipping && matched == prefix.length -> Lookup::Value { length: written },
+                    byte == 0 -> {
+                        cursor.skipping = false;
+                        cursor.matched = 0;
+                        cursor.written = 0;
+                        consume(prefix, chunk, cursor, output, offset + 1)
+                    },
+                    cursor.skipping -> consume(prefix, chunk, cursor, output, offset + 1),
+                    matched < prefix.length -> {
+                        cursor.skipping = byte != prefix[matched];
+                        cursor.matched = matched + 1;
+                        consume(prefix, chunk, cursor, output, offset + 1)
+                    },
+                    written < output.length -> {
+                        output[written] = byte;
+                        cursor.written = written + 1;
+                        consume(prefix, chunk, cursor, output, offset + 1)
+                    },
+                    _ -> Lookup::Invalid
+                }
+            },
+            _ -> Lookup::Missing
+        }
+    }
+}
+
+public machine lookup(
+    prefix: @[u8],
+    output: @mutable [u8]
+) -> Lookup
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("/proc/self/environ" as + |paths|::Path);
+    transition opened {
+        |filesystem|::OpenResult::Ok { file } -> {
+            mutable cursor: Cursor;
+            mutable chunk: [u8; 4096];
+            let found: Lookup = blocks? read(file, prefix, output, @mutable cursor, @mutable chunk, 18446744073709551615u64);
+            _ = blocks? |filesystem|::Filesystem::close(file);
+            found
+        },
+        _ -> Lookup::Missing
+    }
+
+    machine read(
+        file: |filesystem|::File,
+        prefix: @[u8],
+        output: @mutable [u8],
+        cursor: @mutable Cursor,
+        chunk: @mutable [u8; 4096],
+        remaining_reads: u64
+    ) -> Lookup
+        blocks?
+        reaches |authority|::FilesystemContentRead
+        terminates by remaining_reads
+    {
+        let result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable chunk[..], 4096);
+        transition result {
+            |filesystem|::IoResult::Ok { count } ->
+                match {
+                    count == 0 && !cursor.skipping && cursor.matched == prefix.length -> Lookup::Invalid,
+                    count == 0 -> Lookup::Missing,
+                    count <= 4096 && remaining_reads > 0 -> {
+                        let parsed: Lookup = scan(prefix, @chunk[..count], cursor, output);
+                        transition parsed {
+                            Lookup::Missing -> blocks? read(file, prefix, output, cursor, chunk, remaining_reads - 1),
+                            _ -> parsed
+                        }
+                    },
+                    _ -> Lookup::Invalid
+                },
+            _ -> Lookup::Invalid
+        }
+    }
+}

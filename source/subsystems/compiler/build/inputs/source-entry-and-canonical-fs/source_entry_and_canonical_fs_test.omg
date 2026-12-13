@@ -1,4 +1,4 @@
-use canonical_fs_and_toolchain.omg as cfs;
+use canonical_fs.omg as cfs;
 use stage_entry_roots.omg as entry;
 
 public trait SourceEntryAndCanonicalFsTests {
@@ -71,7 +71,7 @@ machine copy_literal(
     }
 }
 
-public machine test_canonical_fs_diagnostics_loading_and_toolchain()
+public machine test_canonical_fs_diagnostics_and_loading()
     satisfies SourceEntryAndCanonicalFsTests::run
     crashes? Trap
 {
@@ -178,27 +178,6 @@ public machine test_canonical_fs_diagnostics_loading_and_toolchain()
     ];
     let ld_err: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_reqs[..], 2u64, @mutable loaded[..]);
     require_true(ld_err.status == |cfs|::LOAD_ERR_UNREADABLE && ld_err.failed_index == 1u64);
-
-    // 4. toolchain_library selection, root policy, and capture validation.
-    let unset: |cfs|::ToolchainLibrarySlot = |cfs|::ToolchainLibrarySlot { state: |cfs|::LIB_SLOT_UNSET, selected_root_id: 0u64 };
-    let s1: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(unset, 42u64);
-    require_true(s1.status == |cfs|::LIB_OK);
-    let s2: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(s1.slot, 42u64);
-    require_true(s2.status == |cfs|::LIB_OK);
-    let s3: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(s2.slot, 99u64);
-    require_true(s3.status == |cfs|::LIB_ERR_DIFFERENT_ALREADY_SELECTED);
-    let failed_slot: |cfs|::ToolchainLibrarySlot = |cfs|::ToolchainLibrarySlot { state: |cfs|::LIB_SLOT_FAILED, selected_root_id: 0u64 };
-    let s4: |cfs|::ToolchainSelectOutcome = |cfs|::toolchain_select_library(failed_slot, 42u64);
-    require_true(s4.status == |cfs|::LIB_ERR_DISCOVERY_ALREADY_FAILED);
-
-    let r_rel: |cfs|::ToolchainRootChoice = |cfs|::toolchain_select_root_policy(true, false, 1u64, true, false, 2u64, true, 3u64);
-    require_true(r_rel.status == |cfs|::LIB_ERR_RELATIVE_ROOT);
-    let r_dev: |cfs|::ToolchainRootChoice = |cfs|::toolchain_select_root_policy(false, false, 0u64, true, false, 2u64, true, 3u64);
-    require_true(r_dev.status == |cfs|::LIB_OK && r_dev.choice_kind == |cfs|::LIB_CHOICE_DEVELOPMENT && r_dev.root_id == 3u64);
-    require_true(|cfs|::toolchain_validate_capture(true, true, false, true, 555u64, 555u64) == |cfs|::LIB_OK);
-    require_true(|cfs|::toolchain_validate_capture(true, false, false, false, 0u64, 0u64) == |cfs|::LIB_ERR_MISSING_CORE);
-    require_true(|cfs|::toolchain_validate_capture(true, true, true, false, 0u64, 0u64) == |cfs|::LIB_ERR_CONTAINS_SYMLINK);
-    require_true(|cfs|::toolchain_validate_capture(true, true, false, true, 555u64, 666u64) == |cfs|::LIB_ERR_DIGEST_MISMATCH);
 }
 
 public machine test_stage_entry_roots_and_spelling()

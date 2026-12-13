@@ -567,7 +567,7 @@ machine retain_contracts(
 public machine default_owner(
     selected: @mutable Selection,
     source: @[u8],
-    prefix: @[u8]
+    library_root: @[u8]
 ) -> |owner|::OwnerDigestResult
     blocks?
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
@@ -576,14 +576,14 @@ public machine default_owner(
     mutable inputs: |owner|::SemanticInputs;
     inputs.count = 0;
     mutable path: [u8; 1024];
-    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, prefix);
+    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable path[..], 0, library_root);
     let root: |bytes|::WriteResult = match base.ok {
-        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "source/library/core"),
+        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "/core"),
         _ -> base
     };
     let core_ok: bool = root.ok && root.next_pos <= MAX_PATH && blocks? retain_core(@mutable inputs, @path[0..root.next_pos]);
     let system: |bytes|::WriteResult = match core_ok {
-        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "source/library/system"),
+        true -> |bytes|::write_bytes(@mutable path[..], base.next_pos, "/system"),
         _ -> |bytes|::WriteResult { ok: false, next_pos: 0 }
     };
     let retained: bool = system.ok && system.next_pos <= MAX_PATH && blocks? retain_contracts(@mutable inputs, @path[0..system.next_pos]);

@@ -42,6 +42,7 @@ machine build(
     Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build-declarations-and-library" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
         builder,

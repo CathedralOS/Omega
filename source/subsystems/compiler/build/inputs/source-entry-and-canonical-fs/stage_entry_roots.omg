@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // `source-rust/subsystems/compiler/build/inputs/source/entry.rs`.
 
-use canonical_fs_and_toolchain.omg as cfs;
+use canonical_fs.omg as cfs;
 
 public const BINDING_DESCRIBED: u8 = 0u8;
 public const BINDING_AUTHORED_PATH: u8 = 1u8;

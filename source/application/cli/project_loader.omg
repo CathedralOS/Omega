@@ -1571,11 +1571,12 @@ public machine load_project_from_disk(
     pool.requested_target = request.target;
     |arena|::reset_program(prog);
     |arena|::reset_stream_decl_index(sidx);
-    blocks? |pl_stm|::find_library_root(pool);
+    let located: bool = blocks? |pl_stm|::find_library_root(pool);
 
     let dlen: u64 = |pl_pool|::path_dir_len(root_path);
-    let loaded: bool = match dlen <= root_path.length {
-        true -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
+    let loaded: bool = match {
+        !located -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_LIBRARY_ROOT),
+        dlen <= root_path.length -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
         _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
     };
     match request.capture_owner && loaded && !pool.is_build && !pool.has_sibling_build && !pool.streaming_mode && pool.has_lib_root && pool.len <= |pl_pool|::POOL_CAP {
@@ -1600,10 +1601,10 @@ public machine load_project_from_disk(
     {
         mutable selected: |capture|::Selection;
         selected.count = 0;
-        let base: u64 = pool.lib_prefix_start;
-        let prefix_len: u64 = pool.lib_prefix_len;
-        transition base <= |pl_pool|::POOL_CAP && prefix_len <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) {
-            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[0..pool.len], @pool.buf[base..base + prefix_len]),
+        let base: u64 = pool.library_root_start;
+        let root_length: u64 = pool.library_root_len;
+        transition base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) {
+            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[0..pool.len], @pool.buf[base..base + root_length]),
             _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_NOT_SELECTED, .. }
         }
     }
@@ -1769,7 +1770,7 @@ public machine load_project_from_disk(
             }
         };
         let has_sys: bool = |arena|::resolve_pkg_dep("system", prog, |arena|::PKG_ROOT, 0, 6) != |arena|::PKG_INVALID;
-        match !has_sys && pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start {
+        match !has_sys && pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start {
             true -> prereg_system_standalone(pool, prog),
             _ -> {
             }
@@ -1934,13 +1935,13 @@ public machine load_project_from_disk(
         pool: @mutable |pl_pool|::ProjectPool,
         prog: @mutable |pops|::ProgramArena
     )
-        requires pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start
+        requires pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
         terminates?
     {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.lib_prefix_start..pool.lib_prefix_start + pool.lib_prefix_len]);
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.library_root_start..pool.library_root_start + pool.library_root_len]);
         let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "source/library/system"),
+            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "/system"),
             _ -> |pl_pool|::PATH_BUF_ERR
         };
         let ns: u64 = |pl_deps|::pool_append(pool, "system");

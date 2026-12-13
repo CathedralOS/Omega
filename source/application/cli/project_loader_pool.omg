@@ -59,6 +59,7 @@ public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
 public const LOAD_ERR_BUILD_REGISTRATION: u8 = 15;
 public const LOAD_ERR_AUTHORED_REGISTRATION: u8 = 16;
 public const LOAD_ERR_BUILD_IMPORT: u8 = 17;
+public const LOAD_ERR_LIBRARY_ROOT: u8 = 18;
 
 public data BuildSourceScope [copy] {
     entry_status: u8;
@@ -100,8 +101,8 @@ public data ProjectPool {
     slab_ext: |slab|::SlabExtent;
 
     // Discovered ancestor prefix to `source/library/` (e.g. "", "../", "../../")
-    lib_prefix_start: u64;
-    lib_prefix_len: u64;
+    library_root_start: u64;
+    library_root_len: u64;
     has_lib_root: bool;
 
     // Package roots (0 = PKG_ROOT, 1..pkg_count-1 = path/bundled deps)
@@ -257,8 +258,8 @@ public machine project_pool_init(
     |proofs|::reset(@mutable pool.declaration_proofs);
     pool.ledger = |slab|::extent_ledger_init();
     pool.slab_ext = |slab|::extent_grant(@mutable pool.ledger, POOL_CAP);
-    pool.lib_prefix_start = 0;
-    pool.lib_prefix_len = 0;
+    pool.library_root_start = 0;
+    pool.library_root_len = 0;
     pool.has_lib_root = false;
     pool.pkg_count = 0;
     pool.file_count = 0;
