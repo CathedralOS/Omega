@@ -212,16 +212,17 @@ pub(crate) fn direct_port_read_custody(
     let Some(return_offset) = settlement.code_offset.checked_add(settlement.byte_count) else {
         return Err("direct port-read D41 return offset overflow");
     };
-    let Some(return_attribution) = sole_match(object.semantic_code_attribution().iter().filter(
-        |attribution| {
-            attribution.machine == occurrence.machine()
-                && attribution.attribution.site
+    let Some(return_attribution) = sole_match(
+        object
+            .semantic_code_attribution_for_ordinal(occurrence.machine(), return_ordinal)
+            .iter()
+            .filter(|attribution| {
+                attribution.attribution.site
                     == machine_code::SemanticCodeSite::Edge(result.return_edge)
-                && attribution.attribution.operation_ordinal == return_ordinal
-                && attribution.attribution.code_offset == return_offset
-                && attribution.attribution.byte_count == 1
-        },
-    )) else {
+                    && attribution.attribution.code_offset == return_offset
+                    && attribution.attribution.byte_count == 1
+            }),
+    ) else {
         return Err("direct port-read D41 settlement does not rejoin one return edge");
     };
     let expected_return_object_offset = function

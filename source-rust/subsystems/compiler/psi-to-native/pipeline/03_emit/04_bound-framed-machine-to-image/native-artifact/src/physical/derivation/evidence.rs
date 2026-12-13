@@ -1040,15 +1040,7 @@ pub(crate) fn text_relocation_overlaps(
     object: &image_emission::ObjectArtifact,
     (start, end): (usize, usize),
 ) -> bool {
-    object.relocations().records().any(|(_, relocation)| {
-        relocation.section == native_object::SectionKind::Text
-            && ranges_overlap(
-                start,
-                end,
-                relocation.offset,
-                relocation.offset.saturating_add(relocation.byte_width),
-            )
-    })
+    object.has_text_relocation_in_range(start, end)
 }
 
 fn validate_physical_child_spans(child: &NativePhysicalChild) -> Result<(), &'static str> {

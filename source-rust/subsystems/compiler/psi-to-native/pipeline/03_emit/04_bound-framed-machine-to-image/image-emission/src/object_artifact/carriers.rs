@@ -34,6 +34,8 @@ pub struct ObjectArtifact {
     pub(crate) functions: Vec<ObjectFunction>,
     pub(crate) private_functions: Vec<ObjectCompilerPrivateFunction>,
     pub(crate) semantic_code_attribution: Vec<ObjectCodeAttribution>,
+    pub(crate) machine_attribution_ranges: Vec<std::ops::Range<usize>>,
+    pub(crate) text_relocation_spans: Vec<(usize, usize)>,
     pub(crate) port_effects: Vec<ObjectPortEffect>,
     pub(crate) boundary_settlements: Vec<ObjectBoundarySettlement>,
     pub(crate) foreign_calls: Vec<ObjectForeignCall>,
@@ -351,16 +353,21 @@ impl ObjectArtifact {
         &self.functions
     }
 
-    pub fn function_on_machine(&self, machine: MachineId) -> Option<&ObjectFunction> {
+    fn function_index_on_machine(&self, machine: MachineId) -> Option<usize> {
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine
         {
-            return Some(function);
+            return Some(index);
         }
         self.functions
             .iter()
-            .find(|function| function.machine == machine)
+            .position(|function| function.machine == machine)
+    }
+
+    pub fn function_on_machine(&self, machine: MachineId) -> Option<&ObjectFunction> {
+        self.function_index_on_machine(machine)
+            .map(|function_index| &self.functions[function_index])
     }
 
     pub fn borrowed_storage_layouts(&self) -> &runtime_abi::NativeBorrowedStorageLayouts {
@@ -391,6 +398,66 @@ impl ObjectArtifact {
     pub fn semantic_code_attribution(&self) -> &[ObjectCodeAttribution] {
         &self.semantic_code_attribution
     }
+
+    pub fn semantic_code_attribution_for_machine(
+        &self,
+        machine: MachineId,
+    ) -> &[ObjectCodeAttribution] {
+        let Some(function_index) = self.function_index_on_machine(machine) else {
+            return &[];
+        };
+        let Some(range) = self.machine_attribution_ranges.get(function_index).cloned() else {
+            return &self.semantic_code_attribution;
+        };
+        &self.semantic_code_attribution[range]
+    }
+
+    pub fn semantic_code_attribution_for_ordinal(
+        &self,
+        machine: MachineId,
+        operation_ordinal: usize,
+    ) -> &[ObjectCodeAttribution] {
+        let machine_rows = self.semantic_code_attribution_for_machine(machine);
+        let start_index = machine_rows
+            .partition_point(|row| row.attribution.operation_ordinal < operation_ordinal);
+        let end_index = machine_rows
+            .partition_point(|row| row.attribution.operation_ordinal <= operation_ordinal);
+        &machine_rows[start_index..end_index]
+    }
+
+    /// Returns whether any `.text` relocation `[r_start, r_start + r_width)` intersects `[start, end)`.
+    pub fn has_text_relocation_in_range(&self, start: usize, end: usize) -> bool {
+        text_relocation_spans_hit(&self.text_relocation_spans, start, end)
+    }
+
+    pub(crate) fn build_text_relocation_spans(relocations: &RelocationPlan) -> Vec<(usize, usize)> {
+        let mut spans = relocations
+            .records()
+            .filter_map(|(_, relocation)| {
+                (relocation.section == native_object::SectionKind::Text).then_some((
+                    relocation.offset,
+                    relocation.offset.saturating_add(relocation.byte_width),
+                ))
+            })
+            .collect::<Vec<_>>();
+        if !spans.is_sorted_by_key(|&(span_start, _)| span_start) {
+            spans.sort_unstable_by_key(|&(span_start, _)| span_start);
+        }
+        let mut running_max_end = 0usize;
+        for (_, span_end) in &mut spans {
+            if *span_end > running_max_end {
+                running_max_end = *span_end;
+            } else {
+                *span_end = running_max_end;
+            }
+        }
+        spans
+    }
+}
+
+fn text_relocation_spans_hit(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let candidate_count = spans.partition_point(|&(span_start, _)| span_start < end);
+    candidate_count > 0 && spans[candidate_count - 1].1 > start
 }
 
 pub struct NativeInstructionSourceRows<'a> {
@@ -567,4 +634,63 @@ pub struct ObjectCodeAttribution {
     pub machine: MachineId,
     pub attribution: SemanticCodeAttribution,
     pub text_offset: usize,
+}
+
+#[cfg(test)]
+mod indexed_lookup_tests {
+    use super::*;
+    use native_object::{
+        ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationRecord, SectionKind,
+    };
+
+    #[test]
+    fn text_relocation_prefix_max_index_matches_exhaustive_intersection() {
+        let mut plan = RelocationPlan::with_target(NativeTarget::linux_x64());
+        let raw_intervals = [
+            (40usize, 4usize),
+            (10usize, 12usize),
+            (12usize, 4usize),
+            (25usize, 0usize),
+            (60usize, 8usize),
+            (10usize, 2usize),
+        ];
+        let origin = RelocationOrigin::Materialization {
+            object_symbol_handle: ObjectSymbolHandle::from_arena_index(0),
+        };
+        for &(offset, byte_width) in &raw_intervals {
+            plan.push_record(RelocationRecord {
+                origin,
+                section: SectionKind::Text,
+                offset,
+                byte_width,
+                symbol_handle: ObjectSymbolHandle::from_arena_index(0),
+                addend: 0,
+                kind: RelocationKind::X86_64Relative32,
+            });
+        }
+        // Data-section relocation must be ignored by the `.text` index.
+        plan.push_record(RelocationRecord {
+            origin,
+            section: SectionKind::Data,
+            offset: 0,
+            byte_width: 100,
+            symbol_handle: ObjectSymbolHandle::from_arena_index(0),
+            addend: 0,
+            kind: RelocationKind::Absolute64,
+        });
+        let spans = ObjectArtifact::build_text_relocation_spans(&plan);
+        for query_start in 0..=75 {
+            for query_end in query_start..=75 {
+                let expected = raw_intervals.iter().any(|&(r_start, r_width)| {
+                    let r_end = r_start.saturating_add(r_width);
+                    query_start < r_end && r_start < query_end
+                });
+                assert_eq!(
+                    text_relocation_spans_hit(&spans, query_start, query_end),
+                    expected,
+                    "mismatch for [{query_start}, {query_end})"
+                );
+            }
+        }
+    }
 }

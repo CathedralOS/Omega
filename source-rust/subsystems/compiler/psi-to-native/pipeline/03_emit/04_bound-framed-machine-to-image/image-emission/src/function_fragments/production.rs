@@ -46,6 +46,7 @@ pub fn prepare_object_for_image(
     let internal_calls = source::InternalCallIndex::build(source);
     let mut functions = Vec::with_capacity(locations.len());
     let mut semantic_code_attribution = Vec::new();
+    let mut machine_attribution_ranges = Vec::with_capacity(locations.len());
     let mut requires_graph_storage_replay = false;
     for location in locations {
         let machine = location.machine;
@@ -162,6 +163,7 @@ pub fn prepare_object_for_image(
                 .ok_or(Error::Mismatch("missing inserted function"))?,
             &rows,
         )?;
+        let attribution_start = semantic_code_attribution.len();
         for attribution in rows {
             semantic_code_attribution.push(ObjectCodeAttribution {
                 machine,
@@ -171,7 +173,9 @@ pub fn prepare_object_for_image(
                 attribution,
             });
         }
+        machine_attribution_ranges.push(attribution_start..semantic_code_attribution.len());
     }
+    let text_relocation_spans = ObjectArtifact::build_text_relocation_spans(&relocations);
     let image_data = super::image_data::ObjectImageData::prepare(source)?;
     let bindings = source.publication().bindings();
     let imports = Arc::clone(&bindings.imports);
@@ -206,6 +210,8 @@ pub fn prepare_object_for_image(
         functions,
         private_functions: Vec::new(),
         semantic_code_attribution,
+        machine_attribution_ranges,
+        text_relocation_spans,
         port_effects: super::port_effects::produce(source)?,
         boundary_settlements: super::structural::settlements(source)?,
         foreign_calls,
