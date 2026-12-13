@@ -191,13 +191,37 @@
         (child Int (i_field base 4 (+ 2839555369 offset)))) ; ldp x9, x11, [x9, #0 or #16]
     (i_ret (i_field child 4 2839489865)))) ; stp x9, x11, [x10, #-16]
 
+; Both operands have been pushed. Reduce them to one scalar in the lower
+; slot. The bit pattern of a pair offset is also a legal integer, so test
+; both tags before computing anything. No calls or allocation on success.
+(def n_binary_slots ((s Int) (kind Int)) Int
+  (let ((pop Int (i_field s 4 3506455320)) ; sub x24, x24, #16
+        (addr Int (i_field pop 4 2333606541)) ; add x13, x20, x24
+        (left Int (i_field addr 4 2843684265)) ; ldp x9, x11, [x13, #-16]
+        (right Int (i_field left 4 2839556522)) ; ldp x10, x12, [x13]
+        (tags Int (i_field right 4 2852913515)) ; orr x11, x11, x12
+        (checked Int (i_address (i_field tags 4 3019898955) 1)) ; cbz x11, +8; bl trap
+        (result Int (if (lt kind 10)
+          (n_arithmetic checked kind)
+          (i_field (i_field checked 4 3943301439) 4 ; cmp x9, x10
+            (if (eq kind 12) 2594117609 2594154473))))) ; cset x9, eq or lt
+    (i_ret (i_field result 4 2839510441)))) ; stp x9, xzr, [x13, #-16]
+
+; A branch consumes one scalar. Leave it in x9 for the caller's cbnz.
+(def n_branch_slot ((s Int)) Int
+  (let ((pop Int (i_field s 4 3506455320)) ; sub x24, x24, #16
+        (addr Int (i_field pop 4 2333606538)) ; add x10, x20, x24
+        (value Int (i_field addr 4 2839555401))) ; ldp x9, x11, [x10]
+    (i_ret (i_address (i_field value 4 3019898955) 1)))) ; cbz x11, +8; bl trap
+
 ; Labels 27..39 implement the primitive kinds 7..19.
 (def n_primitive_helper ((s Int) (kind Int)) Int
-  (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
-    (let ((entry Int (n_push_lr s))
-          (space Int (if (eq kind 14)
-            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry)))
-      (i_ret (n_pop_lr (e_primitive_body space kind))))))
+  (if (+ (lt kind 10) (+ (eq kind 12) (eq kind 13))) (n_binary_slots s kind)
+    (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
+      (let ((entry Int (n_push_lr s))
+            (space Int (if (eq kind 14)
+              (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry)))
+        (i_ret (n_pop_lr (e_primitive_body space kind)))))))
 
 (def n_primitive_helpers ((s Int) (kind Int)) Int
   (if (eq kind 20) s
@@ -242,7 +266,7 @@
         (h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark wide 56)) 0) 1 0) 14))))
         (h57 Int (n_stack_push (n_local_address (s_mark h56 57)) 13))
         (h58 Int (n_stack_pop (n_local_address (s_mark h57 58)) 13 0))
-        (h59 Int (i_ret (n_pop_lr (n_load_a (i_jnz (e_pop (n_push_lr (s_mark h58 59)) 0) 1 1) 0))))
+        (h59 Int (n_branch_slot (s_mark h58 59)))
         (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
         (h61 Int (n_tail_frame (s_mark h60 61)))
         (p_head Int (n_push_lr (i_field (i_field (i_field (s_mark h61 62) 4 3036676188) 4 4162785275) 4 3531603996)))
@@ -359,12 +383,16 @@
 ; Arithmetic operates on x9 and x10, then writes the result to a's slot.
 (def n_operands ((s Int) (a Int) (b Int)) Int
   (n_load_b (n_load_a s a) b))
+(def n_arithmetic ((s Int) (kind Int)) Int
+  (i_field s 4
+    (if (eq kind 7) 2332688681 ; add x9, x9, x10
+      (if (eq kind 8) 3406430505 2601155881)))) ; sub or mul x9, x9, x10
 (def i_add ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_operands s a b) 4 2332688681) a)) ; add x9, x9, x10
+  (n_store (n_arithmetic (n_operands s a b) 7) a))
 (def i_sub ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_operands s a b) 4 3406430505) a)) ; sub x9, x9, x10
+  (n_store (n_arithmetic (n_operands s a b) 8) a))
 (def i_mul ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_operands s a b) 4 2601155881) a)) ; mul x9, x9, x10
+  (n_store (n_arithmetic (n_operands s a b) 9) a))
 
 ; Shared lowering has already checked division by zero and INT64_MIN / -1.
 (def i_div ((s Int) (a Int) (b Int)) Int

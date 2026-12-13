@@ -1,0 +1,20 @@
+; A pair in either operand or a condition traps even if its offset would
+; be a valid integer. Empty input exercises signed order and wrapping.
+(def main () Int
+  (let ((p Int (pair 17 25))
+        (lo Int -9223372036854775808)
+        (hi Int 9223372036854775807))
+    (if (input)
+      (if (eq (input) 1) (+ p 1)
+        (if (eq (input) 2) (- 1 p)
+          (if (eq (input) 3) (* p 0)
+            (if (eq (input) 4) (eq 805306368 p)
+              (if (eq (input) 5) (lt p 0) (if p 1 0))))))
+      (if (lt lo hi)
+        (if (lt hi lo) 0
+          (if (eq (+ hi 1) lo)
+            (if (eq (- lo 1) hi)
+              (if (eq (* lo 2) 0) (+ (first p) (second p)) 0)
+              0)
+            0))
+        0))))
