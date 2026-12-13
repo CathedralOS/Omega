@@ -1,5 +1,6 @@
 //! Ordered top-level declarations and machine roots.
 use crate::constant::ConstDeclaration;
+use crate::nodes::const_declarations;
 use crate::trait_definition::TraitDefinition;
 use crate::{
     OrderedRootArena, data_definitions, machine_declarations, mathematical, measure, proposition,
@@ -7,7 +8,7 @@ use crate::{
 };
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SymbolResolvedRoots {
-    pub const_declarations: OrderedRootArena<crate::source_resolved::constant::ConstDeclaration>,
+    pub const_declarations: const_declarations::ConstDeclarations,
     pub data_definitions: data_definitions::DataDefinitions,
     pub domain_definitions: OrderedRootArena<crate::source_resolved::domain::DomainDefinition>,
     pub machines: machine_declarations::MachineDeclarations,
@@ -28,9 +29,7 @@ impl SymbolResolvedRoots {
     }
 
     pub fn const_declaration(&self, symbol: symbols::SymbolHandle) -> Option<&ConstDeclaration> {
-        self.const_declarations
-            .iter()
-            .find(|declaration| declaration.symbol == symbol)
+        self.const_declarations.by_symbol(symbol)
     }
 
     pub fn with_roots(
@@ -40,7 +39,7 @@ impl SymbolResolvedRoots {
         traits: OrderedRootArena<crate::source_resolved::trait_definition::TraitDefinition>,
     ) -> Self {
         Self {
-            const_declarations: OrderedRootArena::default(),
+            const_declarations: const_declarations::ConstDeclarations::default(),
             data_definitions: data_definitions.into(),
             domain_definitions,
             machines: machines.into(),

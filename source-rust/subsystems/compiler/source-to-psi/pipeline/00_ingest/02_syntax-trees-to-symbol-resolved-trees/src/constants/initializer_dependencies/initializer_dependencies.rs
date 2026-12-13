@@ -190,45 +190,6 @@ impl OrderedSymbolSet {
     }
 }
 
-struct UniqueSymbolIndex<'program, T> {
-    rows: Vec<((u32, u32), Result<&'program T, ()>)>,
-}
-
-impl<'program, T> UniqueSymbolIndex<'program, T> {
-    fn get(&self, key: (u32, u32)) -> Option<Result<&'program T, ()>> {
-        self.rows
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-            .ok()
-            .map(|index| self.rows[index].1)
-    }
-}
-
-fn build_unique_index<'program, T>(
-    capacity: usize,
-    items: impl Iterator<Item = &'program T>,
-    symbol_of: impl Fn(&T) -> SymbolHandle,
-) -> UniqueSymbolIndex<'program, T> {
-    let mut rows = Vec::with_capacity(capacity);
-    for item in items {
-        rows.push((sym_key(symbol_of(item)), Ok(item)));
-    }
-    if rows.len() > 1 && !rows.is_sorted_by_key(|(key, _)| *key) {
-        rows.sort_unstable_by_key(|(key, _)| *key);
-    }
-    let mut write = 0usize;
-    for read in 0..rows.len() {
-        let entry = rows[read];
-        if write > 0 && rows[write - 1].0 == entry.0 {
-            rows[write - 1].1 = Err(());
-        } else {
-            rows[write] = entry;
-            write += 1;
-        }
-    }
-    rows.truncate(write);
-    UniqueSymbolIndex { rows }
-}
-
 mod traversal;
 mod types;
 
@@ -601,10 +562,6 @@ struct Collector<'program, 'selection> {
     seen_constants: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
     seen_calls: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
     seen_call_targets: FlatKeySet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
-    machine_index: Option<UniqueSymbolIndex<'program, crate::source_resolved::machine::Machine>>,
-    const_index:
-        Option<UniqueSymbolIndex<'program, crate::source_resolved::constant::ConstDeclaration>>,
-    data_index: Option<UniqueSymbolIndex<'program, crate::source_resolved::data::DataDefinition>>,
     trait_requirements: Option<Vec<((u32, u32), (u32, u32))>>,
     /*
         Only a retained-body owner can request an incomplete dependency frontier.
@@ -645,9 +602,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             seen_constants: FlatKeySet::default(),
             seen_calls: FlatKeySet::default(),
             seen_call_targets: FlatKeySet::default(),
-            machine_index: None,
-            const_index: None,
-            data_index: None,
             trait_requirements: None,
             deferred_machines: None,
             follow_dependencies: true,
@@ -661,54 +615,26 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         &mut self,
         symbol: SymbolHandle,
     ) -> Result<&'program crate::source_resolved::constant::ConstDeclaration, String> {
-        let arena = &self.program.const_declarations;
-        if arena.len() > 16 {
-            let index = self
-                .const_index
-                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
-            return match index.get(sym_key(symbol)) {
-                Some(Ok(decl)) => Ok(decl),
-                Some(Err(())) => {
-                    Err("constant dependency has ambiguous declaration custody".to_owned())
-                }
-                None => Err("constant dependency lost its retained declaration".to_owned()),
-            };
+        match self.program.const_declarations.symbol_position(symbol) {
+            Some((position, false)) => Ok(&self.program.const_declarations[position]),
+            Some((_, true)) => {
+                Err("constant dependency has ambiguous declaration custody".to_owned())
+            }
+            None => Err("constant dependency lost its retained declaration".to_owned()),
         }
-        let mut declarations = arena.iter().filter(|d| d.symbol == symbol);
-        let declaration = declarations
-            .next()
-            .ok_or("constant dependency lost its retained declaration")?;
-        if declarations.next().is_some() {
-            return Err("constant dependency has ambiguous declaration custody".to_owned());
-        }
-        Ok(declaration)
     }
 
     fn lookup_data(
         &mut self,
         symbol: SymbolHandle,
     ) -> Result<&'program crate::source_resolved::data::DataDefinition, String> {
-        let arena = &self.program.data_definitions;
-        if arena.len() > 16 {
-            let index = self
-                .data_index
-                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
-            return match index.get(sym_key(symbol)) {
-                Some(Ok(def)) => Ok(def),
-                Some(Err(())) => {
-                    Err("constant dependency has ambiguous data declaration custody".to_owned())
-                }
-                None => Err("constant dependency lost its selected data declaration".to_owned()),
-            };
+        match self.program.data_definitions.symbol_position(symbol) {
+            Some((position, false)) => Ok(&self.program.data_definitions[position as usize]),
+            Some((_, true)) => {
+                Err("constant dependency has ambiguous data declaration custody".to_owned())
+            }
+            None => Err("constant dependency lost its selected data declaration".to_owned()),
         }
-        let mut definitions = arena.iter().filter(|d| d.symbol == symbol);
-        let definition = definitions
-            .next()
-            .ok_or("constant dependency lost its selected data declaration")?;
-        if definitions.next().is_some() {
-            return Err("constant dependency has ambiguous data declaration custody".to_owned());
-        }
-        Ok(definition)
     }
 
     fn lookup_machine(
@@ -717,23 +643,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         missing_err: &'static str,
         ambiguous_err: &'static str,
     ) -> Result<&'program crate::source_resolved::machine::Machine, String> {
-        let arena = &self.program.machines;
-        if arena.len() > 16 {
-            let index = self
-                .machine_index
-                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |m| m.symbol));
-            return match index.get(sym_key(symbol)) {
-                Some(Ok(machine)) => Ok(machine),
-                Some(Err(())) => Err(ambiguous_err.to_owned()),
-                None => Err(missing_err.to_owned()),
-            };
+        match self.program.machines.symbol_position(symbol) {
+            Some((position, false)) => Ok(&self.program.machines[position]),
+            Some((_, true)) => Err(ambiguous_err.to_owned()),
+            None => Err(missing_err.to_owned()),
         }
-        let mut machines = arena.iter().filter(|m| m.symbol == symbol);
-        let machine = machines.next().ok_or(missing_err)?;
-        if machines.next().is_some() {
-            return Err(ambiguous_err.to_owned());
-        }
-        Ok(machine)
     }
 
     fn is_trait_requirement(&mut self, parent: SymbolHandle, target: SymbolHandle) -> bool {

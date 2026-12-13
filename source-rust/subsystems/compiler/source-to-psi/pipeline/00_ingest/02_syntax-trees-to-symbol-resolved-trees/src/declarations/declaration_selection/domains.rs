@@ -171,15 +171,19 @@ impl<'base> ConstantSelection<'base> {
             let definition = declarations.next()?;
             return declarations.next().is_none().then_some(definition);
         }
-        let mut declarations = syntax.root_items().filter_map(|item| match item {
-            Item::Domain(definition)
-                if definition.name.source_span() == span
-                    && definition.name.as_str(syntax) == name =>
-            {
-                Some(definition)
-            }
-            _ => None,
-        });
+        let headers = self.root_headers(syntax);
+        let mut declarations =
+            headers
+                .at(span)
+                .filter_map(|handle| match syntax.root_item(handle) {
+                    Item::Domain(definition)
+                        if definition.name.source_span() == span
+                            && definition.name.as_str(syntax) == name =>
+                    {
+                        Some(definition)
+                    }
+                    _ => None,
+                });
         let definition = declarations.next()?;
         declarations.next().is_none().then_some(definition)
     }
@@ -219,8 +223,9 @@ impl<'base> ConstantSelection<'base> {
                     return true;
                 };
                 let name = self.symbols.name(symbol);
-                if syntax.root_items().any(|item| {
-                    matches!(item, Item::Domain(definition)
+                let headers = self.root_headers(syntax);
+                if headers.at(span).any(|handle| {
+                    matches!(syntax.root_item(handle), Item::Domain(definition)
                         if definition.name.source_span() == span
                             && definition.name.as_str(syntax) == name)
                 }) {

@@ -1028,6 +1028,65 @@ pub(crate) fn retain(
     Ok(())
 }
 
+#[inline]
+fn span_order_key(span: SourceSpan) -> (usize, usize, usize) {
+    (span.source_id.0, span.span.start, span.span.end)
+}
+
+/// Sorted source-span index built once per `finalize` call so repeated custody
+/// lookups avoid rescanning every `const_declaration` and `PendingInitializer`.
+struct FinalizeSpanIndexes {
+    consts_by_span: Vec<((usize, usize, usize), usize)>,
+    records_by_span: Vec<((usize, usize, usize), usize)>,
+}
+
+impl FinalizeSpanIndexes {
+    fn build(program: &SymbolResolvedTrees, records: &[PendingInitializer]) -> Self {
+        let mut consts_by_span = Vec::with_capacity(program.const_declarations.len());
+        for (ordinal, declaration) in program.const_declarations.iter().enumerate() {
+            if let Some(span) = program.symbols.symbol_source_span(declaration.symbol) {
+                consts_by_span.push((span_order_key(span), ordinal));
+            }
+        }
+        if consts_by_span.len() > 1 && !consts_by_span.is_sorted() {
+            consts_by_span.sort_unstable();
+        }
+        let mut records_by_span = Vec::with_capacity(records.len());
+        for (ordinal, record) in records.iter().enumerate() {
+            records_by_span.push((span_order_key(record.declaration), ordinal));
+        }
+        if records_by_span.len() > 1 && !records_by_span.is_sorted() {
+            records_by_span.sort_unstable();
+        }
+        Self {
+            consts_by_span,
+            records_by_span,
+        }
+    }
+
+    fn const_ordinals(&self, span: SourceSpan) -> impl Iterator<Item = usize> + '_ {
+        let key = span_order_key(span);
+        let start = self
+            .consts_by_span
+            .partition_point(|(existing, _)| *existing < key);
+        self.consts_by_span[start..]
+            .iter()
+            .take_while(move |(existing, _)| *existing == key)
+            .map(|&(_, ordinal)| ordinal)
+    }
+
+    fn first_record_ordinal(&self, span: SourceSpan) -> Option<usize> {
+        let key = span_order_key(span);
+        let start = self
+            .records_by_span
+            .partition_point(|(existing, _)| *existing < key);
+        self.records_by_span
+            .get(start)
+            .filter(|(existing, _)| *existing == key)
+            .map(|&(_, ordinal)| ordinal)
+    }
+}
+
 /*
     Reconstruct the transitive roster from original references, not receipt
     membership. Even omitted or unused dependencies must rejoin current values.
@@ -1036,13 +1095,14 @@ pub(crate) fn retain(
 */
 fn declaration_custody(
     program: &SymbolResolvedTrees,
+    indexes: &FinalizeSpanIndexes,
     record: &PendingInitializer,
     purpose: DependencyPurpose,
 ) -> Result<super::initializer_dependencies::ConstInitializerDependencies, Diagnostic> {
-    let mut owners = program.const_declarations.iter().filter(|declaration| {
-        program.symbols.symbol_source_span(declaration.symbol) == Some(record.declaration)
-            && declaration.initializer == record.materialized
-    });
+    let mut owners = indexes
+        .const_ordinals(record.declaration)
+        .map(|ordinal| &program.const_declarations[ordinal])
+        .filter(|declaration| declaration.initializer == record.materialized);
     let owner = owners.next().ok_or_else(|| {
         error(
             record.declaration,
@@ -1079,6 +1139,7 @@ fn declaration_custody(
 
 fn reconstruct(
     program: &SymbolResolvedTrees,
+    indexes: &FinalizeSpanIndexes,
     records: &[PendingInitializer],
     root: usize,
     purpose: DependencyPurpose,
@@ -1121,7 +1182,7 @@ fn reconstruct(
                 })?;
             dependencies.push((*reference, selected));
         }
-        let closure = declaration_custody(program, record, purpose)?;
+        let closure = declaration_custody(program, indexes, record, purpose)?;
         for operator in &closure.initializer_operators {
             if !operators.contains(operator) {
                 operators.push(*operator);
@@ -1129,14 +1190,11 @@ fn reconstruct(
         }
 
         for &(reference, declaration) in &closure.constants {
-            let selected = program
-                .const_declarations
-                .iter()
-                .find(|candidate| {
-                    program.symbols.symbol_source_span(candidate.symbol) == Some(declaration)
-                })
-                .ok_or_else(|| error(reference, "closure dependency lost its exact declaration"))?
-                .symbol;
+            let selected = indexes
+                .const_ordinals(declaration)
+                .next()
+                .map(|ordinal| program.const_declarations[ordinal].symbol)
+                .ok_or_else(|| error(reference, "closure dependency lost its exact declaration"))?;
             if !dependencies.contains(&(reference, selected)) {
                 dependencies.push((reference, selected));
             }
@@ -1169,10 +1227,7 @@ fn reconstruct(
             if !origins.contains(&origin) {
                 origins.push(origin);
             }
-            if let Some(dependency) = records
-                .iter()
-                .position(|record| record.declaration == source)
-            {
+            if let Some(dependency) = indexes.first_record_ordinal(source) {
                 if dependency == root {
                     return Err(error(reference, "normalized initializer dependency cycle"));
                 }
@@ -1386,6 +1441,7 @@ impl<'a> CustodyView<'a> {
 
 fn attach_custody(
     program: &mut SymbolResolvedTrees,
+    indexes: &FinalizeSpanIndexes,
     root: ExpressionHandle,
     custody: CustodyView<'_>,
     available: &super::initializer_dependencies::ConstInitializerDependencies,
@@ -1464,13 +1520,11 @@ fn attach_custody(
         occurrences.push(occurrence);
     }
     for origin in custody.selections {
-        let mut candidates = program.const_declarations.iter().filter(|candidate| {
-            program.symbols.symbol_source_span(candidate.symbol) == Some(origin.declaration)
-        });
+        let mut candidates = indexes.const_ordinals(origin.declaration);
         let selected = candidates
             .next()
-            .ok_or_else(|| error(origin.reference, "selected declaration disappeared"))?
-            .symbol;
+            .map(|ordinal| program.const_declarations[ordinal].symbol)
+            .ok_or_else(|| error(origin.reference, "selected declaration disappeared"))?;
         if candidates.next().is_some() {
             return Err(error(
                 origin.reference,
@@ -1606,12 +1660,13 @@ pub(crate) fn finalize(
     records: &[PendingInitializer],
 ) -> Result<Vec<InitializerRootCustody>, Diagnostic> {
     use super::initializer_dependencies::DependencyPurpose;
+    let indexes = FinalizeSpanIndexes::build(program, records);
     let mut roots = Vec::with_capacity(records.len() * 2);
     for (ordinal, record) in records.iter().enumerate() {
-        let mut owners = program.const_declarations.iter().filter(|declaration| {
-            program.symbols.symbol_source_span(declaration.symbol) == Some(record.declaration)
-                && declaration.initializer == record.materialized
-        });
+        let mut owners = indexes
+            .const_ordinals(record.declaration)
+            .map(|decl_ordinal| &program.const_declarations[decl_ordinal])
+            .filter(|declaration| declaration.initializer == record.materialized);
         let owner = owners.next().ok_or_else(|| {
             error(
                 record.declaration,
@@ -1642,8 +1697,13 @@ pub(crate) fn finalize(
                 &format!("materialized value is not canonical: {reason}"),
             )
         })?;
-        let (authored_origins, authored_operators, authored_calls) =
-            reconstruct(program, records, ordinal, DependencyPurpose::Authored)?;
+        let (authored_origins, authored_operators, authored_calls) = reconstruct(
+            program,
+            &indexes,
+            records,
+            ordinal,
+            DependencyPurpose::Authored,
+        )?;
         let authored = CustodyView {
             selections: &authored_origins,
             builtin_operators: &authored_operators,
@@ -1651,6 +1711,7 @@ pub(crate) fn finalize(
         };
         let (origins, operators, declaration_calls) = reconstruct(
             program,
+            &indexes,
             records,
             ordinal,
             DependencyPurpose::DeclarationReadiness,
@@ -1734,6 +1795,7 @@ pub(crate) fn finalize(
         }
         roots.push(attach_custody(
             program,
+            &indexes,
             record.authored,
             authored,
             &authored_calls,
@@ -1741,6 +1803,7 @@ pub(crate) fn finalize(
         )?);
         roots.push(attach_custody(
             program,
+            &indexes,
             record.materialized,
             realized,
             &declaration_calls,

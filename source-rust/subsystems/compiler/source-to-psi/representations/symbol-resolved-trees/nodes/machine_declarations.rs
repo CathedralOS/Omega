@@ -144,7 +144,7 @@ impl MachineDeclarations {
             .map(|(position, _)| &self.arena[position])
     }
 
-    fn symbol_position(&self, symbol: SymbolHandle) -> Option<(usize, bool)> {
+    pub fn symbol_position(&self, symbol: SymbolHandle) -> Option<(usize, bool)> {
         if !symbol.is_valid() {
             return None;
         }

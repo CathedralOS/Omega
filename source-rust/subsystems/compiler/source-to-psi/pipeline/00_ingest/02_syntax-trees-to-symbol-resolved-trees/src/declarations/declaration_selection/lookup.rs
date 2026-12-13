@@ -131,10 +131,14 @@ impl<'base> ConstantSelection<'base> {
             "internal compiler error: resolved declaration has no source".to_owned()
         })?;
         let kind = self.symbols.get(selected).kind;
+        let owned_headers;
         let candidates: Box<dyn Iterator<Item = syntax_trees::item::ItemHandle> + '_> = match roots
         {
             Some(roots) if std::ptr::eq(roots.syntax, syntax) => Box::new(roots.at(span)),
-            _ => Box::new(syntax.root_item_handles().iter().copied()),
+            _ => {
+                owned_headers = self.root_headers(syntax);
+                Box::new(owned_headers.at(span))
+            }
         };
         let mut declarations = candidates.filter_map(|handle| {
             let (declaration_kind, declaration_name, is_public) = match syntax.root_item(handle) {
@@ -339,8 +343,9 @@ impl<'base> ConstantSelection<'base> {
         let Some(declaration_span) = self.const_header(syntax, name)? else {
             return Ok(None);
         };
-        let mut declarations = syntax.root_items().filter_map(|item| {
-            let Item::Const(definition) = item else {
+        let headers = self.root_headers(syntax);
+        let mut declarations = headers.at(declaration_span).filter_map(|handle| {
+            let Item::Const(definition) = syntax.root_item(handle) else {
                 return None;
             };
             (definition.name.source_span() == declaration_span).then_some(definition)
@@ -701,6 +706,7 @@ impl RootHeaders {
             .enumerate()
             .filter_map(|(position, handle)| {
                 let name = match syntax.root_item(*handle) {
+                    Item::Const(constant) => &constant.name,
                     Item::Data(data) => &data.name,
                     Item::Domain(domain) => &domain.name,
                     Item::TypeAlias(alias) => &alias.name,

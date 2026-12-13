@@ -86,12 +86,22 @@ impl<'base> ConstantSelection<'base> {
             .symbols
             .symbol_source_span(selected)
             .ok_or_else(|| "computed nominal carrier has no declaration custody".to_owned())?;
-        if syntax.root_items().any(|item| matches!(item, Item::Data(data) if data.name.source_span() == reference && data.name.as_str(syntax) == self.symbols.name(selected))) {
-        let data = self.data_declaration(syntax, name, selected)?;
-        return if data.type_parameters.is_empty() && data.lifetime_parameters.is_empty() {
-            Ok(())
-        } else { Err("computed named constant requires a closed target declaration".to_owned()) };
-    }
+        let headers = self.root_headers(syntax);
+        if headers.at(reference).any(|handle| {
+            matches!(
+                syntax.root_item(handle),
+                Item::Data(data)
+                    if data.name.source_span() == reference
+                        && data.name.as_str(syntax) == self.symbols.name(selected)
+            )
+        }) {
+            let data = self.data_declaration(syntax, name, selected)?;
+            return if data.type_parameters.is_empty() && data.lifetime_parameters.is_empty() {
+                Ok(())
+            } else {
+                Err("computed named constant requires a closed target declaration".to_owned())
+            };
+        }
         let data = self
             .retained_data_header(selected)
             .filter(|data| data.symbol == selected)
@@ -345,8 +355,9 @@ impl<'base> ConstantSelection<'base> {
                 ok
             }
             _ => {
+                let indexed = self.root_headers(syntax);
                 let mut ok = true;
-                for &handle in syntax.root_item_handles() {
+                for handle in indexed.at(reference) {
                     if !inspect(handle) {
                         ok = false;
                         break;

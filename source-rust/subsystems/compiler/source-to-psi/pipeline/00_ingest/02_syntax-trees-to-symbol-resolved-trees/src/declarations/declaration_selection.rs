@@ -101,6 +101,31 @@ pub(crate) fn package_opening_positions<'syntax>(
 }
 
 /* Private selection state; transient symbols never escape into normalized syntax. */
+#[derive(Clone, Default)]
+struct RootHeaderIndex(Arc<std::sync::Mutex<Option<IndexedRootHeaders>>>);
+
+struct IndexedRootHeaders {
+    handles_ptr: usize,
+    root_count: usize,
+    first: Option<syntax_trees::item::ItemHandle>,
+    last: Option<syntax_trees::item::ItemHandle>,
+    headers: Arc<RootHeaders>,
+}
+
+impl PartialEq for RootHeaderIndex {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RootHeaderIndex {}
+
+impl std::fmt::Debug for RootHeaderIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RootHeaderIndex")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct ConstantSelection<'base> {
     symbols: SymbolTable,
@@ -110,6 +135,10 @@ pub(crate) struct ConstantSelection<'base> {
     // resolved owner. A resumed pass reconstructs it from that owner's tree.
     #[record(skip)]
     array_lengths: Vec<(source_text::SourceSpan, Option<usize>)>,
+    // Name-span index for the active `SyntaxTrees` forest, keyed by slice
+    // identity and boundary handles so forest growth refreshes cleanly.
+    #[record(skip)]
+    root_headers: RootHeaderIndex,
 }
 
 /*
@@ -230,6 +259,7 @@ impl<'base> ConstantSelection<'base> {
         let ConstantSelection {
             symbols,
             alias_bodies,
+            root_headers,
             ..
         } = ConstantSelection::with_retained_base(syntax, sources, bindings, base.as_deref())?;
         Ok(ConstantSelection {
@@ -237,6 +267,7 @@ impl<'base> ConstantSelection<'base> {
             alias_bodies,
             array_lengths: Vec::new(),
             retained: base.map(SelectionBase::Shared),
+            root_headers,
         })
     }
 
@@ -351,7 +382,38 @@ impl<'base> ConstantSelection<'base> {
             alias_bodies: AliasBody::collect(syntax).into(),
             retained: retained.map(SelectionBase::Borrowed),
             array_lengths: Vec::new(),
+            root_headers: RootHeaderIndex::default(),
         })
+    }
+
+    pub(super) fn root_headers(&self, syntax: &SyntaxTrees) -> Arc<RootHeaders> {
+        let handles = syntax.root_item_handles();
+        let handles_ptr = handles.as_ptr() as usize;
+        let root_count = handles.len();
+        let first = handles.first().copied();
+        let last = handles.last().copied();
+        let mut guard = self
+            .root_headers
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(indexed) = guard.as_ref()
+            && indexed.handles_ptr == handles_ptr
+            && indexed.root_count == root_count
+            && indexed.first == first
+            && indexed.last == last
+        {
+            return Arc::clone(&indexed.headers);
+        }
+        let headers = Arc::new(RootHeaders::of(syntax));
+        *guard = Some(IndexedRootHeaders {
+            handles_ptr,
+            root_count,
+            first,
+            last,
+            headers: Arc::clone(&headers),
+        });
+        headers
     }
 
     /*
@@ -384,25 +446,27 @@ impl<'base> ConstantSelection<'base> {
                 continue;
             }
             let source_span = self.symbols.symbol_source_span(symbol);
-            let syntax_generic_carrier = syntax.root_items().any(|item| {
-                let Some(domain) = item.as_domain() else {
-                    return false;
-                };
-                if Some(domain.name.source_span()) != source_span
-                    || domain.name.as_str(syntax) != leaf
-                {
-                    return false;
-                }
-                let Some(parameter) = syntax.items.type_parameters(domain.type_parameters).first()
-                else {
-                    return false;
-                };
-                matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
-                    && matches!(
-                        syntax.type_references.type_reference(domain.target_type),
-                        syntax_trees::types::TypeReferenceNode::Named(name)
-                            if name.as_str(syntax) == parameter.name.as_str(syntax)
-                    )
+            let syntax_generic_carrier = source_span.is_some_and(|span| {
+                let headers = self.root_headers(syntax);
+                headers.at(span).any(|handle| {
+                    let Some(domain) = syntax.root_item(handle).as_domain() else {
+                        return false;
+                    };
+                    if domain.name.source_span() != span || domain.name.as_str(syntax) != leaf {
+                        return false;
+                    }
+                    let Some(parameter) =
+                        syntax.items.type_parameters(domain.type_parameters).first()
+                    else {
+                        return false;
+                    };
+                    matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && matches!(
+                            syntax.type_references.type_reference(domain.target_type),
+                            syntax_trees::types::TypeReferenceNode::Named(name)
+                                if name.as_str(syntax) == parameter.name.as_str(syntax)
+                        )
+                })
             });
             let retained_generic_carrier = self.retained.as_deref().is_some_and(|retained| {
                 retained.domain_definitions.iter().any(|domain| {
