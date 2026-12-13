@@ -1676,15 +1676,12 @@ impl<'a> Lowering<'a> {
             .map(|head| (head.block, head.parameters.as_slice()))
             .collect();
         heads.sort_unstable_by_key(|(block, _)| *block);
-        let mut incoming: Vec<(ValueId, Vec<ValueId>)> = Vec::new();
+        let mut incoming_pairs: Vec<(ValueId, ValueId)> = Vec::new();
         let mut record = |block, arguments: &[ValueId]| {
             if let Ok(index) = heads.binary_search_by_key(&block, |(existing, _)| *existing) {
                 let parameters = heads[index].1;
                 for (&parameter, &source) in parameters.iter().zip(arguments) {
-                    match incoming.binary_search_by_key(&parameter, |(existing, _)| *existing) {
-                        Ok(entry_index) => incoming[entry_index].1.push(source),
-                        Err(entry_index) => incoming.insert(entry_index, (parameter, vec![source])),
-                    }
+                    incoming_pairs.push((parameter, source));
                 }
             }
         };
@@ -1704,7 +1701,11 @@ impl<'a> Lowering<'a> {
                 _ => {}
             }
         }
-        let mut seen = Vec::new();
+        if incoming_pairs.len() > 1 && !incoming_pairs.is_sorted_by_key(|&(parameter, _)| parameter)
+        {
+            incoming_pairs.sort_unstable_by_key(|&(parameter, _)| parameter);
+        }
+        let mut seen = SeenLoopValues::default();
         for head in &self.heads {
             let mut equalities = Vec::new();
             for &parameter in &head.parameters {
@@ -1712,14 +1713,20 @@ impl<'a> Lowering<'a> {
                 seen.clear();
                 let mut origin = None;
                 while let Some(value) = pending.pop() {
-                    let Err(insert_at) = seen.binary_search(&value) else {
+                    if !seen.insert(value) {
                         continue;
-                    };
-                    seen.insert(insert_at, value);
-                    if let Ok(index) =
-                        incoming.binary_search_by_key(&value, |(existing, _)| *existing)
+                    }
+                    let start = incoming_pairs.partition_point(|&(existing, _)| existing < value);
+                    if incoming_pairs
+                        .get(start)
+                        .is_some_and(|&(existing, _)| existing == value)
                     {
-                        pending.extend(incoming[index].1.iter().copied());
+                        for &(existing, source) in &incoming_pairs[start..] {
+                            if existing != value {
+                                break;
+                            }
+                            pending.push(source);
+                        }
                     } else if inputs.binary_search(&value).is_ok()
                         && self.tables.values.get(value).is_some_and(|row| {
                             row.rigid.is_none()
@@ -2054,23 +2061,125 @@ pub(crate) fn apply_machine_qualifications(
     Ok(())
 }
 
+fn mix_lower_key_u64(raw_value: u64) -> usize {
+    let mut mixed = raw_value ^ (raw_value >> 30);
+    mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+    mixed ^= mixed >> 31;
+    mixed as usize
+}
+
+#[derive(Default)]
+struct SeenLoopValues {
+    entries: Vec<ValueId>,
+    slots: Vec<Option<usize>>,
+}
+
+impl SeenLoopValues {
+    const INLINE_LIMIT: usize = 16;
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.slots.clear();
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &value) in self.entries.iter().enumerate() {
+            let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn insert(&mut self, value: ValueId) -> bool {
+        if self.slots.is_empty() {
+            if self.entries.contains(&value) {
+                return false;
+            }
+            self.entries.push(value);
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index] == value {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(value);
+                    self.slots[slot_index] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct ErasedFieldIndexTable {
     entries: Vec<(
         (PlaceId, semantic_vocabulary::StructuralFieldId),
         semantic_vocabulary::ScalarTerm,
     )>,
+    slots: Vec<Option<usize>>,
 }
 
 impl ErasedFieldIndexTable {
+    const INLINE_LIMIT: usize = 16;
+
+    fn key_hash(key: (PlaceId, semantic_vocabulary::StructuralFieldId)) -> usize {
+        let place_bits = key.0.get();
+        let field_bits = key.1.get();
+        mix_lower_key_u64(place_bits ^ ((field_bits & 0xFFFF_FFFF) << 17) ^ (field_bits >> 11))
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::key_hash(entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
     fn get(
         &self,
         key: &(PlaceId, semantic_vocabulary::StructuralFieldId),
     ) -> Option<&semantic_vocabulary::ScalarTerm> {
-        self.entries
-            .binary_search_by_key(key, |(existing, _)| *existing)
-            .ok()
-            .map(|index| &self.entries[index].1)
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find_map(|(existing, term)| (existing == key).then_some(term));
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(*key) & slot_mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == *key {
+                return Some(&self.entries[entry_index].1);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
     }
 
     fn insert(
@@ -2078,17 +2187,104 @@ impl ErasedFieldIndexTable {
         key: (PlaceId, semantic_vocabulary::StructuralFieldId),
         term: semantic_vocabulary::ScalarTerm,
     ) {
-        match self.entries.last_mut() {
-            None => self.entries.push((key, term)),
-            Some((last_key, _)) if key > *last_key => self.entries.push((key, term)),
-            Some((last_key, last_term)) if key == *last_key => *last_term = term,
-            Some(_) => match self
+        if self.slots.is_empty() {
+            if let Some((_, existing_term)) = self
                 .entries
-                .binary_search_by_key(&key, |(existing, _)| *existing)
+                .iter_mut()
+                .find(|(existing, _)| *existing == key)
             {
-                Ok(index) => self.entries[index].1 = term,
-                Err(index) => self.entries.insert(index, (key, term)),
-            },
+                *existing_term = term;
+                return;
+            }
+            self.entries.push((key, term));
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return;
         }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index].0 == key {
+                        self.entries[entry_index].1 = term;
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, term));
+                    self.slots[slot_index] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ErasedFieldIndexTable, SeenLoopValues};
+    use semantic_vocabulary::{PlaceId, ScalarTerm, ScalarType, StructuralFieldId, ValueId};
+
+    fn term_for(raw: u64) -> ScalarTerm {
+        ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean)
+    }
+
+    #[test]
+    fn erased_field_index_table_and_seen_values_handle_inline_and_open_spill() {
+        let mut table = ErasedFieldIndexTable::default();
+        let p2 = PlaceId::new(2).unwrap();
+        let p4 = PlaceId::new(4).unwrap();
+        let p1 = PlaceId::new(1).unwrap();
+        let f1 = StructuralFieldId::new(1).unwrap();
+        let f2 = StructuralFieldId::new(2).unwrap();
+
+        table.insert((p2, f1), term_for(100));
+        table.insert((p4, f2), term_for(200));
+        table.insert((p4, f2), term_for(250));
+        table.insert((p1, f1), term_for(50));
+        table.insert((p2, f1), term_for(150));
+        assert!(table.slots.is_empty());
+        assert_eq!(table.get(&(p1, f1)), Some(&term_for(50)));
+        assert_eq!(table.get(&(p2, f1)), Some(&term_for(150)));
+        assert_eq!(table.get(&(p4, f2)), Some(&term_for(250)));
+
+        // Spill past 16 entries in descending order and trigger growth.
+        for place_raw in (10u64..=90u64).rev() {
+            table.insert(
+                (PlaceId::new(place_raw).unwrap(), f1),
+                term_for(place_raw * 10),
+            );
+        }
+        assert!(!table.slots.is_empty());
+        let p42 = PlaceId::new(42).unwrap();
+        table.insert((p42, f1), term_for(999));
+        table.insert((p42, f2), term_for(888));
+
+        assert_eq!(table.get(&(p2, f1)), Some(&term_for(150)));
+        assert_eq!(table.get(&(p42, f1)), Some(&term_for(999)));
+        assert_eq!(table.get(&(p42, f2)), Some(&term_for(888)));
+        assert_eq!(
+            table.get(&(PlaceId::new(77).unwrap(), f1)),
+            Some(&term_for(770))
+        );
+        assert_eq!(table.get(&(PlaceId::new(999).unwrap(), f1)), None);
+
+        let mut seen = SeenLoopValues::default();
+        for raw in (1u64..=64u64).rev() {
+            assert!(seen.insert(ValueId::new(raw).unwrap()));
+        }
+        assert!(!seen.slots.is_empty());
+        assert!(!seen.insert(ValueId::new(32).unwrap()));
+        seen.clear();
+        assert!(seen.slots.is_empty());
+        assert!(seen.insert(ValueId::new(32).unwrap()));
+        assert!(!seen.insert(ValueId::new(32).unwrap()));
     }
 }
