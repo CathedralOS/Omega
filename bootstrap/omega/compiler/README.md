@@ -530,7 +530,16 @@ Given a destination of type `Token<u8>`, the literal `Token { value: 42 }`
 selects the same arguments. A bare type annotation still lacks that
 selection, and a literal naming a different alias keeps its own arguments.
 Public interfaces check visibility of the declaration, carriers and marker
-families. Dependent fields, linear custody, stored lifetimes and explicit
+domains. In a closed type argument a dependency's unindexed marker
+can name a specific record in the declaring file. For example, the
+[parallel lexer](../../../source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg)
+uses `StripWorkerSlot in |strip_state|::StripSlotMemory` with an imported
+slot type. The marker and record must both resolve to the declarations in
+[strip_pool_state.omg](../../../source/library/system/strip_pool_state.omg).
+The [marker controls](../../../tests/fixtures/bootstrap/compiler_cases/record_markers/cases.tsv)
+check this identity without establishing membership for a value. An access
+policy or predicate still requires its own checks.
+Dependent fields, linear custody, stored lifetimes and explicit
 multiplicity assertions still require additional checking.
 [Direct record applications](../../../tests/fixtures/bootstrap/compiler_cases/record_applications/cases.tsv)
 · [Qualified fields](../../../tests/fixtures/bootstrap/compiler_cases/qualified_templates/cases.tsv)

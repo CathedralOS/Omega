@@ -1,0 +1,15 @@
+lexer	exit	42
+alias	exit	42
+late	exit	42
+direct	exit	42
+marker	refuse	1	0	Second { value
+bare	refuse	1	0	Second { value
+wrong	refuse	2	0	Key = Token
+shadow	refuse	2	0	Key = Token
+scalar	refuse	2	0	Key = Token
+private	refuse	2	0	Key = Token
+unknown	refuse	2	0	Key = Token
+predicate	refuse	2	0	Key = Token
+protected	refuse	2	0	Key = Token
+indexed	refuse	2	0	Key = Token
+duplicate	refuse	2	0	Key = Token

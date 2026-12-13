@@ -1,0 +1,9 @@
+use {types}/strip_pool_state.omg as strip_state;
+
+data Token<P, T> [copy] { value: u8; }
+data Key = Token<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+data Second = Token<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+
+machine read(x: Key) -> u8 { x.value }
+
+machine main() -> u8 { read(Second { value: 42 }) }

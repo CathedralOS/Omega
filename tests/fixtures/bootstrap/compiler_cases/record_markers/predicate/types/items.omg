@@ -1,0 +1,2 @@
+public domain Slot::Pages requires self.id <= 1;
+public data Slot { id: u8; }
