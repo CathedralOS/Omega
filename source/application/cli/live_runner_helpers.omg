@@ -1729,14 +1729,14 @@ public machine os_handle_packages(
     mutable pbuf: [u8; 512];
     let in_s: u64 = plan.input_start as u64;
     let in_l: u64 = plan.input_len as u64;
-    let loc_ok_span: bool = in_l > 0 && in_s <= 2048 && in_l <= 2048 - in_s;
+    let loc_ok_span: bool = in_l > 0 && in_s <= |cli_spec|::ARG_BYTES && in_l <= |cli_spec|::ARG_BYTES - in_s;
     let pr_s: u64 = plan.pkg_project_start as u64;
     let pr_l: u64 = plan.pkg_project_len as u64;
-    let pr_e: u64 = match pr_s <= 2048 && pr_l <= 2048 - pr_s {
+    let pr_e: u64 = match pr_s <= |cli_spec|::ARG_BYTES && pr_l <= |cli_spec|::ARG_BYTES - pr_s {
         true -> pr_s + pr_l,
         _ -> 0
     };
-    let has_proj: bool = pr_l > 0 && pr_s <= pr_e && pr_e <= 2048;
+    let has_proj: bool = pr_l > 0 && pr_s <= pr_e && pr_e <= |cli_spec|::ARG_BYTES;
     transition {
         plan.cmd == |cli_spec|::SCMD_PKG_HELP -> show_pkg_help(),
         (plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE) && has_proj ->
@@ -1915,14 +1915,14 @@ public machine os_handle_packages(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+        let in_e: u64 = match in_s <= |cli_spec|::ARG_BYTES && in_l <= |cli_spec|::ARG_BYTES - in_s {
             true -> in_s + in_l,
             _ -> 0
         };
         transition {
             plan.pkg_resume -> blocks? run_pkg_resume_leaf(proj_dir, buf, pbuf),
             plan.pkg_discard_review -> blocks? run_pkg_discard_leaf(proj_dir, buf, pbuf, txn),
-            has_loc && in_s <= in_e && in_e <= 2048 -> blocks? run_pkg_mutate_leaf(av, plan, proj_dir, @av.buf[in_s..in_e], buf, pbuf, txn),
+            has_loc && in_s <= in_e && in_e <= |cli_spec|::ARG_BYTES -> blocks? run_pkg_mutate_leaf(av, plan, proj_dir, @av.buf[in_s..in_e], buf, pbuf, txn),
             _ -> blocks? run_pkg_mutate_leaf(av, plan, proj_dir, "", buf, pbuf, txn)
         }
     }
@@ -2132,7 +2132,7 @@ public machine os_handle_packages(
         let elen: u64 = build_src_expr(is_git, loc, @mutable expr_buf[..]);
         let rev_s: u64 = plan.pkg_rev_start as u64;
         let rev_l: u64 = plan.pkg_rev_len as u64;
-        let rev_e: u64 = match rev_s <= 2048 && rev_l <= 2048 - rev_s {
+        let rev_e: u64 = match rev_s <= |cli_spec|::ARG_BYTES && rev_l <= |cli_spec|::ARG_BYTES - rev_s {
             true -> rev_s + rev_l,
             _ -> 0
         };
@@ -2189,7 +2189,7 @@ public machine os_handle_packages(
             reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            transition rev_l > 0 && rev_s <= rev_e && rev_e <= 2048 {
+            transition rev_l > 0 && rev_s <= rev_e && rev_e <= |cli_spec|::ARG_BYTES {
                 true ->
                     blocks? pick_dep(plan, proj_dir, braw, blen, has_lock, lraw, llen, dep_off, new_expr, is_git, loc, @av.buf[rev_s..rev_e], pbuf, txn, res),
                 _ -> blocks? pick_dep(plan, proj_dir, braw, blen, has_lock, lraw, llen, dep_off, new_expr, is_git, loc, "", pbuf, txn, res)
@@ -2468,11 +2468,11 @@ public machine os_handle_packages(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+        let in_e: u64 = match in_s <= |cli_spec|::ARG_BYTES && in_l <= |cli_spec|::ARG_BYTES - in_s {
             true -> in_s + in_l,
             _ -> 0
         };
-        transition has_loc && in_s <= in_e && in_e <= 2048 {
+        transition has_loc && in_s <= in_e && in_e <= |cli_spec|::ARG_BYTES {
             true -> check_loc(@av.buf[in_s..in_e]),
             _ -> {
                 report_err_simple("packages audit", "", "missing git locator");
