@@ -1,6 +1,7 @@
 // Unit tests for `source/subsystems/compiler/psi/identities/applications/`.
 
 use {wire}/digest_encoder.omg as dde;
+use encoding.omg;
 use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;
 use callback_declarations.omg as cb;
@@ -124,4 +125,86 @@ public machine test_requirement_application_commitments(
     // Rejects empty callable.
     let empty: [u8; 0] = [];
     require_true(!|ci|::requirement_application_commitment(@mutable bufs.dde, @empty[..], @args_type[..], @pool[..]).ok);
+}
+
+// Rust --emit-psi for f(x: u13, y: i64) -> u13 in main.omg. The path and
+// parameter list are atoms, while the declaration contains a callable.
+public machine test_named_declaration(
+    buffers: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+{
+    let owner: [u8; 32] = [
+        0x31,
+        0xc3,
+        0x87,
+        0x20,
+        0x7f,
+        0x5c,
+        0xbc,
+        0x54,
+        0x12,
+        0xe0,
+        0xc2,
+        0x24,
+        0xe3,
+        0x02,
+        0xcf,
+        0x19,
+        0x81,
+        0x7f,
+        0x5d,
+        0x47,
+        0xf4,
+        0xb2,
+        0xd2,
+        0xf7,
+        0x91,
+        0x92,
+        0x38,
+        0x7a,
+        0xfb,
+        0x94,
+        0x48,
+        0xe5
+    ];
+    let expected: @[u8] = "package:31c387207f5cbc5412e0c224e302cf19817f5d47f4b2d2f79192387afb9448e5::declaration(path(main.omg::f),named-callable(path(nominal\\(package-owner\\(32:31c387207f5cbc5412e0c224e302cf19817f5d47f4b2d2f79192387afb9448e5\\)\\,path\\(main.omg::f\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u13\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(i64\\)\\)\\)),result-dispatch()))";
+    let path: @[u8] = "main.omg::f";
+    let parameters: @[u8] = "parameter(mutable(no),const(no),named(name(u13))),parameter(mutable(no),const(no),named(name(i64)))";
+    mutable output: [u8; 512];
+    mutable name: [u8; 128];
+    mutable callable: [u8; 384];
+    mutable nominal_writer: |encoding|::Writer = |encoding|::start();
+    |encoding|::nominal(@mutable name[..], @mutable nominal_writer, @owner, path);
+    require_true(nominal_writer.ok && nominal_writer.length <= 128);
+    mutable callable_writer: |encoding|::Writer = |encoding|::start();
+    match nominal_writer.length <= 128 {
+        true -> |encoding|::named_callable(@mutable callable[..], @mutable callable_writer, @name[0..nominal_writer.length], parameters, ""),
+        _ -> require_true(false)
+    };
+    require_true(callable_writer.ok && callable_writer.length <= 384);
+    mutable declaration_writer: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(@mutable output[..], @mutable declaration_writer, "package:");
+    |encoding|::hex(@mutable output[..], @mutable declaration_writer, @owner[..]);
+    |encoding|::append(@mutable output[..], @mutable declaration_writer, "::");
+    match callable_writer.length <= 384 {
+        true -> |encoding|::callable_declaration_path(@mutable output[..], @mutable declaration_writer, path, @callable[0..callable_writer.length]),
+        _ -> require_true(false)
+    };
+    require_true(declaration_writer.ok && declaration_writer.length == expected.length && declaration_writer.length <= 512);
+    |dde|::dde_init(@mutable buffers.dde, "");
+    match declaration_writer.length <= 512 {
+        true -> |dde|::dde_bytes(@mutable buffers.dde, @output[0..declaration_writer.length]),
+        _ -> require_true(false)
+    };
+    let got: [u8; 32] = |dde|::dde_finish(@buffers.dde);
+    |dde|::dde_init(@mutable buffers.dde, "");
+    |dde|::dde_bytes(@mutable buffers.dde, expected);
+    require_true(digest_eq(got, |dde|::dde_finish(@buffers.dde)));
+
+    mutable short: |encoding|::Writer = |encoding|::start();
+    |encoding|::atom(@mutable output[0..4], @mutable short, "x", ",");
+    |encoding|::append(@mutable output[..], @mutable short, "suffix");
+    require_true(!short.ok && short.length <= 4);
 }

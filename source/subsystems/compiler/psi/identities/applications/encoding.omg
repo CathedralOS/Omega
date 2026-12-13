@@ -1,0 +1,199 @@
+// The same grammar is used for symbol identities and the callable paths
+// consumed by Psi. Only atom payloads escape syntax. A child coordinate
+// embedded in a compound keeps its framing.
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/digest_encoder.omg as digest;
+
+public data Writer [copy] {
+    ok: bool;
+    length: u64;
+}
+
+public machine start(
+) -> Writer {
+    Writer { ok: true, length: 0 }
+}
+
+public machine append(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    text: @[u8]
+) {
+    match writer.ok {
+        true -> {
+            let next: |bytes|::WriteResult = |bytes|::write_bytes(output, writer.length, text);
+            writer.ok = next.ok;
+            writer.length = next.next_pos;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine put(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    byte: u8
+) {
+    match writer.ok {
+        true -> {
+            let next: |bytes|::WriteResult = |bytes|::write_byte(output, writer.length, byte);
+            writer.ok = next.ok;
+            writer.length = next.next_pos;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine atom(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    tag: @[u8],
+    value: @[u8]
+) {
+    append(output, writer, tag);
+    put(output, writer, 40);
+    escape(output, writer, value, 0);
+    put(output, writer, 41);
+
+    machine escape(
+        output: @mutable [u8],
+        writer: @mutable Writer,
+        value: @[u8],
+        offset: u64
+    )
+        requires offset <= value.length
+        terminates by value.length - offset
+    {
+        transition offset < value.length && writer.ok {
+            true -> {
+                let byte: u8 = value[offset];
+                match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
+                    true -> put(output, writer, 92),
+                    _ -> {
+                    }
+                };
+                put(output, writer, byte);
+                escape(output, writer, value, offset + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine decimal(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    value: u64
+) {
+    mutable digits: [u8; 20];
+    fill(output, writer, value, @mutable digits, 20);
+
+    machine fill(
+        output: @mutable [u8],
+        writer: @mutable Writer,
+        value: u64,
+        digits: @mutable [u8; 20],
+        end: u64
+    )
+        requires end <= 20
+        terminates by end
+    {
+        transition end > 0 {
+            true -> {
+                let position: u64 = end - 1;
+                digits[position] = ((value % 10) + 48) as u8;
+                transition value >= 10 {
+                    true -> fill(output, writer, value / 10, digits, position),
+                    _ -> append(output, writer, @digits[position..20])
+                }
+            },
+            _ -> {
+                writer.ok = false;
+            }
+        }
+    }
+}
+
+public machine hex(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    value: @[u8]
+) {
+    let position: u64 = writer.length;
+    let capacity: u64 = output.length;
+    match writer.ok && position <= capacity {
+        true -> {
+            let result: |digest|::HexEncodeResult = |digest|::hex_encode(value, @mutable output[position..capacity]);
+            match result.ok && result.out_len <= output.length - position {
+                true -> {
+                    writer.length = position + result.out_len;
+                },
+                _ -> {
+                    writer.ok = false;
+                }
+            }
+        },
+        _ -> {
+            writer.ok = false;
+        }
+    }
+}
+
+public machine byte_atom(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    tag: @[u8],
+    value: @[u8]
+) {
+    append(output, writer, tag);
+    put(output, writer, 40);
+    decimal(output, writer, value.length);
+    put(output, writer, 58);
+    hex(output, writer, value);
+    put(output, writer, 41);
+}
+
+public machine nominal(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    owner: @[u8; 32],
+    path: @[u8]
+) {
+    append(output, writer, "nominal(");
+    byte_atom(output, writer, "package-owner", @owner[..]);
+    put(output, writer, 44);
+    atom(output, writer, "path", path);
+    put(output, writer, 41);
+}
+
+public machine named_callable(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    path: @[u8],
+    parameters: @[u8],
+    dispatch: @[u8]
+) {
+    append(output, writer, "named-callable(");
+    atom(output, writer, "path", path);
+    put(output, writer, 44);
+    atom(output, writer, "parameters", parameters);
+    put(output, writer, 44);
+    atom(output, writer, "result-dispatch", dispatch);
+    put(output, writer, 41);
+}
+
+public machine callable_declaration_path(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    path: @[u8],
+    callable: @[u8]
+) {
+    append(output, writer, "declaration(");
+    atom(output, writer, "path", path);
+    put(output, writer, 44);
+    append(output, writer, callable);
+    put(output, writer, 41);
+}
