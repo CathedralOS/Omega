@@ -21,11 +21,77 @@ pub(super) enum Touch {
     AtomicChange,
 }
 
+/// Flat CSR mapping distinct sorted `DescriptorPosition` keys to deduplicated
+/// ascending loan indices. Shared by `ActiveLoanIndex` and `PostRetentionLoanIndex`
+/// so queries perform a single lookup over unique positions and return a
+/// contiguous slice.
+#[derive(Default)]
+pub(super) struct PositionBucketCsr {
+    positions: Vec<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
+    offsets: Vec<u32>,
+    indices: Vec<usize>,
+}
+
+impl PositionBucketCsr {
+    pub(super) fn build(
+        mut pairs: Vec<(
+            terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+            usize,
+        )>,
+    ) -> Self {
+        if pairs.is_empty() {
+            return Self::default();
+        }
+        if pairs.len() > 1 {
+            if !pairs.is_sorted() {
+                pairs.sort_unstable();
+            }
+            pairs.dedup();
+        }
+        let mut positions = Vec::new();
+        let mut offsets = Vec::new();
+        let mut indices = Vec::with_capacity(pairs.len());
+        let mut cursor = 0;
+        while cursor < pairs.len() {
+            let pos = pairs[cursor].0;
+            offsets.push(indices.len() as u32);
+            positions.push(pos);
+            while cursor < pairs.len() && pairs[cursor].0 == pos {
+                indices.push(pairs[cursor].1);
+                cursor += 1;
+            }
+        }
+        offsets.push(indices.len() as u32);
+        Self {
+            positions,
+            offsets,
+            indices,
+        }
+    }
+
+    pub(super) fn indices_at(
+        &self,
+        pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) -> &[usize] {
+        if self.positions.is_empty() {
+            return &[];
+        }
+        let slot = if self.positions.len() <= 8 {
+            self.positions.iter().position(|&entry| entry == pos)
+        } else {
+            self.positions.binary_search(&pos).ok()
+        };
+        let Some(slot) = slot else {
+            return &[];
+        };
+        let start = self.offsets[slot] as usize;
+        let end = self.offsets[slot + 1] as usize;
+        &self.indices[start..end]
+    }
+}
+
 pub(super) struct ActiveLoanIndex {
-    pub(super) entries: Vec<(
-        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        usize,
-    )>,
+    buckets: PositionBucketCsr,
     pub(super) by_obligation: Vec<Option<usize>>,
 }
 
@@ -52,14 +118,8 @@ impl ActiveLoanIndex {
                 entries.push((pos, idx));
             }
         }
-        if entries.len() > 1 {
-            if !entries.is_sorted() {
-                entries.sort_unstable();
-            }
-            entries.dedup();
-        }
         Self {
-            entries,
+            buckets: PositionBucketCsr::build(entries),
             by_obligation,
         }
     }
@@ -72,59 +132,15 @@ impl ActiveLoanIndex {
         &self,
         pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> impl Iterator<Item = usize> + '_ {
-        let start = self
-            .entries
-            .partition_point(|(entry_pos, _)| *entry_pos < pos);
-        let end = start + self.entries[start..].partition_point(|(entry_pos, _)| *entry_pos <= pos);
-        self.entries[start..end].iter().map(|&(_, idx)| idx)
+        self.buckets.indices_at(pos).iter().copied()
     }
 }
 
 pub(super) struct PostRetentionLoanIndex<'a> {
-    pub(super) holding_positions: Vec<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    pub(super) holding_ranges: Vec<(usize, usize)>,
-    pub(super) holding_indices: Vec<usize>,
-    pub(super) formed_positions: Vec<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    pub(super) formed_ranges: Vec<(usize, usize)>,
-    pub(super) formed_indices: Vec<usize>,
+    holding: PositionBucketCsr,
+    formed: PositionBucketCsr,
     pub(super) by_invocation: Vec<(InvocationId, usize)>,
     pub(super) by_obligation: &'a [Option<usize>],
-}
-
-pub(super) fn build_position_buckets(
-    mut pairs: Vec<(
-        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        usize,
-    )>,
-) -> (
-    Vec<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    Vec<(usize, usize)>,
-    Vec<usize>,
-) {
-    if pairs.is_empty() {
-        return (Vec::new(), Vec::new(), Vec::new());
-    }
-    if pairs.len() > 1 {
-        if !pairs.is_sorted() {
-            pairs.sort_unstable();
-        }
-        pairs.dedup();
-    }
-    let mut positions = Vec::new();
-    let mut ranges = Vec::new();
-    let mut indices = Vec::with_capacity(pairs.len());
-    let mut cursor = 0;
-    while cursor < pairs.len() {
-        let pos = pairs[cursor].0;
-        let start = indices.len();
-        while cursor < pairs.len() && pairs[cursor].0 == pos {
-            indices.push(pairs[cursor].1);
-            cursor += 1;
-        }
-        positions.push(pos);
-        ranges.push((start, indices.len()));
-    }
-    (positions, ranges, indices)
 }
 
 impl<'a> PostRetentionLoanIndex<'a> {
@@ -152,17 +168,9 @@ impl<'a> PostRetentionLoanIndex<'a> {
         if by_invocation.len() > 1 && !by_invocation.is_sorted() {
             by_invocation.sort_unstable();
         }
-        let (holding_positions, holding_ranges, holding_indices) =
-            build_position_buckets(holding_pairs);
-        let (formed_positions, formed_ranges, formed_indices) =
-            build_position_buckets(formed_pairs);
         Self {
-            holding_positions,
-            holding_ranges,
-            holding_indices,
-            formed_positions,
-            formed_ranges,
-            formed_indices,
+            holding: PositionBucketCsr::build(holding_pairs),
+            formed: PositionBucketCsr::build(formed_pairs),
             by_invocation,
             by_obligation,
         }
@@ -172,26 +180,14 @@ impl<'a> PostRetentionLoanIndex<'a> {
         &self,
         pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> &[usize] {
-        match self.holding_positions.binary_search(&pos) {
-            Ok(slot) => {
-                let (start, end) = self.holding_ranges[slot];
-                &self.holding_indices[start..end]
-            }
-            Err(_) => &[],
-        }
+        self.holding.indices_at(pos)
     }
 
     pub(super) fn formed_at(
         &self,
         pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> &[usize] {
-        match self.formed_positions.binary_search(&pos) {
-            Ok(slot) => {
-                let (start, end) = self.formed_ranges[slot];
-                &self.formed_indices[start..end]
-            }
-            Err(_) => &[],
-        }
+        self.formed.indices_at(pos)
     }
 
     pub(super) fn concurrent_earlier(&self, at: usize, loan: &Formed, out: &mut Vec<usize>) {
@@ -275,13 +271,93 @@ pub(super) struct PreparedCleanupEffects {
     pub(super) accesses: Option<Vec<(super::super::Lineage, LoanRegion, ReferenceAccess)>>,
 }
 
+#[inline]
+fn cleanup_site_slot_hash(edge_raw: u64, ordinal: u32) -> u64 {
+    let low = edge_raw & 0xFFFF_FFFF;
+    let high = edge_raw >> 32;
+    let ord = ordinal as u64;
+    let mixed_a = edge_raw ^ (low << 17) ^ (high << 23) ^ (ord << 13) ^ (ord >> 5);
+    let mixed_b = mixed_a ^ (mixed_a >> 33);
+    mixed_b ^ (mixed_b >> 16)
+}
+
+/// Open-addressed power-of-two linear-probing table mapping `(EdgeId, u32)`
+/// cleanup action coordinates to prepared cleanup effects in O(1) amortized
+/// time without O(C^2) `Vec::insert` shifts.
+pub(super) struct CleanupEffectTable<T> {
+    entries: Vec<(EdgeId, u32, T)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<T> Default for CleanupEffectTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<T> CleanupEffectTable<T> {
+    fn lookup_index(&self, edge: EdgeId, ordinal: u32) -> Option<usize> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (cleanup_site_slot_hash(edge.get(), ordinal) as usize) & mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            let (existing_edge, existing_ordinal, _) = &self.entries[entry_index];
+            if *existing_edge == edge && *existing_ordinal == ordinal {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, edge: EdgeId, ordinal: u32, value: T) -> usize {
+        let entry_index = self.entries.len();
+        self.entries.push((edge, ordinal, value));
+        if self.slots.is_empty() {
+            self.rehash(8);
+        } else if self.entries.len() * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (cleanup_site_slot_hash(edge.get(), ordinal) as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some(entry_index);
+        entry_index
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.slots.drain(..).flatten() {
+            let (edge, ordinal, _) = &self.entries[entry_index];
+            let mut slot_index = (cleanup_site_slot_hash(edge.get(), *ordinal) as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn get(&self, entry_index: usize) -> &T {
+        &self.entries[entry_index].2
+    }
+}
+
 pub(super) struct PreparedSiteEffects {
     pub(super) block_slot: Vec<Option<usize>>,
     pub(super) block_op_offsets: Vec<usize>,
     pub(super) release_ops: Vec<PreparedReleaseOp>,
     pub(super) op_effects: Vec<Option<PreparedOperationEffects>>,
     pub(super) term_effects: Vec<Option<PreparedOperationEffects>>,
-    pub(super) cleanup_effects: Vec<((EdgeId, u32), PreparedCleanupEffects)>,
+    cleanup_effects: CleanupEffectTable<PreparedCleanupEffects>,
 }
 
 impl PreparedSiteEffects {
@@ -335,7 +411,7 @@ impl PreparedSiteEffects {
             release_ops,
             op_effects: (0..total_ops).map(|_| None).collect(),
             term_effects: (0..storage.lowered.blocks.len()).map(|_| None).collect(),
-            cleanup_effects: Vec::new(),
+            cleanup_effects: CleanupEffectTable::default(),
         })
     }
 
@@ -448,50 +524,38 @@ impl PreparedSiteEffects {
         ordinal: u32,
         action_idx: usize,
     ) -> Checked<&PreparedCleanupEffects> {
-        let key = (edge, ordinal);
-        let pos = match self
-            .cleanup_effects
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(pos) => pos,
-            Err(pos) => {
-                let concerns = Construct::Edge(edge);
-                let (_, actions) = storage.lowered.blocks[block_idx]
-                    .terminator
-                    .cleanup_rosters()
-                    .nth(edge_pos)
-                    .ok_or_else(|| {
-                        storage.foreign(concerns, "cleanup cohort references missing roster")
-                    })?;
-                let action = &actions[action_idx];
-                let cleaned = storage.stored_at(action.place(), action.path(), concerns)?;
-                let cleaned_region = LoanRegion::Storage(
-                    storage.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
-                );
-                let accesses =
-                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
-                    {
-                        Some(
-                            storage
-                                .cleanup_reference_accesses(references, edge, ordinal, cleanup)?,
-                        )
-                    } else {
-                        None
-                    };
-                self.cleanup_effects.insert(
-                    pos,
-                    (
-                        key,
-                        PreparedCleanupEffects {
-                            cleaned: cleaned_region,
-                            accesses,
-                        },
-                    ),
-                );
-                pos
-            }
+        let entry_index = if let Some(existing) = self.cleanup_effects.lookup_index(edge, ordinal) {
+            existing
+        } else {
+            let concerns = Construct::Edge(edge);
+            let (_, actions) = storage.lowered.blocks[block_idx]
+                .terminator
+                .cleanup_rosters()
+                .nth(edge_pos)
+                .ok_or_else(|| {
+                    storage.foreign(concerns, "cleanup cohort references missing roster")
+                })?;
+            let action = &actions[action_idx];
+            let cleaned = storage.stored_at(action.place(), action.path(), concerns)?;
+            let cleaned_region = LoanRegion::Storage(
+                storage.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
+            );
+            let accesses =
+                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    Some(storage.cleanup_reference_accesses(references, edge, ordinal, cleanup)?)
+                } else {
+                    None
+                };
+            self.cleanup_effects.insert(
+                edge,
+                ordinal,
+                PreparedCleanupEffects {
+                    cleaned: cleaned_region,
+                    accesses,
+                },
+            )
         };
-        Ok(&self.cleanup_effects[pos].1)
+        Ok(self.cleanup_effects.get(entry_index))
     }
 }
 
@@ -552,4 +616,46 @@ pub(super) fn holds(
             .surviving
             .get(at)
             .is_some_and(|names| !names.is_empty())
+}
+
+#[cfg(test)]
+mod site_effects_csr_tests {
+    use super::{CleanupEffectTable, PositionBucketCsr};
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    #[test]
+    fn position_bucket_csr_deduplicates_and_groups_indices_per_position() {
+        let b1 = BlockId::new(1).expect("b1");
+        let b2 = BlockId::new(2).expect("b2");
+        let csr = PositionBucketCsr::build(vec![
+            ((b2, 1), 4),
+            ((b1, 0), 2),
+            ((b2, 1), 1),
+            ((b2, 1), 4),
+            ((b1, 0), 0),
+        ]);
+        assert_eq!(csr.indices_at((b1, 0)), &[0, 2]);
+        assert_eq!(csr.indices_at((b2, 1)), &[1, 4]);
+        assert_eq!(csr.indices_at((b1, 3)), &[]);
+    }
+
+    #[test]
+    fn cleanup_effect_table_inserts_looks_up_and_rehashes_cleanly() {
+        let mut table: CleanupEffectTable<usize> = CleanupEffectTable::default();
+        assert!(table.lookup_index(EdgeId::new(1).expect("e1"), 0).is_none());
+        for raw in 1..=24u64 {
+            let edge = EdgeId::new(raw).expect("edge");
+            let entry_index = table.insert(edge, (raw % 3) as u32, raw as usize * 10);
+            assert_eq!(
+                table.lookup_index(edge, (raw % 3) as u32),
+                Some(entry_index)
+            );
+            assert_eq!(*table.get(entry_index), raw as usize * 10);
+        }
+        assert!(table.slots.len() >= 64);
+        let e5 = EdgeId::new(5).expect("e5");
+        let idx5 = table.lookup_index(e5, 2).expect("edge 5 present");
+        assert_eq!(*table.get(idx5), 50);
+        assert!(table.lookup_index(e5, 0).is_none());
+    }
 }
