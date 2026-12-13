@@ -245,7 +245,7 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
         transition true { true -> capacity(first, end) }
     }
     machine capacity(first: i32, end: i32) {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain(first, end)
             _ -> return 2
         }

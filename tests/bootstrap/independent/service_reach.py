@@ -539,6 +539,21 @@ def rooted_application_cases():
     yield trial('build-hosted-helper', called.replace(selection.replace(b'builder', b'handle'), b''), effect, 'service')
     yield trial('build-unreached-helper', called.replace(b'configure(builder);', b''), effect, 'service')
     yield trial('build-pure-through-helper', called, outcome=42)
+
+    # A deferred Product machine is parsed in its own file when Build calls it.
+    # Preserve the parser's disposition and byte offset through scope restoration.
+    imported = b'use helpers.omg; ' + config[:-1] + b'|helpers|::configure(builder);}'
+    for name, body, code, token in [
+        ('missing-name', b'let : u8 = 3;', 1, b': u8'),
+        ('missing-expression', b'let value: u8 = ;', 2, b';'),
+    ]:
+        helper_source = b'machine configure(builder:@mutable BuildPlan){' + body + b'}'
+        label, packet, _ = trial('build-imported-' + name, imported,
+                                 application_files=[('helpers.omg', helper_source)])
+        size, = struct.unpack_from('<I', packet, 32)
+        position = packet[-size:].index(helper_source) + helper_source.index(token)
+        yield label, packet, b'\0' + struct.pack('<II', code, position)
+
     yield trial('build-recursive-helper', called[:-1] + b'configure(handle);}')
     yield trial('build-wrong-helper-argument', called.replace(b'configure(builder);', b'configure(other);'))
     yield trial('build-duplicate-target', called[:-1] + hosted + b'}')
