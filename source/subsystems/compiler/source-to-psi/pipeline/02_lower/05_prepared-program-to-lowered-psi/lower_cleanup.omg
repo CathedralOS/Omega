@@ -1,0 +1,507 @@
+// Complete branch cleanups on the assembled control flow.
+// Every call must be visible to ownership, effects, progress and publication.
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+
+// The cleanup emitter appends a complete sequence, including erased contract
+// checks. Rotate that sequence in front of the arm's jump. Keep every existing
+// block ID and the forward order of the control flow.
+data Insertion [copy] {
+    jump: u64;
+    first_new: u64;
+    last: u64;
+}
+
+machine relocated(
+    edit: Insertion,
+    index: u64
+) -> u64 {
+    match {
+        index < edit.jump || index > edit.last || edit.last >= |psi|::MAX_INSTS || edit.jump >= edit.first_new || edit.first_new > edit.last -> index,
+        index >= edit.first_new -> edit.jump + (index - edit.first_new),
+        _ -> index + (edit.last + 1 - edit.first_new)
+    }
+}
+
+machine relocated_short(
+    edit: Insertion,
+    index: u16
+) -> u16 {
+    let moved: u64 = relocated(edit, index as u64);
+    match moved <= |psi|::MAX_INSTS {
+        true -> moved as u16,
+        _ -> index
+    }
+}
+
+// Contract ranges are half-open. An end exactly at the jump stays before the
+// insertion, even though the jump itself moves.
+machine relocated_end(
+    edit: Insertion,
+    end: u16
+) -> u16 {
+    transition end > 0 {
+        true -> {
+            let last: u64 = relocated(edit, (end as u64) - 1);
+            match last < |psi|::MAX_INSTS {
+                true -> (last + 1) as u16,
+                _ -> end
+            }
+        },
+        _ -> end
+    }
+}
+
+machine reverse_rows(
+    ir: @mutable |psi|::TerminalMachine,
+    a: u64,
+    b: u64
+)
+    terminates?
+{
+    transition a < b && b < |psi|::MAX_INSTS {
+        true -> {
+            let insts: |psi|::Inst = ir.insts[a];
+            ir.insts[a] = ir.insts[b];
+            ir.insts[b] = insts;
+            let inst_flags: u8 = ir.inst_flags[a];
+            ir.inst_flags[a] = ir.inst_flags[b];
+            ir.inst_flags[b] = inst_flags;
+            let inst_contract: u64 = ir.inst_contract[a];
+            ir.inst_contract[a] = ir.inst_contract[b];
+            ir.inst_contract[b] = inst_contract;
+            let inst_invoke_bit: u8 = ir.inst_invoke_bit[a];
+            ir.inst_invoke_bit[a] = ir.inst_invoke_bit[b];
+            ir.inst_invoke_bit[b] = inst_invoke_bit;
+            let inst_field_idx: u16 = ir.inst_field_idx[a];
+            ir.inst_field_idx[a] = ir.inst_field_idx[b];
+            ir.inst_field_idx[b] = inst_field_idx;
+            let inst_field_valid: u8 = ir.inst_field_valid[a];
+            ir.inst_field_valid[a] = ir.inst_field_valid[b];
+            ir.inst_field_valid[b] = inst_field_valid;
+            let inst_acc_op: u8 = ir.inst_acc_op[a];
+            ir.inst_acc_op[a] = ir.inst_acc_op[b];
+            ir.inst_acc_op[b] = inst_acc_op;
+            let field_borrows: |psi|::FieldBorrow = ir.field_borrows[a];
+            ir.field_borrows[a] = ir.field_borrows[b];
+            ir.field_borrows[b] = field_borrows;
+            let call_ret_expected_elem: u16 = ir.call_ret_expected_elem[a];
+            ir.call_ret_expected_elem[a] = ir.call_ret_expected_elem[b];
+            ir.call_ret_expected_elem[b] = call_ret_expected_elem;
+            reverse_rows(ir, a + 1, b - 1)
+        },
+        _ -> {}
+    }
+}
+
+machine relocate_references(
+    ir: @mutable |psi|::TerminalMachine,
+    edit: Insertion,
+    i: u64
+)
+    terminates?
+{
+    transition i < |psi|::MAX_INSTS && (i <= ir.inst_count || i <= ir.val_count) {
+        true -> {
+            match i > 0 && i <= ir.inst_count {
+                true -> {
+                    ir.field_borrows[i].restored_at = relocated_short(edit, ir.field_borrows[i].restored_at);
+                },
+                _ -> {}
+            };
+            match i > 0 && i <= ir.val_count && i < |psi|::MAX_VALS {
+                true -> {
+                    ir.vals[i].def_inst = relocated(edit, ir.vals[i].def_inst);
+                },
+                _ -> {}
+            };
+            match i > 0 && i <= ir.block_count && i < |psi|::MAX_BLOCKS {
+                true -> {
+                    let block: |psi|::Block = ir.blocks[i];
+                    let first: u64 = match block.first_inst == edit.jump {
+                        true -> edit.jump,
+                        _ -> relocated(edit, block.first_inst)
+                    };
+                    let last: u64 = relocated(edit, block.term_inst);
+                    match first > 0 && last >= first && last < |psi|::MAX_INSTS {
+                        true -> {
+                            ir.blocks[i] = |psi|::Block {
+                                first_inst: first,
+                                term_inst: last,
+                                inst_count: last + 1 - first
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            match i < 16 && i < (ir.crossing_count as u64) {
+                true -> {
+                    ir.crossings[i].inst_id = relocated_short(edit, ir.crossings[i].inst_id);
+                },
+                _ -> {}
+            };
+            match i < 32 && i < (ir.contract_group_count as u64) {
+                true -> {
+                    ir.contract_groups[i].start_inst = relocated_short(edit, ir.contract_groups[i].start_inst);
+                    ir.contract_groups[i].end_inst = relocated_end(edit, ir.contract_groups[i].end_inst);
+                },
+                _ -> {}
+            };
+            match i < 128 && i < (ir.contract_conjunct_count as u64) {
+                true -> {
+                    ir.contract_conjuncts[i].start_inst = relocated_short(edit, ir.contract_conjuncts[i].start_inst);
+                    ir.contract_conjuncts[i].end_inst = relocated_end(edit, ir.contract_conjuncts[i].end_inst);
+                },
+                _ -> {}
+            };
+            relocate_references(ir, edit, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine block_moves_place(
+    ir: @|psi|::TerminalMachine,
+    blk: u64,
+    pid: u64
+) -> bool
+    terminates?
+{
+    transition blk >= 1 && blk <= ir.block_count && blk < |psi|::MAX_BLOCKS {
+        true -> {
+            let fi: u64 = ir.blocks[blk].first_inst;
+            let ic: u64 = ir.blocks[blk].inst_count;
+            let end_k: u64 = match fi <= |psi|::MAX_INSTS && ic <= |psi|::MAX_INSTS - fi {
+                true -> fi + ic,
+                _ -> |psi|::MAX_INSTS
+            };
+            walk(ir, fi, end_k, pid)
+        },
+        _ -> false
+    }
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        k: u64,
+        end_k: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < end_k && k <= ir.inst_count && k < |psi|::MAX_INSTS {
+            true -> step(ir, k, end_k, pid),
+            _ -> false
+        }
+    }
+    machine step(
+        ir: @|psi|::TerminalMachine,
+        k: u64,
+        end_k: u64,
+        pid: u64
+    ) -> bool
+        requires k < |psi|::MAX_INSTS
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[k];
+        let hit: bool = (ir.inst_flags[k] & |psi|::INST_ERASED) == 0 && ins.op == |psi|::OP_MOVE && ins.arg0 == pid && ins.arg1 == |psi|::FIELD_WHOLE;
+        transition hit {
+            true -> true,
+            _ -> walk(ir, k + 1, end_k, pid)
+        }
+    }
+}
+
+machine place_moved_outside(
+    ir: @|psi|::TerminalMachine,
+    b1: u64,
+    b2: u64,
+    pid: u64
+) -> bool
+    terminates?
+{
+    walk(ir, 1, b1, b2, pid)
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        b: u64,
+        b1: u64,
+        b2: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
+            true ->
+                match b != b1 && b != b2 && block_moves_place(ir, b, pid) {
+                    true -> true,
+                    _ -> walk(ir, b + 1, b1, b2, pid)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine block_jump_target(
+    ir: @|psi|::TerminalMachine,
+    blk: u64
+) -> u64
+    terminates?
+{
+    transition blk >= 1 && blk <= ir.block_count && blk < |psi|::MAX_BLOCKS {
+        true -> chk_t(ir, ir.blocks[blk].term_inst),
+        _ -> 0
+    }
+    machine chk_t(
+        ir: @|psi|::TerminalMachine,
+        ti: u64
+    ) -> u64
+        terminates?
+    {
+        transition ti >= 1 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
+            true ->
+                match ir.insts[ti].op == |psi|::OP_JUMP {
+                    true -> ir.insts[ti].arg0,
+                    _ -> 0
+                },
+            _ -> 0
+        }
+    }
+}
+
+// A Boolean match can test the same value again on either edge. Follow
+// only a pure retest of the known value (or its negation). A shared block
+// cannot take a cleanup that belongs to just one of its predecessors.
+machine arm_for_edge(
+    body: @|psi|::TerminalMachine,
+    predecessor: u64,
+    target: u64,
+    subject: u64,
+    truth: bool
+) -> u64
+    terminates?
+{
+    transition target > 0 && target <= body.block_count && target < |psi|::MAX_BLOCKS {
+        true -> {
+            let block: |psi|::Block = body.blocks[target];
+            let first: u64 = block.first_inst;
+            let end: u64 = block.term_inst;
+            transition first > 0 && first <= end && end <= body.inst_count && end < |psi|::MAX_INSTS {
+                true -> {
+                    let term: |psi|::Inst = body.insts[end];
+                    let test: |psi|::Inst = body.insts[first];
+                    let direct: bool = first == end && term.arg0 == subject;
+                    let inverted: bool = end == first + 1 && test.op == |psi|::OP_LOG_NOT && test.arg0 == subject && test.dst > 0 && term.arg0 == test.dst;
+                    let arm: u64 = match {
+                        term.op == |psi|::OP_JUMP -> target,
+                        term.op == |psi|::OP_BRANCH && (direct || inverted) && truth != inverted -> term.arg1,
+                        term.op == |psi|::OP_BRANCH && (direct || inverted) -> term.imm,
+                        _ -> 0
+                    };
+                    match arm > 0 && no_other_incoming_edge(body, target, predecessor, 1) && (arm == target || no_other_incoming_edge(body, arm, target, 1)) {
+                        true -> arm,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine no_other_incoming_edge(
+    body: @|psi|::TerminalMachine,
+    destination: u64,
+    predecessor: u64,
+    block_index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        destination <= 1 || destination > body.block_count || destination >= |psi|::MAX_BLOCKS -> false,
+        block_index > body.block_count -> true,
+        block_index > 0 && block_index < |psi|::MAX_BLOCKS -> {
+            let terminator: u64 = body.blocks[block_index].term_inst;
+            transition terminator > 0 && terminator <= body.inst_count && terminator < |psi|::MAX_INSTS {
+                true -> {
+                    let reaches_destination: bool = enters(body.insts[terminator], destination);
+                    transition reaches_destination && block_index != predecessor {
+                        true -> false,
+                        _ -> no_other_incoming_edge(body, destination, predecessor, block_index + 1)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine enters(
+    terminator: |psi|::Inst,
+    block: u64
+) -> bool {
+    (terminator.op == |psi|::OP_JUMP && terminator.arg0 == block) || (terminator.op == |psi|::OP_BRANCH && (terminator.arg1 == block || terminator.imm == block))
+}
+
+public machine finish_cleanups(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    (prog.has_data_cleanup == 0 && prog.domain_count <= 3) || fix_diamond_arm_drops(src, prog, ir, 1)
+
+    machine fix_diamond_arm_drops(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        b: u64
+    ) -> bool
+        terminates?
+    {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
+            true -> step_dia(src, prog, ir, b),
+            _ -> true
+        }
+    }
+    machine step_dia(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        b: u64
+    ) -> bool
+        requires b < |psi|::MAX_BLOCKS
+        terminates?
+    {
+        let ti: u64 = ir.blocks[b].term_inst;
+        transition ti >= 1 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
+            true -> step_dia_ti(src, prog, ir, b, ti),
+            _ -> fix_diamond_arm_drops(src, prog, ir, b + 1)
+        }
+    }
+    machine step_dia_ti(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        b: u64,
+        ti: u64
+    ) -> bool
+        requires b < |psi|::MAX_BLOCKS, ti < |psi|::MAX_INSTS
+        terminates?
+    {
+        let ins_t: |psi|::Inst = ir.insts[ti];
+        let split: bool = ins_t.op == |psi|::OP_BRANCH && ins_t.arg0 > 0 && ins_t.arg1 != ins_t.imm;
+        let bt: u64 = match split {
+            true -> arm_for_edge(ir, b, ins_t.arg1, ins_t.arg0, true),
+            _ -> 0
+        };
+        let bf: u64 = match split {
+            true -> arm_for_edge(ir, b, ins_t.imm, ins_t.arg0, false),
+            _ -> 0
+        };
+        let jt: u64 = match bt > 0 && bf > 0 && bt != bf {
+            true -> block_jump_target(ir, bt),
+            _ -> 0
+        };
+        let jf: u64 = match bt > 0 && bf > 0 && bt != bf {
+            true -> block_jump_target(ir, bf),
+            _ -> 0
+        };
+        let pc: u64 = ir.place_count;
+        let ok: bool = match jt > 0 && jt == jf {
+            true -> walk_places(src, prog, ir, bt, bf, pc),
+            _ -> true
+        };
+        transition ok {
+            true -> fix_diamond_arm_drops(src, prog, ir, b + 1),
+            _ -> false
+        }
+    }
+    machine walk_places(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        bt: u64,
+        bf: u64,
+        p: u64
+    ) -> bool
+        terminates?
+    {
+        transition p >= 1 && p <= ir.place_count && p < |psi|::MAX_PLACES {
+            true -> step_p(src, prog, ir, bt, bf, p),
+            _ -> true
+        }
+    }
+    machine step_p(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        bt: u64,
+        bf: u64,
+        p: u64
+    ) -> bool
+        requires p >= 1, p < |psi|::MAX_PLACES
+        terminates?
+    {
+        let pl: |psi|::Place = ir.places[p];
+        let cl_did: u64 = match pl.kind == |psi|::PLACE_LOCAL && pl.name_len > 0 {
+            true -> |psi|::type_cleanup_decl(prog, pl.type_id),
+            _ -> 0
+        };
+        let mt: bool = cl_did > 0 && cl_did != ir.decl_id && block_moves_place(ir, bt, p);
+        let mf: bool = cl_did > 0 && cl_did != ir.decl_id && block_moves_place(ir, bf, p);
+        let need: bool = mt != mf && !place_moved_outside(ir, bt, bf, p);
+        let drop_blk: u64 = match mt {
+            true -> bf,
+            _ -> bt
+        };
+        let ok: bool = match need {
+            true -> emit_arm_drop(src, prog, ir, drop_blk, p, pl.type_id, cl_did),
+            _ -> true
+        };
+        transition ok {
+            true -> walk_places(src, prog, ir, bt, bf, p - 1),
+            _ -> false
+        }
+    }
+    machine emit_arm_drop(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        block: u64,
+        place: u64,
+        ty: u16,
+        cleanup: u64
+    ) -> bool
+        terminates?
+    {
+        let jump: u64 = match block > 0 && block <= ir.block_count && block < |psi|::MAX_BLOCKS {
+            true -> ir.blocks[block].term_inst,
+            _ -> 0
+        };
+        let previous: u64 = ir.inst_count;
+        transition jump > 0 && jump <= previous && previous < |psi|::MAX_INSTS && ir.insts[jump].op == |psi|::OP_JUMP {
+            true -> {
+                let position: u64 = ir.insts[jump].src_tok;
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, ty, place, |psi|::FIELD_WHOLE, 0, position, ir);
+                transition |lcst|::cleanup_moved_value(src, prog, value, cleanup, position, ir) && ir.inst_count > previous {
+                    true -> {
+                        let edit: Insertion = Insertion { jump: jump, first_new: previous + 1, last: ir.inst_count };
+                        reverse_rows(ir, jump, previous);
+                        reverse_rows(ir, edit.first_new, edit.last);
+                        reverse_rows(ir, jump, edit.last);
+                        relocate_references(ir, edit, 0);
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}

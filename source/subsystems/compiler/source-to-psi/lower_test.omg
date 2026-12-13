@@ -1120,6 +1120,55 @@ machine lower_neg_immutable_assign(
     require_true(test_lower_neg_immutable_assign(ts, prog, mono, ir));
 }
 
+machine lower_branch_cleanup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let different: @[u8] = "data Token dropped by dispose { value:u64; } machine dispose(t:Token) { let Token {value as _} = move t; } machine relay(t:Token)->Token { t } machine choose(flag:bool)->u64 { let a:Token=Token{value:1}; let b:Token=Token{value:2}; let held:Token=match flag { true->relay(a), false->relay(b) }; held.value }";
+    require_true(|index|::scan_file(different, ts, prog) && lower_plain(different, prog, mono, 4, ts, ir));
+    require_true(arm_cleanups(ir, ir.block_count, 0) == 2 && |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, 0, false).ok);
+    let reversed: @[u8] = "data Token dropped by dispose { value:u64; } machine dispose(t:Token) { let Token {value as _} = move t; } machine relay(t:Token)->Token { t } machine choose(flag:bool)->u64 { let a:Token=Token{value:1}; let b:Token=Token{value:2}; let held:Token=match flag { false->relay(a), true->relay(b) }; held.value }";
+    require_true(|index|::scan_file(reversed, ts, prog) && lower_plain(reversed, prog, mono, 4, ts, ir));
+    require_true(arm_cleanups(ir, ir.block_count, 0) == 2 && |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, 0, false).ok);
+    let wildcard: @[u8] = "data Token dropped by dispose { value:u64; } machine dispose(t:Token) { let Token {value as _} = move t; } machine relay(t:Token)->Token { t } machine choose(flag:bool)->u64 { let a:Token=Token{value:1}; let b:Token=Token{value:2}; let held:Token=match flag { true->relay(a), _->relay(b) }; held.value }";
+    require_true(|index|::scan_file(wildcard, ts, prog) && lower_plain(wildcard, prog, mono, 4, ts, ir));
+    require_true(arm_cleanups(ir, ir.block_count, 0) == 2 && |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, 0, false).ok);
+    let same: @[u8] = "data Token dropped by dispose { value:u64; } machine dispose(t:Token) { let Token {value as _} = move t; } machine relay(t:Token)->Token { t } machine choose(flag:bool)->u64 { let a:Token=Token{value:1}; let b:Token=Token{value:2}; let held:Token=match flag { true->relay(a), false->relay(a) }; held.value }";
+    require_true(|index|::scan_file(same, ts, prog) && lower_plain(same, prog, mono, 4, ts, ir));
+    require_true(arm_cleanups(ir, ir.block_count, 0) == 0 && |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, 0, false).ok);
+
+    // The held result has its own scope-exit cleanup. Count only calls
+    // on edges that transfer control to the join.
+    machine arm_cleanups(
+        ir: @|psi|::TerminalMachine,
+        block: u64,
+        count: u64
+    ) -> u64
+        terminates by block
+    {
+        transition block > 0 && block < |psi|::MAX_BLOCKS {
+            true -> {
+                let end: u64 = ir.blocks[block].term_inst;
+                let call: bool = end > ir.blocks[block].first_inst && end > 1 && end < |psi|::MAX_INSTS && ir.insts[end].op == |psi|::OP_JUMP
+                    && ir.insts[end - 1].op == |psi|::OP_CALL && ir.insts[end - 1].arg0 == 2;
+                let next: u64 = match call && count < |psi|::MAX_BLOCKS {
+                    true -> count + 1,
+                    _ -> count
+                };
+                arm_cleanups(ir, block - 1, next)
+            },
+            _ -> count
+        }
+    }
+}
+
 machine lower_borrowed_assignment(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

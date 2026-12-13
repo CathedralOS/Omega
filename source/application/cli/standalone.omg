@@ -28,7 +28,6 @@ use cli/standalone_build.omg as sa_bld;
 use cli/build_checks.omg as bchk;
 use cli/diagnostics.omg as diag;
 use cli/wasm_emit.omg as we;
-use cli/cleanup_ir.omg as cln_ir;
 
 machine pol_count_sat_matches(
     bsrc: @[u8],
@@ -2760,7 +2759,7 @@ machine optimize_body_with_mask_prov_excl(
         cs,
         |popt|::OPT_ALL_CORE,
         disable_opt_mask
-    ).ok && |cln_ir|::fixup_cleanup_ir(prog, ir)
+    ).ok
 }
 
 machine cli_mark_needed_callees(
@@ -3363,7 +3362,7 @@ public machine cli_publish_loaded_psi(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |cln_ir|::fixup_cleanup_ir(prog, ir);
+        let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
         match ok && !mt.used_unbound_bnd {
             true -> {
                 cli_mark_needed_callees(prog, ir, emitted, needed);
