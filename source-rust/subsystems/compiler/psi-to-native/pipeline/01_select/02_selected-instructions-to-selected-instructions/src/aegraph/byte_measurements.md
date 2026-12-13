@@ -110,6 +110,30 @@ revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
   instruction ID, preserving the owner, inline path, source, target,
   arguments, parameter placements, requirement obligations and effect.
 
+The before and after snapshots alone cannot identify a call during an
+intermediate visit. With the same invocation option, join the following
+records to DAGPASS2 by visit serial and machine within this capture.
+Emission order may vary across threads.
+
+* DAGVISIT1 gives the visit serial, machine, call instruction count and
+  contract count, including visits that bypass region formation.
+* DAGVISITCALL1 and DAGVISITCONTRACT1 use the respective DAGCALL1 and
+  DAGCONTRACT1 fields with a visit serial instead of a stage serial.
+  The call block is a selected block ID. Recover the block ordinal from
+  the roster before comparing a position in DAGBYTES4 or flow2.
+  Match the instruction identity within this visit. Check every call and
+  contract independently before following an argument.
+* For a visit with bindings, DAGPASS2 includes selected call opcodes,
+  integer indexed loads (including signedness, offset and scale where
+  present), and single integer loads from pointers and frame slots.
+  The roster still marks excluded instructions and settlements. These
+  opcodes do not make a memory operation eligible for extraction.
+
+A recorded load width alone does not prove the whole word at the callee.
+Check the extension, the reaching definitions, the ordered argument and
+its placement on every path to the receiving parameter. An absent opcode
+in an earlier capture remains unknown.
+
 This roster covers ordinary selected call contracts and instructions
 with a selected call target. Normalized foreign calls have a different
 contract and are outside this diagnostic.
