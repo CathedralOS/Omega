@@ -61,18 +61,43 @@ public machine digest32_eq(
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates by 32u64 - i
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
+        }
+    }
+}
+
+machine digest32_lt(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    loop_lt(a, b, 0u64)
+
+    machine loop_lt(
+        a: [u8; 32],
+        b: [u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_lt(a, b, byte_index + 1u64),
+                    _ -> a[byte_index] < b[byte_index]
+                },
+            _ -> false
         }
     }
 }
@@ -102,6 +127,72 @@ public machine validate_spilled_reload(
     digest32_eq(expected_manifest, actual_manifest) && digest32_eq(expected_semantic, actual_semantic)
 }
 
+// Mirrors Rust `ComponentLookupRow` sort key `(receiving_boundary, candidate_machine, application_commitment)`.
+machine component_key_lt(
+    left_boundary: u64,
+    left_candidate: u64,
+    left_commitment: [u8; 32],
+    right_boundary: u64,
+    right_candidate: u64,
+    right_commitment: [u8; 32]
+) -> bool {
+    match left_boundary != right_boundary {
+        true -> left_boundary < right_boundary,
+        _ ->
+            match left_candidate != right_candidate {
+                true -> left_candidate < right_candidate,
+                _ -> digest32_lt(left_commitment, right_commitment)
+            }
+    }
+}
+
+machine component_key_eq_call(
+    comp: RuntimeComponentView,
+    call: ComponentCallProvision
+) -> bool {
+    comp.receiving_boundary == call.boundary_id && comp.candidate_machine == call.candidate_machine && digest32_eq(
+        comp.application_commitment,
+        call.application_commitment
+    )
+}
+
+// Checks whether `components` is non-decreasing in `(receiving_boundary, candidate_machine, application_commitment)`.
+public machine components_sorted_by_lookup_key(
+    components: @[RuntimeComponentView]
+) -> bool {
+    transition components.length <= 1u64 {
+        true -> true,
+        _ -> check(components, 1u64)
+    }
+
+    machine check(
+        comps: @[RuntimeComponentView],
+        component_index: u64
+    ) -> bool
+        requires 1u64 <= component_index && component_index <= comps.length
+        terminates by comps.length - component_index
+    {
+        transition component_index < comps.length {
+            true -> {
+                let prev: RuntimeComponentView = comps[component_index - 1u64];
+                let curr: RuntimeComponentView = comps[component_index];
+                match component_key_lt(
+                        curr.receiving_boundary,
+                        curr.candidate_machine,
+                        curr.application_commitment,
+                        prev.receiving_boundary,
+                        prev.candidate_machine,
+                        prev.application_commitment
+                    ) {
+                    true -> false,
+                    _ -> check(comps, component_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
 machine component_matches_call(
     receiver_psi: [u8; 32],
     call: ComponentCallProvision,
@@ -124,22 +215,201 @@ machine contains_index(
     scan(indices, count, target, 0u64)
 
     machine scan(
-        xs: @[u64],
+        values: @[u64],
         len: u64,
-        t: u64,
-        i: u64
+        target_value: u64,
+        entry_index: u64
     ) -> bool
-        requires len <= xs.length
-        requires i <= len
-        terminates by len - i
+        requires len <= values.length
+        requires entry_index <= len
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true ->
-                match xs[i] == t {
+                match values[entry_index] == target_value {
                     true -> true,
-                    _ -> scan(xs, len, t, i + 1u64)
+                    _ -> scan(values, len, target_value, entry_index + 1u64)
                 },
             _ -> false
+        }
+    }
+}
+
+machine find_component_match_linear(
+    receiver_psi: [u8; 32],
+    call: ComponentCallProvision,
+    components: @[RuntimeComponentView]
+) -> SelectIndicesResult {
+    scan(receiver_psi, call, components, 0u64, 0u64, 0u64)
+
+    machine scan(
+        receiver_psi: [u8; 32],
+        call: ComponentCallProvision,
+        comps: @[RuntimeComponentView],
+        component_index: u64,
+        matches: u64,
+        found_index: u64
+    ) -> SelectIndicesResult
+        requires component_index <= comps.length
+        terminates by comps.length - component_index
+    {
+        transition component_index < comps.length {
+            true ->
+                match component_matches_call(receiver_psi, call, comps[component_index]) {
+                    true ->
+                        match matches > 0u64 {
+                            true -> SelectIndicesResult { status: ROSTER_ERR_AMBIGUOUS, count: 0u64 },
+                            _ -> scan(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
+                        },
+                    _ -> scan(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
+                },
+            _ ->
+                match matches == 1u64 {
+                    true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
+                    _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors Rust `component_index` O(log P) `partition_point` lookup over components sorted by
+// `(receiving_boundary, candidate_machine, application_commitment)`.
+machine find_component_match_sorted(
+    receiver_psi: [u8; 32],
+    call: ComponentCallProvision,
+    components: @[RuntimeComponentView]
+) -> SelectIndicesResult {
+    let start: u64 = lower_bound(components, call, 0u64, components.length, components.length);
+    scan_bucket(receiver_psi, call, components, start, 0u64, 0u64)
+
+    machine lower_bound(
+        comps: @[RuntimeComponentView],
+        call: ComponentCallProvision,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi && hi <= comps.length
+        ensures result <= comps.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let comp: RuntimeComponentView = comps[mid];
+                match component_key_lt(
+                        comp.receiving_boundary,
+                        comp.candidate_machine,
+                        comp.application_commitment,
+                        call.boundary_id,
+                        call.candidate_machine,
+                        call.application_commitment
+                    ) {
+                    true -> lower_bound(comps, call, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(comps, call, lo, mid, remaining - 1u64)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine scan_bucket(
+        receiver_psi: [u8; 32],
+        call: ComponentCallProvision,
+        comps: @[RuntimeComponentView],
+        component_index: u64,
+        matches: u64,
+        found_index: u64
+    ) -> SelectIndicesResult
+        requires component_index <= comps.length
+        terminates by comps.length - component_index
+    {
+        transition component_index < comps.length {
+            true -> {
+                let comp: RuntimeComponentView = comps[component_index];
+                match component_key_eq_call(comp, call) {
+                    false ->
+                        match matches == 1u64 {
+                            true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
+                            _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                        },
+                    true ->
+                        match component_matches_call(receiver_psi, call, comp) {
+                            true ->
+                                match matches > 0u64 {
+                                    true -> SelectIndicesResult { status: ROSTER_ERR_AMBIGUOUS, count: 0u64 },
+                                    _ -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
+                                },
+                            _ -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
+                        }
+                }
+            },
+            _ ->
+                match matches == 1u64 {
+                    true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
+                    _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                }
+        }
+    }
+}
+
+machine select_component_indices_core(
+    receiver_psi: [u8; 32],
+    calls: @[ComponentCallProvision],
+    components: @[RuntimeComponentView],
+    components_are_sorted: bool,
+    out_indices: @mutable [u64]
+) -> SelectIndicesResult {
+    match calls.length == 0u64 {
+        true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
+        _ ->
+            match calls.length > out_indices.length {
+                true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
+                _ -> loop_calls(receiver_psi, calls, components, components_are_sorted, out_indices, 0u64, 0u64)
+            }
+    }
+
+    machine loop_calls(
+        receiver_psi: [u8; 32],
+        calls: @[ComponentCallProvision],
+        comps: @[RuntimeComponentView],
+        comps_sorted: bool,
+        out: @mutable [u64],
+        call_index: u64,
+        written: u64
+    ) -> SelectIndicesResult
+        requires call_index <= calls.length
+        requires calls.length <= out.length
+        requires written <= call_index
+        terminates by calls.length - call_index
+    {
+        transition call_index < calls.length {
+            true -> {
+                let match_result: SelectIndicesResult = match comps_sorted {
+                    true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
+                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                };
+                match match_result.status != ROSTER_OK {
+                    true -> SelectIndicesResult { status: match_result.status, count: 0u64 },
+                    _ ->
+                        match match_result.count < comps.length {
+                            false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 },
+                            true ->
+                                match !validate_same_stack(comps[match_result.count], calls[call_index]) {
+                                    true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
+                                    _ ->
+                                        match contains_index(out, written, match_result.count) {
+                                            true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
+                                            _ -> {
+                                                out[written] = match_result.count;
+                                                loop_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64, written + 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> SelectIndicesResult { status: ROSTER_OK, count: written }
         }
     }
 }
@@ -152,74 +422,81 @@ public machine select_component_indices(
     components: @[RuntimeComponentView],
     out_indices: @mutable [u64]
 ) -> SelectIndicesResult {
+    let use_sorted: bool = calls.length > 1u64 && components.length > 4u64 && components_sorted_by_lookup_key(components);
+    select_component_indices_core(receiver_psi, calls, components, use_sorted, out_indices)
+}
+
+// Mirrors `component_indices_into` with caller-supplied generation-stamped `seen_marks`
+// for O(1) duplicate component detection and O(log P) lookup when `components_are_sorted` is true.
+public machine select_component_indices_indexed(
+    receiver_psi: [u8; 32],
+    calls: @[ComponentCallProvision],
+    components: @[RuntimeComponentView],
+    components_are_sorted: bool,
+    seen_marks: @mutable [u32],
+    seen_generation: u32,
+    out_indices: @mutable [u64]
+) -> SelectIndicesResult
+    requires components.length <= seen_marks.length
+    requires seen_generation != 0u32
+{
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
         _ ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> loop_calls(receiver_psi, calls, components, out_indices, 0u64, 0u64)
+                _ -> loop_calls(receiver_psi, calls, components, components_are_sorted, seen_marks, seen_generation, out_indices, 0u64, 0u64)
             }
-    }
-
-    machine find_match(
-        receiver_psi: [u8; 32],
-        call: ComponentCallProvision,
-        comps: @[RuntimeComponentView],
-        j: u64,
-        matches: u64,
-        found_idx: u64
-    ) -> SelectIndicesResult
-        requires j <= comps.length
-        terminates by comps.length - j
-    {
-        transition j < comps.length {
-            true ->
-                match component_matches_call(receiver_psi, call, comps[j]) {
-                    true ->
-                        match matches > 0u64 {
-                            true -> SelectIndicesResult { status: ROSTER_ERR_AMBIGUOUS, count: 0u64 },
-                            _ -> find_match(receiver_psi, call, comps, j + 1u64, 1u64, j)
-                        },
-                    _ -> find_match(receiver_psi, call, comps, j + 1u64, matches, found_idx)
-                },
-            _ ->
-                match matches == 1u64 {
-                    true -> SelectIndicesResult { status: ROSTER_OK, count: found_idx },
-                    _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
-                }
-        }
     }
 
     machine loop_calls(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
+        comps_sorted: bool,
+        marks: @mutable [u32],
+        mark_generation: u32,
         out: @mutable [u64],
-        i: u64,
+        call_index: u64,
         written: u64
     ) -> SelectIndicesResult
-        requires i <= calls.length
+        requires call_index <= calls.length
         requires calls.length <= out.length
-        requires written <= i
-        terminates by calls.length - i
+        requires comps.length <= marks.length
+        requires written <= call_index
+        terminates by calls.length - call_index
     {
-        transition i < calls.length {
+        transition call_index < calls.length {
             true -> {
-                let m: SelectIndicesResult = find_match(receiver_psi, calls[i], comps, 0u64, 0u64, 0u64);
-                match m.status != ROSTER_OK {
-                    true -> SelectIndicesResult { status: m.status, count: 0u64 },
+                let match_result: SelectIndicesResult = match comps_sorted {
+                    true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
+                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                };
+                match match_result.status != ROSTER_OK {
+                    true -> SelectIndicesResult { status: match_result.status, count: 0u64 },
                     _ ->
-                        match m.count < comps.length {
+                        match match_result.count < comps.length {
                             false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 },
                             true ->
-                                match !validate_same_stack(comps[m.count], calls[i]) {
+                                match !validate_same_stack(comps[match_result.count], calls[call_index]) {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
                                     _ ->
-                                        match contains_index(out, written, m.count) {
+                                        match marks[match_result.count] == mark_generation {
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
                                             _ -> {
-                                                out[written] = m.count;
-                                                loop_calls(receiver_psi, calls, comps, out, i + 1u64, written + 1u64)
+                                                marks[match_result.count] = mark_generation;
+                                                out[written] = match_result.count;
+                                                loop_calls(
+                                                    receiver_psi,
+                                                    calls,
+                                                    comps,
+                                                    comps_sorted,
+                                                    marks,
+                                                    mark_generation,
+                                                    out,
+                                                    call_index + 1u64,
+                                                    written + 1u64
+                                                )
                                             }
                                         }
                                 }
@@ -246,7 +523,8 @@ public machine validate_component_roster(
     requires components.length <= states.length
     requires stack_idx.length == stack_ret.length
 {
-    let root_sel: SelectIndicesResult = select_component_indices(root_psi, root_calls, components, children_scratch);
+    let comps_sorted: bool = components.length > 4u64 && components_sorted_by_lookup_key(components);
+    let root_sel: SelectIndicesResult = select_component_indices_core(root_psi, root_calls, components, comps_sorted, children_scratch);
     match root_sel.status != ROSTER_OK {
         true -> root_sel.status,
         _ ->
@@ -263,6 +541,7 @@ public machine validate_component_roster(
                                 true -> {
                                     let dfs_err: u8 = dfs(
                                         components,
+                                        comps_sorted,
                                         component_calls,
                                         states,
                                         stack_idx,
@@ -287,18 +566,18 @@ public machine validate_component_roster(
     }
 
     machine clear_states(
-        st: @mutable [u8],
+        visit_states: @mutable [u8],
         len: u64,
-        i: u64
+        state_index: u64
     )
-        requires len <= st.length
-        requires i <= len
-        terminates by len - i
+        requires len <= visit_states.length
+        requires state_index <= len
+        terminates by len - state_index
     {
-        transition i < len {
+        transition state_index < len {
             true -> {
-                st[i] = STATE_UNVISITED;
-                clear_states(st, len, i + 1u64)
+                visit_states[state_index] = STATE_UNVISITED;
+                clear_states(visit_states, len, state_index + 1u64)
             },
             _ -> done()
         }
@@ -307,88 +586,109 @@ public machine validate_component_roster(
     machine push_children(
         children: @[u64],
         count: u64,
-        s_idx: @mutable [u64],
-        s_ret: @mutable [bool],
-        sp: u64,
-        i: u64
+        stack_indices: @mutable [u64],
+        stack_returns: @mutable [bool],
+        stack_depth: u64,
+        child_index: u64
     ) -> u64
         requires count <= children.length
-        requires s_idx.length == s_ret.length
-        requires i <= count
-        requires sp <= s_idx.length
-        terminates by count - i
+        requires stack_indices.length == stack_returns.length
+        requires child_index <= count
+        requires stack_depth <= stack_indices.length
+        terminates by count - child_index
     {
-        transition i < count {
+        transition child_index < count {
             true ->
-                match sp < s_idx.length {
+                match stack_depth < stack_indices.length {
                     true -> {
-                        s_idx[sp] = children[i];
-                        s_ret[sp] = false;
-                        push_children(children, count, s_idx, s_ret, sp + 1u64, i + 1u64)
+                        stack_indices[stack_depth] = children[child_index];
+                        stack_returns[stack_depth] = false;
+                        push_children(children, count, stack_indices, stack_returns, stack_depth + 1u64, child_index + 1u64)
                     },
-                    _ -> sp
+                    _ -> stack_depth
                 },
-            _ -> sp
+            _ -> stack_depth
         }
     }
 
     machine dfs(
         comps: @[RuntimeComponentView],
+        comps_sorted: bool,
         all_calls: @[ComponentCallProvision],
-        st: @mutable [u8],
-        s_idx: @mutable [u64],
-        s_ret: @mutable [bool],
+        visit_states: @mutable [u8],
+        stack_indices: @mutable [u64],
+        stack_returns: @mutable [bool],
         scratch: @mutable [u64],
-        sp: u64,
-        rem_unvisited: u64
+        stack_depth: u64,
+        remaining_unvisited: u64
     ) -> u8
-        requires comps.length <= st.length
-        requires s_idx.length == s_ret.length
-        requires sp <= s_idx.length
-        requires s_idx.length <= 1048576u64
-        requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + sp
+        requires comps.length <= visit_states.length
+        requires stack_indices.length == stack_returns.length
+        requires stack_depth <= stack_indices.length
+        requires stack_indices.length <= 1048576u64
+        requires remaining_unvisited <= 1048576u64
+        terminates by 1048577u64 * remaining_unvisited + stack_depth
     {
-        transition sp > 0u64 {
+        transition stack_depth > 0u64 {
             true -> {
-                let top: u64 = sp - 1u64;
-                let idx: u64 = s_idx[top];
-                let returning: bool = s_ret[top];
-                match idx >= comps.length || idx >= st.length {
+                let top: u64 = stack_depth - 1u64;
+                let component_index: u64 = stack_indices[top];
+                let returning: bool = stack_returns[top];
+                match component_index >= comps.length || component_index >= visit_states.length {
                     true -> ROSTER_ERR_NOT_COVERED,
                     _ ->
                         match returning {
                             true -> {
-                                st[idx] = STATE_CHECKED;
-                                dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, rem_unvisited)
+                                visit_states[component_index] = STATE_CHECKED;
+                                dfs(comps, comps_sorted, all_calls, visit_states, stack_indices, stack_returns, scratch, top, remaining_unvisited)
                             },
                             _ ->
-                                match st[idx] {
-                                    2u8 -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, rem_unvisited),
+                                match visit_states[component_index] {
+                                    2u8 -> dfs(comps, comps_sorted, all_calls, visit_states, stack_indices, stack_returns, scratch, top, remaining_unvisited),
                                     1u8 -> ROSTER_ERR_CYCLIC,
                                     _ -> {
-                                        st[idx] = STATE_ACTIVE;
-                                        let c: RuntimeComponentView = comps[idx];
-                                        match c.calls_start <= all_calls.length && c.calls_len <= all_calls.length - c.calls_start && c.calls_start <= U64_MAX - c.calls_len {
+                                        visit_states[component_index] = STATE_ACTIVE;
+                                        let component: RuntimeComponentView = comps[component_index];
+                                        match component.calls_start <= all_calls.length && component.calls_len <= all_calls.length - component.calls_start
+                                                && component.calls_start <= U64_MAX - component.calls_len {
                                             false -> ROSTER_ERR_NOT_COVERED,
                                             true -> {
-                                                let sel: SelectIndicesResult = select_component_indices(
-                                                    c.provider_psi,
-                                                    @all_calls[c.calls_start..c.calls_start + c.calls_len],
+                                                let sel: SelectIndicesResult = select_component_indices_core(
+                                                    component.provider_psi,
+                                                    @all_calls[component.calls_start..component.calls_start + component.calls_len],
                                                     comps,
+                                                    comps_sorted,
                                                     scratch
                                                 );
                                                 match sel.status != ROSTER_OK {
                                                     true -> sel.status,
                                                     _ ->
-                                                        match sel.count > scratch.length || top >= s_idx.length || sel.count >(s_idx.length - top) - 1u64 {
+                                                        match sel.count > scratch.length || top >= stack_indices.length || sel.count >(stack_indices.length - top) - 1u64 {
                                                             true -> ROSTER_ERR_SCRATCH_SMALL,
                                                             _ -> {
-                                                                s_idx[top] = idx;
-                                                                s_ret[top] = true;
-                                                                let next_sp: u64 = push_children(scratch, sel.count, s_idx, s_ret, top + 1u64, 0u64);
-                                                                match next_sp <= s_idx.length && rem_unvisited > 0u64 && (1048577u64 * (rem_unvisited - 1u64) + next_sp) < (1048577u64 * rem_unvisited + sp) {
-                                                                    true -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, next_sp, rem_unvisited - 1u64),
+                                                                stack_indices[top] = component_index;
+                                                                stack_returns[top] = true;
+                                                                let next_depth: u64 = push_children(
+                                                                    scratch,
+                                                                    sel.count,
+                                                                    stack_indices,
+                                                                    stack_returns,
+                                                                    top + 1u64,
+                                                                    0u64
+                                                                );
+                                                                match next_depth <= stack_indices.length && remaining_unvisited > 0u64 && (1048577u64 * (remaining_unvisited - 1u64) + next_depth) < (1048577u64 * remaining_unvisited + stack_depth) {
+                                                                    true ->
+                                                                        dfs(
+                                                                            comps,
+                                                                            comps_sorted,
+                                                                            all_calls,
+                                                                            visit_states,
+                                                                            stack_indices,
+                                                                            stack_returns,
+                                                                            scratch,
+                                                                            next_depth,
+                                                                            remaining_unvisited - 1u64
+                                                                        ),
                                                                     _ -> ROSTER_ERR_SCRATCH_SMALL
                                                                 }
                                                             }
@@ -406,18 +706,18 @@ public machine validate_component_roster(
     }
 
     machine all_checked(
-        st: @[u8],
+        visit_states: @[u8],
         len: u64,
-        i: u64
+        state_index: u64
     ) -> bool
-        requires len <= st.length
-        requires i <= len
-        terminates by len - i
+        requires len <= visit_states.length
+        requires state_index <= len
+        terminates by len - state_index
     {
-        transition i < len {
+        transition state_index < len {
             true ->
-                match st[i] == STATE_CHECKED {
-                    true -> all_checked(st, len, i + 1u64),
+                match visit_states[state_index] == STATE_CHECKED {
+                    true -> all_checked(visit_states, len, state_index + 1u64),
                     _ -> false
                 },
             _ -> true
