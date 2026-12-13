@@ -2262,7 +2262,7 @@ public data StreamDeclSummary [copy] {
     kind: u8; // DECL_* kind.
     flags: u8; // FLAG_* bitmask.
     copy_kind: u8; // COPY_* multiplicity (or cross-batch ret summary flags/ge_mask for DECL_MACHINE).
-    param_count: u8; // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
+    trait_parameter_count: u8; // Non-lifetime generic parameters of a trait or boundary.
     ret_valid: u8; // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
     ret_le_mask: u8; // Bitmask of params where result <= param_k.
 }

@@ -1475,10 +1475,10 @@ public machine canon_hash_decl_param_types(
         k: u64,
         h: u64
     ) -> u64
-        requires k <= 255
-        terminates by 2 * (255 - k) + 1
+        requires k <= |ptab|::MAX_PARAMS
+        terminates by 2 * (|ptab|::MAX_PARAMS - k) + 1
     {
-        transition k < pc && k < 255 && fp <= |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS {
+        transition k < pc && k < |ptab|::MAX_PARAMS && fp <= |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS {
             true -> step(src, prog, fp, pc, fid, cur_pkg, cur_fhash, t_gps, t_gcnt, op_gps, op_gcnt, k, fp + k, h),
             _ -> h
         }
@@ -1499,8 +1499,8 @@ public machine canon_hash_decl_param_types(
         pslot: u64,
         h: u64
     ) -> u64
-        requires k < 255, pslot < |ptab|::MAX_PARAMS
-        terminates by 2 * (255 - k)
+        requires k < |ptab|::MAX_PARAMS, pslot < |ptab|::MAX_PARAMS
+        terminates by 2 * (|ptab|::MAX_PARAMS - k)
     {
         let pr: |ptab|::Param = prog.params[pslot];
         let h1: u64 = canon_hash_type_span_extend(src, prog, fid, cur_pkg, cur_fhash, pr.type_start, pr.type_len, t_gps, t_gcnt, op_gps, op_gcnt, h);
@@ -1745,10 +1745,10 @@ machine canon_emit_decl_param_types(
         k: u64,
         sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
-        requires k <= 255
-        terminates by 2 * (255 - k) + 1
+        requires k <= |ptab|::MAX_PARAMS
+        terminates by 2 * (|ptab|::MAX_PARAMS - k) + 1
     {
-        transition k < pc && k < 255 && fp <= |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS {
+        transition k < pc && k < |ptab|::MAX_PARAMS && fp <= |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS {
             true -> step(src, prog, fp, pc, fid, cur_pkg, cur_fhash, t_gps, t_gcnt, op_gps, op_gcnt, k, fp + k, sidx),
             _ -> true
         }
@@ -1782,14 +1782,66 @@ machine canon_emit_decl_param_types(
         pslot: u64,
         sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
-        requires k < 255, pslot < |ptab|::MAX_PARAMS
-        terminates by 2 * (255 - k)
+        requires k < |ptab|::MAX_PARAMS, pslot < |ptab|::MAX_PARAMS
+        terminates by 2 * (|ptab|::MAX_PARAMS - k)
     {
         let pr: |ptab|::Param = prog.params[pslot];
         let ok: bool = canon_emit_type_span(src, prog, fid, cur_pkg, cur_fhash, pr.type_start, pr.type_len, t_gps, t_gcnt, op_gps, op_gcnt, sidx)
             && push_comma(sidx);
         transition ok {
             true -> walk(src, prog, fp, pc, fid, cur_pkg, cur_fhash, t_gps, t_gcnt, op_gps, op_gcnt, k + 1, sidx),
+            _ -> false
+        }
+    }
+}
+
+// Restore the whole range before exposing the first parameter to the caller.
+// Stream rows are zero based. Program parameters reserve row zero.
+public machine restore_stream_parameters(
+    program: @mutable |pops|::ProgramArena,
+    declarations: @|pops|::StreamDeclIndex,
+    start: u64,
+    count: u64,
+    position: u64
+) -> u64 {
+    let base: u64 = program.param_count;
+    transition {
+        count == 0 -> 0,
+        start <= declarations.param_ty_count && count <= declarations.param_ty_count - start && declarations.param_ty_count <= |ptab|::MAX_STREAM_PARAMS
+                && base < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && base + count < |ptab|::MAX_PARAMS && copy_parameters(program, declarations, start, base + 1, count, 0) -> {
+            program.param_count = base + count;
+            base + 1
+        },
+        _ -> {
+            _ = |pops|::fail_program(program, position);
+            0
+        }
+    }
+    machine copy_parameters(
+        program: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        start: u64,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> true,
+            start < |ptab|::MAX_STREAM_PARAMS && offset < |ptab|::MAX_STREAM_PARAMS && start + offset < |ptab|::MAX_STREAM_PARAMS && first < |ptab|::MAX_PARAMS && offset < count && offset < |ptab|::MAX_PARAMS && first + offset < |ptab|::MAX_PARAMS -> {
+                program.params[first + offset] = |ptab|::Param {
+                    type_id: declarations.param_tys[start + offset],
+                    lifetime_id: 0,
+                    name_start: 0,
+                    name_len: 0,
+                    type_start: 0,
+                    type_len: 0
+                };
+                program.param_flags[first + offset] = declarations.param_flags[start + offset];
+                copy_parameters(program, declarations, start, first, count, offset + 1)
+            },
             _ -> false
         }
     }
@@ -1925,7 +1977,7 @@ public machine stream_decl_record_batch(
                 kind: |ptab|::DECL_DOMAIN,
                 flags: d.flags,
                 copy_kind: 0,
-                param_count: 0,
+                trait_parameter_count: 0,
                 ret_valid: 0,
                 ret_le_mask: 0
             };
@@ -2607,8 +2659,8 @@ public machine stream_decl_record_batch(
                 true -> sidx.param_ty_count,
                 _ -> 0
             };
-            let _ps_cnt: u16 = match to.is_boundary != 0 && sd.param_count > 0 {
-                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, 0, 0),
+            let recorded_parameters: u16 = match to.is_boundary != 0 && sd.param_count > 0 {
+                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx),
                 _ -> 0
             };
             let b_r_data_h: u64 = match to.is_boundary != 0 && sd.ret_type_len > 0 {
@@ -2643,17 +2695,13 @@ public machine stream_decl_record_batch(
                 true -> (pstart_op as u32),
                 _ -> 0
             };
-            let b_pcnt_u32: u32 = match sd.param_count <= 65535 {
-                true -> (sd.param_count as u32),
-                _ -> 65535
-            };
             match to.is_boundary != 0 && fslot + 2 < 16384 {
                 true -> {
                     sidx.fields[fslot + 2] = |ptab|::StreamFieldSummary {
                         name_hash: b_r_data_h,
                         elem_name_hash: b_r_dom_h,
                         byte_offset: b_pstart_u32,
-                        array_len: b_pcnt_u32,
+                        array_len: recorded_parameters as u32,
                         elem_stride: b_rnone,
                         type_id: (((b_eff_fl as u16) << 8) | (b_cr_m as u16)),
                         elem_type_id: 3
@@ -2668,56 +2716,52 @@ public machine stream_decl_record_batch(
     }
     machine record_mach_params(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
-        fp: u64,
-        pc: u64,
-        sidx: @mutable |pops|::StreamDeclIndex,
-        k: u64,
-        acc: u16
-    ) -> u16
-        requires k <= 64
-        terminates by 2 * (64 - k) + 1
-    {
-        transition {
-            k < pc && k < 64 && fp < |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS && sidx.param_ty_count < 32768 ->
-                step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
-            k < pc && k < 64 && fp < |ptab|::MAX_PARAMS && fp + k < |ptab|::MAX_PARAMS -> {
-                note_overflow(sidx);
-                acc
+        program: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        declarations: @mutable |pops|::StreamDeclIndex
+    ) -> u16 {
+        let start: u64 = declarations.param_ty_count;
+        transition first > 0 && first <= program.param_count && count <= program.param_count - (first - 1) && program.param_count < |ptab|::MAX_PARAMS
+                && start <= |ptab|::MAX_STREAM_PARAMS && count < |ptab|::MAX_PARAMS && start + count <= |ptab|::MAX_STREAM_PARAMS
+                && copy_parameters(src, program, first, declarations, start, count, 0) {
+            true -> {
+                declarations.param_ty_count = start + count;
+                count as u16
             },
-            _ -> acc
+            _ -> {
+                note_overflow(declarations);
+                0
+            }
         }
-        machine step_p(
+        machine copy_parameters(
             src: @[u8],
-            prog: @|pops|::ProgramArena,
-            fp: u64,
-            pc: u64,
-            sidx: @mutable |pops|::StreamDeclIndex,
-            k: u64,
-            pslot: u64,
-            acc: u16
-        ) -> u16
-            requires k < 64, pslot < |ptab|::MAX_PARAMS, sidx.param_ty_count < 32768
-            terminates by 2 * (64 - k)
+            program: @|pops|::ProgramArena,
+            first: u64,
+            declarations: @mutable |pops|::StreamDeclIndex,
+            start: u64,
+            count: u64,
+            offset: u64
+        ) -> bool
+            requires offset <= count
+            terminates by count - offset
         {
-            let p: |ptab|::Param = prog.params[pslot];
-            let pty_raw: u16 = match p.type_id > 0 && p.type_id < 100 {
-                true -> p.type_id,
-                _ -> |ptab|::resolve_stream_scalar_ty(src, p.type_start, p.type_len)
-            };
-            let pty: u16 = match pty_raw == 0 && p.type_len > 0 {
-                true -> 100,
-                _ -> pty_raw
-            };
-            let pidx: u64 = sidx.param_ty_count;
-            sidx.param_tys[pidx] = pty;
-            sidx.param_ty_count = pidx + 1;
-            let nacc: u16 = match acc < 65535 {
-                true -> acc + 1,
-                _ -> acc
-            };
             transition {
-                _ -> record_mach_params(src, prog, fp, pc, sidx, k + 1, nacc)
+                offset == count -> true,
+                first < |ptab|::MAX_PARAMS && offset < count && offset < |ptab|::MAX_PARAMS && first + offset < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS && offset < |ptab|::MAX_STREAM_PARAMS && start + offset < |ptab|::MAX_STREAM_PARAMS -> {
+                    let parameter: |ptab|::Param = program.params[first + offset];
+                    let scalar: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
+                        true -> parameter.type_id,
+                        _ -> |ptab|::resolve_stream_scalar_ty(src, parameter.type_start, parameter.type_len)
+                    };
+                    declarations.param_tys[start + offset] = match scalar == 0 && parameter.type_len > 0 {
+                        true -> 100,
+                        _ -> scalar
+                    };
+                    declarations.param_flags[start + offset] = program.param_flags[first + offset];
+                    copy_parameters(src, program, first, declarations, start, count, offset + 1)
+                },
+                _ -> false
             }
         }
     }
@@ -3004,23 +3048,15 @@ public machine stream_decl_record_batch(
                             true -> record_trait_ops(src, prog, d.first_member, d.member_count, pkg_id, fhash, @t_gps, t_gcnt, is_gen_trait, sidx, 0, 0),
                             _ ->
                                 match is_mach {
-                                    true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx, 0, 0),
+                                    true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx),
                                     _ -> 0
                                 }
                         }
                 }
         };
-        let ar_raw: u64 = match is_trait_decl {
-            true -> t_gcnt,
-            _ ->
-                match d.kind == |ptab|::DECL_DATA {
-                    true -> d.member_count,
-                    _ -> d.param_count
-                }
-        };
-        let ar: u8 = match ar_raw <= 255 {
-            true -> (ar_raw as u8),
-            _ -> 255
+        let trait_parameter_count: u8 = match is_trait_decl && t_gcnt <= 16 {
+            true -> t_gcnt as u8,
+            _ -> 0
         };
         let rv_trait: u8 = match is_trait_decl {
             true ->
@@ -3061,7 +3097,7 @@ public machine stream_decl_record_batch(
             kind: d.kind,
             flags: d.flags,
             copy_kind: d.copy_kind,
-            param_count: ar,
+            trait_parameter_count: trait_parameter_count,
             ret_valid: match is_trait_decl {
                 true -> rv_trait,
                 _ -> d_gpc
