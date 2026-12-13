@@ -257,7 +257,7 @@ pub struct SymbolTableBuilder {
     `reference_source` select the same-spelled declaration authored in
     `declaration_source`; every other source retains ordinary lookup.
 */
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct SourceScopedTopLevelBinding {
     reference_source: SourceId,
     declaration_source: SourceId,
@@ -266,7 +266,7 @@ pub struct SourceScopedTopLevelBinding {
     dependency: Option<(Arc<str>, PackageKeyIdentity)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 enum BindingTarget {
     Declaration(Arc<str>),
     PreludeModule(Arc<str>),
@@ -274,7 +274,7 @@ enum BindingTarget {
     ProductFileAlias(Arc<str>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 enum BindingProducer {
     Loader,
     AuthoredFile {
