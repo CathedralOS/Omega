@@ -17,6 +17,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use driver/x64_test_fixture.omg as x64_fixture;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_threading.omg as threading;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use driver/arm64_test_fixture.omg as arm64_fixture;
@@ -2028,16 +2029,61 @@ machine x86_fallthrough_selection(
     require_true(middle >= 11 && middle <= 65530 && out.block_offsets[3] == middle + 5 && out.bytes[middle - 5] == 233 && out.bytes[middle] == 233);
     require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |lp|::read_u32_le(@out.bytes[..], middle - 4) == 0
         && |lp|::read_u32_le(@out.bytes[..], middle + 1) == 0);
+    // Threading alone redirects the false edge through block 2 to block 3.
+    prog.x86_thread_branches = true;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    require_true(middle >= 11 && middle <= 65530 && out.block_offsets[2] == middle && out.block_offsets[3] == middle + 5);
+    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |lp|::read_u32_le(@out.bytes[..], middle - 4) == 5);
     prog.x86_elide_fallthrough = true;
     |arena|::reset_program_keep_deps(prog);
-    require_true(prog.x86_elide_fallthrough);
+    require_true(prog.x86_elide_fallthrough && prog.x86_thread_branches);
     prog.decls[1].kind = |arena|::DECL_MACHINE;
     |obuf|::reset_output(out);
     require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
     require_true(middle >= 5 && out.block_offsets[2] == middle - 5 && out.block_offsets[3] == out.block_offsets[2]);
     require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 0);
     |arena|::reset_program(prog);
-    require_true(!prog.x86_elide_fallthrough);
+    require_true(!prog.x86_elide_fallthrough && !prog.x86_thread_branches);
+}
+
+machine x86_threading_fixups(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |obuf|::reset_output(out);
+    // The earlier function's jump must retain its original destination.
+    require_true(|xops|::emit_jump(out, 2));
+    let first: u64 = out.fixup_count;
+    out.block_offsets[1] = out.len;
+    require_true(|xops|::emit_jump(out, 2));
+    out.block_offsets[2] = out.len;
+    require_true(|xops|::emit_jump(out, 3));
+    out.block_offsets[3] = out.len;
+    require_true(|xops|::emit_jump(out, 4));
+    // A real instruction before the jump makes block 4 a destination.
+    out.block_offsets[4] = out.len;
+    require_true(|xops|::push_u8(out, 144) && |xops|::emit_jump(out, 5));
+    out.block_offsets[5] = out.len;
+    require_true(|xops|::emit_jump(out, 6));
+    out.block_offsets[6] = out.len;
+    require_true(|xops|::emit_jump(out, 5));
+    out.block_offsets[7] = out.len;
+    require_true(|xops|::emit_jump(out, 2));
+    out.fixups[7].kind = |obuf|::FIXUP_CALL;
+    out.block_offsets[8] = out.len;
+    require_true(|xops|::emit_jump(out, 7));
+    require_true(|threading|::redirect_branches(out, first, 8));
+    require_true(out.fixups[0].target_id == 2 && out.fixups[1].target_id == 4 && out.fixups[2].target_id == 4);
+    require_true(out.fixups[4].target_id == 5 && out.fixups[5].target_id == 6 && out.fixups[6].target_id == 5);
+    require_true(out.fixups[7].target_id == 2 && out.fixups[8].target_id == 7);
+    out.fixups[8].target_id = 9;
+    require_true(!|threading|::redirect_branches(out, first, 8));
 }
 
 machine high_block_targets(
