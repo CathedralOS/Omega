@@ -377,8 +377,20 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary_right_add(row: OmegaBinaryExpressionSyntax, op: OmegaBinaryExpressionSyntax, strict: i32) {
         let left_slot: i32 = self.unsigned_formal(source, state_index, 0, row.left, 1);
         transition left_slot >= 0 {
-            true -> binary_right_add_side(row, left_slot, op.left, op.right, strict, 1)
+            true -> binary_right_add_double(row, left_slot, op, strict)
             _ -> return self.decode_sum_bound(source, state_index, row)
+        }
+    }
+    machine binary_right_add_double(row: OmegaBinaryExpressionSyntax, left_slot: i32,
+        op: OmegaBinaryExpressionSyntax, strict: i32) {
+        let a_slot: i32 = self.unsigned_formal(source, state_index, 0, op.left, 1);
+        let b_slot: i32 = self.unsigned_formal(source, state_index, 0, op.right, 1);
+        let pkind: i32 = self.parameter_types[left_slot];
+        transition (strict == 0) && (a_slot >= 0) && (a_slot == b_slot) &&
+            (a_slot != left_slot) && (self.parameter_types[a_slot] == pkind) &&
+            ((pkind == 32) || (pkind == 64)) {
+            true -> retain_order(left_slot, 0, a_slot, 0, -1, OmegaEntryBoundKind::ScaledOrder(2))
+            _ -> binary_right_add_side(row, left_slot, op.left, op.right, strict, 1)
         }
     }
     machine binary_right_add_side(row: OmegaBinaryExpressionSyntax, left_slot: i32,
@@ -422,7 +434,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             (self.parameter_types[right_slot] == pkind) &&
             ((pkind == 32) || (pkind == 64)) &&
             (self.resolve_exit_const_word(source, state_index, const_expr, pkind) == 1) &&
-            (self.literal_high == 0) && (self.literal_value >= 1) && (self.literal_value <= 65535) {
+            (self.literal_high == 0) && (self.literal_value >= 1) && (self.literal_value <= 1048576) {
             true -> binary_right_mul_retain(left_slot, right_slot, self.literal_value)
             _ -> binary_right_mul_retry(row, left_slot, param_expr, const_expr, retry)
         }
@@ -1462,9 +1474,11 @@ machine OmegaScalarCompiler::entry_order_ceiling(
         }
     }
     machine endpoint(index: i32, bound: OmegaEntryBound) {
-        transition (bound.root == order.right) && (bound.offset == order.right_offset) &&
-            (bound.field == order.right_field) && (bound.maximum >= 0) &&
-            (bound.maximum - strict <= maximum) {
+        transition (((bound.root == order.right) && (bound.offset == order.right_offset) &&
+                (bound.field == order.right_field)) ||
+            ((order.right_field < 0) &&
+                (self.entry_order_path(state_index, order.right, order.right_offset, bound.root, bound.offset, bound.field, 0) == 1))) &&
+            (bound.maximum >= 0) && (bound.maximum - strict <= maximum) {
             true -> return 1
             _ -> next(index + 1)
         }
@@ -1767,8 +1781,14 @@ machine OmegaScalarCompiler::prove_scaled_order(
     }
     machine step_check(r_base: i32) {
         transition self.order_shift(right_arg, r_base) == 1 {
-            true -> left_sum(r_base, self.immutable_value_source(left_arg))
+            true -> step_left(r_base)
             _ -> return 0
+        }
+    }
+    machine step_left(r_base: i32) {
+        transition self.entry_scaled_order_holds(source, state_index, before, left_arg, r_base, scale) == 1 {
+            true -> return 1
+            _ -> left_sum(r_base, self.immutable_value_source(left_arg))
         }
     }
     machine left_sum(r_base: i32, lval: i32) {
@@ -1776,6 +1796,26 @@ machine OmegaScalarCompiler::prove_scaled_order(
             OmegaCheckedValueKind::ExactAddition -> add_check(r_base, self.parser.binary_expressions[self.value_payloads[lval]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_check(r_base, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_check(r_base, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_left(self.parser.expressions[lval])
+            _ -> return 0
+        }
+    }
+    machine match_left(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            (self.prove_scaled_order(source, state_index, before, row.payload1, right_arg, scale, guard, truth) == 1) {
+            true -> match_left_next(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine match_left_next(idx: i32) {
+        transition idx >= 0 {
+            true -> match_left_arm(self.parser.match_arms[idx])
+            _ -> return 1
+        }
+    }
+    machine match_left_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_scaled_order(source, state_index, before, choice.value, right_arg, scale, guard, truth) {
+            1 -> match_left_next(choice.next_arm)
             _ -> return 0
         }
     }

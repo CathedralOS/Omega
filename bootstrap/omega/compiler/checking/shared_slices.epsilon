@@ -1226,8 +1226,13 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition needed <= 1 {
             true -> ordered(a, b, self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, b, 1, 1), needed > 0)
-            _ -> return 0
+            _ -> unshifted()
         }
+    }
+    machine unshifted() {
+        return ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, left, right, strict), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, left, right, strict)) == 1) ||
+            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1);
     }
     machine ordered(a: i32, b: i32, left_cell: i32, right_cell: i32, need_strict: i32) {
         let a_slot: i32 = self.checked_slice_length_slot(a);
@@ -1537,8 +1542,9 @@ machine OmegaScalarCompiler::derived_scalar_order(
             OmegaCheckedValueKind::Call -> right_call(rhs, self.value_payloads[rhs],
                 self.parser.call_expressions[self.parser.expressions[rhs].payload0])
             OmegaCheckedValueKind::ExactAddition -> add_contains(self.parser.binary_expressions[self.value_payloads[rhs]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> add_word(self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::ExactSubtraction -> sub_one_right(rhs, self.parser.binary_expressions[self.value_payloads[rhs]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> add_word(rhs, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> add_word(rhs, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
             _ -> shifted_left()
         }
     }
@@ -1585,9 +1591,27 @@ machine OmegaScalarCompiler::derived_scalar_order(
             _ -> shifted_left()
         }
     }
-    machine add_word(row: OmegaBinaryExpressionSyntax) {
+    machine add_word(rhs: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_contains(row)
+            OmegaBinaryOperatorKind::Subtract -> sub_one_right(rhs, row)
+            _ -> shifted_left()
+        }
+    }
+    machine sub_one_right(rhs: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (strict == 0) && (self.derived_order_depth < 4) &&
+            (self.interval_literal(row.right) == 1) &&
+            ((rhs == right) || (self.stable_predicate(state_index, row.left) == 1)) {
+            true -> sub_one_right_check(row)
+            _ -> shifted_left()
+        }
+    }
+    machine sub_one_right_check(row: OmegaBinaryExpressionSyntax) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, left, row.left, guard, truth, 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> return 1
             _ -> shifted_left()
         }
     }

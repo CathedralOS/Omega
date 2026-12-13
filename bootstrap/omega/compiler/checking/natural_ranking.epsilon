@@ -1406,7 +1406,8 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine difference_param_shrink(value: i32, current: i32, caller_limit: i32, limit_value: i32) {
-        transition (self.entry_rank_operand(value, current) == 1) &&
+        transition ((self.entry_rank_operand(value, current) == 1) ||
+                (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 0, 0) == 1)) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
             true -> decreasing_limit_actual(limit_value, caller_limit)
             _ -> return OmegaRankChange::Unknown
@@ -1416,6 +1417,7 @@ machine OmegaScalarCompiler::base_rank_change(
         transition self.value_kinds[limit_value] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[limit_value]], caller_limit)
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit)
             _ -> return OmegaRankChange::Unknown
         }
     }
