@@ -3,6 +3,7 @@
 use semantic_prefix.omg as prefix;
 use structural_type_wire/structural_type_wire.omg as types;
 use structural_field_wire/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
@@ -112,6 +113,7 @@ machine read_row(
         header == |types|::ERR_RECORD_WRAPPER_INNER -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         header != |types|::OK -> |codec|::CODEC_ERR_INVALID_TAG,
         (row.header.identity as u64) >= names.length || (row.header.declaration_identity as u64) >= names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !valid_custody(@row.header) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             reader.offset = row.header.shape.offset;
             row.field_count = 0;
@@ -138,6 +140,21 @@ machine read_row(
                 }
             }
         }
+    }
+}
+
+machine valid_custody(
+    header: @|types|::DeclarationHeader
+) -> bool {
+    let tag: u8 = header.shape.shape_tag;
+    transition {
+        header.owns_linear_claim && header.multiplicity != |tags|::MULTIPLICITY_LINEAR -> false,
+        // A record wrapper has already been reduced to its storage tag.
+        header.has_erased_lifetimes ->
+            |types|::is_ordinary_record_storage_tag(tag) || tag == |types|::TAG_MIXED || tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES
+                || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES,
+        tag == |types|::TAG_BORROWING_OPAQUE -> (header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !header.no_code_affine_cleanup),
+        _ -> true
     }
 }
 

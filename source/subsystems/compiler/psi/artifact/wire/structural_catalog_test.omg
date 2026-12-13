@@ -180,6 +180,7 @@ public machine test_nested_case_fields_and_requirements()
     bytes[5] = 1; // type ID
     bytes[13] = 2; // identity
     bytes[22] = 1; // no-code affine cleanup
+    bytes[24] = 1; // target sum with erased lifetimes
     bytes[25] = 1; // multiplicity
     bytes[27] = 23; // target sum with requirements
     bytes[32] = 1; // direct field count
@@ -264,6 +265,8 @@ public machine test_structural_shape_payload_boundaries()
     bytes[27] = 4;
     check_status(@bytes[0..30], |codec|::CODEC_OK);
     bytes[27] = 21;
+    bytes[22] = 0; // a borrower cannot discard custody
+    bytes[25] = 2; // affine
     check_status(@bytes[0..32], |codec|::CODEC_OK);
     bytes[28] = 0;
     check_status(@bytes[0..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
@@ -289,6 +292,37 @@ machine single_header(
     bytes[22] = 1; // no-code affine cleanup
     bytes[25] = 1; // multiplicity
     bytes[27] = shape;
+}
+
+public machine test_structural_custody_flags()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 32];
+    single_header(@mutable bytes[..], 1); // packed record
+    bytes[21] = 1; // intrinsic claim
+    bytes[22] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[25] = 2; // affine
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[25] = 3; // linear
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[24] = 1; // erased lifetimes are allowed on aggregates
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[21] = 0;
+    bytes[27] = 19; // opaque
+    check_status(@bytes[..28], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[24] = 0;
+    check_status(@bytes[..28], |codec|::CODEC_OK);
+
+    bytes[27] = 21; // opaque borrower with one lifetime
+    bytes[28] = 1;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[25] = 1; // unrestricted
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[25] = 2;
+    bytes[22] = 1; // no-code cleanup
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_atomic_resident_contract()
@@ -390,6 +424,7 @@ public machine test_authored_record_storage_precedes_requirements()
 {
     mutable bytes: [u8; 130];
     single_header(@mutable bytes[..], 17); // record with requires
+    bytes[24] = 1; // wrapped records can carry erased lifetimes
     bytes[28] = 10;
     bytes[29] = 16; // size
     bytes[37] = 8; // alignment
