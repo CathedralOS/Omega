@@ -181,5 +181,5 @@
                   ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
                     (bytes_concat plc_step (bytes_concat expression (bytes_concat sp
                       (bytes_concat (epsilon_pool_decimal pool coordinate)
-                        (bytes_concat ")\n((EpsilonContinuePlace "
+                        (bytes_concat ")\n((NextP "
                           (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_plc))))))))))))))))))

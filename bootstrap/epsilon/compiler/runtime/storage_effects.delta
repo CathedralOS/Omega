@@ -1,6 +1,6 @@
 ; Pure functions bridge into the shared effect outcome without changing store
 ; or output. General receiver code therefore reuses the same I32/trap meaning.
-(def epsilon_compiled_from_pure ((outcome EpsilonCompiledOutcome)
+(def from_pure ((outcome EpsilonCompiledOutcome)
   (store EpsilonRuntimeStore) (output Bytes)) EpsilonEvaluatorOutcome
   (match outcome
     ((EpsilonCompiledScalar value) (epsilon_evaluator_integer value store output))
@@ -8,60 +8,60 @@
     ((EpsilonCompiledTrap kind) (EpsilonEvaluatorTrap kind output))
     ((EpsilonCompiledInternal offset) (EpsilonEvaluatorInternal offset))))
 
-(def epsilon_compiled_value_step ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledValueStep
+(def step_value ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledValueStep
   (match outcome
-    ((EpsilonEvaluatorValue value place store output) (EpsilonContinueValue value place store output))
-    ((EpsilonEvaluatorResultless store output) (EpsilonStopValue (EpsilonEvaluatorInternal offset)))
-    ((EpsilonEvaluatorExit code output) (EpsilonStopValue outcome))
-    ((EpsilonEvaluatorTrap kind output) (EpsilonStopValue outcome))
-    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopValue outcome))))
+    ((EpsilonEvaluatorValue value place store output) (NextV value place store output))
+    ((EpsilonEvaluatorResultless store output) (StopV (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (StopV outcome))
+    ((EpsilonEvaluatorTrap kind output) (StopV outcome))
+    ((EpsilonEvaluatorInternal coordinate) (StopV outcome))))
 
-(def epsilon_compiled_check_store ((typeValue EpsilonType)
+(def check_store ((typeValue EpsilonType)
   (outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledValueStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
       (let status Int (epsilon_runtime_store_status typeValue value)
         (if (eq status 0)
-          (EpsilonContinueValue value place store output)
+          (NextV value place store output)
           (if (eq status 5)
-            (EpsilonStopValue (EpsilonEvaluatorTrap 5 output))
-            (EpsilonStopValue (EpsilonEvaluatorInternal offset))))))
-    ((EpsilonEvaluatorResultless store output) (EpsilonStopValue (EpsilonEvaluatorInternal offset)))
-    ((EpsilonEvaluatorExit code output) (EpsilonStopValue outcome))
-    ((EpsilonEvaluatorTrap kind output) (EpsilonStopValue outcome))
-    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopValue outcome))))
+            (StopV (EpsilonEvaluatorTrap 5 output))
+            (StopV (EpsilonEvaluatorInternal offset))))))
+    ((EpsilonEvaluatorResultless store output) (StopV (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (StopV outcome))
+    ((EpsilonEvaluatorTrap kind output) (StopV outcome))
+    ((EpsilonEvaluatorInternal coordinate) (StopV outcome))))
 
-(def epsilon_compiled_scalar_step ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
+(def step_int ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
       (match value
-        ((EpsilonRuntimeInteger scalar) (EpsilonContinueScalar scalar store output))
-        ((EpsilonRuntimeAggregate typeValue children) (EpsilonStopScalar (EpsilonEvaluatorInternal offset)))
-        ((EpsilonRuntimeSumValue caseValue payload) (EpsilonStopScalar (EpsilonEvaluatorInternal offset)))
-        ((EpsilonRuntimeViewValue view) (EpsilonStopScalar (EpsilonEvaluatorInternal offset)))))
-    ((EpsilonEvaluatorResultless store output) (EpsilonStopScalar (EpsilonEvaluatorInternal offset)))
-    ((EpsilonEvaluatorExit code output) (EpsilonStopScalar outcome))
-    ((EpsilonEvaluatorTrap kind output) (EpsilonStopScalar outcome))
-    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopScalar outcome))))
+        ((EpsilonRuntimeInteger scalar) (NextI scalar store output))
+        ((EpsilonRuntimeAggregate typeValue children) (StopI (EpsilonEvaluatorInternal offset)))
+        ((EpsilonRuntimeSumValue caseValue payload) (StopI (EpsilonEvaluatorInternal offset)))
+        ((EpsilonRuntimeViewValue view) (StopI (EpsilonEvaluatorInternal offset)))))
+    ((EpsilonEvaluatorResultless store output) (StopI (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (StopI outcome))
+    ((EpsilonEvaluatorTrap kind output) (StopI outcome))
+    ((EpsilonEvaluatorInternal coordinate) (StopI outcome))))
 
-(def epsilon_compiled_effect_step ((outcome EpsilonEvaluatorOutcome)) EpsilonCompiledEffectStep
+(def step_effect ((outcome EpsilonEvaluatorOutcome)) EpsilonCompiledEffectStep
   (match outcome
-    ((EpsilonEvaluatorValue value place store output) (EpsilonContinueEffect store output))
-    ((EpsilonEvaluatorResultless store output) (EpsilonContinueEffect store output))
-    ((EpsilonEvaluatorExit code output) (EpsilonStopEffect outcome))
-    ((EpsilonEvaluatorTrap kind output) (EpsilonStopEffect outcome))
-    ((EpsilonEvaluatorInternal offset) (EpsilonStopEffect outcome))))
+    ((EpsilonEvaluatorValue value place store output) (NextE store output))
+    ((EpsilonEvaluatorResultless store output) (NextE store output))
+    ((EpsilonEvaluatorExit code output) (StopE outcome))
+    ((EpsilonEvaluatorTrap kind output) (StopE outcome))
+    ((EpsilonEvaluatorInternal offset) (StopE outcome))))
 
-(def epsilon_compiled_place_step ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledPlaceStep
+(def step_place ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledPlaceStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
       (match place
-        (NoEpsilonRuntimePlace (EpsilonStopPlace (EpsilonEvaluatorInternal offset)))
-        ((SomeEpsilonRuntimePlace actualPlace) (EpsilonContinuePlace actualPlace store output))))
-    ((EpsilonEvaluatorResultless store output) (EpsilonStopPlace (EpsilonEvaluatorInternal offset)))
-    ((EpsilonEvaluatorExit code output) (EpsilonStopPlace outcome))
-    ((EpsilonEvaluatorTrap kind output) (EpsilonStopPlace outcome))
-    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopPlace outcome))))
+        (NoEpsilonRuntimePlace (StopP (EpsilonEvaluatorInternal offset)))
+        ((SomeEpsilonRuntimePlace actualPlace) (NextP actualPlace store output))))
+    ((EpsilonEvaluatorResultless store output) (StopP (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (StopP outcome))
+    ((EpsilonEvaluatorTrap kind output) (StopP outcome))
+    ((EpsilonEvaluatorInternal coordinate) (StopP outcome))))
 
 ; The resolved field and its projected place use the same checked type.
 (def epsilon_compiled_project_field
@@ -71,7 +71,7 @@
   (epsilon_evaluator_project_value value place
     (EpsilonRuntimeField ownerStart ownerEnd fieldStart fieldEnd fieldType) fieldType store output))
 
-(def epsilon_compiled_place_field
+(def at_field
   ((place EpsilonRuntimePlace) (ownerStart Int) (ownerEnd Int)
    (fieldStart Int) (fieldEnd Int) (fieldType EpsilonType)) EpsilonRuntimePlace
   (epsilon_runtime_project_place place
