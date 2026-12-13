@@ -1,0 +1,2 @@
+public boundary let F(): u8;
+public const G: u8 = 42;

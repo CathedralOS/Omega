@@ -1,0 +1,1 @@
+public let F<T>(): u8 = 42;

@@ -874,6 +874,16 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine const_body(row: OmegaConstSyntax) {
+        // Mathematical definitions share syntax storage with constants.
+        // Their binders and terms need mathematical checking, and a
+        // boundary declaration has no executable initializer at all.
+        transition row.is_mathematical_let {
+            0 -> executable_const(row)
+            _ -> mathematical(row.name.start)
+        }
+    }
+    machine mathematical(where: i32) { self.record_incomplete(4, where); return 0; }
+    machine executable_const(row: OmegaConstSyntax) {
         transition row.owner.end > row.owner.start {
             true -> const_owner_data(row)
             _ -> const_exprs(row)

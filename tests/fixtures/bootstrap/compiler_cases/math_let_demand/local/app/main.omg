@@ -1,0 +1,2 @@
+use {lib}/limits.omg;
+machine main() -> u8 { let F: u8 = 42; F }
