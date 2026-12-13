@@ -4352,6 +4352,9 @@ machine check_exact_unsigned_order(
 {
     let distance: @[u8] = "machine next(a:u64,n:u64) -> u64 requires a < n ensures result <= n, n - result < n - a { a + 1 }";
     require_true(compile_and_check_mono(distance, ts, prog, mono, ir, cs));
+    require_true(ir.block_count == 1 && ir.blocks[1].term_inst == ir.inst_count && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS && ir.insts[ir.inst_count].op == |psi|::OP_RETURN);
+    let optimized: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_SCCP, 0);
+    require_true(optimized.ok && |chk|::check_machine(prog, ir, cs));
     let bounded: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < b, b <= n ensures result <= n, n - result < n - a { b }";
     require_true(compile_and_check_mono(bounded, ts, prog, mono, ir, cs));
     let common: @[u8] = "machine bump(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 < result { 2 * x + 2 }";

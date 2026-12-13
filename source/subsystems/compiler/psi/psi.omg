@@ -2634,10 +2634,12 @@ public data ContractConjunct [copy] {
 
 // A declaration checks its postconditions against an arbitrary result.
 // Replay the entry instructions up to entry_end, then the erased clauses
-// at the end of the instruction arena. Neither range includes body facts.
+// in [first_clause, clause_end) beyond the executable instruction count.
+// Neither range includes body facts.
 public data ContractFormation [copy] {
     entry_end: u16;
     first_clause: u16;
+    clause_end: u16;
     result_value: u16;
 }
 

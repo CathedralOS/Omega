@@ -2760,16 +2760,17 @@ machine check_contract_formation(
     let value: u64 = ir.formation.result_value as u64;
     let entry_end: u64 = ir.formation.entry_end as u64;
     let first: u64 = ir.formation.first_clause as u64;
+    let end: u64 = ir.formation.clause_end as u64;
     transition {
         value == 0 -> true,
-        value <= ir.val_count && value < |psi|::MAX_VALS && entry_end > 0 && entry_end <= first && first <= ir.inst_count && ir.inst_count < |psi|::MAX_INSTS -> {
+        value <= ir.val_count && value < |psi|::MAX_VALS && entry_end > 0 && entry_end <= first && ir.inst_count < |psi|::MAX_INSTS && first == ir.inst_count + 1 && first < end && end <= |psi|::MAX_INSTS -> {
             |ccal|::seed_places(prog, ir, cs);
             let entry: |cdom|::BlockOutcome = check_instruction_range(prog, ir, 1, entry_end, cs);
             let ty: u16 = ir.ret_type;
             transition entry.ok && |cint|::set_val_bounds(value, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs) {
                 true -> {
                     cs.cur_val_max = value;
-                    let formed: |cdom|::BlockOutcome = check_instruction_range(prog, ir, first, ir.inst_count + 1, cs);
+                    let formed: |cdom|::BlockOutcome = check_instruction_range(prog, ir, first, end, cs);
                     transition formed.ok {
                         true -> {
                             prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, cs);

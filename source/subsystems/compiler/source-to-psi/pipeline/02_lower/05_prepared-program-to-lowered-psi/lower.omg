@@ -1064,8 +1064,25 @@ machine lower_machine_core(
         prog.mods.active_fid = saved_fid;
         transition {
             !ok -> false,
-            |cleanup|::finish_cleanups(src, prog, ir) -> true,
+            |cleanup|::finish_cleanups(src, prog, ir) -> finish_instruction_ranges(ir),
             _ -> fail_if_unset(ir, d.name_start)
+        }
+    }
+
+    // Fold observations and relocate cleanups while the whole arena is
+    // visible. Only the checker consumes the declaration proof after that.
+    machine finish_instruction_ranges(
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool {
+        let first: u64 = ir.formation.first_clause as u64;
+        transition {
+            first == 0 -> true,
+            first <= ir.inst_count && ir.inst_count < |psi|::MAX_INSTS && first > 0 -> {
+                ir.formation.clause_end = (ir.inst_count + 1) as u16;
+                ir.inst_count = first - 1;
+                true
+            },
+            _ -> |psi|::fail_machine_diagnostic(ir, 194, 0)
         }
     }
 
@@ -1319,6 +1336,7 @@ machine lower_machine_core(
                         ir.formation = |psi|::ContractFormation {
                             entry_end: (entry_count + 1) as u16,
                             first_clause: first as u16,
+                            clause_end: 0,
                             result_value: result_value as u16
                         };
                         |lcon|::emit_decl_contracts_imm_sub(
