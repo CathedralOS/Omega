@@ -47,7 +47,7 @@ public machine decode_structural_catalog(
                 next: offset
             },
         _ -> {
-            let status: u8 = rows(@mutable reader, bytes, out, scratch, 0, count.value);
+            let status: u8 = rows(@mutable reader, bytes, out, scratch, 0, count.value, 0);
             match status == |codec|::CODEC_OK {
                 true -> CatalogResult { status: status, type_count: count.value, next: reader.offset },
                 false -> CatalogResult { status: status, type_count: 0, next: offset }
@@ -56,13 +56,16 @@ public machine decode_structural_catalog(
     }
 }
 
+// IDs are nonzero on the wire. Zero starts each independent sequence,
+// including a fresh sequence of field IDs inside every case.
 machine rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out: @mutable [StructuralRow],
     scratch: @mutable [|paths|::CanonicalStructuralSegment],
     index: u64,
-    count: u64
+    count: u64,
+    previous_type: u64
 ) -> u8
     requires index <= count && count <= out.length
     terminates by count - index
@@ -71,9 +74,11 @@ machine rows(
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = read_row(reader, bytes, @mutable out[index], scratch);
-            match status == |codec|::CODEC_OK {
-                false -> status,
-                true -> rows(reader, bytes, out, scratch, index + 1, count)
+            let type_id: u64 = out[index].header.type_id;
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                type_id <= previous_type -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> rows(reader, bytes, out, scratch, index + 1, count, type_id)
             }
         }
     }
@@ -332,7 +337,7 @@ machine field_list(
         count.value > 18446744073709551615u64 - row.field_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
             row.field_count = row.field_count + count.value;
-            read_fields(reader, bytes, count.value)
+            read_fields(reader, bytes, count.value, 0)
         }
     }
 }
@@ -340,7 +345,8 @@ machine field_list(
 machine read_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining: u64
+    remaining: u64,
+    previous_field: u64
 ) -> u8
     terminates by remaining
 {
@@ -349,11 +355,12 @@ machine read_fields(
         false -> {
             mutable field: |fields|::FieldDeclaration;
             let status: u8 = |fields|::decode_field(bytes, reader.offset, @mutable field);
-            match status == |codec|::CODEC_OK {
-                false -> status,
-                true -> {
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                field.header.field_id <= previous_field -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
                     reader.offset = field.end;
-                    read_fields(reader, bytes, remaining - 1)
+                    read_fields(reader, bytes, remaining - 1, field.header.field_id)
                 }
             }
         }
@@ -370,7 +377,7 @@ machine case_list(
         false -> count.status,
         true -> {
             row.case_count = count.value;
-            read_cases(reader, bytes, row, count.value)
+            read_cases(reader, bytes, row, count.value, 0)
         }
     }
 }
@@ -379,7 +386,8 @@ machine read_cases(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable StructuralRow,
-    remaining: u64
+    remaining: u64,
+    previous_case: u64
 ) -> u8
     terminates by remaining
 {
@@ -393,11 +401,12 @@ machine read_cases(
                 declaration.status != |codec|::CODEC_OK -> declaration.status,
                 case_id.status != |codec|::CODEC_OK -> case_id.status,
                 identity.status != |codec|::CODEC_OK -> identity.status,
+                case_id.value <= previous_case -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
                     let status: u8 = field_list(reader, bytes, row);
                     match status == |codec|::CODEC_OK {
                         false -> status,
-                        true -> read_cases(reader, bytes, row, remaining - 1)
+                        true -> read_cases(reader, bytes, row, remaining - 1, case_id.value)
                     }
                 }
             }
