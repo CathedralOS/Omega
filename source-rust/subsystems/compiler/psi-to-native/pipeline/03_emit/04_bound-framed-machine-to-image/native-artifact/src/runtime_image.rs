@@ -33,62 +33,16 @@ impl crate::RetainedNativeArtifact {
         };
         let root_identity = artifact.view().identity();
         let mut results = Vec::new();
-        let mut last_machine: Option<MachineId> = None;
-        let mut sorted_machines: Option<Vec<MachineId>> = None;
-        let mut last_offset: Option<usize> = None;
-        let mut sorted_offsets: Option<Vec<usize>> = None;
-        for (row_index, row) in descriptions.iter().enumerate() {
+        let mut seen_machines = UniqueKeySet::default();
+        let mut seen_offsets = UniqueKeySet::default();
+        for row in &descriptions {
             if !belongs_to_root(row, root_identity) {
                 continue;
             }
-            if artifact.view().module().machine(row.machine).is_none() {
-                return Err(
-                    "native layout descriptor has no unique root machine and placement".into(),
-                );
-            }
-            let unique_machine = if let Some(machines) = &mut sorted_machines {
-                insert_unique_sorted(machines, row.machine)
-            } else if last_machine.is_none_or(|previous| previous < row.machine) {
-                last_machine = Some(row.machine);
-                true
-            } else if last_machine == Some(row.machine) {
-                false
-            } else {
-                let mut machines = Vec::with_capacity(results.len() + 1);
-                machines.extend(
-                    results
-                        .iter()
-                        .map(|layout: &RuntimeCodeLayout| layout.machine),
-                );
-                let unique = insert_unique_sorted(&mut machines, row.machine);
-                sorted_machines = Some(machines);
-                unique
-            };
-            if !unique_machine {
-                return Err(
-                    "native layout descriptor has no unique root machine and placement".into(),
-                );
-            }
-            let unique_offset = if let Some(offsets) = &mut sorted_offsets {
-                insert_unique_sorted(offsets, row.data_section_offset)
-            } else if last_offset.is_none_or(|previous| previous < row.data_section_offset) {
-                last_offset = Some(row.data_section_offset);
-                true
-            } else if last_offset == Some(row.data_section_offset) {
-                false
-            } else {
-                let mut offsets = Vec::with_capacity(results.len() + 1);
-                offsets.extend(
-                    descriptions[..row_index]
-                        .iter()
-                        .filter(|prior| belongs_to_root(prior, root_identity))
-                        .map(|prior| prior.data_section_offset),
-                );
-                let unique = insert_unique_sorted(&mut offsets, row.data_section_offset);
-                sorted_offsets = Some(offsets);
-                unique
-            };
-            if !unique_offset {
+            if artifact.view().module().machine(row.machine).is_none()
+                || !seen_machines.insert(row.machine.get())
+                || !seen_offsets.insert(row.data_section_offset as u64)
+            {
                 return Err(
                     "native layout descriptor has no unique root machine and placement".into(),
                 );
@@ -103,18 +57,78 @@ impl crate::RetainedNativeArtifact {
     }
 }
 
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_none_or(|last| *last < value) {
-        values.push(value);
-        return true;
+#[derive(Default)]
+struct UniqueKeySet {
+    inline_words: [u64; 4],
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+}
+
+impl UniqueKeySet {
+    #[inline]
+    fn insert(&mut self, key: u64) -> bool {
+        if key < 256 {
+            let word_index = (key >> 6) as usize;
+            let bit_mask = 1u64 << (key & 63);
+            let word = &mut self.inline_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        self.insert_overflow(key)
     }
-    match values.binary_search(&value) {
-        Ok(_) => false,
-        Err(index) => {
-            values.insert(index, value);
-            true
+
+    fn insert_overflow(&mut self, key: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow key table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_u64_key(key) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(key);
+                    self.overflow_count += 1;
+                    return true;
+                }
+                Some(existing) if existing == key => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
         }
     }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_u64_key(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_u64_key(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
 }
 
 fn belongs_to_root(
@@ -212,3 +226,27 @@ impl RuntimeImageSections<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unique_key_set_tests {
+    use super::UniqueKeySet;
+
+    #[test]
+    fn unique_key_set_tracks_inline_and_overflow_keys() {
+        let mut seen = UniqueKeySet::default();
+        for key in [0u64, 24, 48, 255, 64, 128, 192] {
+            assert!(seen.insert(key));
+        }
+        assert!(seen.overflow_slots.is_none());
+        for duplicate in [0u64, 24, 128, 255] {
+            assert!(!seen.insert(duplicate));
+        }
+        for step in (0..40u64).rev() {
+            assert!(seen.insert(512 + step * 24));
+        }
+        assert!(seen.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        for duplicate_step in [0u64, 12, 25, 39] {
+            assert!(!seen.insert(512 + duplicate_step * 24));
+        }
+    }
+}

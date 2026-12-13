@@ -225,11 +225,17 @@ public machine test_loop_header_detection_identity_and_sparse()
     assert_true(hit_9.status == |cel|::UNIQUE_LOOKUP_OK && hit_9.entry_index == 30u64);
     assert_true(miss_7.status == |cel|::UNIQUE_LOOKUP_MISSING);
 
-    mutable seen_machines: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let s1: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], 0u64, 9u64);
-    let s2: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s1.seen_count, 2u64);
-    let s3: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s2.seen_count, 9u64);
-    let s4: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s3.seen_count, 5u64);
+    // Bitset + open-addressed overflow machine deduplication (mirrors code_layout.rs SeenMachineSet).
+    mutable seen_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable overflow_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let s1: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 9u64);
+    let s2: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 255u64);
+    let s3: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 9u64);
+    let s4: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 128u64);
+    let s5: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10000u64);
+    let s6: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10007u64);
+    let s7: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10000u64);
+    let s8: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 20000u64);
     assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.seen_count == 3u64);
-    assert_true(seen_machines[0u64] == 2u64 && seen_machines[1u64] == 5u64 && seen_machines[2u64] == 9u64);
+    assert_true(s5.inserted && s6.inserted && !s7.inserted && s8.inserted && s8.seen_count == 6u64);
 }

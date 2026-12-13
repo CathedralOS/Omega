@@ -597,58 +597,9 @@ public machine lookup_unique_machine_sorted(
     }
 }
 
-machine lower_bound_seen_machine_span(
-    seen: @[u64],
-    seen_count: u64,
-    machine_id: u64,
-    low_index: u64,
-    span_length: u64
-) -> u64
-    requires seen_count <= seen.length && low_index <= seen_count && span_length <= seen_count - low_index
-    ensures result <= seen_count
-    terminates by span_length
-{
-    transition (span_length == 0u64) {
-        true -> low_index,
-        false -> {
-            let half_span: u64 = span_length / 2u64;
-            match half_span < span_length && half_span <= seen_count - low_index {
-                true -> {
-                    let mid_index: u64 = low_index + half_span;
-                    match seen[mid_index] < machine_id {
-                        true -> {
-                            let next_low: u64 = mid_index + 1u64;
-                            let step_count: u64 = half_span + 1u64;
-                            let remaining_span: u64 = span_length - step_count;
-                            match next_low <= seen_count && remaining_span <= seen_count - next_low {
-                                true -> lower_bound_seen_machine_span(seen, seen_count, machine_id, next_low, remaining_span),
-                                false -> low_index
-                            }
-                        },
-                        false -> lower_bound_seen_machine_span(seen, seen_count, machine_id, low_index, half_span)
-                    }
-                },
-                false -> low_index
-            }
-        }
-    }
-}
-
-machine shift_seen_machines_right_loop(
-    seen: @mutable [u64],
-    insert_index: u64,
-    cursor_index: u64
-)
-    requires cursor_index < seen.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index
-{
-    transition (cursor_index == insert_index) {
-        true -> {},
-        false -> {
-            seen[cursor_index] = seen[cursor_index - 1u64];
-            shift_seen_machines_right_loop(seen, insert_index, cursor_index - 1u64)
-        }
-    }
+public data SeenMachineBitset [copy] {
+    inline_words: [u64; 4];
+    seen_count: u64;
 }
 
 public data SeenMachineInsertResult [copy] {
@@ -656,26 +607,97 @@ public data SeenMachineInsertResult [copy] {
     seen_count: u64;
 }
 
-public machine insert_seen_machine_sorted(
-    seen: @mutable [u64],
-    seen_count: u64,
+public machine seen_machine_bitset_new(
+) -> SeenMachineBitset {
+    SeenMachineBitset { inline_words: [0u64, 0u64, 0u64, 0u64], seen_count: 0u64 }
+}
+
+machine hash_overflow_machine_id(
     machine_id: u64
-) -> SeenMachineInsertResult
-    requires seen_count <= seen.length
-    ensures result.seen_count <= seen.length
+) -> u64 {
+    let low_half: u64 = (machine_id ^ (machine_id >> 32u64)) & 4294967295u64;
+    let mixed: u64 = (low_half ^ (low_half >> 16u64)) & 4294967295u64;
+    mixed * 16777619u64
+}
+
+machine probe_seen_machine_overflow_loop(
+    overflow_slots: @mutable [u64],
+    machine_id: u64,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires machine_id >= 256u64
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
 {
-    let target_index: u64 = lower_bound_seen_machine_span(seen, seen_count, machine_id, 0u64, seen_count);
-    match target_index < seen_count && seen[target_index] == machine_id {
-        true -> SeenMachineInsertResult { inserted: false, seen_count: seen_count },
+    transition (probe_step == overflow_slots.length) {
+        true -> false,
         false -> {
-            match seen_count < seen.length && target_index <= seen_count {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u64 = overflow_slots[slot_position];
+            match existing == 0u64 {
                 true -> {
-                    shift_seen_machines_right_loop(seen, target_index, seen_count);
-                    seen[target_index] = machine_id;
-                    SeenMachineInsertResult { inserted: true, seen_count: seen_count + 1u64 }
+                    overflow_slots[slot_position] = machine_id;
+                    true
                 },
-                false -> SeenMachineInsertResult { inserted: false, seen_count: seen_count }
+                false ->
+                    match existing == machine_id {
+                        true -> false,
+                        false -> probe_seen_machine_overflow_loop(overflow_slots, machine_id, start_slot, probe_step + 1u64)
+                    }
             }
         }
+    }
+}
+
+// Mirrors Rust `SeenMachineSet::insert`: 256-bit inline bitset for dense IDs (< 256)
+// and zero-shift open-addressed probing in `overflow_slots` for sparse IDs (>= 256).
+public machine seen_machine_insert(
+    seen_set: @mutable SeenMachineBitset,
+    overflow_slots: @mutable [u64],
+    machine_id: u64
+) -> SeenMachineInsertResult {
+    let current_count: u64 = seen_set.seen_count;
+    let next_count: u64 = match current_count < MAX_U64 {
+        true -> current_count + 1u64,
+        false -> MAX_U64
+    };
+    match machine_id < 256u64 {
+        true -> {
+            let word_index: u64 = machine_id >> 6u64;
+            let bit_offset: u64 = machine_id & 63u64;
+            let bit_mask: u64 = 1u64 << bit_offset;
+            let existing_word: u64 = seen_set.inline_words[word_index];
+            match (existing_word & bit_mask) != 0u64 {
+                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                false -> {
+                    seen_set.inline_words[word_index] = existing_word | bit_mask;
+                    seen_set.seen_count = next_count;
+                    SeenMachineInsertResult { inserted: true, seen_count: next_count }
+                }
+            }
+        },
+        false ->
+            match overflow_slots.length == 0u64 {
+                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                false -> {
+                    let start_slot: u64 = hash_overflow_machine_id(machine_id) % overflow_slots.length;
+                    let newly_inserted: bool = probe_seen_machine_overflow_loop(overflow_slots, machine_id, start_slot, 0u64);
+                    match newly_inserted {
+                        false -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                        true -> {
+                            seen_set.seen_count = next_count;
+                            SeenMachineInsertResult { inserted: true, seen_count: next_count }
+                        }
+                    }
+                }
+            }
     }
 }
