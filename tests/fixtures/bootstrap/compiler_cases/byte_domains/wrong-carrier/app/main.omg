@@ -1,0 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+
+public domain [u32]::Safe requires |obs|::no_nul(@self[..]);
+
+machine main() -> u8 { 42 }

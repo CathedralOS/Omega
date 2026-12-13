@@ -8,9 +8,16 @@ machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclara
         OmegaDeclarationKind::Machine -> return self.parser.machine_count
         OmegaDeclarationKind::Service -> return self.parser.boundary_trait_count
         OmegaDeclarationKind::OrdinaryTrait -> trait_count()
+        OmegaDeclarationKind::Domain -> domain_count()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.boundary_machine_count
         OmegaDeclarationKind::Implementation -> return self.parser.implementation_count
         OmegaDeclarationKind::Const -> return self.parser.const_count
+    }
+    machine domain_count() {
+        transition self.construction.active {
+            1 -> return self.construction.total.domain_count
+            _ -> return self.parser.domain_count
+        }
     }
     machine trait_count() {
         transition self.construction.active {
@@ -28,10 +35,17 @@ machine OmegaScalarCompiler::declaration_name(
         OmegaDeclarationKind::Data -> record_name()
         OmegaDeclarationKind::Service -> service_name()
         OmegaDeclarationKind::OrdinaryTrait -> trait_name()
+        OmegaDeclarationKind::Domain -> domain_name()
         OmegaDeclarationKind::BoundaryMachine -> boundary_machine_name()
         OmegaDeclarationKind::Implementation -> implementation_name()
         OmegaDeclarationKind::Machine -> machine_name()
         OmegaDeclarationKind::Const -> const_name()
+    }
+    machine domain_name() {
+        transition self.construction.active {
+            1 -> return self.construction.domains[index].name
+            _ -> return self.parser.domains[index].name
+        }
     }
     machine trait_name() {
         transition self.construction.active {
@@ -91,10 +105,17 @@ machine OmegaScalarCompiler::declaration_public(
         OmegaDeclarationKind::Data -> record_visibility()
         OmegaDeclarationKind::Service -> service_visibility()
         OmegaDeclarationKind::OrdinaryTrait -> trait_public()
+        OmegaDeclarationKind::Domain -> domain_public()
         OmegaDeclarationKind::BoundaryMachine -> boundary_machine_visibility()
         OmegaDeclarationKind::Implementation -> implementation_visibility()
         OmegaDeclarationKind::Machine -> machine_visibility()
         OmegaDeclarationKind::Const -> const_visibility()
+    }
+    machine domain_public() {
+        transition self.construction.active {
+            1 -> return self.construction.domains[index].is_public
+            _ -> return self.parser.domains[index].is_public
+        }
     }
     machine trait_public() {
         transition self.construction.active {

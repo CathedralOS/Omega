@@ -1073,6 +1073,17 @@ For a quoted argument the checker inspects the decoded bytes, so both
 `\0` and `\x00` fail the requirement.
 [Byte view contracts](../../../tests/fixtures/bootstrap/compiler_cases/byte_view_contracts/cases.tsv)
 
+The [filesystem path declaration](../../../source/library/system/filesystem_host.omg)
+is an example of a supported byte domain. The constructor checks a single
+`no_nul(@self[..])` obligation on `[u8]` against the imported core operation.
+Each declaration retains its own identity, including when another file uses
+the same name or predicate. A shared view can gain that qualification with
+`as +` when its decoded literal, incoming domain or entry requirement proves
+the predicate. The CLI checks the branch first and passes the view into a
+nested machine with that requirement. An explicit `as -` removes the named
+qualification while preserving the descriptor and backing.
+[Byte domain cases](../../../tests/fixtures/bootstrap/compiler_cases/byte_domains/cases.tsv)
+
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
 can also carry the declared requirement `index < bytes.length`. A narrow

@@ -28,8 +28,7 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
         }
     }
     machine core_unit(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
-        transition (self.byte_observation_path(source, unit) == 1) &&
-            (self.byte_observation_file(source, unit) == 1) {
+        transition self.sealed_byte_catalog(source, unit) == 1 {
             true -> operation(name)
             _ -> integer_unit(name, unit)
         }
@@ -107,6 +106,134 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
         transition self.span_equals(source, name.start, name.end, "non_empty") {
             1 -> return OmegaByteObservation::NonEmpty
             _ -> return OmegaByteObservation::Absent
+        }
+    }
+}
+
+// Check the declaration itself, independently of the name chosen for it.
+// Its only obligation must observe the complete shared byte carrier through
+// the exact imported core file. This also works during header collection,
+// before later files have machine IDs or checked signatures.
+machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaDomainSyntax = self.parser.domains[index];
+    transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&
+        (row.requirement_count == 1) && (self.plain_byte_slice(source, row.carrier) == 1) {
+        true -> prior(row, index - 1, self.parser.sources.unit_at(row.keyword_start))
+        _ -> return 0
+    }
+    // Declarations are contiguous by file. Reject duplicate definitions
+    // even when no use would trigger an ambiguous lookup.
+    machine prior(item: OmegaDomainSyntax, previous: i32, owner: i32) {
+        transition (previous >= 0) && (self.parser.sources.unit_at(self.parser.domains[previous].keyword_start) == owner) {
+            true -> distinct(item, previous, owner, self.parser.domains[previous])
+            _ -> requirement(self.parser.requirements[item.first_requirement])
+        }
+    }
+    machine distinct(item: OmegaDomainSyntax, previous: i32, owner: i32, other: OmegaDomainSyntax) {
+        transition (self.parser.sources.equal_name(source, item.name, other.name) == 1) &&
+            (self.plain_byte_slice(source, other.carrier) == 1) {
+            true -> return 0
+            _ -> prior(item, previous - 1, owner)
+        }
+    }
+    machine requirement(item: OmegaRequirementSyntax) {
+        transition item.direction {
+            OmegaPredicateDirection::Entry -> predicate(self.parser.expressions[item.expression])
+            _ -> return 0
+        }
+    }
+    machine predicate(value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Call -> call(self.parser.call_expressions[value.payload0])
+            _ -> return 0
+        }
+    }
+    machine call(item: OmegaCallExpressionSyntax) {
+        transition (item.has_receiver == 0) && (item.acknowledgements == 0) &&
+            (item.argument_count == 1) && (item.machine_argument_count == 0) &&
+            (self.whole_self_view(self.parser.call_arguments[item.first_argument]) == 1) {
+            true -> selected(item.target, self.parser.sources.unit_at(item.target.start))
+            _ -> return 0
+        }
+    }
+    machine selected(target: OmegaRelativeSpan, owner: i32) {
+        transition (owner >= 0) && (target.end > target.start) && (source[target.start] == '|') &&
+            (self.parser.file_selected_name(source[0..target.end], target.start) == 1) &&
+            (self.parser.scan.token_end == target.end) {
+            true -> imported(owner, self.parser.selector_member, self.file_import_named(source, owner, self.parser.selector_alias))
+            _ -> return 0
+        }
+    }
+    machine imported(owner: i32, name: OmegaRelativeSpan, binding: i32) {
+        transition (binding >= 0) && (self.span_equals(source, name.start, name.end, "no_nul") == 1) {
+            true -> supplier(self.imported_file(source, self.parser.uses[binding], owner))
+            _ -> return 0
+        }
+    }
+    machine supplier(unit: i32) {
+        transition unit >= 0 {
+            true -> return self.sealed_byte_catalog(source, self.parser.sources.units[unit])
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sealed_byte_catalog(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
+    return (self.parser.sources.packages[unit.package].role == 1) &&
+        (self.byte_observation_path(source, unit) == 1) && (self.byte_observation_file(source, unit) == 1);
+}
+
+machine OmegaScalarCompiler::plain_byte_slice(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition self.parser.type_references[index].kind {
+        OmegaTypeReferenceKind::Slice -> element(self.parser.type_references[self.parser.type_references[index].payload0])
+        _ -> return 0
+    }
+    machine element(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> return self.span_equals(source, row.payload0, row.payload1, "u8")
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::whole_self_view(@mutable self, expression: i32) -> i32 {
+    let value: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition value.kind {
+        OmegaExpressionKind::Borrow -> borrow(value)
+        _ -> return 0
+    }
+    machine borrow(row: OmegaExpressionSyntax) {
+        transition row.payload1 == 0 { true -> indexed(self.parser.expressions[row.payload0]) _ -> return 0 }
+    }
+    machine indexed(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Indexed -> selector(self.parser.indexed_expressions[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine selector(row: OmegaIndexedExpressionSyntax) {
+        transition self.parser.expressions[row.index].kind {
+            OmegaExpressionKind::Range -> bounds(self.parser.expressions[row.base],
+                self.parser.range_expressions[self.parser.expressions[row.index].payload0])
+            _ -> return 0
+        }
+    }
+    machine bounds(base: OmegaExpressionSyntax, range: OmegaRangeExpressionSyntax) {
+        transition (range.has_start == 0) && (range.has_end == 0) && (range.end_inclusive == 0) {
+            true -> path(base)
+            _ -> return 0
+        }
+    }
+    machine path(base: OmegaExpressionSyntax) {
+        transition base.kind {
+            OmegaExpressionKind::Path -> subject(base)
+            _ -> return 0
+        }
+    }
+    machine subject(base: OmegaExpressionSyntax) {
+        transition base.path_kind {
+            OmegaPathExpressionKind::SelfValue -> return (base.payload1 == 1) && (base.payload2 == 1)
+            _ -> return 0
         }
     }
 }

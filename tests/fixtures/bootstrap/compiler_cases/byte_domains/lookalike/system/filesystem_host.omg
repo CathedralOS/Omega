@@ -1,0 +1,2 @@
+machine no_nul(value: @[u8]) -> bool { true }
+public domain [u8]::Path requires no_nul(@self[..]);

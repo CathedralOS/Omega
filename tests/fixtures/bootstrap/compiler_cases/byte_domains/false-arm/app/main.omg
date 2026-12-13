@@ -1,0 +1,23 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+
+public domain [u8]::Safe requires |obs|::no_nul(@self[..]);
+
+machine consume(path: @[u8] in Safe) -> u8 {
+    let raw: @[u8] = path as - Safe;
+    transition raw.length == 2 {
+        true -> raw[0],
+        _ -> 7
+    }
+}
+
+machine send(path: @[u8]) -> u8 {
+    transition |obs|::no_nul(path) {
+        true -> checked(path),
+        _ -> 9
+    }
+    machine checked(path: @[u8]) -> u8 requires |obs|::no_nul(path) {
+        consume(path as + Safe)
+    }
+}
+
+machine main() -> u8 { send("*\0") }

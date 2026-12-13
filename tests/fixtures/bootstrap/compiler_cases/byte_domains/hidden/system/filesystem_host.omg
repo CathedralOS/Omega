@@ -1,0 +1,2 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+domain [u8]::Path requires |obs|::no_nul(@self[..]);
