@@ -1,6 +1,7 @@
 use cost_model.omg as cm;
 use dp_extract.omg as dp;
 use bounded.omg as bd;
+use byte_oracle.omg as bo;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -11,6 +12,7 @@ public data TestBufs {
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
     bytes_ws: |bd|::BytesSolveWorkspace;
+    oracle_ws: |bo|::OracleWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -924,4 +926,276 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @mutable bufs.costs[0u64..2u64]
     );
     require_true(lit_ok && bufs.costs[1u64].best_node == 2u32 && bufs.costs[1u64].literal_reads == 0u8);
+}
+
+public machine test_byte_oracle_solve_verify_and_errors(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. `sharing_can_reverse_the_best_single_root_decision`
+    // c0: [4B (), 1B (c2)], c1: [4B (), 1B (c2)], c2: [4B (c3, c3)], c3: [0B ()]
+    let child_edges1: [u32; 4] = [2u32, 2u32, 3u32, 3u32];
+    let choices1: [|bo|::OracleChoice; 6] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 2u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let classes1: [|bo|::OracleClassSpan; 4] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 2u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 2u32 },
+        |bo|::OracleClassSpan { choices_start: 4u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 5u32, choices_len: 1u32 }
+    ];
+    let root_single: [u32; 1] = [0u32];
+    let single_res: |bo|::OracleOutcome = |bo|::oracle_solve(
+        4u64,
+        @classes1[..],
+        @choices1[..],
+        @child_edges1[..],
+        @root_single[..],
+        100u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(single_res.status == |bo|::ORACLE_OK && single_res.bytes == 4u64);
+    require_true(bufs.oracle_ws.best_has[0u64] && bufs.oracle_ws.best_choice[0u64] == 0u64 && !bufs.oracle_ws.best_has[1u64] && !bufs.oracle_ws.best_has[2u64]
+        && !bufs.oracle_ws.best_has[3u64]);
+
+    let roots_shared: [u32; 3] = [1u32, 0u32, 1u32];
+    let shared_res: |bo|::OracleOutcome = |bo|::oracle_solve(
+        4u64,
+        @classes1[..],
+        @choices1[..],
+        @child_edges1[..],
+        @roots_shared[..],
+        100u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(shared_res.status == |bo|::ORACLE_OK && shared_res.bytes == 6u64);
+    require_true(bufs.oracle_ws.best_has[0u64] && bufs.oracle_ws.best_choice[0u64] == 1u64 && bufs.oracle_ws.best_has[1u64] && bufs.oracle_ws.best_choice[1u64] == 1u64
+        && bufs.oracle_ws.best_has[2u64] && bufs.oracle_ws.best_choice[2u64] == 0u64 && bufs.oracle_ws.best_has[3u64] && bufs.oracle_ws.best_choice[3u64] == 0u64);
+    let shared_plan_has: [bool; 4] = [true, true, true, true];
+    let shared_plan_ch: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
+    let ver_shared: |bo|::OracleOutcome = |bo|::oracle_verify(
+        4u64,
+        @classes1[..],
+        @choices1[..],
+        @child_edges1[..],
+        @roots_shared[..],
+        @shared_plan_has[..],
+        @shared_plan_ch[..],
+        @mutable bufs.oracle_ws
+    );
+    require_true(ver_shared.status == |bo|::ORACLE_OK && ver_shared.bytes == 6u64);
+
+    // 2. Unreachable unpriced class is ignored; reachable unpriced -> UNKNOWN_BYTES; cycle -> CYCLE.
+    let edges_unreach: [u32; 2] = [1u32, 0u32];
+    let choices_unreach: [|bo|::OracleChoice; 3] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 10u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: false,
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let classes_unreach_ok: [|bo|::OracleClassSpan; 2] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
+    ];
+    let res_unreach_ok: |bo|::OracleOutcome = |bo|::oracle_solve(
+        2u64,
+        @classes_unreach_ok[..],
+        @choices_unreach[..],
+        @edges_unreach[..],
+        @root_single[..],
+        1u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_unreach_ok.status == |bo|::ORACLE_OK && res_unreach_ok.bytes == 0u64);
+
+    let classes_unreach_bad: [|bo|::OracleClassSpan; 2] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 2u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
+    ];
+    let res_unknown: |bo|::OracleOutcome = |bo|::oracle_solve(
+        2u64,
+        @classes_unreach_bad[..],
+        @choices_unreach[..],
+        @edges_unreach[..],
+        @root_single[..],
+        100u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_unknown.status == |bo|::ORACLE_ERR_UNKNOWN_BYTES);
+
+    let choices_cycle: [|bo|::OracleChoice; 3] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 10u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32
+        }
+    ];
+    let res_cycle: |bo|::OracleOutcome = |bo|::oracle_solve(
+        2u64,
+        @classes_unreach_bad[..],
+        @choices_cycle[..],
+        @edges_unreach[..],
+        @root_single[..],
+        100u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_cycle.status == |bo|::ORACLE_ERR_CYCLE);
+
+    // 3. `a_partial_incumbent_is_not_a_certificate` + `verify` rejects incomplete/spurious plans.
+    let choices_bud: [|bo|::OracleChoice; 3] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 8u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let res_bud_fail: |bo|::OracleOutcome = |bo|::oracle_solve(
+        2u64,
+        @classes_unreach_bad[..],
+        @choices_bud[..],
+        @edges_unreach[..],
+        @root_single[..],
+        1u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_bud_fail.status == |bo|::ORACLE_ERR_BUDGET);
+    let res_bud_ok: |bo|::OracleOutcome = |bo|::oracle_solve(
+        2u64,
+        @classes_unreach_bad[..],
+        @choices_bud[..],
+        @edges_unreach[..],
+        @root_single[..],
+        3u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_bud_ok.status == |bo|::ORACLE_OK && res_bud_ok.bytes == 2u64);
+    let spurious_has: [bool; 2] = [true, true];
+    let spurious_ch: [u64; 2] = [0u64, 0u64];
+    require_true(|bo|::oracle_verify(
+        2u64,
+        @classes_unreach_bad[..],
+        @choices_bud[..],
+        @edges_unreach[..],
+        @root_single[..],
+        @spurious_has[..],
+        @spurious_ch[..],
+        @mutable bufs.oracle_ws
+    ).status == |bo|::ORACLE_ERR_INVALID_PLAN);
+
+    // 4. `cross_dependent_siblings_are_charged_once_in_either_order` (u32::MAX costs).
+    let max32: u32 = 4294967295u32;
+    let edges_cross: [u32; 3] = [1u32, 2u32, 2u32];
+    let choices_cross: [|bo|::OracleChoice; 3] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: max32,
+            children_start: 2u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: max32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let classes_cross: [|bo|::OracleClassSpan; 3] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
+    ];
+    let roots_cross: [u32; 2] = [0u32, 2u32];
+    let res_cross: |bo|::OracleOutcome = |bo|::oracle_solve(
+        3u64,
+        @classes_cross[..],
+        @choices_cross[..],
+        @edges_cross[..],
+        @roots_cross[..],
+        10u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(res_cross.status == |bo|::ORACLE_OK && res_cross.bytes == 8589934591u64);
 }
