@@ -600,7 +600,7 @@ impl Corpus {
             self.uncaptured += 1;
         } else {
             let (plan, key) = payload.split_once(' ').expect("incomplete observation");
-            let (plan, cutoffs) = plan.split_once('/').unwrap_or((plan, ""));
+            let (plan, cutoffs) = plan.split_once('/').expect("missing cutoffs");
             self.visits.push(Visit {
                 key: key.into(),
                 plan: plan.into(),
@@ -779,7 +779,7 @@ fn compare_production_traces() {
         correspondence[1] += unsupported;
         rejected += failures;
         correspondence[2] += count - checked - unsupported - failures;
-        coverage.finish(std::env::var_os("OMEGA_DAG_COVERAGE").is_some());
+        coverage.finish();
         assert!(count > 0, "no observations in {}", path.display());
     }
     let [checked, unsupported, missing] = correspondence;
@@ -872,7 +872,7 @@ fn unattainable_relaxed_cost_cannot_certify_a_rewrite() {
 #[test]
 fn a_retained_region_and_two_proposals_share_one_key() {
     let mut corpus = Corpus::default();
-    for event in ["keep 8 8 0,-", "rewrite 12 8 1,0", "rewrite 12 8 1,0"] {
+    for event in ["keep 8 8 0,-/", "rewrite 12 8 1,0/", "rewrite 12 8 1,0/"] {
         corpus.add(&format!("{event} 0 Single~4@12;Use~1@4,1|Leaf~1@4"));
     }
     corpus.add("keep ? ? uncaptured");
@@ -887,8 +887,15 @@ fn a_retained_region_and_two_proposals_share_one_key() {
 #[should_panic(expected = "invalid extraction comparison")]
 fn an_omitted_shared_dependency_is_fatal() {
     let mut corpus = Corpus::default();
-    corpus.add("keep 8 8 0,- 0 Use~1@4,1,1|Leaf~1@4");
+    corpus.add("keep 8 8 0,-/ 0 Use~1@4,1,1|Leaf~1@4");
     corpus.replay("fixture", 4, false);
+}
+
+#[test]
+#[should_panic(expected = "missing cutoffs")]
+fn missing_cutoffs_separator_is_rejected() {
+    let mut corpus = Corpus::default();
+    corpus.add("keep 8 8 0,- 0 Single~4@12;Use~1@4,1|Leaf~1@4");
 }
 
 #[test]

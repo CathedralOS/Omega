@@ -112,8 +112,7 @@ machine emit_val(
         true -> {
             ir.inst_flags[id] = 0u8;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     v
 }
@@ -181,7 +180,7 @@ machine t1_calibrated_m4_zen4_cost_tables_and_dual_su_dp(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: g_top, arg1: 0, imm: 0, src_tok: 0 }, 0);
     close_block(ir);
 
-    _ = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    _ = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
     let gec: u64 = match g_top < 1024 {
         true -> ae.val_to_ec[g_top] as u64,
         _ -> 0
@@ -269,7 +268,8 @@ machine t2_select_shifted_alu_msub_and_x64_lea_rewrites(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: x40, arg1: 0, imm: 0, src_tok: 0 }, 0);
     close_block(ir);
 
-    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_x64(), ae, false);
+    |vr|::machine_ranges_init(ranges);
+    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_x64(), ranges, ae, false);
     let x40_ec: u64 = match x40 < 1024 {
         true -> ae.val_to_ec[x40] as u64,
         _ -> 0
@@ -324,12 +324,12 @@ machine t3_simd_vector_enodes_mla_mls_sqshrun_xor_zero(
     close_block(ir);
 
     // Negative twin first on x86-64: AArch64-only `mla.8h`/`mls.8h`/`sqshrun.8b` must NOT fire!
-    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_x64(), ae, false);
+    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_x64(), ranges, ae, false);
     let x64_no_neon: bool = mla_i < 1024 && (ir.insts[mla_i].imm & 255u64) == |psi|::SIMD_PK_VPADDW && mls_i < 1024 && (ir.insts[mls_i].imm & 255u64) == |psi|::SIMD_PK_VPSUBW
         && sq_i < 1024 && (ir.insts[sq_i].imm & 255u64) == |psi|::SIMD_PK_VPACKUSWB && res_x64.simd_fused == 1u32; // only xor-self -> zero
 
     // Positive twin on AArch64: all 4 fuse!
-    let res_arm: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    let res_arm: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
     let xz_ec: u64 = match xz < 1024 {
         true -> ae.val_to_ec[xz] as u64,
         _ -> 0
@@ -400,7 +400,8 @@ machine t4_range_proven_simd_narrowing_positive_and_negative_twins(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: npk, arg1: 0, imm: 0, src_tok: 0 }, 0);
     close_block(ir);
 
-    let res_neg: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    |vr|::machine_ranges_init(ranges);
+    let res_neg: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
     let neg_mul_ok: bool = res_neg.simd_narrowed == 0u32 && npk_i < 1024 && (ir.insts[npk_i].imm & 255u64) == |psi|::SIMD_PK_VPACKSSDW_I16X8;
 
     // --- Positive twin 2: 11-op `widen + mul + add + pack` with [-100,100]*[-100,100]+[-1000,1000] -> `mla.8h`! ---

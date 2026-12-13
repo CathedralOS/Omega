@@ -447,16 +447,14 @@ pub(crate) fn optimize_function_aegraph_with_model(
             #[cfg(feature = "dag-bytes")]
             let mut capture = byte_capture::Capture::default();
             #[cfg(feature = "dag-bytes")]
-            if visit.is_some() {
-                capture.begin(
-                    arch,
-                    region_slice,
-                    &total_uses,
-                    &known_consts,
-                    &scratch.region_live_units,
-                    gpr64_class,
-                );
-            }
+            capture.begin(
+                arch,
+                region_slice,
+                &total_uses,
+                &known_consts,
+                &scratch.region_live_units,
+                gpr64_class,
+            );
             let mut solve =
                 |input: &[SelectedInstruction],
                  instruction_id: &mut u32,
@@ -559,7 +557,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
             #[cfg(feature = "dag-bytes")]
             capture.finish(
                 model.arch,
-                visit.map(|serial| (serial, block_idx, start)),
+                (visit, block_idx, start),
                 region_slice,
                 selected.as_ref().map(|(rows, _)| rows.as_slice()),
             );
