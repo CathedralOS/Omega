@@ -1460,3 +1460,67 @@ public machine soundness_shared_slice_origin_and_scalar_args(
         }
     );
 }
+
+public machine soundness_nested_unit_assignments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accepted: bool = |drv|::check_source(
+        "data Cell [copy] { op: u8; } data Body { insts: [Cell; 4]; } machine rewrite(active: bool, ir: @mutable Body, i: u64, first: bool, last: bool) requires i < 4 { transition active { true -> { match first { true -> { match last { true -> { ir.insts[i] = Cell { op: 1 }; }, _ -> { ir.insts[i].op = 2; } }; }, _ -> {} }; }, _ -> {} } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let rejected: bool = !|drv|::check_source(
+        "machine leak(active: bool, a: bool, b: bool) -> u64 { transition active { true -> { mutable n: u64 = 0; match a { true -> { match b { true -> { let k: u64 = 2; }, _ -> { n = k; } }; }, _ -> {} }; n }, _ -> 0 } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match accepted && rejected {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_nested_unit_alternatives(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accepted: bool = |drv|::check_source(
+        "machine choose(active: bool, a: bool, b: bool, c: bool, d: bool) -> u64 { transition active { true -> { mutable n: u64 = 0; match a { false -> {}, true -> { match b { false -> { n = 1; }, true -> { match c { true -> { match d { false -> { let k: u64 = 2; n = k; }, true -> { let k: u64 = 3; n = k; } }; }, _ -> { n = 4; } }; } }; } }; n }, _ -> 0 } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let rejected: bool = !|drv|::check_source(
+        "machine duplicate(active: bool, a: bool, b: bool) { transition active { true -> { match a { true -> { match b { false -> {}, false -> {} }; }, _ -> {} }; }, _ -> {} } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match accepted && rejected {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
