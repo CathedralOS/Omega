@@ -1459,3 +1459,847 @@ public machine verify_publication_tables(
             }
     }
 }
+
+public data AggregateDependencyEdge [copy] {
+    producer_candidate: u64;
+    waiter_candidate: u64;
+}
+
+// 1:1 port of `publication.rs::ReadOnlyAliasIndex::is_read_only`:
+// builds flat place-to-event and valid monotone alias-transfer CSRs once, runs
+// BFS from `root_place` to collect the exact alias closure and touched events,
+// and verifies only the touched events against the complete alias set.
+public machine place_is_read_only_for_pool_csr_bfs(
+    place_count: u64,
+    root_place: u32,
+    is_arrival_parameter: bool,
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool,
+    events: @[PlaceUseEvent],
+    event_count: u64,
+    escaping_mask: u64,
+    returned_borrow_mask: u64,
+    place_event_offsets: @mutable [u64],
+    place_event_indices: @mutable [u64],
+    alias_edge_offsets: @mutable [u64],
+    alias_edge_targets: @mutable [u64],
+    is_alias: @mutable [bool],
+    event_touched: @mutable [bool],
+    touched_events: @mutable [u64],
+    bfs_queue: @mutable [u64]
+) -> bool
+    requires place_count <= 256u64 && event_count <= events.length && event_count <= 512u64
+    requires place_event_offsets.length >= place_count + 1u64
+    requires place_event_indices.length >= event_count * 2u64
+    requires alias_edge_offsets.length >= place_count + 1u64
+    requires alias_edge_targets.length >= event_count
+    requires is_alias.length >= place_count
+    requires event_touched.length >= event_count
+    requires touched_events.length >= event_count
+    requires bfs_queue.length >= place_count
+{
+    let root_index: u64 = root_place as u64;
+    match is_arrival_parameter || place_count == 0u64 || root_index >= place_count {
+        true -> false,
+        false -> {
+            zero_u64_slice(place_event_offsets, place_count + 1u64, 0u64);
+            zero_u64_slice(alias_edge_offsets, place_count + 1u64, 0u64);
+            zero_bool_slice(is_alias, place_count, 0u64);
+            zero_bool_slice(event_touched, event_count, 0u64);
+            count_csr_entries(events, event_count, place_count, place_event_offsets, alias_edge_offsets, 0u64);
+            prefix_sum_offsets(place_event_offsets, place_count, 0u64, 0u64);
+            prefix_sum_offsets(alias_edge_offsets, place_count, 0u64, 0u64);
+            fill_csr_entries(events, event_count, place_count, place_event_offsets, place_event_indices, alias_edge_offsets, alias_edge_targets, 0u64);
+            restore_offsets(place_event_offsets, place_count);
+            restore_offsets(alias_edge_offsets, place_count);
+            is_alias[root_index] = true;
+            bfs_queue[0u64] = root_index;
+            let touched_count: u64 = run_alias_bfs(
+                place_count,
+                event_count,
+                place_event_offsets,
+                place_event_indices,
+                alias_edge_offsets,
+                alias_edge_targets,
+                is_alias,
+                event_touched,
+                touched_events,
+                bfs_queue,
+                0u64,
+                1u64,
+                0u64,
+                place_count + 1u64
+            );
+            verify_touched_events(
+                owner_operation_index,
+                current_machine_index,
+                returns_shared_borrow,
+                place_count,
+                events,
+                event_count,
+                escaping_mask,
+                returned_borrow_mask,
+                is_alias,
+                touched_events,
+                touched_count,
+                0u64
+            )
+        }
+    }
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine is_valid_alias_transfer(
+        event: PlaceUseEvent
+    ) -> bool {
+        match event.event_kind {
+            1u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow,
+            2u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow && event.target_is_arrival_parameter,
+            10u8 -> event.has_target_place && event.store_is_vacant_whole_owned_transfer,
+            _ -> false
+        }
+    }
+
+    machine count_csr_entries(
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        p_count: u64,
+        ev_offsets: @mutable [u64],
+        al_offsets: @mutable [u64],
+        cursor: u64
+    )
+        requires p_count <= 256u64 && e_count <= use_events.length && cursor <= e_count
+        requires ev_offsets.length >= p_count + 1u64 && al_offsets.length >= p_count + 1u64
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> {},
+            true -> {
+                let ev: PlaceUseEvent = use_events[cursor];
+                let src_idx: u64 = ev.place_identifier as u64;
+                let dst_idx: u64 = ev.target_place as u64;
+                match src_idx < p_count {
+                    true -> {
+                        let count_slot: u64 = src_idx + 1u64;
+                        ev_offsets[count_slot] = ev_offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
+                    true -> {
+                        let count_slot: u64 = dst_idx + 1u64;
+                        ev_offsets[count_slot] = ev_offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer(ev) {
+                    true -> {
+                        let count_slot: u64 = src_idx + 1u64;
+                        al_offsets[count_slot] = al_offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_csr_entries(use_events, e_count, p_count, ev_offsets, al_offsets, cursor + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        p_count: u64,
+        place_index: u64,
+        running_sum: u64
+    )
+        requires p_count <= 256u64 && offsets.length >= p_count + 1u64 && place_index <= p_count
+        terminates by p_count - place_index
+    {
+        transition place_index < p_count {
+            false -> {
+                offsets[p_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[place_index + 1u64];
+                offsets[place_index] = running_sum;
+                prefix_sum_offsets(offsets, p_count, place_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_csr_entries(
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        p_count: u64,
+        ev_cursors: @mutable [u64],
+        ev_indices: @mutable [u64],
+        al_cursors: @mutable [u64],
+        al_targets: @mutable [u64],
+        cursor: u64
+    )
+        requires p_count <= 256u64 && e_count <= use_events.length && cursor <= e_count
+        requires ev_cursors.length >= p_count + 1u64 && al_cursors.length >= p_count + 1u64
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> {},
+            true -> {
+                let ev: PlaceUseEvent = use_events[cursor];
+                let src_idx: u64 = ev.place_identifier as u64;
+                let dst_idx: u64 = ev.target_place as u64;
+                match src_idx < p_count {
+                    true -> {
+                        let write_pos: u64 = ev_cursors[src_idx];
+                        match write_pos < ev_indices.length {
+                            true -> {
+                                ev_indices[write_pos] = cursor;
+                                ev_cursors[src_idx] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
+                    true -> {
+                        let write_pos: u64 = ev_cursors[dst_idx];
+                        match write_pos < ev_indices.length {
+                            true -> {
+                                ev_indices[write_pos] = cursor;
+                                ev_cursors[dst_idx] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer(ev) {
+                    true -> {
+                        let write_pos: u64 = al_cursors[src_idx];
+                        match write_pos < al_targets.length {
+                            true -> {
+                                al_targets[write_pos] = dst_idx;
+                                al_cursors[src_idx] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_csr_entries(use_events, e_count, p_count, ev_cursors, ev_indices, al_cursors, al_targets, cursor + 1u64)
+            }
+        }
+    }
+
+    machine restore_offsets(
+        offsets: @mutable [u64],
+        p_count: u64
+    )
+        requires p_count <= 256u64 && offsets.length >= p_count + 1u64
+    {
+        shift_back(offsets, p_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_incident_events(
+        e_count: u64,
+        ev_indices: @[u64],
+        pos: u64,
+        end_pos: u64,
+        ev_touched: @mutable [bool],
+        touched_out: @mutable [u64],
+        touched_len: u64
+    ) -> u64
+        requires e_count <= ev_touched.length && e_count <= touched_out.length
+        requires end_pos <= ev_indices.length && pos <= end_pos && touched_len <= touched_out.length
+        ensures result <= touched_out.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> touched_len,
+            true -> {
+                let ev_idx: u64 = ev_indices[pos];
+                let next_len: u64 = match ev_idx < e_count && ev_idx < ev_touched.length && !ev_touched[ev_idx] && touched_len < touched_out.length {
+                    true -> {
+                        ev_touched[ev_idx] = true;
+                        touched_out[touched_len] = ev_idx;
+                        touched_len + 1u64
+                    },
+                    false -> touched_len
+                };
+                collect_incident_events(e_count, ev_indices, pos + 1u64, end_pos, ev_touched, touched_out, next_len)
+            }
+        }
+    }
+
+    machine enqueue_alias_neighbors(
+        p_count: u64,
+        al_targets: @[u64],
+        pos: u64,
+        end_pos: u64,
+        alias_flags: @mutable [bool],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires p_count <= alias_flags.length && p_count <= queue.length
+        requires end_pos <= al_targets.length && pos <= end_pos && tail <= queue.length
+        ensures result <= queue.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> tail,
+            true -> {
+                let target_idx: u64 = al_targets[pos];
+                let next_tail: u64 = match target_idx < p_count && target_idx < alias_flags.length && !alias_flags[target_idx] && tail < queue.length {
+                    true -> {
+                        alias_flags[target_idx] = true;
+                        queue[tail] = target_idx;
+                        tail + 1u64
+                    },
+                    false -> tail
+                };
+                enqueue_alias_neighbors(p_count, al_targets, pos + 1u64, end_pos, alias_flags, queue, next_tail)
+            }
+        }
+    }
+
+    machine run_alias_bfs(
+        p_count: u64,
+        e_count: u64,
+        ev_offsets: @[u64],
+        ev_indices: @[u64],
+        al_offsets: @[u64],
+        al_targets: @[u64],
+        alias_flags: @mutable [bool],
+        ev_touched: @mutable [bool],
+        touched_out: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64,
+        touched_len: u64,
+        budget: u64
+    ) -> u64
+        requires p_count <= 256u64 && ev_offsets.length >= p_count + 1u64 && al_offsets.length >= p_count + 1u64
+        requires alias_flags.length >= p_count && queue.length >= p_count
+        requires e_count <= ev_touched.length && e_count <= touched_out.length && touched_len <= touched_out.length
+        requires head <= tail && tail <= queue.length
+        ensures result <= touched_out.length
+        terminates by budget
+    {
+        transition head >= tail || budget == 0u64 {
+            true -> touched_len,
+            false -> {
+                let place_idx: u64 = queue[head];
+                match place_idx < p_count {
+                    false ->
+                        run_alias_bfs(
+                            p_count,
+                            e_count,
+                            ev_offsets,
+                            ev_indices,
+                            al_offsets,
+                            al_targets,
+                            alias_flags,
+                            ev_touched,
+                            touched_out,
+                            queue,
+                            head + 1u64,
+                            tail,
+                            touched_len,
+                            budget - 1u64
+                        ),
+                    true -> {
+                        let ev_start: u64 = ev_offsets[place_idx];
+                        let ev_end: u64 = ev_offsets[place_idx + 1u64];
+                        let next_touched: u64 = match ev_start <= ev_end && ev_end <= ev_indices.length {
+                            true -> collect_incident_events(e_count, ev_indices, ev_start, ev_end, ev_touched, touched_out, touched_len),
+                            false -> touched_len
+                        };
+                        let al_start: u64 = al_offsets[place_idx];
+                        let al_end: u64 = al_offsets[place_idx + 1u64];
+                        let next_tail: u64 = match al_start <= al_end && al_end <= al_targets.length {
+                            true -> enqueue_alias_neighbors(p_count, al_targets, al_start, al_end, alias_flags, queue, tail),
+                            false -> tail
+                        };
+                        match next_touched <= touched_out.length && head + 1u64 <= next_tail && next_tail <= queue.length {
+                            true ->
+                                run_alias_bfs(
+                                    p_count,
+                                    e_count,
+                                    ev_offsets,
+                                    ev_indices,
+                                    al_offsets,
+                                    al_targets,
+                                    alias_flags,
+                                    ev_touched,
+                                    touched_out,
+                                    queue,
+                                    head + 1u64,
+                                    next_tail,
+                                    next_touched,
+                                    budget - 1u64
+                                ),
+                            false -> touched_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_single_event(
+        owner_op: u64,
+        cur_machine: u64,
+        ret_shared_borrow: bool,
+        p_count: u64,
+        ev: PlaceUseEvent,
+        esc_mask: u64,
+        ret_mask: u64,
+        alias_flags: @[bool]
+    ) -> bool
+        requires p_count <= alias_flags.length
+    {
+        let src_idx: u64 = ev.place_identifier as u64;
+        let dst_idx: u64 = ev.target_place as u64;
+        let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
+        let dst_is_alias: bool = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
+        match ev.event_kind {
+            0u8 -> !(src_is_alias && !ev.access_is_shared),
+            1u8 ->
+                match src_is_alias {
+                    true -> ev.has_target_place && ev.access_is_shared && ev.target_is_shared_borrow,
+                    false -> !dst_is_alias
+                },
+            2u8 ->
+                match src_is_alias {
+                    true -> ev.has_target_place && ev.access_is_shared && ev.target_is_shared_borrow && ev.target_is_arrival_parameter,
+                    false -> !dst_is_alias
+                },
+            3u8 -> !src_is_alias,
+            4u8 -> !(src_is_alias || dst_is_alias),
+            5u8 -> !(ev.operation_index != owner_op && src_is_alias),
+            6u8 -> {
+                let callee_escapes: bool = !ev.callee_is_known_machine || ev.callee_index >= 64u64 || mask_has_machine(esc_mask, ev.callee_index);
+                !(dst_is_alias || (src_is_alias && (!ev.access_is_shared || callee_escapes)))
+            },
+            7u8 -> !(src_is_alias || dst_is_alias),
+            8u8 -> !src_is_alias,
+            9u8 -> {
+                let return_escapes: bool = cur_machine >= 64u64 || mask_has_machine(ret_mask, cur_machine);
+                !(src_is_alias && ret_shared_borrow && return_escapes)
+            },
+            10u8 ->
+                match src_is_alias && ev.store_is_vacant_whole_owned_transfer {
+                    true -> ev.has_target_place,
+                    false -> !(dst_is_alias || (src_is_alias && ev.access_is_mutable_borrow))
+                },
+            _ -> !(src_is_alias || dst_is_alias)
+        }
+    }
+
+    machine verify_touched_events(
+        owner_op: u64,
+        cur_machine: u64,
+        ret_shared_borrow: bool,
+        p_count: u64,
+        use_events: @[PlaceUseEvent],
+        e_count: u64,
+        esc_mask: u64,
+        ret_mask: u64,
+        alias_flags: @[bool],
+        touched_list: @[u64],
+        touched_count: u64,
+        cursor: u64
+    ) -> bool
+        requires p_count <= alias_flags.length && e_count <= use_events.length
+        requires touched_count <= touched_list.length && cursor <= touched_count
+        terminates by touched_count - cursor
+    {
+        transition cursor < touched_count {
+            false -> true,
+            true -> {
+                let ev_idx: u64 = touched_list[cursor];
+                match ev_idx < e_count && ev_idx < use_events.length {
+                    false -> false,
+                    true ->
+                        match verify_single_event(owner_op, cur_machine, ret_shared_borrow, p_count, use_events[ev_idx], esc_mask, ret_mask, alias_flags) {
+                            false -> false,
+                            true ->
+                                verify_touched_events(
+                                    owner_op,
+                                    cur_machine,
+                                    ret_shared_borrow,
+                                    p_count,
+                                    use_events,
+                                    e_count,
+                                    esc_mask,
+                                    ret_mask,
+                                    alias_flags,
+                                    touched_list,
+                                    touched_count,
+                                    cursor + 1u64
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `publication.rs::constant_aggregate_literals` Kahn dependency CSR worklist:
+// evaluates each constant aggregate candidate at most once when all of its nested
+// structural dependencies have been resolved as read-only byte literals.
+public machine resolve_constant_aggregate_kahn_worklist(
+    candidate_count: u64,
+    dep_edges: @[AggregateDependencyEdge],
+    dep_edge_count: u64,
+    candidate_eligible: @[bool],
+    waiter_offsets: @mutable [u64],
+    waiter_candidates: @mutable [u64],
+    remaining_deps: @mutable [u64],
+    ready_queue: @mutable [u64],
+    resolved_flags: @mutable [bool]
+) -> u64
+    requires candidate_count <= 256u64 && dep_edge_count <= dep_edges.length
+    requires candidate_eligible.length >= candidate_count
+    requires waiter_offsets.length >= candidate_count + 1u64
+    requires waiter_candidates.length >= dep_edge_count
+    requires remaining_deps.length >= candidate_count
+    requires ready_queue.length >= candidate_count
+    requires resolved_flags.length >= candidate_count
+    ensures result <= candidate_count
+{
+    zero_u64_slice(waiter_offsets, candidate_count + 1u64, 0u64);
+    zero_u64_slice(remaining_deps, candidate_count, 0u64);
+    zero_bool_slice(resolved_flags, candidate_count, 0u64);
+    count_dep_edges(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64);
+    prefix_sum_offsets(waiter_offsets, candidate_count, 0u64, 0u64);
+    fill_waiter_csr(candidate_count, dep_edges, dep_edge_count, waiter_offsets, waiter_candidates, 0u64);
+    restore_offsets(waiter_offsets, candidate_count);
+    let initial_tail: u64 = seed_ready_candidates(candidate_count, remaining_deps, ready_queue, 0u64, 0u64);
+    drain_ready_candidates(
+        candidate_count,
+        candidate_eligible,
+        waiter_offsets,
+        waiter_candidates,
+        remaining_deps,
+        ready_queue,
+        resolved_flags,
+        0u64,
+        initial_tail,
+        0u64,
+        candidate_count + 1u64
+    )
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine count_dep_edges(
+        c_count: u64,
+        edges: @[AggregateDependencyEdge],
+        e_count: u64,
+        offsets: @mutable [u64],
+        rem_deps: @mutable [u64],
+        cursor: u64
+    )
+        requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
+        requires offsets.length >= c_count + 1u64 && rem_deps.length >= c_count
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> {},
+            true -> {
+                let edge: AggregateDependencyEdge = edges[cursor];
+                match edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                    true -> {
+                        let count_slot: u64 = edge.producer_candidate + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                        rem_deps[edge.waiter_candidate] = rem_deps[edge.waiter_candidate] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_dep_edges(c_count, edges, e_count, offsets, rem_deps, cursor + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        c_count: u64,
+        cand_index: u64,
+        running_sum: u64
+    )
+        requires c_count <= 256u64 && offsets.length >= c_count + 1u64 && cand_index <= c_count
+        terminates by c_count - cand_index
+    {
+        transition cand_index < c_count {
+            false -> {
+                offsets[c_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[cand_index + 1u64];
+                offsets[cand_index] = running_sum;
+                prefix_sum_offsets(offsets, c_count, cand_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_waiter_csr(
+        c_count: u64,
+        edges: @[AggregateDependencyEdge],
+        e_count: u64,
+        cursors: @mutable [u64],
+        waiters: @mutable [u64],
+        cursor: u64
+    )
+        requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
+        requires cursors.length >= c_count + 1u64
+        terminates by e_count - cursor
+    {
+        transition cursor < e_count {
+            false -> {},
+            true -> {
+                let edge: AggregateDependencyEdge = edges[cursor];
+                match edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                    true -> {
+                        let write_pos: u64 = cursors[edge.producer_candidate];
+                        match write_pos < waiters.length {
+                            true -> {
+                                waiters[write_pos] = edge.waiter_candidate;
+                                cursors[edge.producer_candidate] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_waiter_csr(c_count, edges, e_count, cursors, waiters, cursor + 1u64)
+            }
+        }
+    }
+
+    machine restore_offsets(
+        offsets: @mutable [u64],
+        c_count: u64
+    )
+        requires c_count <= 256u64 && offsets.length >= c_count + 1u64
+    {
+        shift_back(offsets, c_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_ready_candidates(
+        c_count: u64,
+        rem_deps: @[u64],
+        queue: @mutable [u64],
+        cand_index: u64,
+        tail: u64
+    ) -> u64
+        requires c_count <= 256u64 && rem_deps.length >= c_count && queue.length >= c_count
+        requires cand_index <= c_count && tail <= cand_index
+        ensures result <= c_count
+        terminates by c_count - cand_index
+    {
+        transition cand_index < c_count {
+            false -> tail,
+            true ->
+                match rem_deps[cand_index] == 0u64 {
+                    true -> {
+                        queue[tail] = cand_index;
+                        seed_ready_candidates(c_count, rem_deps, queue, cand_index + 1u64, tail + 1u64)
+                    },
+                    false -> seed_ready_candidates(c_count, rem_deps, queue, cand_index + 1u64, tail)
+                }
+        }
+    }
+
+    machine notify_waiters(
+        c_count: u64,
+        waiters: @[u64],
+        pos: u64,
+        end_pos: u64,
+        rem_deps: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires c_count <= rem_deps.length && c_count <= queue.length
+        requires end_pos <= waiters.length && pos <= end_pos && tail <= queue.length
+        ensures result <= queue.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> tail,
+            true -> {
+                let waiter_idx: u64 = waiters[pos];
+                let next_tail: u64 = match waiter_idx < c_count && waiter_idx < rem_deps.length && rem_deps[waiter_idx] > 0u64 {
+                    true -> {
+                        let decremented: u64 = rem_deps[waiter_idx] - 1u64;
+                        rem_deps[waiter_idx] = decremented;
+                        match decremented == 0u64 && tail < queue.length {
+                            true -> {
+                                queue[tail] = waiter_idx;
+                                tail + 1u64
+                            },
+                            false -> tail
+                        }
+                    },
+                    false -> tail
+                };
+                notify_waiters(c_count, waiters, pos + 1u64, end_pos, rem_deps, queue, next_tail)
+            }
+        }
+    }
+
+    machine drain_ready_candidates(
+        c_count: u64,
+        eligible: @[bool],
+        offsets: @[u64],
+        waiters: @[u64],
+        rem_deps: @mutable [u64],
+        queue: @mutable [u64],
+        resolved: @mutable [bool],
+        head: u64,
+        tail: u64,
+        resolved_count: u64,
+        budget: u64
+    ) -> u64
+        requires c_count <= 256u64 && eligible.length >= c_count && offsets.length >= c_count + 1u64
+        requires rem_deps.length >= c_count && queue.length >= c_count && resolved.length >= c_count
+        requires head <= tail && tail <= queue.length && resolved_count <= c_count
+        ensures result <= c_count
+        terminates by budget
+    {
+        transition head >= tail || budget == 0u64 {
+            true -> resolved_count,
+            false -> {
+                let cand_idx: u64 = queue[head];
+                match cand_idx < c_count && eligible[cand_idx] && !resolved[cand_idx] && resolved_count < c_count {
+                    false ->
+                        drain_ready_candidates(c_count, eligible, offsets, waiters, rem_deps, queue, resolved, head + 1u64, tail, resolved_count, budget - 1u64),
+                    true -> {
+                        resolved[cand_idx] = true;
+                        let w_start: u64 = offsets[cand_idx];
+                        let w_end: u64 = offsets[cand_idx + 1u64];
+                        let next_tail: u64 = match w_start <= w_end && w_end <= waiters.length {
+                            true -> notify_waiters(c_count, waiters, w_start, w_end, rem_deps, queue, tail),
+                            false -> tail
+                        };
+                        match head + 1u64 <= next_tail && next_tail <= queue.length {
+                            true ->
+                                drain_ready_candidates(
+                                    c_count,
+                                    eligible,
+                                    offsets,
+                                    waiters,
+                                    rem_deps,
+                                    queue,
+                                    resolved,
+                                    head + 1u64,
+                                    next_tail,
+                                    resolved_count + 1u64,
+                                    budget - 1u64
+                                ),
+                            false -> resolved_count + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
