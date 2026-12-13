@@ -1,0 +1,2 @@
+data X = u8 in Missing;
+machine main() -> u8 { 42 }

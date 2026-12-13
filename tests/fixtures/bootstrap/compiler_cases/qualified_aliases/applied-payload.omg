@@ -1,0 +1,3 @@
+data Byte = u8;
+data S { case Held(value: Byte in Run::Live<u8, u8>); }
+machine main() -> u8 { 42 }

@@ -1,0 +1,7 @@
+domain<T> T::Pages;
+data Page = u8 in Pages;
+machine qualify(value: u8) -> Page { value as +Pages }
+machine read(tagged: Page) -> u8 { tagged as -Pages }
+data Record { key: Page; }
+machine get(item: @Record) -> Page { item.key }
+machine main() -> u8 { mutable r: Record; r.key = qualify(42); read(get(@r)) }

@@ -451,11 +451,19 @@ cross-file selections and runtime callable values still report `Incomplete`.
 
 A transparent type alias owns its target type expression. Scalar and nominal
 aliases resolve in the file that declares each target, including through a
-chain of imports. Constructors and signatures use the resulting declaration
+chain of imports. A scalar alias may also name one predicate-free
+`domain<T> T::Tag` qualification. Each link retains the family selected
+by its own imports. Expanding `data Tagged = Byte in Tag;` preserves the
+plain type of `Byte` and requires an explicit domain cast to change between
+the two. Constructors and signatures use the resulting declaration
 identity. Cycles and public signatures that expose private names reject.
+The file directory retains a qualified named carrier until the signature
+or field checker resolves the complete type. Indexed domains such as
+`Run::Live<P, T>` still stop there without granting any access.
 Applied targets, stored lifetimes and explicit multiplicity assertions still
 require additional checking.
 [Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)
+· [Qualified aliases](../../../tests/fixtures/bootstrap/compiler_cases/qualified_aliases/cases.tsv)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a

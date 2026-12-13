@@ -1,0 +1,3 @@
+domain<T> T::Live;
+data X = u8 in Live<u8>;
+machine main() -> u8 { 42 }

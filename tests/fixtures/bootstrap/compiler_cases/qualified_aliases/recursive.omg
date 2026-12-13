@@ -1,0 +1,4 @@
+domain<T> T::Tag;
+data X = Y in Tag;
+data Y = X;
+machine main() -> u8 { 42 }

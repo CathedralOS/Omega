@@ -1,0 +1,8 @@
+domain<T> T::Pages;
+data Page = Tagged;
+data Tagged = Raw in Pages;
+data Raw = Byte in Pages;
+data Byte = u8;
+machine qualify(value: u8) -> Page { value as +Pages }
+machine read(tagged: Page) -> u8 { tagged as -Pages }
+machine main() -> u8 { read(qualify(42)) }

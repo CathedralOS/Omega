@@ -1,0 +1,30 @@
+direct	exit	42
+forward	exit	42
+backward	exit	42
+qualify-alias	exit	42
+inner-plain	exit	42
+stored	exit	42
+boolean	exit	42
+local-policy-name	exit	42
+private-tag	refuse	1	0	Pages; //
+private-carrier	refuse	1	0	Base in Pages;
+different	refuse	1	0	value as +Other
+missing-remove	refuse	1	0	machine read
+missing-add	refuse	1	0	machine qualify
+recursive	refuse	1	0	X = Y
+unknown	refuse	2	0	Missing;
+indexed	refuse	2	0	data X
+missing-owner	refuse	2	0	data X
+subword	refuse	2	0	Tiny =
+forwarded-subword	refuse	2	0	Tiny =
+layered	refuse	2	0	A = B
+repeated	refuse	2	0	Tagged = Raw
+predicate	refuse	2	0	domain<T>
+nominal	refuse	2	0	A = R
+callable	refuse	2	0	A = B
+field-write	refuse	1	0	42; read(get
+applied-payload	refuse	2	0	value: Byte
+applied-parameter	refuse	2	0	value: Byte
+applied-result	refuse	2	0	machine forge
+imported	exit	42
+same-spelling	refuse	1	0	x as +|kind|::Id

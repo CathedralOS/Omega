@@ -1,0 +1,5 @@
+domain<T> T::Pages;
+data Byte = u8;
+machine qualify(value: u8) -> Byte in Pages { value as +Pages }
+machine read(tagged: Byte in Pages) -> u8 { tagged as -Pages }
+machine main() -> u8 { read(qualify(42)) }

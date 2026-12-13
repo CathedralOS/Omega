@@ -1,0 +1,2 @@
+use types.omg as source;
+public data Label = |source|::Tagged;

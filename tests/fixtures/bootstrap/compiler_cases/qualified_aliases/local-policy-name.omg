@@ -1,0 +1,5 @@
+domain<T> T::Wrapping;
+data Page = u8 in Wrapping;
+machine qualify(value: u8) -> Page { value as +Wrapping }
+machine read(tagged: Page) -> u8 { tagged as -Wrapping }
+machine main() -> u8 { read(qualify(42)) }
