@@ -598,8 +598,10 @@ data Reachability {
     finished: u64;
 }
 
-// Inspection retains all checked bodies. The entry selects the observed
-// signature, while every component must have valid call targets and no cycle.
+// Check targets in every body. A caller promising termination can only
+// depend on callees with that guarantee, so any cycle involving a promise
+// lies entirely in the graph of guaranteed calls. This scalar profile has
+// no ranking evidence for such a cycle. Unpromised calls may recur.
 machine valid_call_graph(
     graph: @|scope|::ScalarGraph
 ) -> bool {
@@ -650,8 +652,8 @@ machine call_rows(
             _ -> {
                 let target: u64 = |scope|::machine_index(graph, graph.sites[site].callee);
                 transition {
-                    target >= graph.rows.length || (needs_progress && !graph.rows[target].decl.envelope_terminates) -> false,
-                    !append_target(walk, target) -> false,
+                    target >= graph.count || target >= graph.rows.length -> false,
+                    needs_progress && (!graph.rows[target].decl.envelope_terminates || !append_target(walk, target)) -> false,
                     _ -> calls(graph, walk, site + 1, remaining - 1, needs_progress)
                 }
             }
