@@ -1989,9 +1989,14 @@ public machine check_call_inst(
         transition {
             !args_ok || fr > |arena|::MAX_REQS || rc > |arena|::MAX_REQS || fr + rc > |arena|::MAX_REQS ->
                 |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            !check_call_arg_domains(prog, ir, first_a, 0, argc) || !check_call_ret_elem(prog, ir, ins, idx) ->
-                |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
-            true -> record_and_check(prog, ir, callee_id, eff_cid, first_a, argc, fr, fr + rc, ins, idx, cs)
+            _ -> {
+                let failure: u8 = call_argument_error(prog, ir, first_a, 0, argc);
+                transition {
+                    failure != |cst|::CHK_OK -> |cint|::reject(cs, failure, idx, ins.src_tok),
+                    !check_call_ret_elem(prog, ir, ins, idx) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+                    _ -> record_and_check(prog, ir, callee_id, eff_cid, first_a, argc, fr, fr + rc, ins, idx, cs)
+                }
+            }
         }
     }
 
@@ -2013,13 +2018,13 @@ public machine check_call_inst(
         }
     }
 
-    machine check_call_arg_domains(
+    machine call_argument_error(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         first_a: u64,
         k: u64,
         argc: u64
-    ) -> bool
+    ) -> u8
         requires k <= 128
         terminates by 128u64 - k
     {
@@ -2029,7 +2034,7 @@ public machine check_call_inst(
                 let avid: u64 = ir.call_args[slot];
                 let exp_ty: u16 = ir.call_arg_expected_ty[slot];
                 let exp_elem: u16 = ir.call_arg_expected_elem[slot];
-                let ok: bool = match exp_ty != |psi|::TY_NONE && avid > 0 && avid < 1024 {
+                let error: u8 = match exp_ty != |psi|::TY_NONE && avid > 0 && avid < 1024 {
                     true -> {
                         let got_ty: u16 = ir.vals[avid].type_id;
                         let bexp: u16 = |psi|::strip_domains(prog, exp_ty);
@@ -2074,16 +2079,24 @@ public machine check_call_inst(
                         let e_ok: bool = !|psi|::is_borrow_type(bexp) || br_arr_qual || br_arr_self || got_is_br_arr_param || (exp_elem == |psi|::TY_NONE
                             && (got_elem == |psi|::TY_NONE || |psi|::type_domain_mask(prog, got_elem) == 0)) || (exp_elem != |psi|::TY_NONE && got_elem != |psi|::TY_NONE
                             && elem_base_ok && |psi|::type_domain_mask(prog, got_elem) == |psi|::type_domain_mask(prog, exp_elem));
-                        v_ok && e_ok
+                        // Domain comparison only applies to a common carrier. A concrete
+                        // data parameter already names its declaration after substitution.
+                        // Reject a different carrier even when its storage layout matches.
+                        match {
+                            bexp != bgot && bgot != |psi|::TY_NEVER && bexp != |psi|::TY_DATA_BASE && (|psi|::is_data_type(bexp) || |psi|::is_data_type(bgot)) ->
+                                |cst|::CHK_TYPE_EQ_FAILED,
+                            v_ok && e_ok -> |cst|::CHK_OK,
+                            _ -> |cst|::CHK_DOMAIN_MISMATCH
+                        }
                     },
-                    _ -> true
+                    _ -> |cst|::CHK_OK
                 };
-                transition ok {
-                    true -> check_call_arg_domains(prog, ir, first_a, k + 1, argc),
-                    _ -> false
+                transition error == |cst|::CHK_OK {
+                    true -> call_argument_error(prog, ir, first_a, k + 1, argc),
+                    _ -> error
                 }
             },
-            _ -> true
+            _ -> |cst|::CHK_OK
         }
     }
 

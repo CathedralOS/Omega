@@ -4799,6 +4799,25 @@ machine check_record_caller(
     )
 }
 
+machine check_nominal_arguments(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "data Length [copy] { n:u64; } machine accept(first:u8, x:Length) -> u64 { x.n } machine f(value:Length) -> u64 { accept(0u8,value) }";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state) && state.ok);
+    let other: @[u8] = "data Length [copy] { n:u64; } data Time [copy] { n:u64; } machine accept(first:u8, x:Length) -> u64 { x.n } machine f(value:Time) -> u64 { accept(0u8,value) }";
+    require_true(!compile_and_check_mono(other, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let scalar: @[u8] = "data Length [copy] { n:u64; } machine accept(x:Length) -> u64 { x.n } machine f(value:u64) -> u64 { accept(value) }";
+    require_true(!compile_and_check_mono(scalar, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+}
+
 machine check_qualified_byte_array(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
