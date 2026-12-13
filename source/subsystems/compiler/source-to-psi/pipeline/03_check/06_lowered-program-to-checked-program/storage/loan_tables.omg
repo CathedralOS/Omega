@@ -345,3 +345,354 @@ public machine lookup_call_arg_loan_range(
     let end: u64 = scan_call_arg_end(sorted_rows, row_count, start, target_block, target_op, target_arg);
     SliceRange { start: start, end: end }
 }
+
+public const NO_TARGET_SLOT: u64 = 18446744073709551615u64;
+
+public data ExposedRegionSeed [copy] {
+    region_id: u64;
+    position_index: u64;
+}
+
+public data TargetRegionEmission [copy] {
+    target_slot: u64;
+    region_id: u64;
+}
+
+machine seed_precedes(
+    left: ExposedRegionSeed,
+    right: ExposedRegionSeed
+) -> bool {
+    left.region_id < right.region_id || (left.region_id == right.region_id && left.position_index < right.position_index)
+}
+
+machine insert_sorted_seed(
+    pos: u64,
+    value: ExposedRegionSeed,
+    seeds: @mutable [ExposedRegionSeed]
+)
+    requires pos < seeds.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            seeds[0u64] = value;
+        },
+        false -> {
+            let prev: ExposedRegionSeed = seeds[pos - 1u64];
+            match seed_precedes(value, prev) {
+                true -> {
+                    seeds[pos] = prev;
+                    insert_sorted_seed(pos - 1u64, value, seeds)
+                },
+                false -> {
+                    seeds[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_exposed_seeds_loop(
+    seed_index: u64,
+    seed_count: u64,
+    seeds: @mutable [ExposedRegionSeed]
+)
+    requires seed_index <= seed_count && seed_count <= seeds.length
+    terminates by seed_count - seed_index
+{
+    match seed_index >= seed_count {
+        true -> {},
+        false -> {
+            let value: ExposedRegionSeed = seeds[seed_index];
+            insert_sorted_seed(seed_index, value, seeds);
+            sort_exposed_seeds_loop(seed_index + 1u64, seed_count, seeds)
+        }
+    }
+}
+
+machine find_seed_group_end(
+    sorted_seeds: @[ExposedRegionSeed],
+    seed_count: u64,
+    pos: u64,
+    region_id: u64
+) -> u64
+    requires pos <= seed_count && seed_count <= sorted_seeds.length
+    ensures result >= pos && result <= seed_count
+    terminates by seed_count - pos
+{
+    match pos >= seed_count {
+        true -> pos,
+        false ->
+            match sorted_seeds[pos].region_id == region_id {
+                true -> find_seed_group_end(sorted_seeds, seed_count, pos + 1u64, region_id),
+                false -> pos
+            }
+    }
+}
+
+machine push_group_seeds(
+    sorted_seeds: @[ExposedRegionSeed],
+    pos: u64,
+    end_pos: u64,
+    stack_len: u64,
+    stack: @mutable [u64]
+) -> u64
+    requires pos <= end_pos && end_pos <= sorted_seeds.length
+    requires stack_len <= stack.length
+    ensures result <= stack.length
+    terminates by end_pos - pos
+{
+    match pos >= end_pos {
+        true -> stack_len,
+        false -> {
+            let next_len: u64 = match stack_len < stack.length {
+                true -> {
+                    stack[stack_len] = sorted_seeds[pos].position_index;
+                    stack_len + 1u64
+                },
+                false -> stack_len
+            };
+            push_group_seeds(sorted_seeds, pos + 1u64, end_pos, next_len, stack)
+        }
+    }
+}
+
+machine push_csr_successors(
+    edge_pos: u64,
+    edge_end: u64,
+    succ_targets: @[u64],
+    relevant: @[bool],
+    visited_stamp: @[u32],
+    stamp: u32,
+    flow_count: u64,
+    stack_len: u64,
+    stack: @mutable [u64]
+) -> u64
+    requires edge_pos <= edge_end && edge_end <= succ_targets.length
+    requires flow_count <= relevant.length && flow_count <= visited_stamp.length
+    requires stack_len <= stack.length
+    ensures result <= stack.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> stack_len,
+        false -> {
+            let next_node: u64 = succ_targets[edge_pos];
+            let can_push: bool = match next_node < flow_count && next_node < relevant.length && next_node < visited_stamp.length {
+                true -> relevant[next_node] && visited_stamp[next_node] != stamp && stack_len < stack.length,
+                false -> false
+            };
+            let next_len: u64 = match can_push && stack_len < stack.length {
+                true -> {
+                    stack[stack_len] = next_node;
+                    stack_len + 1u64
+                },
+                false -> stack_len
+            };
+            push_csr_successors(edge_pos + 1u64, edge_end, succ_targets, relevant, visited_stamp, stamp, flow_count, next_len, stack)
+        }
+    }
+}
+
+machine propagate_one_region_dfs(
+    flow_count: u64,
+    region_id: u64,
+    stamp: u32,
+    relevant: @[bool],
+    target_slot: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited_stamp: @mutable [u32],
+    stack_len: u64,
+    stack: @mutable [u64],
+    emitted: u64,
+    out_emissions: @mutable [TargetRegionEmission],
+    remaining_budget: u64
+) -> u64
+    requires flow_count <= relevant.length && flow_count <= target_slot.length
+    requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
+    requires stack_len <= stack.length
+    requires emitted <= out_emissions.length
+    ensures result <= out_emissions.length
+    terminates by remaining_budget
+{
+    match stack_len == 0u64 || remaining_budget == 0u64 {
+        true -> emitted,
+        false -> {
+            let top: u64 = stack[stack_len - 1u64];
+            let popped_len: u64 = stack_len - 1u64;
+            let should_visit: bool = match top < flow_count && top < relevant.length && top < visited_stamp.length {
+                true -> relevant[top] && visited_stamp[top] != stamp,
+                false -> false
+            };
+            match should_visit && top < flow_count && top < visited_stamp.length && top < target_slot.length && top + 1u64 < succ_offsets.length {
+                false ->
+                    propagate_one_region_dfs(
+                        flow_count,
+                        region_id,
+                        stamp,
+                        relevant,
+                        target_slot,
+                        succ_offsets,
+                        succ_targets,
+                        visited_stamp,
+                        popped_len,
+                        stack,
+                        emitted,
+                        out_emissions,
+                        remaining_budget - 1u64
+                    ),
+                true -> {
+                    visited_stamp[top] = stamp;
+                    let slot: u64 = target_slot[top];
+                    let next_emitted: u64 = match slot != NO_TARGET_SLOT && emitted < out_emissions.length {
+                        true -> {
+                            out_emissions[emitted] = TargetRegionEmission { target_slot: slot, region_id: region_id };
+                            emitted + 1u64
+                        },
+                        false -> emitted
+                    };
+                    let s_start: u64 = succ_offsets[top];
+                    let s_end: u64 = succ_offsets[top + 1u64];
+                    let pushed_len: u64 = match s_start <= s_end && s_end <= succ_targets.length {
+                        true -> push_csr_successors(s_start, s_end, succ_targets, relevant, visited_stamp, stamp, flow_count, popped_len, stack),
+                        false -> popped_len
+                    };
+                    propagate_one_region_dfs(
+                        flow_count,
+                        region_id,
+                        stamp,
+                        relevant,
+                        target_slot,
+                        succ_offsets,
+                        succ_targets,
+                        visited_stamp,
+                        pushed_len,
+                        stack,
+                        next_emitted,
+                        out_emissions,
+                        remaining_budget - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine propagate_region_groups_loop(
+    group_start: u64,
+    seed_count: u64,
+    flow_count: u64,
+    stamp: u32,
+    sorted_seeds: @[ExposedRegionSeed],
+    relevant: @[bool],
+    target_slot: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited_stamp: @mutable [u32],
+    stack: @mutable [u64],
+    emitted: u64,
+    out_emissions: @mutable [TargetRegionEmission],
+    remaining_groups: u64
+) -> u64
+    requires group_start <= seed_count && seed_count <= sorted_seeds.length
+    requires flow_count <= relevant.length && flow_count <= target_slot.length
+    requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
+    requires emitted <= out_emissions.length
+    ensures result <= out_emissions.length
+    terminates by remaining_groups
+{
+    match group_start >= seed_count || remaining_groups == 0u64 {
+        true -> emitted,
+        false -> {
+            let region_id: u64 = sorted_seeds[group_start].region_id;
+            let group_end: u64 = find_seed_group_end(sorted_seeds, seed_count, group_start + 1u64, region_id);
+            let next_stamp: u32 = match stamp < 4294967294u32 {
+                true -> stamp + 1u32,
+                false -> 1u32
+            };
+            let stack_len: u64 = push_group_seeds(sorted_seeds, group_start, group_end, 0u64, stack);
+            let budget: u64 = match stack.length <= 1048576u64 {
+                true -> stack.length * 4u64,
+                false -> 4194304u64
+            };
+            let next_emitted: u64 = propagate_one_region_dfs(
+                flow_count,
+                region_id,
+                next_stamp,
+                relevant,
+                target_slot,
+                succ_offsets,
+                succ_targets,
+                visited_stamp,
+                stack_len,
+                stack,
+                emitted,
+                out_emissions,
+                budget
+            );
+            propagate_region_groups_loop(
+                group_end,
+                seed_count,
+                flow_count,
+                next_stamp,
+                sorted_seeds,
+                relevant,
+                target_slot,
+                succ_offsets,
+                succ_targets,
+                visited_stamp,
+                stack,
+                next_emitted,
+                out_emissions,
+                remaining_groups - 1u64
+            )
+        }
+    }
+}
+
+// Mirrors `views/view_writes.rs` grouped exposed-backing propagation over pre-indexed
+// forward CSR successor edges using a single reused stack and stamp array.
+public machine propagate_exposed_regions_csr(
+    flow_count: u64,
+    seeds: @mutable [ExposedRegionSeed],
+    seed_count: u64,
+    relevant: @[bool],
+    target_slot: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited_stamp: @mutable [u32],
+    stack: @mutable [u64],
+    out_emissions: @mutable [TargetRegionEmission]
+) -> u64
+    requires seed_count <= seeds.length
+    requires flow_count <= relevant.length && flow_count <= target_slot.length
+    requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
+    ensures result <= out_emissions.length
+{
+    match seed_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            match seed_count > 1u64 {
+                true -> sort_exposed_seeds_loop(1u64, seed_count, seeds),
+                false -> {}
+            };
+            propagate_region_groups_loop(
+                0u64,
+                seed_count,
+                flow_count,
+                0u32,
+                seeds,
+                relevant,
+                target_slot,
+                succ_offsets,
+                succ_targets,
+                visited_stamp,
+                stack,
+                0u64,
+                out_emissions,
+                seed_count
+            )
+        }
+    }
+}
