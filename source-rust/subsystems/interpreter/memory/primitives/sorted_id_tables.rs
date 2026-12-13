@@ -373,6 +373,10 @@ impl<K: Ord> SortedIdSet<K> {
         self.rows.remove(index)
     }
 
+    pub(crate) fn remove_range(&mut self, range: std::ops::Range<usize>) {
+        self.rows.drain(range);
+    }
+
     pub(crate) fn range<R: std::ops::RangeBounds<K>>(&self, bounds: R) -> std::slice::Iter<'_, K> {
         use std::ops::Bound;
         if self.rows.is_empty() {
