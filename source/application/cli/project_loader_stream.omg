@@ -2041,6 +2041,42 @@ machine synth_generic_stub_spans(
     }
 }
 
+// Both collection and compilation may defer a forward layout. Neither
+// may recover from a failed restoration by clearing the program error.
+public machine stream_layout_failure_stage(
+    program: @|pops|::ProgramArena
+) -> u8
+    terminates?
+{
+    match !program.ok && program.err_kind == |arena|::CHK_SLAB_CAPACITY {
+        true -> |pl_pool|::LOAD_ERR_POOL_CAP,
+        _ -> |pl_pool|::LOAD_ERR_INDEX
+    }
+}
+
+public machine resolve_restored_batch_layouts(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    transition program.ok {
+        true -> {
+            let resolved: bool = |index|::resolve_batch_layouts(source, program);
+            match resolved {
+                true -> {
+                    program.ok = true;
+                    program.err_kind = 0;
+                    program.err_pos = 0;
+                },
+                _ -> {}
+            };
+            resolved
+        },
+        _ -> false
+    }
+}
+
 public machine prepare_stream_batch_stubs(
     pool: @mutable |pl_pool|::ProjectPool,
     src_len: u64,
@@ -2055,12 +2091,18 @@ public machine prepare_stream_batch_stubs(
 {
     let orig_decls: u64 = prog.decl_count;
     materialize_stream_stubs_for_file(pool, @pool.buf[0..src_len], prog, sidx, ts, pkg_id, fhash);
-    synth_generic_stub_spans(pool, prog, src_len);
-    let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..src_len], prog);
-    |arena|::stream_decl_refresh_data(@pool.buf[0..src_len], prog, pkg_id, fhash, orig_decls, sidx);
-    prog.ok = true;
-    prog.err_kind = 0;
-    prog.err_pos = 0;
+    match prog.ok {
+        true -> {
+            synth_generic_stub_spans(pool, prog, src_len);
+        },
+        _ -> {}
+    };
+    match resolve_restored_batch_layouts(@pool.buf[0..src_len], prog) {
+        true -> {
+            |arena|::stream_decl_refresh_data(@pool.buf[0..src_len], prog, pkg_id, fhash, orig_decls, sidx);
+        },
+        _ -> {}
+    };
     orig_decls
 }
 

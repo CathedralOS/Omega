@@ -1004,7 +1004,7 @@ machine load_and_index_queued_files(
                 |pl_pool|::index_file_imports(pool, fidx);
                 blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx)
             },
-            is_bund_idx -> {
+            is_bund_idx && pool.err_stage != |pl_pool|::LOAD_ERR_POOL_CAP -> {
                 pool.ok = true;
                 pool.err_stage = 0;
                 prog.ok = true;
@@ -1161,19 +1161,10 @@ machine do_stream_scan(
                 let inc_priv: bool = true;
                 let orig_decls: u64 = prog.decl_count;
                 |pl_deps|::materialize_stream_stubs_for_file_ex(pool, @pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, sidx, ts, pkg_id, fhash, false);
-                let layout_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog);
-                match layout_ok {
-                    true -> {
-                        prog.ok = true;
-                        prog.err_kind = 0;
-                        prog.err_pos = 0;
-                    },
-                    _ -> {}
-                };
                 transition {
-                    !layout_ok -> {
+                    !|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog) -> {
                         pool.err_file_idx = scan.file_index;
-                        |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INDEX)
+                        |pl_pool|::pool_fail(pool, |pl_stm|::stream_layout_failure_stage(prog))
                     },
                     |pl_stm|::retain_stream_declarations(pool, prog, |pl_pool|::STREAM_BASE + win_len, orig_decls, 1) -> {
                         |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, pkg_id, fhash, inc_priv, sidx);
@@ -1195,7 +1186,7 @@ machine do_stream_scan(
                     },
                     _ -> {
                         pool.err_file_idx = scan.file_index;
-                        false
+                        |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                     }
                 }
             }

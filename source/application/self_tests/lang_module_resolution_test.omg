@@ -1265,6 +1265,465 @@ machine stream_contract_bindings(
     }
 }
 
+machine stream_rejects_incomplete_parameters(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable declarations: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(program);
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let helper_path: @[u8] = "helper.omg";
+    let caller_path: @[u8] = "main.omg";
+    let helper_path_start: u64 = |pl_deps|::pool_append(@mutable pool, helper_path);
+    let caller_path_start: u64 = |pl_deps|::pool_append(@mutable pool, caller_path);
+    let helper_hash: u32 = |arena|::fnv1a_span32(helper_path, 0, helper_path.length);
+    let caller_hash: u32 = |arena|::fnv1a_span32(caller_path, 0, caller_path.length);
+    let helper: @[u8] = "public machine first(value: u64) -> u64 requires value > 0 ensures result < value { value - 1 }";
+    let use_helper: @[u8] = "use helper.omg;";
+    let caller_body: @[u8] = "machine caller(input: u64) -> u64 { |helper|::first(input) }";
+    let helper_end: u64 = base + helper.length;
+    |fix|::require_true(write_pool_at(@mutable pool, helper, base));
+    let helper_fid: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, helper_path_start, helper_path.length, helper.length, program);
+    |fix|::require_true(helper_fid > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, helper.length, base, helper_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..helper_end], helper_fid, tokens, program, false, @declarations, false));
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, program, helper_end, 1, 1));
+    |arena|::stream_decl_record_batch(@pool.buf[0..helper_end], program, |arena|::PKG_ROOT, helper_hash, true, @mutable declarations);
+    |fix|::require_true(declarations.count == 1 && declarations.param_ty_count == 1 && declarations.contract_count == 2);
+
+    // 1. Truncated parameter range must fail restoration and survive layout resolution.
+    let saved_param_count: u64 = declarations.param_ty_count;
+    let saved_contract_count: u64 = declarations.contract_count;
+    let caller_len: u64 = use_helper.length + caller_body.length;
+    let caller_mid: u64 = base + use_helper.length;
+    let caller_end: u64 = base + caller_len;
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, use_helper, base) && write_pool_at(@mutable pool, caller_body, caller_mid));
+    let caller_fid: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, caller_path_start, caller_path.length, caller_len, program);
+    |fix|::require_true(caller_fid > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid, tokens, program, false, @declarations, true));
+    declarations.param_ty_count = 0;
+    |fix|::require_true(program.ok);
+    let original_params: u64 = |pl_stm|::prepare_stream_batch_stubs(
+        @mutable pool,
+        caller_end,
+        program,
+        @mutable declarations,
+        tokens,
+        |arena|::PKG_ROOT,
+        caller_hash
+    );
+    |fix|::require_true(original_params == 1 && !program.ok && program.decl_count == 1);
+    let param_err_pos: u64 = program.err_pos;
+    |fix|::require_true(!|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..caller_end], program) && !program.ok && program.err_pos == param_err_pos);
+    |fix|::require_true(|pl_stm|::stream_layout_failure_stage(program) == |pl_pool|::LOAD_ERR_INDEX);
+
+    // 2. Truncated contract range must also fail restoration and survive layout resolution.
+    declarations.param_ty_count = saved_param_count;
+    declarations.contract_count = 0;
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, use_helper, base) && write_pool_at(@mutable pool, caller_body, caller_mid));
+    let caller_fid_c: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, caller_path_start, caller_path.length, caller_len, program);
+    |fix|::require_true(caller_fid_c > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid_c, tokens, program, false, @declarations, true));
+    |fix|::require_true(program.ok);
+    let original_contracts: u64 = |pl_stm|::prepare_stream_batch_stubs(
+        @mutable pool,
+        caller_end,
+        program,
+        @mutable declarations,
+        tokens,
+        |arena|::PKG_ROOT,
+        caller_hash
+    );
+    |fix|::require_true(original_contracts == 1 && !program.ok && program.decl_count == 1);
+    let contract_err_pos: u64 = program.err_pos;
+    |fix|::require_true(!|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..caller_end], program) && !program.ok && program.err_pos == contract_err_pos);
+    |fix|::require_true(|pl_stm|::stream_layout_failure_stage(program) == |pl_pool|::LOAD_ERR_INDEX);
+
+    // 3. MAX_DECLS exhaustion during stub push must fail with CHK_SLAB_CAPACITY and map to LOAD_ERR_POOL_CAP.
+    declarations.contract_count = saved_contract_count;
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, use_helper, base) && write_pool_at(@mutable pool, caller_body, caller_mid));
+    let caller_fid_d: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, caller_path_start, caller_path.length, caller_len, program);
+    |fix|::require_true(caller_fid_d > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid_d, tokens, program, false, @declarations, true));
+    program.decl_count = |arena|::MAX_DECLS - 1;
+    let original_cap: u64 = |pl_stm|::prepare_stream_batch_stubs(
+        @mutable pool,
+        caller_end,
+        program,
+        @mutable declarations,
+        tokens,
+        |arena|::PKG_ROOT,
+        caller_hash
+    );
+    |fix|::require_true(original_cap == |arena|::MAX_DECLS - 1 && !program.ok && program.err_kind == |arena|::CHK_SLAB_CAPACITY);
+    |fix|::require_true(!|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..caller_end], program) && !program.ok && program.err_kind == |arena|::CHK_SLAB_CAPACITY);
+    |fix|::require_true(|pl_stm|::stream_layout_failure_stage(program) == |pl_pool|::LOAD_ERR_POOL_CAP);
+
+    // 4. Unresolved qualified constant export (#15623) must fail with CHK_CONST_NOT_MATERIALIZABLE and map to LOAD_ERR_INDEX.
+    let bad_const_body: @[u8] = "public const BAD: u64 = |helper|::NOPE;";
+    let bad_const_len: u64 = use_helper.length + bad_const_body.length;
+    let bad_const_mid: u64 = base + use_helper.length;
+    let bad_const_end: u64 = base + bad_const_len;
+    |arena|::reset_program(program);
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(bad_const_len <= |pl_pool|::STREAM_WIN_CAP && bad_const_mid < bad_const_end);
+    |fix|::require_true(write_pool_at(@mutable pool, use_helper, base) && write_pool_at(@mutable pool, bad_const_body, bad_const_mid));
+    let bad_const_fid: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, caller_path_start, caller_path.length, bad_const_len, program);
+    |fix|::require_true(bad_const_fid > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, bad_const_len, base, bad_const_mid, tokens, program, @declarations));
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, bad_const_len, bad_const_mid, bad_const_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..bad_const_end], bad_const_fid, tokens, program, false, @declarations, false));
+    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, @pool.buf[0..bad_const_end], program, @declarations, tokens, |arena|::PKG_ROOT, caller_hash, false);
+    |fix|::require_true(!|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..bad_const_end], program));
+    |fix|::require_true(!program.ok && program.err_kind == |ptab|::CHK_CONST_NOT_MATERIALIZABLE);
+    |fix|::require_true(|pl_stm|::stream_layout_failure_stage(program) == |pl_pool|::LOAD_ERR_INDEX);
+
+    // 5. Retained span exhaustion must fail retain_stream_declarations and record LOAD_ERR_POOL_CAP.
+    |pl_pool|::reset_file_imports(@mutable pool);
+    |fix|::require_true(write_pool_at(@mutable pool, helper, base));
+    let helper_fid_cap: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, helper_path_start, helper_path.length, helper.length, program);
+    |fix|::require_true(helper_fid_cap > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, helper.length, base, helper_end, tokens, program, @declarations));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..helper_end], helper_fid_cap, tokens, program, false, @declarations, false));
+    pool.retained_end = |pl_pool|::STREAM_BASE;
+    |fix|::require_true(!|pl_stm|::retain_stream_declarations(@mutable pool, program, helper_end, 1, 1) && !pool.ok && pool.err_stage == |pl_pool|::LOAD_ERR_POOL_CAP);
+}
+
+machine stream_two_file_qualified_import_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    let helper_path: @[u8] = "helper.omg";
+    let pad_path: @[u8] = "pad_alpha.omg";
+    let second_path: @[u8] = "second.omg";
+    let zero_path: @[u8] = "zero.omg";
+    let main_path: @[u8] = "main.omg";
+    let helper_ps: u64 = |pl_deps|::pool_append(@mutable pool, helper_path);
+    let pad_ps: u64 = |pl_deps|::pool_append(@mutable pool, pad_path);
+    let second_ps: u64 = |pl_deps|::pool_append(@mutable pool, second_path);
+    let zero_ps: u64 = |pl_deps|::pool_append(@mutable pool, zero_path);
+    let main_ps: u64 = |pl_deps|::pool_append(@mutable pool, main_path);
+    |fix|::require_true(pool.ok);
+
+    // Index helper, padding, second helper (evicting helper's window), and zero helper sequentially.
+    index_one(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        helper_ps,
+        helper_path.length,
+        "public machine first(value: u64) -> u64 requires value > 0 ensures result < value { value - 1 }"
+    );
+    index_one(@mutable pool, @mutable sidx, ts, prog, pad_ps, pad_path.length, "public machine pad_alpha() {}");
+    index_one(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        second_ps,
+        second_path.length,
+        "public machine step_down(x: u64) -> u64 requires x > 10 ensures result < x { x - 1 }"
+    );
+    index_one(@mutable pool, @mutable sidx, ts, prog, zero_ps, zero_path.length, "public machine zero(value: u64) -> u64 ensures result == 0 { 0 }");
+
+    // 1. Valid/invalid contract twins across two files (good, weak, wrong, literal, post).
+    |fix|::require_true(check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "",
+        "machine relay(n: u64) -> u64 requires n > 0 ensures result < n { |helper|::first(n) }",
+        "relay"
+    ));
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "",
+        "machine relay(n: u64) -> u64 { |helper|::first(n) }",
+        "relay"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "",
+        "machine relay(n: u64) -> u64 requires n > 0 ensures result < n { |helper|::first(n) + 1 }",
+        "relay"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_POSTCOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "",
+        "machine caller() -> u64 { |helper|::first(0u64) }",
+        "caller"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+    |fix|::require_true(check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use zero.omg;",
+        "",
+        "machine relay(n: u64) -> u64 ensures result == 0 { |zero|::zero(n) }",
+        "relay"
+    ));
+
+    // 2. Import ordering: pad before helper vs helper before pad.
+    |fix|::require_true(check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use pad_alpha.omg;",
+        "use helper.omg;",
+        "machine relay(n: u64) -> u64 requires n > 0 ensures result < n { |helper|::first(n) }",
+        "relay"
+    ));
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use pad_alpha.omg;",
+        "use helper.omg;",
+        "machine relay(n: u64) -> u64 { |helper|::first(n) }",
+        "relay"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+    |fix|::require_true(check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "use pad_alpha.omg;",
+        "machine relay(n: u64) -> u64 requires n > 0 ensures result < n { |helper|::first(n) }",
+        "relay"
+    ));
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "use pad_alpha.omg;",
+        "machine relay(n: u64) -> u64 { |helper|::first(n) }",
+        "relay"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+
+    // 3. Multi-helper sequential window eviction: both evicted helper.omg and later second.omg retain contracts.
+    |fix|::require_true(check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "use second.omg;",
+        "machine both(a: u64) -> u64 requires a > 0, a < 1000000 ensures result < a + 11 { let x: u64 = |helper|::first(a); |second|::step_down(x + 11) }",
+        "both"
+    ));
+    |fix|::require_true(!check_caller(
+        @mutable pool,
+        @mutable sidx,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        main_ps,
+        main_path.length,
+        "use helper.omg;",
+        "use second.omg;",
+        "machine both(a: u64) -> u64 requires a < 1000000 ensures result < a + 11 { let x: u64 = |helper|::first(a); |second|::step_down(x + 11) }",
+        "both"
+    ) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND && cs.err_pos >= |pl_pool|::STREAM_BASE);
+
+    machine index_one(
+        pool: @mutable |pl_pool|::ProjectPool,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        path_start: u64,
+        path_len: u64,
+        declaration: @[u8]
+    )
+        requires declaration.length > 0, declaration.length <= 256
+        crashes? Trap
+        terminates?
+    {
+        |fix|::require_true(path_len > 0 && path_start <= |pl_pool|::META_CAP && path_len <= |pl_pool|::META_CAP - path_start);
+        let base: u64 = |pl_pool|::STREAM_BASE;
+        let end: u64 = base + declaration.length;
+        let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..|pl_pool|::META_CAP], path_start, path_len);
+        |pl_pool|::reset_file_imports(pool);
+        |fix|::require_true(write_pool_at(pool, declaration, base));
+        let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, path_start, path_len, declaration.length, prog);
+        |fix|::require_true(fid > 0);
+        |fix|::require_true(|pl_stm|::scan_file_item(pool, declaration.length, base, end, ts, prog, sidx));
+        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], fid, ts, prog, false, sidx, false));
+        |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, end, 1, 1));
+        |arena|::stream_decl_record_batch(@pool.buf[0..end], prog, |arena|::PKG_ROOT, fhash, true, sidx);
+    }
+
+    machine check_caller(
+        pool: @mutable |pl_pool|::ProjectPool,
+        sidx: @mutable |pops|::StreamDeclIndex,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        path_start: u64,
+        path_len: u64,
+        imp_a: @[u8],
+        imp_b: @[u8],
+        body: @[u8],
+        name: @[u8]
+    ) -> bool
+        requires imp_a.length <= 64, imp_b.length <= 64, body.length > 0, body.length <= 256
+        crashes? Trap
+        terminates?
+    {
+        |fix|::require_true(path_len > 0 && path_start <= |pl_pool|::META_CAP && path_len <= |pl_pool|::META_CAP - path_start);
+        let base: u64 = |pl_pool|::STREAM_BASE;
+        let mid_a: u64 = base + imp_a.length;
+        let mid_b: u64 = mid_a + imp_b.length;
+        let total: u64 = imp_a.length + imp_b.length + body.length;
+        let end: u64 = base + total;
+        let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..|pl_pool|::META_CAP], path_start, path_len);
+        |pl_pool|::reset_file_imports(pool);
+        |fix|::require_true(write_pool_at(pool, imp_a, base) && write_pool_at(pool, imp_b, mid_a) && write_pool_at(pool, body, mid_b));
+        let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, path_start, path_len, total, prog);
+        |fix|::require_true(fid > 0);
+        let imp_a_ok: bool = match imp_a.length > 0 {
+            true -> base < mid_a && mid_a <= |pl_pool|::STREAM_BASE + total && |pl_stm|::scan_file_item(pool, total, base, mid_a, ts, prog, sidx),
+            _ -> true
+        };
+        |fix|::require_true(imp_a_ok);
+        let imp_b_ok: bool = match imp_b.length > 0 {
+            true ->
+                mid_a >= |pl_pool|::STREAM_BASE && mid_a < mid_b && mid_b <= |pl_pool|::STREAM_BASE + total && |pl_stm|::scan_file_item(
+                    pool,
+                    total,
+                    mid_a,
+                    mid_b,
+                    ts,
+                    prog,
+                    sidx
+                ),
+            _ -> true
+        };
+        |fix|::require_true(imp_b_ok);
+        |fix|::require_true(mid_b >= |pl_pool|::STREAM_BASE && mid_b < end && end <= |pl_pool|::STREAM_BASE + total && |pl_stm|::scan_file_item(
+            pool,
+            total,
+            mid_b,
+            end,
+            ts,
+            prog,
+            sidx
+        ));
+        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], fid, ts, prog, false, sidx, true));
+        let _orig: u64 = |pl_stm|::prepare_stream_batch_stubs(pool, end, prog, sidx, ts, |arena|::PKG_ROOT, fhash);
+        |fix|::require_true(prog.ok);
+        let src: @[u8] = @pool.buf[0..end];
+        let did: u64 = find_machine_lit(src, prog, fid, name);
+        |fix|::require_true(did > 0);
+        |mono|::reset_mono(mono);
+        let sub: |mcor|::TypeSubst = |mono|::empty_subst();
+        |fix|::require_true(|lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir));
+        |chk|::check_machine(prog, ir, cs)
+    }
+}
+
 machine stream_compilation_resumes_line_comments(
     ts: @mutable |lex|::TokenStream
 )

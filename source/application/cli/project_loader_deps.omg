@@ -2877,7 +2877,15 @@ public machine materialize_stream_stubs_for_file_ex(
     {
         transition prog.decl_count < |arena|::MAX_DECLS - 1 && fid > 0 && fid < |arena|::MAX_FILES {
             true -> do_push(src, prog, sidx, fid, ns, nl, e, with_fields),
-            _ -> {}
+            _ -> {
+                // A selected signature must have a declaration slot. Some
+                // type lookups carry a name hash instead of a source span.
+                let position: u64 = match nl > 0 {
+                    true -> ns,
+                    _ -> 0
+                };
+                _ = |arena|::fail_program_kind(prog, |arena|::CHK_SLAB_CAPACITY, position);
+            }
         }
         machine do_push(
             src: @[u8],
@@ -3181,7 +3189,9 @@ public machine materialize_stream_stubs_for_file_ex(
                     let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
                     match tfid > 0 && tfid < |arena|::MAX_FILES {
                         true -> push_stub_decl(src, prog, sidx, tfid, ns, nl, sidx.entries[slot], with_fields),
-                        _ -> {}
+                        _ -> {
+                            _ = |arena|::fail_program_kind(prog, |arena|::CHK_SLAB_CAPACITY, ns);
+                        }
                     };
                 },
                 _ -> {}
