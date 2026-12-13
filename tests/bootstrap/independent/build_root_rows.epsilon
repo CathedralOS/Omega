@@ -1,0 +1,107 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+    bytes: [u8; 41024];
+}
+
+// Repeated imports exercise syntax storage only. Binding and duplicate
+// checks happen later, after all of the designators have been parsed.
+machine Main::main(@mutable self) {
+    let first: @[u8] = "use a.omg;";
+    let last: @[u8] = "public machine align_up() {}";
+    self.fill(first, 40960);
+    self.copy(last, 40960);
+    self.check(self.bytes[0..40960 + last.len]);
+    self.console.exit_process(42);
+}
+
+machine Main::copy(@mutable self, text: @[u8], start: i32) {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < text.len { true -> write(index) _ -> return }
+    }
+    machine write(index: i32) {
+        self.bytes[start + index] = text[index];
+        transition true { true -> next(index + 1) }
+    }
+}
+
+machine Main::fill(@mutable self, text: @[u8], end: i32) {
+    transition true { true -> next(0) }
+    machine next(start: i32) {
+        transition start < end { true -> more(start) _ -> return }
+    }
+    machine more(start: i32) {
+        self.copy(text, start);
+        transition true { true -> next(start + text.len) }
+    }
+}
+
+machine Main::check(@mutable self, source: @[u8]) {
+    self.parser.sources.single(source.len);
+    self.parser.sources.unit_count = 2;
+    self.parser.sources.units[0].end = 40960;
+    self.parser.sources.units[1].start = 40960;
+    self.parser.sources.units[1].end = source.len;
+    self.parser.parse_build_designators(source);
+    self.complete();
+    assert self.parser.use_count == 4096;
+    assert self.parser.machine_count == 1;
+    assert self.parser.uses[0].file_path.start == 4;
+    assert self.parser.uses[4095].file_path.start == 40954;
+    assert self.parser.members[self.parser.machine_items[0].first_path_member].start == 40975;
+
+    // The appended Build owns its ordered list. Its first import would
+    // still exceed the separate retained table, even with room for roots.
+    self.parser.append_unit("machine build() {}", 0);
+    self.complete();
+    assert self.parser.root_count == 1;
+    assert self.parser.roots[0].item_index == 1;
+    self.parser.append_unit("use b.omg;", 0);
+    self.full(4096);
+
+    // The ordinary Product parser retains a single ordered root list.
+    self.parser.parse_set(source);
+    self.full(4096);
+    assert self.parser.diagnostic_start == 40967;
+
+    self.parser.parse_view("");
+    self.parser.const_count = 4096;
+    self.parser.append_unit("const N: u8 = 3;", 0);
+    self.full(4096);
+    self.parser.parse_view("");
+    self.parser.type_alias_count = 4096;
+    self.parser.append_unit("data Item = u8;", 0);
+    self.full(4096);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}
+
+machine Main::full(@mutable self, limit: i32) {
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> resource()
+        _ -> self.console.exit_process(11)
+    }
+    machine resource() {
+        transition self.parser.resource {
+            OmegaParserResource::Roots -> check()
+            _ -> self.console.exit_process(12)
+        }
+    }
+    machine check() {
+        assert self.parser.resource_limit == limit;
+        assert self.parser.resource_requested == limit + 1;
+    }
+}
