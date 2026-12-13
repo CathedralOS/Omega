@@ -5,9 +5,213 @@ use selected_instructions::{
     SelectedInstructionKind, VirtualRegister, VirtualRegisterId,
 };
 use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+use std::hash::{Hash, Hasher};
 
 use super::{BitsConversion, RuntimeSpillError, StorageDefinition, StoragePosition};
 pub(crate) mod reaching;
+
+const INLINE_SPILL_DEDUP_LIMIT: usize = 16;
+
+struct FnvKeyHasher(u64);
+
+impl FnvKeyHasher {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    #[inline]
+    fn hash_of<T: Hash>(value: &T) -> usize {
+        let mut hasher = Self(Self::OFFSET);
+        value.hash(&mut hasher);
+        hasher.0 as usize
+    }
+}
+
+impl Hasher for FnvKeyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(Self::PRIME);
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+#[inline]
+fn spill_u32_hash(value: u32) -> usize {
+    let mut mixed = u64::from(value);
+    mixed ^= mixed >> 16;
+    mixed = mixed.wrapping_mul(0x045d_9f3b);
+    mixed ^= mixed >> 16;
+    mixed as usize
+}
+
+enum SmallU32Set {
+    Inline {
+        entries: [u32; INLINE_SPILL_DEDUP_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<u32>,
+        occupied_count: usize,
+    },
+}
+
+impl SmallU32Set {
+    const EMPTY: u32 = u32::MAX;
+
+    fn new() -> Self {
+        Self::Inline {
+            entries: [Self::EMPTY; INLINE_SPILL_DEDUP_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn contains(&self, value: u32) -> bool {
+        if value == Self::EMPTY {
+            return false;
+        }
+        match self {
+            Self::Inline { entries, count } => entries[..*count].contains(&value),
+            Self::Spilled { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = spill_u32_hash(value) & mask;
+                loop {
+                    let stored = slots[slot_index];
+                    if stored == Self::EMPTY {
+                        return false;
+                    }
+                    if stored == value {
+                        return true;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, value: u32) -> bool {
+        if value == Self::EMPTY {
+            return false;
+        }
+        match self {
+            Self::Inline { entries, count } => {
+                if entries[..*count].contains(&value) {
+                    return false;
+                }
+                if *count < INLINE_SPILL_DEDUP_LIMIT {
+                    entries[*count] = value;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![Self::EMPTY; 64];
+                for &existing in &entries[..*count] {
+                    insert_u32_slot(&mut slots, existing);
+                }
+                let inserted = insert_u32_slot(&mut slots, value);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![Self::EMPTY; slots.len() * 2];
+                    for &existing in slots.iter() {
+                        if existing != Self::EMPTY {
+                            insert_u32_slot(&mut grown, existing);
+                        }
+                    }
+                    *slots = grown;
+                }
+                if insert_u32_slot(slots, value) {
+                    *occupied_count += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+fn insert_u32_slot(slots: &mut [u32], value: u32) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = spill_u32_hash(value) & mask;
+    loop {
+        let stored = slots[slot_index];
+        if stored == SmallU32Set::EMPTY {
+            slots[slot_index] = value;
+            return true;
+        }
+        if stored == value {
+            return false;
+        }
+        slot_index = (slot_index + 1) & mask;
+    }
+}
+
+fn push_unique_indexed<T: Eq + Hash>(
+    out: &mut Vec<T>,
+    index_slots: &mut Option<Vec<Option<usize>>>,
+    value: T,
+) {
+    if let Some(slots) = index_slots.as_mut() {
+        if (out.len() + 1) * 10 >= slots.len() * 7 {
+            let new_len = slots.len() * 2;
+            let mask = new_len - 1;
+            let mut grown = vec![None; new_len];
+            for (item_index, existing) in out.iter().enumerate() {
+                let mut slot_index = FnvKeyHasher::hash_of(existing) & mask;
+                while grown[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                grown[slot_index] = Some(item_index);
+            }
+            *slots = grown;
+        }
+        let mask = slots.len() - 1;
+        let mut slot_index = FnvKeyHasher::hash_of(&value) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    let item_index = out.len();
+                    out.push(value);
+                    slots[slot_index] = Some(item_index);
+                    return;
+                }
+                Some(existing_index) if out[existing_index] == value => return,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+    if out.contains(&value) {
+        return;
+    }
+    out.push(value);
+    if out.len() > INLINE_SPILL_DEDUP_LIMIT {
+        let slot_count = (out.len() * 2).next_power_of_two().max(64);
+        let mask = slot_count - 1;
+        let mut slots = vec![None; slot_count];
+        for (item_index, existing) in out.iter().enumerate() {
+            let mut slot_index = FnvKeyHasher::hash_of(existing) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(item_index);
+        }
+        *index_slots = Some(slots);
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct BlockUsePositions {
@@ -400,12 +604,20 @@ pub(crate) fn assign(
     let block_count = function.blocks.len();
     let mut candidate_slots: Vec<LocalStorageSlotId> = Vec::new();
     if reuse_slots {
+        let mut excluded_spill_registers = SmallU32Set::new();
+        for &slot_id in excluded_slots {
+            if let LocalStorageSlotId::Spill { register } = slot_id {
+                excluded_spill_registers.insert(register.0);
+            }
+        }
+        let mut seen_candidate_registers = SmallU32Set::new();
         for slot in &function.local_storage_slots {
             if slot.byte_size == 8
                 && slot.alignment == 8
-                && matches!(slot.id, LocalStorageSlotId::Spill { register } if register != victim)
-                && !excluded_slots.contains(&slot.id)
-                && !candidate_slots.contains(&slot.id)
+                && let LocalStorageSlotId::Spill { register } = slot.id
+                && register != victim
+                && !excluded_spill_registers.contains(register.0)
+                && seen_candidate_registers.insert(register.0)
             {
                 candidate_slots.push(slot.id);
             }
@@ -709,8 +921,10 @@ pub(crate) fn assign(
     let mut touched_end_blocks: Vec<usize> = Vec::new();
     let mut summary = WindowSummary::new(block_count);
     let mut summary_blocks: Vec<usize> = Vec::new();
-    let mut affinity_slots: Vec<LocalStorageSlotId> = Vec::new();
-    let mut cold_def_affinity: Vec<LocalStorageSlotId> = Vec::new();
+    let mut affinity_slot_indices: Vec<usize> = Vec::new();
+    let mut cold_def_affinity_indices: Vec<usize> = Vec::new();
+    let mut affinity_stamp: Vec<u32> = vec![0; candidate_slots.len()];
+    let mut next_affinity_stamp: u32 = 0;
     // Lazily compute header reachability once per `victim` if any window finds a
     // backward spill-load chain for a `BlockParameter` victim.
     let mut header_reachable_state: Option<Option<Vec<bool>>> = None;
@@ -760,8 +974,15 @@ pub(crate) fn assign(
             // For block parameters, try loop back-edge definitions (blocks
             // reachable from the parameter's defining header) before cold
             // entry-edge definitions so hot loop iterations avoid spill copies.
-            affinity_slots.clear();
-            cold_def_affinity.clear();
+            affinity_slot_indices.clear();
+            cold_def_affinity_indices.clear();
+            if next_affinity_stamp >= u32::MAX - 2 {
+                affinity_stamp.fill(0);
+                next_affinity_stamp = 0;
+            }
+            let hot_affinity_stamp = next_affinity_stamp + 1;
+            let cold_affinity_stamp = next_affinity_stamp + 2;
+            next_affinity_stamp += 2;
             for &def_idx in window_definitions {
                 let definition = &definitions[def_idx];
                 if let StoragePosition::AfterInstruction(def_id) = definition.position
@@ -774,6 +995,7 @@ pub(crate) fn assign(
                         definitions,
                         def_idx,
                     )
+                    && let Some(slot_idx) = classified.slot_index(chain.source_slot)
                 {
                     let header_reachable = header_reachable_state.get_or_insert_with(|| {
                         function
@@ -808,32 +1030,37 @@ pub(crate) fn assign(
                     let is_hot = header_reachable
                         .as_ref()
                         .is_none_or(|seen| seen[definition.block_index]);
-                    let target_list = if is_hot {
-                        &mut affinity_slots
-                    } else {
-                        &mut cold_def_affinity
-                    };
-                    if !target_list.contains(&chain.source_slot) {
-                        target_list.push(chain.source_slot);
+                    if is_hot {
+                        if affinity_stamp[slot_idx] != hot_affinity_stamp {
+                            affinity_stamp[slot_idx] = hot_affinity_stamp;
+                            affinity_slot_indices.push(slot_idx);
+                        }
+                    } else if affinity_stamp[slot_idx] != hot_affinity_stamp
+                        && affinity_stamp[slot_idx] != cold_affinity_stamp
+                    {
+                        affinity_stamp[slot_idx] = cold_affinity_stamp;
+                        cold_def_affinity_indices.push(slot_idx);
                     }
                 }
             }
             for &(block_index, index, _) in window_positions {
                 if let Some(chain) =
                     find_forward_spill_store_chain(function, block_index, index, victim)
-                    && !affinity_slots.contains(&chain.target_slot)
+                    && let Some(slot_idx) = classified.slot_index(chain.target_slot)
+                    && affinity_stamp[slot_idx] != hot_affinity_stamp
                 {
-                    affinity_slots.push(chain.target_slot);
+                    affinity_stamp[slot_idx] = hot_affinity_stamp;
+                    affinity_slot_indices.push(slot_idx);
                 }
             }
-            for slot in cold_def_affinity.drain(..) {
-                if !affinity_slots.contains(&slot) {
-                    affinity_slots.push(slot);
+            for slot_idx in cold_def_affinity_indices.drain(..) {
+                if affinity_stamp[slot_idx] != hot_affinity_stamp {
+                    affinity_stamp[slot_idx] = hot_affinity_stamp;
+                    affinity_slot_indices.push(slot_idx);
                 }
             }
-            for &preferred in &affinity_slots {
-                if let Some(slot_idx) = classified.slot_index(preferred)
-                    && let Some(accesses) = classified.get(slot_idx)
+            for &slot_idx in &affinity_slot_indices {
+                if let Some(accesses) = classified.get(slot_idx)
                     && shareable(
                         accesses,
                         &summary,
@@ -843,13 +1070,13 @@ pub(crate) fn assign(
                         &mut scratch,
                     )
                 {
-                    chosen = Some(preferred);
+                    chosen = Some(candidate_slots[slot_idx]);
                     break;
                 }
             }
             if chosen.is_none() {
                 for (slot_idx, &slot) in candidate_slots.iter().enumerate() {
-                    if affinity_slots.contains(&slot) {
+                    if affinity_stamp[slot_idx] == hot_affinity_stamp {
                         continue;
                     }
                     let Some(accesses) = classified.get(slot_idx) else {
@@ -1569,20 +1796,21 @@ fn loads_before(
     index: usize,
 ) -> bool {
     let positions = &uses[block_index];
-    if positions.pinned.contains(&index) || positions.dedicated.contains(&index) {
+    if positions.pinned.binary_search(&index).is_ok()
+        || positions.dedicated.binary_search(&index).is_ok()
+    {
         return true;
     }
-    if !positions.unpinned.contains(&index) {
+    let Ok(unpinned_position) = positions.unpinned.binary_search(&index) else {
         return false;
-    }
+    };
     if !shared_reload[block_index] {
         return true;
     }
-    let Some(&previous) = positions
-        .unpinned
+    let Some(&previous) = positions.unpinned[..unpinned_position]
         .iter()
         .rev()
-        .find(|&point| *point < index)
+        .find(|&&point| point < index)
     else {
         return true;
     };
@@ -2294,20 +2522,22 @@ fn plan_same_slot_elisions(
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
 ) {
-    let block_has_settlements = |block_index: usize| {
-        let block_id = function.blocks[block_index].id;
-        function
-            .boundary_settlements
-            .iter()
-            .any(|settlement| settlement.block == block_id)
-    };
-    let push_elided = |block_index: usize,
-                       id: SelectedInstructionId,
-                       out: &mut Vec<(usize, SelectedInstructionId)>| {
-        if !out.contains(&(block_index, id)) {
-            out.push((block_index, id));
+    let settlement_blocks = (!function.boundary_settlements.is_empty()).then(|| {
+        let mut flags = vec![false; function.blocks.len()];
+        for settlement in &function.boundary_settlements {
+            if let Some(block_index) = function.block_index(settlement.block) {
+                flags[block_index] = true;
+            }
         }
+        flags
+    });
+    let block_has_settlements = |block_index: usize| {
+        settlement_blocks
+            .as_deref()
+            .is_some_and(|flags| flags[block_index])
     };
+    let mut elided_instruction_slots: Option<Vec<Option<usize>>> = None;
+    let mut binding_rewrite_slots: Option<Vec<Option<usize>>> = None;
 
     // Direction A: `victim -> Copy* -> Store64(target)` where `victim` reloads from `target`.
     for &(block_index, use_pos, _, is_emitted) in window_of_position {
@@ -2375,13 +2605,18 @@ fn plan_same_slot_elisions(
             continue;
         }
         for id in chain.chain_ids {
-            push_elided(block_index, id, &mut assignment.elided_instructions);
+            push_unique_indexed(
+                &mut assignment.elided_instructions,
+                &mut elided_instruction_slots,
+                (block_index, id),
+            );
         }
         if let Some((old_arg, param)) = chain.binding_rewrite {
-            let entry = (block_index, old_arg, victim, param);
-            if !assignment.binding_rewrites.contains(&entry) {
-                assignment.binding_rewrites.push(entry);
-            }
+            push_unique_indexed(
+                &mut assignment.binding_rewrites,
+                &mut binding_rewrite_slots,
+                (block_index, old_arg, victim, param),
+            );
         }
     }
 
@@ -2439,22 +2674,68 @@ fn plan_same_slot_elisions(
         }
         assignment.elided_stores.push(def_idx);
         let dead_touches_victim = chain.dead_ids.iter().any(|&id| {
-            function.blocks[block_index]
-                .instructions
-                .iter()
-                .find(|inst| inst.id == id)
-                .is_some_and(|inst| inst.operands.iter().any(|op| op.virtual_register == victim))
+            function
+                .blocks
+                .instruction_index_in_block(block_index, id)
+                .is_some_and(|instruction_index| {
+                    function.blocks[block_index].instructions[instruction_index]
+                        .operands
+                        .iter()
+                        .any(|op| op.virtual_register == victim)
+                })
         });
         if !dead_touches_victim {
             for id in chain.dead_ids {
-                push_elided(block_index, id, &mut assignment.elided_instructions);
+                push_unique_indexed(
+                    &mut assignment.elided_instructions,
+                    &mut elided_instruction_slots,
+                    (block_index, id),
+                );
             }
             if let Some((old_arg, new_arg, param)) = chain.binding_rewrite {
-                let entry = (block_index, old_arg, new_arg, param);
-                if !assignment.binding_rewrites.contains(&entry) {
-                    assignment.binding_rewrites.push(entry);
-                }
+                push_unique_indexed(
+                    &mut assignment.binding_rewrites,
+                    &mut binding_rewrite_slots,
+                    (block_index, old_arg, new_arg, param),
+                );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_u32_set_tracks_entries_across_inline_spill_and_growth() {
+        let mut set = SmallU32Set::new();
+        assert!(!set.insert(u32::MAX));
+        assert!(!set.contains(u32::MAX));
+        for register_index in (0u32..80).rev() {
+            assert!(!set.contains(register_index));
+            assert!(set.insert(register_index));
+            assert!(set.contains(register_index));
+            assert!(!set.insert(register_index));
+        }
+        for register_index in 0u32..80 {
+            assert!(set.contains(register_index));
+        }
+        assert!(!set.contains(999));
+    }
+
+    #[test]
+    fn push_unique_indexed_preserves_order_across_spill_and_growth() {
+        let mut items = Vec::new();
+        let mut index_slots = None;
+        for entry_index in 0usize..64 {
+            push_unique_indexed(&mut items, &mut index_slots, (entry_index % 4, entry_index));
+            push_unique_indexed(&mut items, &mut index_slots, (entry_index % 4, entry_index));
+        }
+        assert_eq!(items.len(), 64);
+        assert!(index_slots.is_some());
+        for (entry_index, &item) in items.iter().enumerate() {
+            assert_eq!(item, (entry_index % 4, entry_index));
         }
     }
 }
