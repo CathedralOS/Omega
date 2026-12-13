@@ -199,12 +199,38 @@ public machine test_governed_fields_and_parameter_binders(
     let gf: |n|::GovernedFieldsResult = |n|::schema_governed_fields(@bufs.graph);
     require_true(gf.status == |n|::SCHEMA_OK && gf.count == 2u64 && gf.fields[0] == 3u32 && gf.fields[1] == 5u32);
 
+    // Duplicate governed field must be rejected via O(1) bitmask check.
+    let dup_mems: [u32; 3] = [3u32, 4u32, 3u32];
+    let saved_mems: |n|::RangeSpan = bufs.graph.nodes[1].handles_a;
+    bufs.graph.nodes[1].handles_a = |n|::schema_push_handles(@mutable bufs.graph, @dup_mems[..]);
+    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_DUP_FIELD);
+    bufs.graph.nodes[1].handles_a = saved_mems;
+
     // Wrong payload case owner must be rejected.
     bufs.graph.nodes[5].owner_case = 9u32;
     require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_WRONG_CASE_OWNER);
     bufs.graph.nodes[5].owner_case = 4u32;
 
-    // Duplicate parameter binder reference must be rejected.
+    // Second sorted distinct parameter binder passes the strictly-ordered fast path.
+    mutable pref2: |n|::SchemaNode = |n|::node_invalid();
+    pref2.kind = |n|::NODE_PARAM_REF;
+    pref2.declaration_position = 1u32;
+    pref2.text_a = bufs.graph.nodes[2].text_a;
+    pref2.text_b = bufs.graph.nodes[2].text_b;
+    pref2.text_c = bufs.graph.nodes[2].text_c;
+    pref2.text_d = bufs.graph.nodes[2].text_d;
+    pref2.text_e = bufs.graph.nodes[2].text_e;
+    let pref2_handle: u32 = |n|::schema_push_node(@mutable bufs.graph, pref2);
+    let sorted_prefs: [u32; 2] = [2u32, pref2_handle];
+    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @sorted_prefs[..]);
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
+
+    // Non-adjacent duplicate parameter binder (out-of-order fallback) must be rejected.
+    let non_adj_dup_prefs: [u32; 3] = [pref2_handle, 2u32, pref2_handle];
+    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @non_adj_dup_prefs[..]);
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);
+
+    // Adjacent duplicate parameter binder reference must be rejected.
     let dup_prefs: [u32; 2] = [2u32, 2u32];
     bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @dup_prefs[..]);
     require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);

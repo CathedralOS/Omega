@@ -78,7 +78,7 @@ impl SemanticSchemaGraph {
             );
         }
         let mut parameter_count = 0;
-        let mut positions = Vec::new();
+        let mut positions: Vec<(&str, u32)> = Vec::new();
         for node in &nodes {
             if matches!(node, SchemaNode::ParameterReference(_)) {
                 parameter_count += 1;
@@ -86,7 +86,9 @@ impl SemanticSchemaGraph {
             let SchemaNode::Declaration(declaration) = node else {
                 continue;
             };
-            positions.clear();
+            let mut prev_position: Option<(&str, u32)> = None;
+            let mut positions_strictly_sorted = true;
+            let mut has_adjacent_duplicate = false;
             for &parameter in &declaration.parameter_references {
                 let Some(SchemaNode::ParameterReference(binder)) = nodes
                     .get(parameter.index())
@@ -104,12 +106,35 @@ impl SemanticSchemaGraph {
                         "schema application parameter lost its owner or type identity".into(),
                     );
                 }
-                positions.push((&binder.declaring_owner, binder.declaration_position));
-            }
-            if positions.len() > 1 {
-                if !positions.is_sorted() {
-                    positions.sort_unstable();
+                let current_position =
+                    (binder.declaring_owner.as_str(), binder.declaration_position);
+                if let Some(prior_position) = prev_position {
+                    match prior_position.cmp(&current_position) {
+                        std::cmp::Ordering::Less => {}
+                        std::cmp::Ordering::Equal => {
+                            positions_strictly_sorted = false;
+                            has_adjacent_duplicate = true;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            positions_strictly_sorted = false;
+                        }
+                    }
                 }
+                prev_position = Some(current_position);
+            }
+            if has_adjacent_duplicate {
+                return Err("schema application repeats a type parameter".into());
+            }
+            if !positions_strictly_sorted && declaration.parameter_references.len() > 1 {
+                positions.clear();
+                positions.reserve(declaration.parameter_references.len());
+                for &parameter in &declaration.parameter_references {
+                    if let SchemaNode::ParameterReference(binder) = &nodes[parameter.index()] {
+                        positions
+                            .push((binder.declaring_owner.as_str(), binder.declaration_position));
+                    }
+                }
+                positions.sort_unstable();
                 if positions.windows(2).any(|pair| pair[0] == pair[1]) {
                     return Err("schema application repeats a type parameter".into());
                 }
@@ -204,11 +229,24 @@ impl SemanticSchemaGraph {
     /// Borrow the fields owned by this subject, including its own case
     /// payloads. Detached fields and payloads of another case are not regions.
     pub fn governed_fields(&self) -> Result<Vec<(SchemaNodeHandle, &FieldDescription)>, String> {
-        let mut fields = Vec::with_capacity(self.declaration().members.len());
+        let mut fields: Vec<(SchemaNodeHandle, &FieldDescription)> =
+            Vec::with_capacity(self.declaration().members.len());
+        let mut strictly_sorted = true;
+        let mut non_decreasing = true;
         for member in &self.declaration().members {
             match self.node(*member) {
                 SchemaNode::Field(field) if !field.owner_case.is_valid() => {
-                    fields.push((*member, field))
+                    if let Some(&(prior_handle, _)) = fields.last() {
+                        match prior_handle.cmp(member) {
+                            std::cmp::Ordering::Less => {}
+                            std::cmp::Ordering::Equal => strictly_sorted = false,
+                            std::cmp::Ordering::Greater => {
+                                strictly_sorted = false;
+                                non_decreasing = false;
+                            }
+                        }
+                    }
+                    fields.push((*member, field));
                 }
                 SchemaNode::Case(case) => {
                     for payload in &case.payload_fields {
@@ -218,16 +256,27 @@ impl SemanticSchemaGraph {
                         if field.owner_case != *member {
                             return Err("schema payload belongs to another case".into());
                         }
+                        if let Some(&(prior_handle, _)) = fields.last() {
+                            match prior_handle.cmp(payload) {
+                                std::cmp::Ordering::Less => {}
+                                std::cmp::Ordering::Equal => strictly_sorted = false,
+                                std::cmp::Ordering::Greater => {
+                                    strictly_sorted = false;
+                                    non_decreasing = false;
+                                }
+                            }
+                        }
                         fields.push((*payload, field));
                     }
                 }
                 _ => return Err("schema root member has another owner or kind".into()),
             }
         }
-        if fields.len() > 1 {
-            if !fields.is_sorted_by_key(|(handle, _)| *handle) {
-                fields.sort_unstable_by_key(|(handle, _)| *handle);
+        if !strictly_sorted && fields.len() > 1 {
+            if non_decreasing {
+                return Err("schema repeats a governed field".into());
             }
+            fields.sort_unstable_by_key(|(handle, _)| *handle);
             if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err("schema repeats a governed field".into());
             }
