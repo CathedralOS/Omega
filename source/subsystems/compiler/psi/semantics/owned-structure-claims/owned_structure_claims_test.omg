@@ -222,57 +222,32 @@ public machine test_claim_path_overlap_and_return_catalog()
     assert_true(|ctc|::claim_paths_may_overlap(p_child, p_root));
     assert_true(!|ctc|::claim_paths_may_overlap(p_root, p_sib));
 
-    let ce_pad: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 0u64, unconditional: false };
-    let cat: [|ctc|::CatalogEntry; 8] = [
+    let catalogue: [|ctc|::CatalogEntry; 3] = [
         |ctc|::CatalogEntry { path_id: 10u64, unconditional: true },
         |ctc|::CatalogEntry { path_id: 20u64, unconditional: false },
-        |ctc|::CatalogEntry { path_id: 30u64, unconditional: true },
-        ce_pad,
-        ce_pad,
-        ce_pad,
-        ce_pad,
-        ce_pad
+        |ctc|::CatalogEntry { path_id: 30u64, unconditional: true }
     ];
 
-    let rb_pad: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 0u64, path_id: 0u64 };
     // Valid: covers both unconditional paths (10, 30) with strictly increasing claim IDs
-    let ret_ok: [|ctc|::ReturnBinding; 8] = [
+    let complete: [|ctc|::ReturnBinding; 2] = [
         |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 4u64, path_id: 30u64 },
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad
+        |ctc|::ReturnBinding { claim_id: 4u64, path_id: 30u64 }
     ];
-    assert_true(|ctc|::return_matches_catalog(cat, 3u64, ret_ok, 2u64));
+    assert_true(|ctc|::return_matches_catalog(@catalogue[..], @complete[..]));
 
     // Invalid: missing unconditional path 30 (only covers 10 and optional 20)
-    let ret_missing_uncond: [|ctc|::ReturnBinding; 8] = [
+    let missing_required: [|ctc|::ReturnBinding; 2] = [
         |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 2u64, path_id: 20u64 },
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad
+        |ctc|::ReturnBinding { claim_id: 2u64, path_id: 20u64 }
     ];
-    assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_missing_uncond, 2u64));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[..], @missing_required[..]));
 
     // Invalid: non-increasing claim IDs
-    let ret_bad_order: [|ctc|::ReturnBinding; 8] = [
+    let repeated_claim: [|ctc|::ReturnBinding; 2] = [
         |ctc|::ReturnBinding { claim_id: 5u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 30u64 },
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad,
-        rb_pad
+        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 30u64 }
     ];
-    assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_bad_order, 2u64));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[..], @repeated_claim[..]));
 }
 
 public machine test_ordered_and_reordered_return_claims()
@@ -283,25 +258,58 @@ public machine test_ordered_and_reordered_return_claims()
     let optional: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 9u64, unconditional: false };
     let first: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 2u64 };
     let second: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 9u64 };
-    mutable catalogue: [|ctc|::CatalogEntry; 8];
-    mutable bindings: [|ctc|::ReturnBinding; 8];
+    mutable catalogue: [|ctc|::CatalogEntry; 3];
+    mutable bindings: [|ctc|::ReturnBinding; 2];
     catalogue[0u64] = required;
     catalogue[1u64] = optional;
     bindings[0u64] = first;
     bindings[1u64] = second;
-    assert_true(|ctc|::return_matches_catalog(catalogue, 0u64, bindings, 0u64));
-    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    assert_true(|ctc|::return_matches_catalog(@catalogue[..0u64], @bindings[..0u64]));
+    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
     bindings[1u64] = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 9u64 };
-    assert_true(!|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
     bindings[1u64] = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 2u64 };
-    assert_true(!|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
     bindings[1u64] = second;
     catalogue[0u64] = optional;
     catalogue[1u64] = required;
-    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 2u64));
-    assert_true(|ctc|::return_matches_catalog(catalogue, 2u64, bindings, 1u64));
+    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
+    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..1u64]));
     catalogue[2u64] = optional;
-    assert_true(!|ctc|::return_matches_catalog(catalogue, 3u64, bindings, 1u64));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[..3u64], @bindings[..1u64]));
+}
+
+public machine test_return_views_cover_the_high_bit()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    mutable catalogue: [|ctc|::CatalogEntry; 65];
+    fill(@mutable catalogue[..], 0u64);
+    catalogue[0u64].unconditional = true;
+    catalogue[64u64].unconditional = true;
+    mutable bindings: [|ctc|::ReturnBinding; 2];
+    bindings[0u64] = |ctc|::ReturnBinding { claim_id: 2u64, path_id: 1u64 };
+    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 5u64, path_id: 64u64 };
+    assert_true(|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[1u64..]));
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[..1u64]));
+    bindings[0u64].path_id = 64u64;
+    assert_true(!|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[..]));
+
+    machine fill(
+        entries: @mutable [|ctc|::CatalogEntry],
+        index: u64
+    )
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            true -> {
+                entries[index].path_id = index;
+                fill(entries, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_claim_catalogue_orders_only_the_requested_prefix()

@@ -2579,6 +2579,35 @@ pub(crate) fn classify_bounded_releases(
     }
 }
 
+fn collect_handle_aliases_worklist(
+    seed: ValueId,
+    alias_edges: &mut [(ValueId, ValueId)],
+) -> ValueSet {
+    let mut aliases = ValueSet::singleton(seed);
+    if alias_edges.is_empty() {
+        return aliases;
+    }
+    if !alias_edges.is_sorted_by_key(|&(source, _)| source) {
+        alias_edges.sort_unstable_by_key(|&(source, _)| source);
+    }
+    let mut worklist = vec![seed];
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let source = worklist[head_index];
+        head_index += 1;
+        let start_index = alias_edges.partition_point(|&(edge_source, _)| edge_source < source);
+        for &(edge_source, target) in &alias_edges[start_index..] {
+            if edge_source != source {
+                break;
+            }
+            if aliases.insert(target) {
+                worklist.push(target);
+            }
+        }
+    }
+    aliases
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2817,33 +2846,4 @@ mod tests {
         assert!(!aliases.contains(v5));
         assert!(!aliases.contains(v6));
     }
-}
-
-fn collect_handle_aliases_worklist(
-    seed: ValueId,
-    alias_edges: &mut [(ValueId, ValueId)],
-) -> ValueSet {
-    let mut aliases = ValueSet::singleton(seed);
-    if alias_edges.is_empty() {
-        return aliases;
-    }
-    if !alias_edges.is_sorted_by_key(|&(source, _)| source) {
-        alias_edges.sort_unstable_by_key(|&(source, _)| source);
-    }
-    let mut worklist = vec![seed];
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let source = worklist[head_index];
-        head_index += 1;
-        let start_index = alias_edges.partition_point(|&(edge_source, _)| edge_source < source);
-        for &(edge_source, target) in &alias_edges[start_index..] {
-            if edge_source != source {
-                break;
-            }
-            if aliases.insert(target) {
-                worklist.push(target);
-            }
-        }
-    }
-    aliases
 }

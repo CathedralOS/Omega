@@ -268,12 +268,8 @@ pub(super) fn validate_installed_provider_calls(
                 return Err(malformed());
             }
             if let terminal_psi::OperationResult::Structural(result) = &terminal_operation.result
-                && !terminal_semantics::result_claim_paths_match_returns(
-                    &result
-                        .claims
-                        .iter()
-                        .map(|row| row.path.clone())
-                        .collect::<Vec<_>>(),
+                && !terminal_semantics::result_claim_bindings_match_returns(
+                    &result.claims,
                     terminal_candidate
                         .blocks
                         .iter()
