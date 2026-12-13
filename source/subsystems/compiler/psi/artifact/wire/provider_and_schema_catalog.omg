@@ -75,6 +75,7 @@ public data ServiceSchemaRow [copy] {
     identity_count: u64;
     has_trait_package: bool;
     receiver_count: u64;
+    root_application: |schema_wire|::ByteSpan;
     method_count: u64;
 }
 
@@ -726,7 +727,13 @@ machine decode_service_schema_row(
                     match trait_package.status == |codec|::CODEC_OK {
                         false -> trait_package.status,
                         true -> {
-                            let receivers: ReadCountResult = decode_receiver_application_list(wire_reader, bytes);
+                            let receivers: ReadCountResult = decode_receiver_application_list(
+                                wire_reader,
+                                bytes,
+                                @identity_scratch[..],
+                                identities.count,
+                                @mutable row.root_application
+                            );
                             match receivers.status == |codec|::CODEC_OK {
                                 false -> receivers.status,
                                 true -> {
@@ -817,13 +824,18 @@ machine decode_service_identity_entries(
 
 machine decode_receiver_application_list(
     wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    identities: @[|schema_wire|::ByteSpan],
+    identity_count: u64,
+    root: @mutable |schema_wire|::ByteSpan
 ) -> ReadCountResult {
+    root.start = 0;
+    root.len = 0;
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
     match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
-            let status: u8 = decode_receiver_applications(wire_reader, bytes, count_read.value);
+            let status: u8 = decode_receiver_applications(wire_reader, bytes, count_read.value, true, identities, identity_count, root);
             match status == |codec|::CODEC_OK {
                 false -> ReadCountResult { status: status, count: 0u64 },
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
@@ -835,7 +847,11 @@ machine decode_receiver_application_list(
 machine decode_receiver_applications(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_receivers: u64
+    remaining_receivers: u64,
+    first: bool,
+    identities: @[|schema_wire|::ByteSpan],
+    identity_count: u64,
+    root: @mutable |schema_wire|::ByteSpan
 ) -> u8
     terminates by remaining_receivers
 {
@@ -869,7 +885,19 @@ machine decode_receiver_applications(
             };
             match requirements.status == |codec|::CODEC_OK {
                 false -> requirements.status,
-                true -> decode_receiver_applications(wire_reader, bytes, remaining_receivers - 1u64)
+                true -> {
+                    // Service identities are one-based and local to this schema.
+                    // Keep the first receiver's text before the scratch table is reused.
+                    let id: u64 = application.value as u64;
+                    match first && id > 0 && id <= identity_count && id <= identities.length {
+                        true -> {
+                            root.start = identities[id - 1].start;
+                            root.len = identities[id - 1].len;
+                        },
+                        _ -> {}
+                    };
+                    decode_receiver_applications(wire_reader, bytes, remaining_receivers - 1u64, false, identities, identity_count, root)
+                }
             }
         }
     }
