@@ -1,0 +1,7 @@
+use items.omg;
+use tags.omg as tag;
+data Byte = |items|::Item<u8>;
+machine main() -> u8 {
+    let x: Byte = |items|::Item { value: 42 as +|tag|::Bytes };
+    x.value as -|tag|::Bytes
+}
