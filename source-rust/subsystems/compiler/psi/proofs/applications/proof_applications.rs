@@ -276,7 +276,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 .map(|&machine| (Calls::declaration_order(machine), machine))
                 .collect();
             if !orders.is_sorted_by_key(|(order, _)| order) {
-                orders.sort_by(|left, right| left.0.cmp(&right.0));
+                orders.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             }
             orders
         } else {
@@ -402,12 +402,26 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             .machines;
         let mut declarations = self.declaration_membership_indexed(&machines);
         if declarations.len() > 1 {
-            if !declarations.is_sorted_by_key(|declaration| Calls::declaration_order(*declaration))
-            {
+            let mut needs_sort = false;
+            let mut needs_dedup = false;
+            for pair in declarations.windows(2) {
+                match Calls::declaration_order(pair[0]).cmp(&Calls::declaration_order(pair[1])) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => needs_dedup = true,
+                    std::cmp::Ordering::Greater => {
+                        needs_sort = true;
+                        needs_dedup = true;
+                        break;
+                    }
+                }
+            }
+            if needs_sort {
                 declarations
                     .sort_unstable_by_key(|declaration| Calls::declaration_order(*declaration));
             }
-            declarations.dedup();
+            if needs_dedup {
+                declarations.dedup();
+            }
         }
         (machines, declarations)
     }
@@ -626,19 +640,33 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     edge.target.machine = machine.machine;
                 }
             }
-            if raw_calls.len() > 1 && !raw_calls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-                if !raw_calls.is_sorted_by(|left, right| {
-                    left.0 < right.0 || (left.0 == right.0 && left.1 <= right.1)
-                }) {
+            if raw_calls.len() > 1 {
+                let mut needs_sort = false;
+                let mut needs_dedup = false;
+                for pair in raw_calls.windows(2) {
+                    match pair[0].0.cmp(&pair[1].0) {
+                        std::cmp::Ordering::Less => {}
+                        std::cmp::Ordering::Equal => needs_dedup = true,
+                        std::cmp::Ordering::Greater => {
+                            needs_sort = true;
+                            needs_dedup = true;
+                            break;
+                        }
+                    }
+                }
+                if needs_sort {
                     raw_calls.sort_unstable_by(|left, right| {
                         left.0.cmp(&right.0).then(left.1.cmp(&right.1))
                     });
                 }
-                raw_calls.dedup_by(|right, left| left.0 == right.0);
-                if raw_calls.len() > 1
-                    && !raw_calls.is_sorted_by_key(|&(_, first_seen, _)| first_seen)
-                {
-                    raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+                if needs_dedup {
+                    raw_calls.dedup_by(|right, left| left.0 == right.0);
+                    if needs_sort
+                        && raw_calls.len() > 1
+                        && !raw_calls.is_sorted_by_key(|&(_, first_seen, _)| first_seen)
+                    {
+                        raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+                    }
                 }
             }
         }
