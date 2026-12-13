@@ -6,6 +6,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 
+use pipeline/00_ingest/01_token-stream-to-parsed-program/integer_constants.omg as integers;
+
 public machine scan_one_paren_field(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -1518,267 +1520,17 @@ public machine scan_const(
     {
         let es: u64 = |icor|::tok_start(ts, start_i);
         let ee: u64 = |icor|::tok_end(ts, semi_i - 1);
-        let ev: |icor|::ConstTokRes = eval_const_tokens(src, ts, prog, start_i, semi_i);
+        mutable state: |integers|::Evaluation = |integers|::begin(src, t_s, t_l);
+        let prior: u64 = prog.decl_count;
+        let ev: |icor|::ConstTokRes = |integers|::evaluate(src, ts, prog, prior, start_i, semi_i, true, @mutable state, 0, 0);
         let cv: u64 = match ev.ok {
             true -> ev.val,
             _ -> 0
         };
-        transition ee >= es {
-            true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog),
+        transition {
+            ev.ok && state.exact -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, cv, prog),
+            ee >= es -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog),
             _ -> |icor|::fail_zero(prog, n_s)
-        }
-    }
-    // Shunting-yard evaluator for integer `const` expressions
-    // (`|`, `^`, `&`, `<<`, `>>`, `+`, `-`, `*`, `/`, `( ... )`, int literals, and prior `const`s).
-    machine eval_const_tokens(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        prog: @|pops|::ProgramArena,
-        start_i: u64,
-        end_i: u64
-    ) -> |icor|::ConstTokRes
-        requires start_i <= end_i, end_i <= |lex|::TOK_LAST
-    {
-        mutable vs: [u64; 32];
-        mutable os: [u8; 32];
-        walk(src, ts, prog, start_i, end_i, true, @mutable vs, 0, @mutable os, 0)
-        // Op codes on `os`: 1='(', 2='|', 3='^', 4='&', 5='<<', 6='>>', 7='+', 8='-', 9='*', 10='/'
-        machine op_code(
-            k: u16
-        ) -> u8 {
-            match k {
-                51 -> 2, // TOK_PIPE
-                63 -> 3, // TOK_CARET
-                61 -> 4, // TOK_AMP
-                80 -> 5, // TOK_SHL
-                81 -> 6, // TOK_SHR
-                52 -> 7, // TOK_PLUS
-                53 -> 8, // TOK_MINUS
-                54 -> 9, // TOK_STAR
-                55 -> 10, // TOK_SLASH
-                _ -> 0
-            }
-        }
-        machine op_prec(
-            op: u8
-        ) -> u8 {
-            match op {
-                2 -> 1,
-                3 -> 2,
-                4 -> 3,
-                5 -> 4,
-                6 -> 4,
-                7 -> 5,
-                8 -> 5,
-                9 -> 6,
-                10 -> 6,
-                _ -> 0
-            }
-        }
-        machine apply_top(
-            vs: @mutable [u64; 32],
-            vn: u64,
-            op: u8
-        ) -> bool
-            requires vn >= 2, vn <= 32
-        {
-            let a: u64 = vs[vn - 2];
-            let b: u64 = vs[vn - 1];
-            transition {
-                op == 2 -> {
-                    vs[vn - 2] = a | b;
-                    true
-                },
-                op == 3 -> {
-                    vs[vn - 2] = a ^ b;
-                    true
-                },
-                op == 4 -> {
-                    vs[vn - 2] = a & b;
-                    true
-                },
-                op == 5 && b < 64 -> {
-                    vs[vn - 2] = a <<% b;
-                    true
-                },
-                op == 6 && b < 64 -> {
-                    vs[vn - 2] = a >> b;
-                    true
-                },
-                op == 7 -> {
-                    vs[vn - 2] = a +% b;
-                    true
-                },
-                op == 8 -> {
-                    vs[vn - 2] = a -% b;
-                    true
-                },
-                op == 9 -> {
-                    vs[vn - 2] = a *% b;
-                    true
-                },
-                op == 10 && b > 0 -> {
-                    vs[vn - 2] = a / b;
-                    true
-                },
-                _ -> false
-            }
-        }
-        machine find_prior_const(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ns: u64,
-            nl: u64,
-            k: u64
-        ) -> u64
-            terminates by k
-        {
-            transition k > 0 && k < |arena|::MAX_DECLS {
-                true -> {
-                    let d: |ptab|::Decl = prog.decls[k];
-                    transition d.kind == |arena|::DECL_CONST && |icor|::spans_eq(src, d.name_start, d.name_len, ns, nl) {
-                        true -> k,
-                        _ -> find_prior_const(src, prog, ns, nl, k - 1)
-                    }
-                },
-                _ -> 0
-            }
-        }
-        machine pop_rparen_loop(
-            vs: @mutable [u64; 32],
-            vn: u64,
-            os: @mutable [u8; 32],
-            on: u64
-        ) -> ConstStackStep
-            requires vn <= 32, on <= 32
-            terminates by on
-        {
-            transition on > 0 {
-                true -> {
-                    let top: u8 = os[on - 1];
-                    transition {
-                        top == 1 -> ConstStackStep { ok: true, vn: vn, on: on - 1 },
-                        vn >= 2 && apply_top(vs, vn, top) -> pop_rparen_loop(vs, vn - 1, os, on - 1),
-                        _ -> ConstStackStep { ok: false, vn: vn, on: on }
-                    }
-                },
-                _ -> ConstStackStep { ok: false, vn: vn, on: on }
-            }
-        }
-        machine push_op_loop(
-            oc: u8,
-            vs: @mutable [u64; 32],
-            vn: u64,
-            os: @mutable [u8; 32],
-            on: u64
-        ) -> ConstStackStep
-            requires vn <= 32, on <= 32
-            terminates by on
-        {
-            let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
-            transition {
-                can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1]) -> push_op_loop(oc, vs, vn - 1, os, on - 1),
-                !can_pop && on < 32 -> {
-                    os[on] = oc;
-                    ConstStackStep { ok: true, vn: vn, on: on + 1 }
-                },
-                _ -> ConstStackStep { ok: false, vn: vn, on: on }
-            }
-        }
-        machine walk(
-            src: @[u8],
-            ts: @|lex|::TokenStream,
-            prog: @|pops|::ProgramArena,
-            i: u64,
-            end_i: u64,
-            want_val: bool,
-            vs: @mutable [u64; 32],
-            vn: u64,
-            os: @mutable [u8; 32],
-            on: u64
-        ) -> |icor|::ConstTokRes
-            requires i <= end_i, end_i <= |lex|::TOK_LAST, vn <= 32, on <= 32
-            terminates by end_i - i
-        {
-            transition i < end_i && i < |lex|::TOK_LAST {
-                true -> {
-                    let k: u16 = |icor|::tok_kind(ts, i);
-                    let oc: u8 = op_code(k);
-                    transition {
-                        want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
-                            os[on] = 1;
-                            walk(src, ts, prog, i + 1, end_i, true, vs, vn, os, on + 1)
-                        },
-                        want_val && k == |lex|::TOK_MINUS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_INT && vn < 32 -> {
-                            let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
-                            transition pi.ok {
-                                true -> {
-                                    vs[vn] = 0u64 -% pi.val;
-                                    walk(src, ts, prog, i + 2, end_i, false, vs, vn + 1, os, on)
-                                },
-                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i + 1 }
-                            }
-                        },
-                        want_val && k == |lex|::TOK_INT && vn < 32 -> {
-                            let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
-                            transition pi.ok {
-                                true -> {
-                                    vs[vn] = pi.val;
-                                    walk(src, ts, prog, i + 1, end_i, false, vs, vn + 1, os, on)
-                                },
-                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                            }
-                        },
-                        want_val && k == |lex|::TOK_IDENT && vn < 32 -> {
-                            let ns: u64 = |icor|::tok_start(ts, i);
-                            let nl: u64 = ts.tokens[i].len;
-                            let cid: u64 = find_prior_const(src, prog, ns, nl, prog.decl_count);
-                            transition cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) {
-                                true -> {
-                                    vs[vn] = prog.decls[cid].const_val;
-                                    walk(src, ts, prog, i + 1, end_i, false, vs, vn + 1, os, on)
-                                },
-                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                            }
-                        },
-                        !want_val && k == |lex|::TOK_AS && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT ->
-                            walk(src, ts, prog, i + 2, end_i, false, vs, vn, os, on),
-                        !want_val && k == |lex|::TOK_RPAREN -> {
-                            let r: ConstStackStep = pop_rparen_loop(vs, vn, os, on);
-                            transition r.ok && r.vn <= 32 && r.on <= 32 {
-                                true -> walk(src, ts, prog, i + 1, end_i, false, vs, r.vn, os, r.on),
-                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                            }
-                        },
-                        !want_val && oc > 0 -> {
-                            let r: ConstStackStep = push_op_loop(oc, vs, vn, os, on);
-                            transition r.ok && r.vn <= 32 && r.on <= 32 {
-                                true -> walk(src, ts, prog, i + 1, end_i, true, vs, r.vn, os, r.on),
-                                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                            }
-                        },
-                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                    }
-                },
-                _ -> drain(want_val, vs, vn, os, on)
-            }
-        }
-        machine drain(
-            want_val: bool,
-            vs: @mutable [u64; 32],
-            vn: u64,
-            os: @mutable [u8; 32],
-            on: u64
-        ) -> |icor|::ConstTokRes
-            requires vn <= 32, on <= 32
-            terminates by on
-        {
-            transition {
-                want_val -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 },
-                on == 0 && vn == 1 -> |icor|::ConstTokRes { ok: true, val: vs[0], next_i: 0 },
-                on > 0 && os[on - 1] != 1 && vn >= 2 && apply_top(vs, vn, os[on - 1]) -> drain(false, vs, vn - 1, os, on - 1),
-                _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }
-            }
         }
     }
     machine push_c(
@@ -5089,14 +4841,8 @@ public machine scan_proposition(
     }
 }
 
-data ConstStackStep [copy] {
-    ok: bool;
-    vn: u64;
-    on: u64;
-}
-
-// Re-evaluate a just-scanned `DECL_CONST` expression whose `const_val` fell back to 0
-// because one or more referenced prior `const`s in the same file were already flushed to `sidx`.
+// Only deferred expressions still have an initializer span. Resolve names
+// from earlier batches without changing the arithmetic or operator precedence.
 public machine resolve_stream_const_expr(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -5143,12 +4889,19 @@ public machine resolve_stream_const_expr(
         match lex_ok && tc > 0 && tc < |lex|::TOK_LAST {
             true -> {
                 |icor|::shift_tokens(ts, es);
-                mutable vs: [u64; 32];
-                mutable os: [u8; 32];
-                let res: |icor|::ConstTokRes = walk(src, ts, prog, sidx, did, 1, tc + 1, true, @mutable vs, 0, @mutable os, 0);
+                let d: |ptab|::Decl = prog.decls[did];
+                mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
+                let res: |icor|::ConstTokRes = resume(src, ts, prog, sidx, did - 1, 1, tc + 1, @mutable state, 0, 0);
                 match res.ok {
                     true -> {
                         prog.decls[did].const_val = res.val;
+                        match state.exact {
+                            true -> {
+                                prog.decls[did].alias_type_start = 0;
+                                prog.decls[did].alias_type_len = 0;
+                            },
+                            _ -> {}
+                        };
                     },
                     _ -> {}
                 };
@@ -5160,247 +4913,41 @@ public machine resolve_stream_const_expr(
         };
     }
 
-    machine op_code(
-        k: u16
-    ) -> u8 {
-        match k {
-            51 -> 2,
-            63 -> 3,
-            61 -> 4,
-            80 -> 5,
-            81 -> 6,
-            52 -> 7,
-            53 -> 8,
-            54 -> 9,
-            55 -> 10,
-            _ -> 0
-        }
-    }
-
-    machine op_prec(
-        op: u8
-    ) -> u8 {
-        match op {
-            2 -> 1,
-            3 -> 2,
-            4 -> 3,
-            5 -> 4,
-            6 -> 4,
-            7 -> 5,
-            8 -> 5,
-            9 -> 6,
-            10 -> 6,
-            _ -> 0
-        }
-    }
-
-    machine apply_top(
-        vs: @mutable [u64; 32],
-        vn: u64,
-        op: u8
-    ) -> bool
-        requires vn >= 2, vn <= 32
-    {
-        let a: u64 = vs[vn - 2];
-        let b: u64 = vs[vn - 1];
-        transition {
-            op == 2 -> {
-                vs[vn - 2] = a | b;
-                true
-            },
-            op == 3 -> {
-                vs[vn - 2] = a ^ b;
-                true
-            },
-            op == 4 -> {
-                vs[vn - 2] = a & b;
-                true
-            },
-            op == 5 && b < 64 -> {
-                vs[vn - 2] = a <<% b;
-                true
-            },
-            op == 6 && b < 64 -> {
-                vs[vn - 2] = a >> b;
-                true
-            },
-            op == 7 -> {
-                vs[vn - 2] = a +% b;
-                true
-            },
-            op == 8 -> {
-                vs[vn - 2] = a -% b;
-                true
-            },
-            op == 9 -> {
-                vs[vn - 2] = a *% b;
-                true
-            },
-            op == 10 && b > 0 -> {
-                vs[vn - 2] = a / b;
-                true
-            },
-            _ -> false
-        }
-    }
-
-    machine find_prior_const(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ns: u64,
-        nl: u64,
-        k: u64
-    ) -> u64
-        terminates by k
-    {
-        transition k > 0 && k < |arena|::MAX_DECLS {
-            true -> {
-                let d: |ptab|::Decl = prog.decls[k];
-                transition d.kind == |arena|::DECL_CONST && |icor|::spans_eq(src, d.name_start, d.name_len, ns, nl) {
-                    true -> k,
-                    _ -> find_prior_const(src, prog, ns, nl, k - 1)
-                }
-            },
-            _ -> 0
-        }
-    }
-
-    machine pop_rparen_loop(
-        vs: @mutable [u64; 32],
-        vn: u64,
-        os: @mutable [u8; 32],
-        on: u64
-    ) -> ConstStackStep
-        requires vn <= 32, on <= 32
-        terminates by on
-    {
-        transition on > 0 {
-            true -> {
-                let top: u8 = os[on - 1];
-                transition {
-                    top == 1 -> ConstStackStep { ok: true, vn: vn, on: on - 1 },
-                    vn >= 2 && apply_top(vs, vn, top) -> pop_rparen_loop(vs, vn - 1, os, on - 1),
-                    _ -> ConstStackStep { ok: false, vn: vn, on: on }
-                }
-            },
-            _ -> ConstStackStep { ok: false, vn: vn, on: on }
-        }
-    }
-
-    machine push_op_loop(
-        oc: u8,
-        vs: @mutable [u64; 32],
-        vn: u64,
-        os: @mutable [u8; 32],
-        on: u64
-    ) -> ConstStackStep
-        requires vn <= 32, on <= 32
-        terminates by on
-    {
-        let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
-        transition {
-            can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1]) -> push_op_loop(oc, vs, vn - 1, os, on - 1),
-            !can_pop && on < 32 -> {
-                os[on] = oc;
-                ConstStackStep { ok: true, vn: vn, on: on + 1 }
-            },
-            _ -> ConstStackStep { ok: false, vn: vn, on: on }
-        }
-    }
-
-    machine walk(
+    machine resume(
         src: @[u8],
         ts: @|lex|::TokenStream,
         prog: @|pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
-        did: u64,
+        prior: u64,
         i: u64,
         end_i: u64,
-        want_val: bool,
-        vs: @mutable [u64; 32],
+        state: @mutable |integers|::Evaluation,
         vn: u64,
-        os: @mutable [u8; 32],
         on: u64
     ) -> |icor|::ConstTokRes
-        requires did > 0, did < |arena|::MAX_DECLS, i <= end_i, end_i <= |lex|::TOK_LAST, vn <= 32, on <= 32
+        requires i > 0, i <= end_i, end_i <= |lex|::TOK_LAST, vn <= 32, on <= 32
         terminates by end_i - i
     {
-        transition i < end_i && i < |lex|::TOK_LAST {
+        state.missing = 0;
+        let result: |icor|::ConstTokRes = |integers|::evaluate(src, ts, prog, prior, i, end_i, vn == 0, state, vn, on);
+        let token: u64 = state.missing;
+        let values: u64 = state.value_count;
+        let operators: u64 = state.operator_count;
+        transition token >= i && token < end_i && token < |lex|::TOK_LAST && end_i - (token + 1) < end_i - i && values < 32 && operators <= 32 {
             true -> {
-                let k: u16 = |icor|::tok_kind(ts, i);
-                let oc: u8 = op_code(k);
-                transition {
-                    want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
-                        os[on] = 1;
-                        walk(src, ts, prog, sidx, did, i + 1, end_i, true, vs, vn, os, on + 1)
+                let hash: u64 = |arena|::fnv1a_span(src, |icor|::tok_start(ts, token), ts.tokens[token].len);
+                let eid: u64 = |arena|::stream_decl_lookup(sidx, sidx.cur_pkg_id, sidx.cur_file_hash, hash, |arena|::DECL_CONST, false);
+                transition eid > 0 && eid < |arena|::MAX_STREAM_DECLS && !(sidx.entries[eid].ret_ty == |psi|::TY_BOOL && sidx.entries[eid].const_val == |ptab|::PENDING_BOOLEAN) {
+                    true -> {
+                        let entry: |ptab|::StreamDeclSummary = sidx.entries[eid];
+                        state.exact = state.exact && entry.ret_ty == state.carrier && entry.const_val <= state.limit;
+                        state.values[values] = entry.const_val;
+                        resume(src, ts, prog, sidx, prior, token + 1, end_i, state, values + 1, operators)
                     },
-                    want_val && k == |lex|::TOK_INT && vn < 32 -> {
-                        let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
-                        transition pi.ok {
-                            true -> {
-                                vs[vn] = pi.val;
-                                walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
-                            },
-                            _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                        }
-                    },
-                    want_val && k == |lex|::TOK_IDENT && vn < 32 -> {
-                        let ns: u64 = |icor|::tok_start(ts, i);
-                        let nl: u64 = ts.tokens[i].len;
-                        let cid: u64 = find_prior_const(src, prog, ns, nl, did - 1);
-                        let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
-                        let eid: u64 = match cid == 0 {
-                            true -> |arena|::stream_decl_lookup(sidx, sidx.cur_pkg_id, sidx.cur_file_hash, nh, |arena|::DECL_CONST, false),
-                            _ -> 0
-                        };
-                        transition {
-                            cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
-                                vs[vn] = prog.decls[cid].const_val;
-                                walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
-                            },
-                            eid > 0 && eid < |arena|::MAX_STREAM_DECLS && !(sidx.entries[eid].ret_ty == 2 && sidx.entries[eid].const_val == |ptab|::PENDING_BOOLEAN) -> {
-                                vs[vn] = sidx.entries[eid].const_val;
-                                walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on)
-                            },
-                            _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                        }
-                    },
-                    !want_val && k == |lex|::TOK_RPAREN -> {
-                        let r: ConstStackStep = pop_rparen_loop(vs, vn, os, on);
-                        transition r.ok && r.vn <= 32 && r.on <= 32 {
-                            true -> walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, r.vn, os, r.on),
-                            _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                        }
-                    },
-                    !want_val && oc > 0 -> {
-                        let r: ConstStackStep = push_op_loop(oc, vs, vn, os, on);
-                        transition r.ok && r.vn <= 32 && r.on <= 32 {
-                            true -> walk(src, ts, prog, sidx, did, i + 1, end_i, true, vs, r.vn, os, r.on),
-                            _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
-                        }
-                    },
-                    _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
+                    _ -> result
                 }
             },
-            _ -> drain(want_val, vs, vn, os, on)
-        }
-    }
-
-    machine drain(
-        want_val: bool,
-        vs: @mutable [u64; 32],
-        vn: u64,
-        os: @mutable [u8; 32],
-        on: u64
-    ) -> |icor|::ConstTokRes
-        requires vn <= 32, on <= 32
-        terminates by on
-    {
-        transition {
-            want_val -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 },
-            on == 0 && vn == 1 -> |icor|::ConstTokRes { ok: true, val: vs[0], next_i: 0 },
-            on > 0 && os[on - 1] != 1 && vn >= 2 && apply_top(vs, vn, os[on - 1]) -> drain(false, vs, vn - 1, os, on - 1),
-            _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }
+            _ -> result
         }
     }
 }

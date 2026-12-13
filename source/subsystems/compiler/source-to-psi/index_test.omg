@@ -1237,8 +1237,39 @@ machine index_stream_declaration_capacity(
                 |arena|::stream_decl_record_batch(source, prog, 0, file as u32, true, declarations);
                 record_files(source, prog, declarations, file + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+}
+
+machine index_integer_expression_values(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: @[u8] = "const SIZE: u64 = 8; const MASK: u64 = SIZE - 1; const ZERO: u64 = MASK - (SIZE - 1); const FLAGS: u16 = 1 + 3 * 2;";
+    require_true(|index|::scan_file(direct, ts, prog) && prog.decl_count == 4);
+    require_true(prog.decls[2].const_val == 7 && prog.decls[2].alias_type_len == 0);
+    require_true(prog.decls[3].const_val == 0 && prog.decls[3].alias_type_len == 0);
+    require_true(prog.decls[4].const_val == 7 && prog.decls[4].alias_type_len == 0);
+
+    // Neither a failed fold nor a wrapped intermediate may become a literal.
+    let pending: @[u8] = "const DIV: u64 = 4 / 0; const OTHER: u64 = DIV + 1; const WRAP: u8 = 255 + 1 - 1;";
+    require_true(|index|::scan_file(pending, ts, prog) && prog.decl_count == 3);
+    require_true(prog.decls[1].alias_type_len > 0 && prog.decls[2].alias_type_len > 0 && prog.decls[3].alias_type_len > 0);
+
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let earlier: @[u8] = "const SIZE: u64 = 8;";
+    require_true(|index|::scan_file(earlier, ts, prog));
+    |arena|::stream_decl_record_batch(earlier, prog, 0, 1, true, @mutable declarations);
+    declarations.cur_pkg_id = 0;
+    declarations.cur_file_hash = 1;
+    let later: @[u8] = "const MASK: u64 = 1 + SIZE * (SIZE - 7);";
+    require_true(|index|::scan_file(later, ts, prog) && prog.decls[1].alias_type_len > 0);
+    |index|::resolve_stream_const_expr(later, ts, prog, @declarations);
+    require_true(prog.decls[1].const_val == 9 && prog.decls[1].alias_type_len == 0);
 }
