@@ -518,8 +518,8 @@ public machine evaluate(
                     let ns: u64 = |icor|::tok_start(ts, i);
                     let nl: u64 = ts.tokens[i].len;
                     let cid: u64 = find_prior_const(src, prog, ns, nl, prior);
-                    transition cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) {
-                        true -> {
+                    transition {
+                        cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
                             let d: |ptab|::Decl = prog.decls[cid];
                             let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len);
                             state.exact = state.exact && d.alias_type_len == 0;
