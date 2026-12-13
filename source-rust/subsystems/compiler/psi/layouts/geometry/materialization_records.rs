@@ -399,30 +399,75 @@ pub mod field_identities {
             }
             return Ok(());
         }
+        let identities_sorted = entries
+            .windows(2)
+            .all(|pair| pair[0].member_identity <= pair[1].member_identity);
+        if identities_sorted {
+            for pair in entries.windows(2) {
+                if pair[0].member_identity.is_some()
+                    && pair[0].member_identity == pair[1].member_identity
+                    && pair[0].field != pair[1].field
+                {
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field identity names both `{}` and `{}`",
+                        pair[0].field, pair[1].field
+                    )));
+                }
+            }
+        }
+        let names_sorted = entries
+            .windows(2)
+            .all(|pair| pair[0].field <= pair[1].field);
+        if identities_sorted && names_sorted {
+            for pair in entries.windows(2) {
+                if pair[0].field == pair[1].field
+                    && pair[0].member_identity != pair[1].member_identity
+                {
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field `{}` fragments do not retain the same stable identity",
+                        pair[1].field
+                    )));
+                }
+            }
+            return Ok(());
+        }
         let mut members: Vec<(&str, Option<u64>)> = entries
             .iter()
             .map(|entry| (entry.field.as_str(), entry.member_identity))
             .collect();
-        if !members.is_sorted_by_key(|member| member.1) {
+        if !identities_sorted {
             members.sort_by_key(|member| member.1);
-        }
-        for pair in members.windows(2) {
-            if pair[0].1.is_some() && pair[0].1 == pair[1].1 && pair[0].0 != pair[1].0 {
-                return Err(MaterializationDiagnostic(format!(
-                    "layout field identity names both `{}` and `{}`",
-                    pair[0].0, pair[1].0
-                )));
+            for pair in members.windows(2) {
+                if pair[0].1.is_some() && pair[0].1 == pair[1].1 && pair[0].0 != pair[1].0 {
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field identity names both `{}` and `{}`",
+                        pair[0].0, pair[1].0
+                    )));
+                }
             }
         }
-        if !members.is_sorted_by_key(|member| member.0) {
-            members.sort_by_key(|member| member.0);
-        }
-        for pair in members.windows(2) {
-            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
-                return Err(MaterializationDiagnostic(format!(
-                    "layout field `{}` fragments do not retain the same stable identity",
-                    pair[1].0
-                )));
+        if !names_sorted {
+            if !members.is_sorted_by_key(|member| member.0) {
+                members.sort_by_key(|member| member.0);
+            }
+            for pair in members.windows(2) {
+                if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field `{}` fragments do not retain the same stable identity",
+                        pair[1].0
+                    )));
+                }
+            }
+        } else {
+            for pair in entries.windows(2) {
+                if pair[0].field == pair[1].field
+                    && pair[0].member_identity != pair[1].member_identity
+                {
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field `{}` fragments do not retain the same stable identity",
+                        pair[1].field
+                    )));
+                }
             }
         }
         Ok(())

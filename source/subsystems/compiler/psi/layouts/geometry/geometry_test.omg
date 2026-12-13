@@ -19,8 +19,7 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let zero: u64 = 0u64;
             let _trap: u64 = 1u64 /! zero;
@@ -666,6 +665,46 @@ machine test_sum_and_native_layout_fingerprints()
         sum_hdr,
         @no_common[..],
         @cases_ok[..],
+        @payloads_ok[..],
+        names
+    ));
+
+    // Unsorted non-adjacent duplicate case identity is rejected by replay check.
+    let cases_non_adj_dup: [|rep|::ConventionalSumCaseLayoutReport; 3] = [
+        |rep|::ConventionalSumCaseLayoutReport {
+            case_name: |rep|::name_span(0u64, 5u64),
+            has_member_identity: true,
+            member_identity: 5u64,
+            ordinal: 0u32,
+            payload_start: 0u64,
+            payload_len: 1u64
+        },
+        |rep|::ConventionalSumCaseLayoutReport {
+            case_name: |rep|::name_span(6u64, 4u64),
+            has_member_identity: true,
+            member_identity: 2u64,
+            ordinal: 1u32,
+            payload_start: 1u64,
+            payload_len: 0u64
+        },
+        |rep|::ConventionalSumCaseLayoutReport {
+            case_name: |rep|::name_span(0u64, 5u64),
+            has_member_identity: true,
+            member_identity: 5u64,
+            ordinal: 2u32,
+            payload_start: 1u64,
+            payload_len: 0u64
+        }
+    ];
+    require_true(!|rep|::conventional_sum_layout_reports_match_for_replay(
+        sum_hdr,
+        @no_common[..],
+        @cases_non_adj_dup[..],
+        @payloads_ok[..],
+        names,
+        sum_hdr,
+        @no_common[..],
+        @cases_non_adj_dup[..],
         @payloads_ok[..],
         names
     ));

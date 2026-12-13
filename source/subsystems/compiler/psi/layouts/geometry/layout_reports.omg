@@ -280,12 +280,10 @@ machine sort_entry_indices(
 {
     init_indices(order, entries.length, 0u64);
     transition entries.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition entries_are_sorted(entries, name_pool) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     heapify(entries, name_pool, order, entries.length, entries.length / 2u64);
                     extract(entries, name_pool, order, entries.length - 1u64);
@@ -307,8 +305,7 @@ machine sort_entry_indices(
                 order[entry_index] = entry_index;
                 init_indices(order, count, entry_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -361,16 +358,13 @@ machine sort_entry_indices(
                                     order[largest_index] = swapped_index;
                                     sift_step(entries, name_pool, order, largest_index, end_index)
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -430,8 +424,7 @@ machine sort_entry_indices(
                 sift_down(entries, name_pool, order, root_index, count);
                 heapify(entries, name_pool, order, count, root_index)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -452,8 +445,7 @@ machine sort_entry_indices(
                 sift_down(entries, name_pool, order, 0u64, last_index);
                 extract(entries, name_pool, order, last_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -521,8 +513,7 @@ public machine normalized_layout_plan_report_fingerprint(
             true -> {
                 |fnv|::fnv1a_u64(hasher, size);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -569,8 +560,7 @@ public machine normalized_layout_plan_report_fingerprint(
                     _ -> hash_entries(hasher, entries, name_pool, order, entry_index + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -605,8 +595,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, common_fields.length);
                 hash_fields(hasher, common_fields, name_pool, 0u64, common_fields.length);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -619,8 +608,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     ) {
         transition start <= fields.length && len <= fields.length - start {
             true -> hash_field_at(hasher, fields, name_pool, start, len, 0u64),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -644,8 +632,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, field_report.align);
                 hash_field_at(hasher, fields, name_pool, start, len, field_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -668,17 +655,86 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 hash_fields(hasher, payload_fields, name_pool, case_report.payload_start, case_report.payload_len);
                 hash_cases(hasher, cases, payload_fields, name_pool, case_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
+}
+
+data MemberIdentityOrderScan [copy] {
+    identities_sorted: bool;
+    renamed_conflict: bool;
+    names_sorted: bool;
+    refragmented_conflict: bool;
 }
 
 public machine validate_materialization_field_identities(
     entries: @[LayoutFieldEntryReport],
     name_pool: @[u8]
 ) -> u8 {
-    validate_entry_at(entries, name_pool, 0u64)
+    match entries.length <= 1u64 {
+        true -> ID_ERR_NONE,
+        false -> {
+            let scan: MemberIdentityOrderScan = scan_order(entries, name_pool, 1u64, true, false, true, false);
+            match scan.identities_sorted && scan.renamed_conflict {
+                true -> ID_ERR_RENAMED_IDENTITY,
+                false ->
+                    match scan.identities_sorted && scan.names_sorted {
+                        true ->
+                            match scan.refragmented_conflict {
+                                true -> ID_ERR_REFRAGMENTED_NAME,
+                                false -> ID_ERR_NONE
+                            },
+                        false -> validate_entry_at(entries, name_pool, 0u64)
+                    }
+            }
+        }
+    }
+
+    machine scan_order(
+        entries: @[LayoutFieldEntryReport],
+        name_pool: @[u8],
+        entry_index: u64,
+        identities_sorted: bool,
+        renamed_conflict: bool,
+        names_sorted: bool,
+        refragmented_conflict: bool
+    ) -> MemberIdentityOrderScan
+        requires entry_index >= 1u64, entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        transition entry_index < entries.length {
+            false ->
+                MemberIdentityOrderScan {
+                    identities_sorted: identities_sorted,
+                    renamed_conflict: renamed_conflict,
+                    names_sorted: names_sorted,
+                    refragmented_conflict: refragmented_conflict
+                },
+            true -> {
+                let prior: LayoutFieldEntryReport = entries[entry_index - 1u64];
+                let current: LayoutFieldEntryReport = entries[entry_index];
+                let id_non_decreasing: bool = match prior.has_member_identity {
+                    false -> true,
+                    true -> current.has_member_identity && prior.member_identity <= current.member_identity
+                };
+                let name_cmp: i32 = name_bytes_cmp(prior.field, name_pool, current.field, name_pool);
+                let same_name: bool = name_cmp == 0i32;
+                let same_identity: bool = prior.has_member_identity == current.has_member_identity && (!prior.has_member_identity || prior.member_identity == current.member_identity);
+                let next_renamed: bool = renamed_conflict || (prior.has_member_identity && current.has_member_identity && prior.member_identity == current.member_identity
+                    && !same_name);
+                let next_refragmented: bool = refragmented_conflict || (same_name && !same_identity);
+                scan_order(
+                    entries,
+                    name_pool,
+                    entry_index + 1u64,
+                    identities_sorted && id_non_decreasing,
+                    next_renamed,
+                    names_sorted && name_cmp <= 0i32,
+                    next_refragmented
+                )
+            }
+        }
+    }
 
     machine validate_entry_at(
         entries: @[LayoutFieldEntryReport],
@@ -789,13 +845,11 @@ public machine layout_plan_reports_match_for_replay(
                 _ -> {
                     match !current_sorted {
                         true -> sort_entry_indices(cur_entries, cur_names, cur_order),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match !retained_sorted {
                         true -> sort_entry_indices(ret_entries, ret_names, ret_order),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     compare_ordered(cur_entries, cur_names, current_sorted, @cur_order[..], ret_entries, ret_names, retained_sorted, @ret_order[..], 0u64)
                 }
@@ -885,6 +939,39 @@ public machine layout_plan_reports_match_for_replay(
     }
 }
 
+// Compares member identity keys matching Rust `(identity, identity.is_none().then_some(name))`:
+// unnamed/positional (`!has_id`) orders before numbered (`has_id`).
+machine member_key_cmp(
+    left_has_id: bool,
+    left_id: u64,
+    left_name: NameSpan,
+    right_has_id: bool,
+    right_id: u64,
+    right_name: NameSpan,
+    name_pool: @[u8]
+) -> i32 {
+    match left_has_id != right_has_id {
+        true ->
+            match left_has_id {
+                false -> -1i32,
+                true -> 1i32
+            },
+        false ->
+            match left_has_id {
+                true ->
+                    match left_id < right_id {
+                        true -> -1i32,
+                        false ->
+                            match left_id > right_id {
+                                true -> 1i32,
+                                false -> 0i32
+                            }
+                    },
+                false -> name_bytes_cmp(left_name, name_pool, right_name, name_pool)
+            }
+    }
+}
+
 machine sum_fields_have_duplicate(
     fields: @[ConventionalSumPayloadFieldLayoutReport],
     start: u64,
@@ -892,8 +979,58 @@ machine sum_fields_have_duplicate(
     name_pool: @[u8]
 ) -> bool {
     transition start <= fields.length && len <= fields.length - start {
-        true -> check_field_at(fields, start, len, name_pool, 0u64),
+        true ->
+            match len <= 1u64 {
+                true -> false,
+                false -> {
+                    let order_state: u8 = scan_strict_fields(@fields[start..start + len], name_pool, 0u64);
+                    match order_state == 0u8 {
+                        true -> false,
+                        false ->
+                            match order_state == 1u8 {
+                                true -> true,
+                                false -> check_field_at(fields, start, len, name_pool, 0u64)
+                            }
+                    }
+                }
+            },
         _ -> true
+    }
+
+    // Returns 0u8 if strictly ascending, 1u8 if an adjacent duplicate is found, 2u8 if unsorted.
+    machine scan_strict_fields(
+        fields: @[ConventionalSumPayloadFieldLayoutReport],
+        name_pool: @[u8],
+        field_index: u64
+    ) -> u8
+        requires field_index < fields.length
+        terminates by fields.length - field_index
+    {
+        let next_index: u64 = field_index + 1u64;
+        transition next_index < fields.length {
+            false -> 0u8,
+            true -> {
+                let prior_field: ConventionalSumPayloadFieldLayoutReport = fields[field_index];
+                let current_field: ConventionalSumPayloadFieldLayoutReport = fields[next_index];
+                let cmp: i32 = member_key_cmp(
+                    prior_field.has_member_identity,
+                    prior_field.member_identity,
+                    prior_field.field,
+                    current_field.has_member_identity,
+                    current_field.member_identity,
+                    current_field.field,
+                    name_pool
+                );
+                match cmp < 0i32 {
+                    true -> scan_strict_fields(fields, name_pool, next_index),
+                    false ->
+                        match cmp == 0i32 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
     }
 
     machine check_field_at(
@@ -950,7 +1087,55 @@ machine sum_cases_have_duplicate(
     cases: @[ConventionalSumCaseLayoutReport],
     name_pool: @[u8]
 ) -> bool {
-    check_case_at(cases, name_pool, 0u64)
+    match cases.length <= 1u64 {
+        true -> false,
+        false -> {
+            let order_state: u8 = scan_strict_cases(cases, name_pool, 1u64);
+            match order_state == 0u8 {
+                true -> false,
+                false ->
+                    match order_state == 1u8 {
+                        true -> true,
+                        false -> check_case_at(cases, name_pool, 0u64)
+                    }
+            }
+        }
+    }
+
+    // Returns 0u8 if strictly ascending, 1u8 if an adjacent duplicate is found, 2u8 if unsorted.
+    machine scan_strict_cases(
+        cases: @[ConventionalSumCaseLayoutReport],
+        name_pool: @[u8],
+        case_index: u64
+    ) -> u8
+        requires case_index >= 1u64, case_index <= cases.length
+        terminates by cases.length - case_index
+    {
+        transition case_index < cases.length {
+            false -> 0u8,
+            true -> {
+                let prior_case: ConventionalSumCaseLayoutReport = cases[case_index - 1u64];
+                let current_case: ConventionalSumCaseLayoutReport = cases[case_index];
+                let cmp: i32 = member_key_cmp(
+                    prior_case.has_member_identity,
+                    prior_case.member_identity,
+                    prior_case.case_name,
+                    current_case.has_member_identity,
+                    current_case.member_identity,
+                    current_case.case_name,
+                    name_pool
+                );
+                match cmp < 0i32 {
+                    true -> scan_strict_cases(cases, name_pool, case_index + 1u64),
+                    false ->
+                        match cmp == 0i32 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
 
     machine check_case_at(
         cases: @[ConventionalSumCaseLayoutReport],
@@ -1204,12 +1389,10 @@ machine sort_demand_indices(
 {
     init_loop(order, demands.length, 0u64);
     transition demands.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition demands_are_sorted(demands, name_pool) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     heapify(demands, name_pool, order, demands.length, demands.length / 2u64);
                     extract(demands, name_pool, order, demands.length - 1u64);
@@ -1231,8 +1414,7 @@ machine sort_demand_indices(
                 order[demand_index] = demand_index;
                 init_loop(order, count, demand_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1285,16 +1467,13 @@ machine sort_demand_indices(
                                     order[largest_index] = swapped_index;
                                     sift_step(demands, name_pool, order, largest_index, end_index)
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1354,8 +1533,7 @@ machine sort_demand_indices(
                 sift_down(demands, name_pool, order, root_index, count);
                 heapify(demands, name_pool, order, count, root_index)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1376,8 +1554,7 @@ machine sort_demand_indices(
                 sift_down(demands, name_pool, order, 0u64, last_index);
                 extract(demands, name_pool, order, last_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1426,12 +1603,10 @@ machine sort_placements(
     requires count <= placements.length
 {
     transition count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition placements_prefix_is_sorted(placements, count) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     heapify(placements, count, count / 2u64);
                     extract(placements, count - 1u64);
@@ -1471,16 +1646,13 @@ machine sort_placements(
                                     placements[largest_index] = swapped_placement;
                                     sift_step(placements, largest_index, end_index)
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1534,8 +1706,7 @@ machine sort_placements(
                 sift_down(placements, root_index, count);
                 heapify(placements, count, root_index)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1554,8 +1725,7 @@ machine sort_placements(
                 sift_down(placements, 0u64, last_index);
                 extract(placements, last_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1596,8 +1766,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 destination[placement_index] = source[start + placement_index];
                 copy_placements(source, start, len, destination, placement_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1641,8 +1810,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, width);
                 hash_sorted_placements(hasher, placements, len, placement_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1693,8 +1861,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                     _ -> hash_demands(hasher, demands, demand_placements, name_pool, order, placement_scratch, demand_index + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
