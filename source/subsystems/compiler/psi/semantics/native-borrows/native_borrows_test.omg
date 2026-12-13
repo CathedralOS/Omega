@@ -289,10 +289,11 @@ public machine test_returned_storage_necessary_block_and_authority()
         |nb|::CfgEdgeRow { from_block: 1u64, to_block: 3u64 },
         |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 }
     ];
-    mutable rem1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable proc1: [bool; 5] = [false, false, false, false, false];
-    mutable req1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable rem1[..], @mutable proc1[..], @mutable req1[..]));
+    mutable remaining: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable required: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable remaining[..], @mutable required[..]));
+    // Reuse both buffers without resetting them at the call site.
+    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable remaining[..], @mutable required[..]));
 
     let escaping: [|nb|::CfgEdgeRow; 5] = [
         |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
@@ -301,10 +302,7 @@ public machine test_returned_storage_necessary_block_and_authority()
         |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 },
         |nb|::CfgEdgeRow { from_block: 2u64, to_block: 4u64 }
     ];
-    mutable rem2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable proc2: [bool; 5] = [false, false, false, false, false];
-    mutable req2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable rem2[..], @mutable proc2[..], @mutable req2[..]));
+    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable remaining[..], @mutable required[..]));
 
     // required_authority_kind.
     require_true(|nb|::required_authority_kind(|nb|::OP_UPGRADE_MUT, false, 0u64) == |nb|::AUTH_UPGRADE_MUT);
@@ -313,46 +311,69 @@ public machine test_returned_storage_necessary_block_and_authority()
     require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_OWNED) == |nb|::AUTH_ERR_INVALID);
 }
 
+public machine test_necessary_block_parallel_edges_and_cycles()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    // Both edges from block zero must be counted, even though they share a destination.
+    mutable edges: [|nb|::CfgEdgeRow; 5] = [
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
+        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 2u64 },
+        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 2u64 },
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 3u64 }
+    ];
+    mutable remaining: [u64; 3] = [2u64, 1u64, 1u64];
+    mutable required: [u64; 3] = [0u64, 0u64, 0u64];
+    let offsets: [u64; 4] = [0u64, 0u64, 2u64, 4u64];
+    let predecessors: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    require_true(!|nb|::necessary_block_csr(3u64, 3u64, 3u64, @offsets[..], @predecessors[..], @mutable remaining[..], @mutable required[..]));
+    require_true(!|nb|::necessary_block_csr(0u64, 2u64, 3u64, @offsets[..3u64], @predecessors[..], @mutable remaining[..], @mutable required[..]));
+    require_true(|nb|::necessary_block_csr(0u64, 2u64, 3u64, @offsets[..], @predecessors[..], @mutable remaining[..], @mutable required[..]));
+    require_true(|nb|::necessary_block(0u64, 2u64, @edges[..4u64], @mutable remaining[..], @mutable required[..]));
+    // An unresolved exit or a loop that avoids the target defeats necessity.
+    require_true(!|nb|::necessary_block(0u64, 2u64, @edges[..], @mutable remaining[..], @mutable required[..]));
+    edges[4u64].to_block = 0u64;
+    require_true(!|nb|::necessary_block(0u64, 2u64, @edges[..], @mutable remaining[..], @mutable required[..]));
+    require_true(!|nb|::necessary_block(3u64, 3u64, @edges[..], @mutable remaining[..], @mutable required[..]))
+}
+
 public machine test_necessary_block_csr()
     satisfies NativeBorrowsTests::run
     crashes? Trap
 {
-    // Diamond 0 -> {1, 2}, 1 -> 3, 2 -> 3 (with back-edge 3 -> 3 to test processed guard):
+    // Diamond 0 -> {1, 2}, 1 -> 3, 2 -> 3 (with a self-loop on the target):
     //   out-degrees: rem = [2, 1, 1, 1]
     //   preds[0] = []       (0..0)
     //   preds[1] = [0]      (0..1)
     //   preds[2] = [0]      (1..2)
     //   preds[3] = [1, 2, 3](2..5)
-    let pred_offsets_diamond: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 5u64];
-    let pred_slots_diamond: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
+    let predecessor_offsets_diamond: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 5u64];
+    let predecessor_slots_diamond: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
     mutable remaining_diamond: [u64; 4] = [2u64, 1u64, 1u64, 1u64];
-    mutable processed_diamond: [bool; 4] = [false, false, false, false];
     mutable required_diamond: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     require_true(|nb|::necessary_block_csr(
         0u64,
         3u64,
         4u64,
-        @pred_offsets_diamond[..],
-        @pred_slots_diamond[..],
+        @predecessor_offsets_diamond[..],
+        @predecessor_slots_diamond[..],
         @mutable remaining_diamond[..],
-        @mutable processed_diamond[..],
         @mutable required_diamond[..]
     ));
 
     // Escaping branch: block 2 also branches to exit 4 (rem[2] = 2) -> block 3 is NOT necessary.
-    let pred_offsets_escape: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 4u64, 5u64];
-    let pred_slots_escape: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 2u64];
+    let predecessor_offsets_escape: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 4u64, 5u64];
+    let predecessor_slots_escape: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 2u64];
     mutable remaining_escape: [u64; 5] = [2u64, 1u64, 2u64, 0u64, 0u64];
-    mutable processed_escape: [bool; 5] = [false, false, false, false, false];
     mutable required_escape: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     require_true(!|nb|::necessary_block_csr(
         0u64,
         3u64,
         5u64,
-        @pred_offsets_escape[..],
-        @pred_slots_escape[..],
+        @predecessor_offsets_escape[..],
+        @predecessor_slots_escape[..],
         @mutable remaining_escape[..],
-        @mutable processed_escape[..],
         @mutable required_escape[..]
     ));
 }
