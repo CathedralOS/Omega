@@ -1,0 +1,339 @@
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/src/storage_mutations.rs`
+// and carrier-segment conflict checking from `atomic.rs`.
+// Enumerates the direct writes and exclusive storage loans of an abstract operation
+// without heap allocation so ownership replay and atomic coherence share one inventory.
+// StructuralAccess codes matching `psi/access/capabilities.rs`.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// Structural path segment kinds matching `terminal_psi::StructuralPathSegment`.
+public const SEGMENT_FIELD: u8 = 0u8;
+public const SEGMENT_FIXED_INDEX: u8 = 1u8;
+public const SEGMENT_RUNTIME_INDEX: u8 = 2u8;
+public const SEGMENT_REFERENT: u8 = 3u8;
+public const SEGMENT_OTHER: u8 = 4u8;
+
+// AbstractOperation mutation classification kinds matching `storage_mutations.rs`.
+public const OP_ATOMIC_EVENT: u8 = 0u8;
+public const OP_UPGRADE_MUTABILITY: u8 = 1u8;
+public const OP_ESTABLISH_REFERENCE: u8 = 2u8;
+public const OP_ESTABLISH_ACCESS_REFERENCE: u8 = 3u8;
+public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 4u8;
+public const OP_PRIMITIVE_LOCAL_STORE: u8 = 5u8;
+public const OP_BYTE_SEQUENCE_STORE: u8 = 6u8;
+public const OP_ELEMENT_VIEW_WRITE: u8 = 7u8;
+public const OP_BYTE_SEQUENCE_WRITE: u8 = 8u8;
+public const OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_BYTE_STORE: u8 = 9u8;
+public const OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_STORE: u8 = 10u8;
+public const OP_STRUCTURAL_BYTE_VIEW_FIELD_STORE: u8 = 11u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 12u8;
+public const OP_STRUCTURAL_SCALAR_FIELD_STORE: u8 = 13u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 14u8;
+public const OP_MOVE_STRUCTURAL_FIELD: u8 = 15u8;
+public const OP_INVOCATION_OTHER: u8 = 16u8;
+
+public data CarrierSegment [copy] {
+    kind: u8;
+    payload: u64;
+}
+
+public data StructuralArgumentDescriptor [copy] {
+    place_id: u64;
+    access: u8;
+    segment_start: u64;
+    segment_count: u64;
+}
+
+public data MutationOperationDescriptor [copy] {
+    op_kind: u8;
+    joins_modification_order: bool;
+    has_location: bool;
+    primary_place_id: u64;
+    primary_access: u8;
+    primary_segment_start: u64;
+    primary_segment_count: u64;
+    has_field: bool;
+    field_id: u64;
+    invocation_arg_start: u64;
+    invocation_arg_count: u64;
+}
+
+public data StorageMutationRecord [copy] {
+    place_id: u64;
+    segment_start: u64;
+    segment_count: u64;
+    has_field: bool;
+    field_id: u64;
+}
+
+// Mirrors `exclusive_borrow_pair_pattern!` (`MutableBorrow | WriteOnlyBorrow`).
+public machine access_is_exclusive_borrow(
+    access: u8
+) -> bool {
+    access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
+}
+
+machine emit_single_mutation(
+    out_mutations: @mutable [StorageMutationRecord],
+    place_id: u64,
+    segment_start: u64,
+    segment_count: u64,
+    has_field: bool,
+    field_id: u64
+) -> u64 {
+    match out_mutations.length > 0u64 {
+        true -> {
+            out_mutations[0u64] = StorageMutationRecord {
+                place_id: place_id,
+                segment_start: segment_start,
+                segment_count: segment_count,
+                has_field: has_field,
+                field_id: field_id
+            };
+            1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine collect_exclusive_arguments(
+    invocation_arguments: @[StructuralArgumentDescriptor],
+    arg_start: u64,
+    arg_end: u64,
+    out_mutations: @mutable [StorageMutationRecord]
+) -> u64
+    requires arg_start <= arg_end && arg_end <= invocation_arguments.length
+{
+    scan(invocation_arguments, arg_start, arg_end, out_mutations, 0u64)
+
+    machine scan(
+        invocation_arguments: @[StructuralArgumentDescriptor],
+        arg_index: u64,
+        arg_end: u64,
+        out_mutations: @mutable [StorageMutationRecord],
+        written_count: u64
+    ) -> u64
+        requires arg_index <= arg_end && arg_end <= invocation_arguments.length && written_count <= out_mutations.length
+        terminates by arg_end - arg_index
+    {
+        transition arg_index < arg_end {
+            true -> {
+                let argument: StructuralArgumentDescriptor = invocation_arguments[arg_index];
+                match access_is_exclusive_borrow(argument.access) && written_count < out_mutations.length {
+                    true -> {
+                        out_mutations[written_count] = StorageMutationRecord {
+                            place_id: argument.place_id,
+                            segment_start: argument.segment_start,
+                            segment_count: argument.segment_count,
+                            has_field: false,
+                            field_id: 0u64
+                        };
+                        scan(invocation_arguments, arg_index + 1u64, arg_end, out_mutations, written_count + 1u64)
+                    },
+                    _ -> scan(invocation_arguments, arg_index + 1u64, arg_end, out_mutations, written_count)
+                }
+            },
+            _ -> written_count
+        }
+    }
+}
+
+// Mirrors Rust `AbstractOperation::storage_mutations` without heap allocation.
+// Writes all direct writes or exclusive storage loans of `operation` into
+// `out_mutations` and returns the number of emitted `StorageMutationRecord`s.
+public machine collect_storage_mutations(
+    operation: @MutationOperationDescriptor,
+    invocation_arguments: @[StructuralArgumentDescriptor],
+    out_mutations: @mutable [StorageMutationRecord]
+) -> u64 {
+    let op_kind: u8 = operation.op_kind;
+    match op_kind == OP_ATOMIC_EVENT {
+        true ->
+            match operation.joins_modification_order && operation.has_location {
+                true ->
+                    emit_single_mutation(
+                        out_mutations,
+                        operation.primary_place_id,
+                        operation.primary_segment_start,
+                        operation.primary_segment_count,
+                        false,
+                        0u64
+                    ),
+                _ -> 0u64
+            },
+        _ ->
+            match op_kind == OP_ESTABLISH_REFERENCE || op_kind == OP_ESTABLISH_ACCESS_REFERENCE || op_kind == OP_ESTABLISH_ELEMENT_VIEW {
+                true ->
+                    match access_is_exclusive_borrow(operation.primary_access) {
+                        true ->
+                            emit_single_mutation(
+                                out_mutations,
+                                operation.primary_place_id,
+                                operation.primary_segment_start,
+                                operation.primary_segment_count,
+                                false,
+                                0u64
+                            ),
+                        _ -> 0u64
+                    },
+                _ ->
+                    match op_kind == OP_PRIMITIVE_LOCAL_STORE || op_kind == OP_BYTE_SEQUENCE_STORE {
+                        true -> emit_single_mutation(out_mutations, operation.primary_place_id, 0u64, 0u64, false, 0u64),
+                        _ ->
+                            match op_kind == OP_UPGRADE_MUTABILITY || op_kind == OP_ELEMENT_VIEW_WRITE || op_kind == OP_BYTE_SEQUENCE_WRITE || op_kind == OP_WRITE_ONLY_PRIMITIVE_STORE {
+                                true ->
+                                    emit_single_mutation(
+                                        out_mutations,
+                                        operation.primary_place_id,
+                                        operation.primary_segment_start,
+                                        operation.primary_segment_count,
+                                        false,
+                                        0u64
+                                    ),
+                                _ ->
+                                    match op_kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_BYTE_STORE || op_kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_STORE
+                                            || op_kind == OP_STRUCTURAL_SCALAR_FIELD_STORE {
+                                        true ->
+                                            emit_single_mutation(
+                                                out_mutations,
+                                                operation.primary_place_id,
+                                                operation.primary_segment_start,
+                                                operation.primary_segment_count,
+                                                true,
+                                                operation.field_id
+                                            ),
+                                        _ ->
+                                            match op_kind == OP_STRUCTURAL_BYTE_VIEW_FIELD_STORE || op_kind == OP_STORE_STRUCTURAL_FIELD || op_kind == OP_MOVE_STRUCTURAL_FIELD {
+                                                true ->
+                                                    emit_single_mutation(
+                                                        out_mutations,
+                                                        operation.primary_place_id,
+                                                        operation.primary_segment_start,
+                                                        operation.primary_segment_count,
+                                                        operation.has_field,
+                                                        operation.field_id
+                                                    ),
+                                                _ -> {
+                                                    let arg_start: u64 = operation.invocation_arg_start;
+                                                    let arg_count: u64 = operation.invocation_arg_count;
+                                                    match arg_start <= invocation_arguments.length && arg_count <= invocation_arguments.length - arg_start {
+                                                        true ->
+                                                            collect_exclusive_arguments(invocation_arguments, arg_start, arg_start + arg_count, out_mutations),
+                                                        _ -> 0u64
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine carrier_segment_slice_has_referent(
+    segments: @[CarrierSegment],
+    segment_start: u64,
+    segment_count: u64
+) -> bool {
+    match segment_start <= segments.length && segment_count <= segments.length - segment_start {
+        true -> scan(segments, segment_start, segment_start + segment_count),
+        _ -> true
+    }
+
+    machine scan(
+        segments: @[CarrierSegment],
+        segment_index: u64,
+        segment_end: u64
+    ) -> bool
+        requires segment_index <= segment_end && segment_end <= segments.length
+        terminates by segment_end - segment_index
+    {
+        transition segment_index < segment_end {
+            true ->
+                match segments[segment_index].kind == SEGMENT_REFERENT {
+                    true -> true,
+                    _ -> scan(segments, segment_index + 1u64, segment_end)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors Rust `atomic.rs::carrier_paths_may_overlap`: two carrier segment
+// prefixes are provably disjoint only when a shared prefix position carries
+// distinct `Field` IDs or distinct `FixedIndex` values.
+public machine carrier_segment_slices_may_conflict(
+    segments: @[CarrierSegment],
+    left_start: u64,
+    left_count: u64,
+    right_start: u64,
+    right_count: u64
+) -> bool {
+    match left_start <= segments.length && left_count <= segments.length - left_start && right_start <= segments.length && right_count <= segments.length - right_start {
+        true -> compare_prefix(segments, left_start, left_start + left_count, right_start, right_start + right_count),
+        _ -> true
+    }
+
+    machine compare_prefix(
+        segments: @[CarrierSegment],
+        left_index: u64,
+        left_end: u64,
+        right_index: u64,
+        right_end: u64
+    ) -> bool
+        requires left_index <= left_end && left_end <= segments.length && right_index <= right_end && right_end <= segments.length
+        terminates by left_end - left_index
+    {
+        transition left_index < left_end && right_index < right_end {
+            true -> {
+                let left_seg: CarrierSegment = segments[left_index];
+                let right_seg: CarrierSegment = segments[right_index];
+                match left_seg.kind == SEGMENT_FIELD && right_seg.kind == SEGMENT_FIELD {
+                    true ->
+                        match left_seg.payload != right_seg.payload {
+                            true -> false,
+                            _ -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end)
+                        },
+                    _ ->
+                        match left_seg.kind == SEGMENT_FIXED_INDEX && right_seg.kind == SEGMENT_FIXED_INDEX {
+                            true ->
+                                match left_seg.payload != right_seg.payload {
+                                    true -> false,
+                                    _ -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end)
+                                },
+                            _ ->
+                                match (left_seg.kind == SEGMENT_FIXED_INDEX && right_seg.kind == SEGMENT_RUNTIME_INDEX) || (left_seg.kind == SEGMENT_RUNTIME_INDEX
+                                        && right_seg.kind == SEGMENT_FIXED_INDEX) {
+                                    true -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end),
+                                    _ -> true
+                                }
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors the same-root carrier invalidation decision in `atomic.rs::invalidates_location`
+// for `StructuralScalarFieldStore` and `AtomicEvent` (given resolved mutation segments).
+public machine same_root_mutation_invalidates_location(
+    op_kind: u8,
+    segments: @[CarrierSegment],
+    mutation_segment_start: u64,
+    mutation_segment_count: u64,
+    location_segment_start: u64,
+    location_segment_count: u64
+) -> bool {
+    match op_kind == OP_STRUCTURAL_SCALAR_FIELD_STORE || op_kind == OP_ATOMIC_EVENT {
+        true ->
+            carrier_segment_slice_has_referent(segments, mutation_segment_start, mutation_segment_count) || carrier_segment_slice_has_referent(
+                segments,
+                location_segment_start,
+                location_segment_count
+            ) || carrier_segment_slices_may_conflict(segments, mutation_segment_start, mutation_segment_count, location_segment_start, location_segment_count),
+        _ -> true
+    }
+}

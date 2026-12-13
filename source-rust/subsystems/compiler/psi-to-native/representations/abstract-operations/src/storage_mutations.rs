@@ -15,33 +15,58 @@ pub struct StorageMutation<'a> {
 }
 
 impl AbstractOperation {
-    pub fn storage_mutations(&self) -> Vec<StorageMutation<'_>> {
-        fn exclusive(arguments: &[terminal_psi::StructuralArgument]) -> Vec<StorageMutation<'_>> {
-            arguments
-                .iter()
-                .filter(|argument| matches!(argument.access, exclusive_borrow_pair_pattern!()))
-                .map(|argument| StorageMutation {
-                    place: argument.place,
-                    path: argument.path.as_slice(),
-                    field: None,
-                })
-                .collect::<Vec<_>>()
+    /// Visits each direct write or exclusive storage loan of this operation
+    /// without allocating, short-circuiting as soon as `predicate` returns `true`.
+    pub fn any_storage_mutation<'a>(
+        &'a self,
+        mut predicate: impl FnMut(StorageMutation<'a>) -> bool,
+    ) -> bool {
+        fn visit_exclusive<'a>(
+            arguments: &'a [terminal_psi::StructuralArgument],
+            predicate: &mut impl FnMut(StorageMutation<'a>) -> bool,
+        ) -> bool {
+            for argument in arguments {
+                if matches!(argument.access, exclusive_borrow_pair_pattern!())
+                    && predicate(StorageMutation {
+                        place: argument.place,
+                        path: argument.path.as_slice(),
+                        field: None,
+                    })
+                {
+                    return true;
+                }
+            }
+            false
         }
-        let region = |place, path, field| vec![StorageMutation { place, path, field }];
+        fn visit_one<'a>(
+            place: PlaceId,
+            path: &'a [StructuralPathSegment],
+            field: Option<StructuralFieldId>,
+            predicate: &mut impl FnMut(StorageMutation<'a>) -> bool,
+        ) -> bool {
+            predicate(StorageMutation { place, path, field })
+        }
         match self {
-            Self::AtomicEvent { event, .. } if event.joins_modification_order() => event
-                .location()
-                .map(|location| region(location.root, &location.path, None))
-                .unwrap_or_default(),
-            Self::UpgradeMutability { source, .. } => region(source.place, &source.path, None),
+            Self::AtomicEvent { event, .. } if event.joins_modification_order() => {
+                event.location().is_some_and(|location| {
+                    visit_one(location.root, &location.path, None, &mut predicate)
+                })
+            }
+            Self::UpgradeMutability { source, .. } => {
+                visit_one(source.place, &source.path, None, &mut predicate)
+            }
             Self::EstablishReference { source, .. }
             | Self::EstablishAccessReference { source, .. }
-            | Self::EstablishElementView { source, .. } => exclusive(std::slice::from_ref(source)),
+            | Self::EstablishElementView { source, .. } => {
+                visit_exclusive(std::slice::from_ref(source), &mut predicate)
+            }
             Self::PrimitiveLocalStore { destination, .. }
-            | Self::ByteSequenceStore { destination, .. } => region(*destination, &[], None),
+            | Self::ByteSequenceStore { destination, .. } => {
+                visit_one(*destination, &[], None, &mut predicate)
+            }
             Self::ElementViewWrite { destination, .. }
             | Self::ByteSequenceWrite { destination, .. } => {
-                region(destination.place, &destination.path, None)
+                visit_one(destination.place, &destination.path, None, &mut predicate)
             }
             Self::StructuralByteSequenceFieldByteStore {
                 destination,
@@ -54,35 +79,44 @@ impl AbstractOperation {
                 path,
                 field,
                 ..
-            } => region(*destination, path, Some(*field)),
+            } => visit_one(*destination, path, Some(*field), &mut predicate),
             Self::StructuralByteViewFieldStore {
                 destination,
                 path,
                 field,
                 ..
-            } => region(*destination, path, *field),
+            } => visit_one(*destination, path, *field, &mut predicate),
             Self::WriteOnlyPrimitiveStore {
                 destination, path, ..
-            } => region(destination.place(), path, None),
+            } => visit_one(destination.place(), path, None, &mut predicate),
             Self::StructuralScalarFieldStore {
                 destination,
                 path,
                 field,
                 ..
-            } => region(destination.place(), path, Some(*field)),
+            } => visit_one(destination.place(), path, Some(*field), &mut predicate),
             Self::StoreStructuralField {
                 destination,
                 path,
                 field,
                 ..
-            } => region(destination.place(), path, *field),
+            } => visit_one(destination.place(), path, *field, &mut predicate),
             Self::MoveStructuralField {
                 source,
                 path,
                 field,
                 ..
-            } => region(source.place(), path, *field),
-            _ => exclusive(self.invocation_arguments()),
+            } => visit_one(source.place(), path, *field, &mut predicate),
+            _ => visit_exclusive(self.invocation_arguments(), &mut predicate),
         }
+    }
+
+    pub fn storage_mutations(&self) -> Vec<StorageMutation<'_>> {
+        let mut mutations = Vec::new();
+        let _ = self.any_storage_mutation(|mutation| {
+            mutations.push(mutation);
+            false
+        });
+        mutations
     }
 }

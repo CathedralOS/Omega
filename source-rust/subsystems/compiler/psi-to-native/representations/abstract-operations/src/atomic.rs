@@ -996,7 +996,7 @@ fn invalidates_location(
     }) {
         return true;
     }
-    operation.storage_mutations().into_iter().any(|mutation| {
+    operation.any_storage_mutation(|mutation| {
         if mutation.place != location.root {
             return projections_may_alias(
                 mutation.place,
