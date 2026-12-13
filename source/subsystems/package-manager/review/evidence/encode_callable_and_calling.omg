@@ -1,0 +1,1092 @@
+// Canonical binary encoding for callable policies, calling-plan applications,
+// callback materializations/layouts, representation policies, and trait parents.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{callable_policy.rs,representation.rs,calling/{calling.rs,callbacks.rs},declarations/traits.rs}` 1:1.
+
+public const POLICY_ENVELOPE_VERSION: u16 = 80u16;
+
+public const ENCODE_STATUS_OK: u8 = 0u8;
+public const ENCODE_STATUS_BUFFER_FULL: u8 = 1u8;
+public const ENCODE_STATUS_UNRESOLVED_OWNER: u8 = 2u8;
+public const ENCODE_STATUS_INVALID_TAG: u8 = 3u8;
+public const ENCODE_STATUS_INVALID_CONTRACT: u8 = 4u8;
+public const ENCODE_STATUS_NESTING_LIMIT: u8 = 5u8;
+
+// Callable roles (`PackagePolicyCallableRole`).
+public const CALLABLE_ROLE_BOUNDARY: u8 = 0u8;
+public const CALLABLE_ROLE_PUBLIC: u8 = 1u8;
+public const CALLABLE_ROLE_BUILD: u8 = 2u8;
+public const CALLABLE_ROLE_PRIVATE_ASSUMPTION: u8 = 3u8;
+public const CALLABLE_ROLE_PRIVATE_EXTERNAL: u8 = 4u8;
+public const CALLABLE_ROLE_PRIVATE_CHECKED: u8 = 5u8;
+
+// Capability flow kinds (`CapabilityFlowKind`).
+public const CAPABILITY_FLOW_USES: u8 = 0u8;
+public const CAPABILITY_FLOW_RETURNS: u8 = 1u8;
+public const CAPABILITY_FLOW_ACQUIRES: u8 = 2u8;
+public const CAPABILITY_FLOW_STORES: u8 = 3u8;
+public const CAPABILITY_FLOW_DERIVES: u8 = 4u8;
+
+// Checked service reach tags (`PackageReviewCheckedServiceReach`).
+public const CHECKED_REACH_NO_BODY: u8 = 0u8;
+public const CHECKED_REACH_CHECKED_BODY: u8 = 1u8;
+
+// Crash interface, inferred crash, cause, and guard tags.
+public const CRASH_INTERFACE_INTERNAL_INFERRED: u8 = 0u8;
+public const CRASH_INTERFACE_PUBLISHED_CEILING: u8 = 1u8;
+public const CRASH_INFERRED_UNKNOWN: u8 = 0u8;
+public const CRASH_INFERRED_COMPLETE: u8 = 1u8;
+public const CRASH_CAUSE_TRAP: u8 = 0u8;
+public const CRASH_CAUSE_ABORT: u8 = 1u8;
+public const CRASH_GUARD_TRUTH: u8 = 0u8;
+public const CRASH_GUARD_EXPRESSION: u8 = 1u8;
+
+// Mutation completeness tags (`PackageReviewWriteFrameCompleteness`).
+public const WRITE_FRAME_COMPLETE: u8 = 0u8;
+public const WRITE_FRAME_OPAQUE: u8 = 1u8;
+
+// Termination and progress subject/route tags.
+public const TERMINATION_NO_GUARANTEE: u8 = 0u8;
+public const TERMINATION_TERMINATES: u8 = 1u8;
+public const PROGRESS_SUBJECT_DECLARATION: u8 = 0u8;
+public const PROGRESS_SUBJECT_PARAMETER: u8 = 1u8;
+public const PROGRESS_ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const PROGRESS_ROUTE_BOUNDARY_REQUIREMENT: u8 = 1u8;
+
+// Native parameter origins (`PackagePolicyNativeParameterOrigin`).
+public const NATIVE_ORIGIN_SEMANTIC_FORMAL: u8 = 0u8;
+public const NATIVE_ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
+
+// Callback destination and layout placement tags.
+public const CALLBACK_DEST_PARAMETER: u8 = 0u8;
+public const CALLBACK_DEST_FIELD: u8 = 1u8;
+public const LAYOUT_PLACEMENT_AT: u8 = 0u8;
+public const LAYOUT_PLACEMENT_BITS: u8 = 1u8;
+
+// Representation opaque-application dispositions.
+public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 0u8;
+public const OPAQUE_LIFECYCLE_INERT: u8 = 0u8;
+public const OPAQUE_COPY_PLACEMENT_ONLY: u8 = 0u8;
+public const OPAQUE_COPY_CHECKED_SEMANTIC: u8 = 1u8;
+
+// Trait composition kinds (`PackageReviewTraitCompositionKind`).
+public const TRAIT_COMPOSITION_POLICY: u8 = 0u8;
+public const TRAIT_COMPOSITION_SERVICE_REACH: u8 = 1u8;
+
+// Nominal owner kinds (`PackageReviewNominalOwner`).
+public const NOMINAL_OWNER_PACKAGE: u8 = 0u8;
+public const NOMINAL_OWNER_TOOLCHAIN_SOURCE: u8 = 1u8;
+public const NOMINAL_OWNER_UNRESOLVED: u8 = 2u8;
+
+// Fixed-capacity binary policy writer matching `encoding/encode/encoder/encoder.rs` LE framing.
+public data PolicyBinaryWriter [copy] {
+    byte_offset: u64;
+    byte_limit: u64;
+    nesting_depth: u64;
+    max_nesting_depth: u64;
+    status: u8;
+}
+
+public data NominalIdentityRecord [copy] {
+    owner_kind: u8;
+    owner_digest: [u8; 32];
+    path_start: u64;
+    path_length: u64;
+}
+
+public data DeclarationAbiOperandRecord [copy] {
+    ordinal: u32;
+    operand_kind: u8;
+    identity_start: u64;
+    identity_length: u64;
+}
+
+public data NativeParameterOriginRecord [copy] {
+    origin_kind: u8;
+    primary_ordinal: u32;
+    shape_or_size: u16;
+    alignment: u16;
+}
+
+public data CallbackDestinationRecord [copy] {
+    destination_kind: u8;
+    native_ordinal: u32;
+    layout_index: u32;
+}
+
+public data LayoutPlacementRecord [copy] {
+    placement_kind: u8;
+    offset_or_container: u64;
+    container_width: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    bit_width: u64;
+}
+
+public data OpaqueRepresentationHeader [copy] {
+    opaque: NominalIdentityRecord;
+    carrier: NominalIdentityRecord;
+    selection_owner_kind: u8;
+    selection_owner_digest: [u8; 32];
+    origin_tag: u8;
+    lifecycle_tag: u8;
+    copy_disposition_tag: u8;
+}
+
+public data TraitParentRecord [copy] {
+    composition_kind: u8;
+    parent_identity: NominalIdentityRecord;
+    lifetime_count: u64;
+    argument_count: u64;
+}
+
+public data CallableConformanceHeader [copy] {
+    trait_identity: NominalIdentityRecord;
+    requirement_identity: NominalIdentityRecord;
+    partition_count: u64;
+    trait_lifetime_count: u64;
+    argument_count: u64;
+    has_alias: bool;
+    alias_start: u64;
+    alias_length: u64;
+}
+
+public data CapabilityFlowRecord [copy] {
+    capability: NominalIdentityRecord;
+    flow_kind: u8;
+}
+
+public data TerminationPremiseHeader [copy] {
+    profile: NominalIdentityRecord;
+    subject_kind: u8;
+    subject_declaration: NominalIdentityRecord;
+    subject_parameter_position: u32;
+    projection_count: u64;
+    route_count: u64;
+}
+
+public data EstablishmentRouteRecord [copy] {
+    route_kind: u8;
+    requirement_owner: NominalIdentityRecord;
+    requirement: NominalIdentityRecord;
+}
+
+public machine writer_new(
+    byte_limit: u64,
+    max_nesting_depth: u64
+) -> PolicyBinaryWriter
+    reaches none
+{
+    PolicyBinaryWriter {
+        byte_offset: 0u64,
+        byte_limit: byte_limit,
+        nesting_depth: 0u64,
+        max_nesting_depth: max_nesting_depth,
+        status: ENCODE_STATUS_OK
+    }
+}
+
+public machine writer_enter_nested(
+    writer: @mutable PolicyBinaryWriter
+) -> u8
+    reaches none
+{
+    match writer.status != ENCODE_STATUS_OK {
+        true -> writer.status,
+        false ->
+            match writer.nesting_depth >= writer.max_nesting_depth {
+                true -> {
+                    writer.status = ENCODE_STATUS_NESTING_LIMIT;
+                    ENCODE_STATUS_NESTING_LIMIT
+                },
+                false -> {
+                    writer.nesting_depth = writer.nesting_depth + 1u64;
+                    ENCODE_STATUS_OK
+                }
+            }
+    }
+}
+
+public machine writer_exit_nested(
+    writer: @mutable PolicyBinaryWriter
+)
+    reaches none
+{
+    match writer.nesting_depth > 0u64 {
+        true -> {
+            writer.nesting_depth = writer.nesting_depth - 1u64;
+        },
+        false -> {}
+    }
+}
+
+public machine writer_push_u8(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    byte_value: u8
+) -> u8
+    reaches none
+{
+    match writer.status != ENCODE_STATUS_OK {
+        true -> writer.status,
+        false -> {
+            let current_offset: u64 = writer.byte_offset;
+            match current_offset < writer.byte_limit && current_offset < output_buffer.length {
+                false -> {
+                    writer.status = ENCODE_STATUS_BUFFER_FULL;
+                    ENCODE_STATUS_BUFFER_FULL
+                },
+                true -> {
+                    output_buffer[current_offset] = byte_value;
+                    writer.byte_offset = current_offset + 1u64;
+                    ENCODE_STATUS_OK
+                }
+            }
+        }
+    }
+}
+
+public machine writer_push_bool(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    flag: bool
+) -> u8
+    reaches none
+{
+    let encoded_byte: u8 = match flag {
+        true -> 1u8,
+        false -> 0u8
+    };
+    writer_push_u8(writer, output_buffer, encoded_byte)
+}
+
+public machine writer_push_u16_le(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    value: u16
+) -> u8
+    reaches none
+{
+    let first_status: u8 = writer_push_u8(writer, output_buffer, (value & 255u16) as u8);
+    match first_status != ENCODE_STATUS_OK {
+        true -> first_status,
+        false -> writer_push_u8(writer, output_buffer, ((value >> 8u16) & 255u16) as u8)
+    }
+}
+
+public machine writer_push_u32_le(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    value: u32
+) -> u8
+    reaches none
+{
+    let status_byte0: u8 = writer_push_u8(writer, output_buffer, (value & 255u32) as u8);
+    match status_byte0 != ENCODE_STATUS_OK {
+        true -> status_byte0,
+        false -> {
+            let status_byte1: u8 = writer_push_u8(writer, output_buffer, ((value >> 8u32) & 255u32) as u8);
+            match status_byte1 != ENCODE_STATUS_OK {
+                true -> status_byte1,
+                false -> {
+                    let status_byte2: u8 = writer_push_u8(writer, output_buffer, ((value >> 16u32) & 255u32) as u8);
+                    match status_byte2 != ENCODE_STATUS_OK {
+                        true -> status_byte2,
+                        false -> writer_push_u8(writer, output_buffer, ((value >> 24u32) & 255u32) as u8)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine writer_push_u64_le(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    value: u64
+) -> u8
+    reaches none
+{
+    let low_status: u8 = writer_push_u32_le(writer, output_buffer, (value & 4294967295u64) as u32);
+    match low_status != ENCODE_STATUS_OK {
+        true -> low_status,
+        false -> writer_push_u32_le(writer, output_buffer, ((value >> 32u64) & 4294967295u64) as u32)
+    }
+}
+
+public machine writer_push_i64_le(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    value: i64
+) -> u8
+    reaches none
+{
+    let raw_bits: u64 = match value >= 0i64 {
+        true -> value as u64,
+        false ->
+            match value == -9223372036854775807i64 - 1i64 {
+                true -> 9223372036854775808u64,
+                false -> {
+                    let magnitude: u64 = (-value) as u64;
+                    (18446744073709551615u64 - magnitude) + 1u64
+                }
+            }
+    };
+    writer_push_u64_le(writer, output_buffer, raw_bits)
+}
+
+public machine writer_push_raw_slice(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    source_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    match writer.status != ENCODE_STATUS_OK {
+        true -> writer.status,
+        false -> copy_loop(writer, output_buffer, source_bytes, 0u64)
+    }
+
+    machine copy_loop(
+        inner_writer: @mutable PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_source: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= inner_source.length
+        terminates by inner_source.length - byte_index
+        reaches none
+    {
+        match byte_index == inner_source.length {
+            true -> ENCODE_STATUS_OK,
+            false -> {
+                let push_status: u8 = writer_push_u8(inner_writer, inner_output, inner_source[byte_index]);
+                match push_status != ENCODE_STATUS_OK {
+                    true -> push_status,
+                    false -> copy_loop(inner_writer, inner_output, inner_source, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine writer_push_framed_bytes(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    source_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    let length_status: u8 = writer_push_u64_le(writer, output_buffer, source_bytes.length);
+    match length_status != ENCODE_STATUS_OK {
+        true -> length_status,
+        false -> writer_push_raw_slice(writer, output_buffer, source_bytes)
+    }
+}
+
+public machine writer_push_framed_pool_span(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    span_start: u64,
+    span_length: u64
+) -> u8
+    reaches none
+{
+    match span_start <= text_pool.length && span_length <= text_pool.length - span_start {
+        false -> {
+            writer.status = ENCODE_STATUS_BUFFER_FULL;
+            ENCODE_STATUS_BUFFER_FULL
+        },
+        true -> writer_push_framed_bytes(writer, output_buffer, @text_pool[span_start..span_start + span_length])
+    }
+}
+
+public machine writer_push_digest(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    digest: [u8; 32]
+) -> u8
+    reaches none
+{
+    writer_push_raw_slice(writer, output_buffer, @digest[0u64..32u64])
+}
+
+public machine encode_envelope_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    magic_bytes: @[u8],
+    version: u16
+) -> u8
+    reaches none
+{
+    let magic_status: u8 = writer_push_raw_slice(writer, output_buffer, magic_bytes);
+    match magic_status != ENCODE_STATUS_OK {
+        true -> magic_status,
+        false -> writer_push_u16_le(writer, output_buffer, version)
+    }
+}
+
+public machine encode_nominal_owner(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    owner_kind: u8,
+    owner_digest: [u8; 32]
+) -> u8
+    reaches none
+{
+    match owner_kind {
+        0u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, NOMINAL_OWNER_PACKAGE);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_digest(writer, output_buffer, owner_digest)
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, NOMINAL_OWNER_TOOLCHAIN_SOURCE);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_digest(writer, output_buffer, owner_digest)
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_UNRESOLVED_OWNER;
+            ENCODE_STATUS_UNRESOLVED_OWNER
+        }
+    }
+}
+
+public machine encode_nominal_identity(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    identity: NominalIdentityRecord
+) -> u8
+    reaches none
+{
+    let owner_status: u8 = encode_nominal_owner(writer, output_buffer, identity.owner_kind, identity.owner_digest);
+    match owner_status != ENCODE_STATUS_OK {
+        true -> owner_status,
+        false -> writer_push_framed_pool_span(writer, output_buffer, text_pool, identity.path_start, identity.path_length)
+    }
+}
+
+// --- `encoding/encode/callable_policy.rs` ---
+
+public machine callable_policy_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-CALLABLE-POLICY\0"
+}
+
+public machine encode_callable_role(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    role_tag: u8
+) -> u8
+    reaches none
+{
+    match role_tag <= CALLABLE_ROLE_PRIVATE_CHECKED {
+        true -> writer_push_u8(writer, output_buffer, role_tag),
+        false -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_capability_flow(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    flow: CapabilityFlowRecord
+) -> u8
+    reaches none
+{
+    let identity_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, flow.capability);
+    match identity_status != ENCODE_STATUS_OK {
+        true -> identity_status,
+        false ->
+            match flow.flow_kind <= CAPABILITY_FLOW_DERIVES {
+                true -> writer_push_u8(writer, output_buffer, flow.flow_kind),
+                false -> {
+                    writer.status = ENCODE_STATUS_INVALID_TAG;
+                    ENCODE_STATUS_INVALID_TAG
+                }
+            }
+    }
+}
+
+public machine encode_crash_cause(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    cause_tag: u8
+) -> u8
+    reaches none
+{
+    match cause_tag == CRASH_CAUSE_TRAP || cause_tag == CRASH_CAUSE_ABORT {
+        true -> writer_push_u8(writer, output_buffer, cause_tag),
+        false -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_crash_summary_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    interface_tag: u8,
+    published_route_count: u64,
+    has_structural_requirements: bool,
+    inferred_tag: u8,
+    inferred_causes: @[u8]
+) -> u8
+    reaches none
+{
+    match interface_tag > CRASH_INTERFACE_PUBLISHED_CEILING {
+        true -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let interface_status: u8 = writer_push_u8(writer, output_buffer, interface_tag);
+            match interface_status != ENCODE_STATUS_OK {
+                true -> interface_status,
+                false -> {
+                    let count_status: u8 = writer_push_u64_le(writer, output_buffer, published_route_count);
+                    match count_status != ENCODE_STATUS_OK {
+                        true -> count_status,
+                        false -> {
+                            let req_status: u8 = writer_push_bool(writer, output_buffer, has_structural_requirements);
+                            match req_status != ENCODE_STATUS_OK {
+                                true -> req_status,
+                                false -> encode_inferred_crash(writer, output_buffer, inferred_tag, inferred_causes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_inferred_crash(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    inferred_tag: u8,
+    causes: @[u8]
+) -> u8
+    reaches none
+{
+    match inferred_tag {
+        0u8 -> writer_push_u8(writer, output_buffer, CRASH_INFERRED_UNKNOWN),
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, CRASH_INFERRED_COMPLETE);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let count_status: u8 = writer_push_u64_le(writer, output_buffer, causes.length);
+                    match count_status != ENCODE_STATUS_OK {
+                        true -> count_status,
+                        false -> encode_causes_loop(writer, output_buffer, causes, 0u64)
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+
+    machine encode_causes_loop(
+        inner_writer: @mutable PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_causes: @[u8],
+        cause_index: u64
+    ) -> u8
+        requires cause_index <= inner_causes.length
+        terminates by inner_causes.length - cause_index
+        reaches none
+    {
+        match cause_index == inner_causes.length {
+            true -> ENCODE_STATUS_OK,
+            false -> {
+                let cause_status: u8 = encode_crash_cause(inner_writer, inner_output, inner_causes[cause_index]);
+                match cause_status != ENCODE_STATUS_OK {
+                    true -> cause_status,
+                    false -> encode_causes_loop(inner_writer, inner_output, inner_causes, cause_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_mutation_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    completeness_tag: u8,
+    path_count: u64
+) -> u8
+    reaches none
+{
+    match completeness_tag > WRITE_FRAME_OPAQUE {
+        true -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, completeness_tag);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_u64_le(writer, output_buffer, path_count)
+            }
+        }
+    }
+}
+
+public machine encode_termination_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    termination_tag: u8,
+    premise_count: u64
+) -> u8
+    reaches none
+{
+    match termination_tag {
+        0u8 -> writer_push_u8(writer, output_buffer, TERMINATION_NO_GUARANTEE),
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, TERMINATION_TERMINATES);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_u64_le(writer, output_buffer, premise_count)
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_termination_premise_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    premise: TerminationPremiseHeader
+) -> u8
+    reaches none
+{
+    let profile_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, premise.profile);
+    match profile_status != ENCODE_STATUS_OK {
+        true -> profile_status,
+        false -> {
+            let subject_status: u8 = match premise.subject_kind {
+                0u8 -> {
+                    let tag_status: u8 = writer_push_u8(writer, output_buffer, PROGRESS_SUBJECT_DECLARATION);
+                    match tag_status != ENCODE_STATUS_OK {
+                        true -> tag_status,
+                        false -> encode_nominal_identity(writer, output_buffer, text_pool, premise.subject_declaration)
+                    }
+                },
+                1u8 -> {
+                    let tag_status: u8 = writer_push_u8(writer, output_buffer, PROGRESS_SUBJECT_PARAMETER);
+                    match tag_status != ENCODE_STATUS_OK {
+                        true -> tag_status,
+                        false -> writer_push_u32_le(writer, output_buffer, premise.subject_parameter_position)
+                    }
+                },
+                _ -> {
+                    writer.status = ENCODE_STATUS_INVALID_TAG;
+                    ENCODE_STATUS_INVALID_TAG
+                }
+            };
+            match subject_status != ENCODE_STATUS_OK {
+                true -> subject_status,
+                false -> {
+                    let proj_status: u8 = writer_push_u64_le(writer, output_buffer, premise.projection_count);
+                    match proj_status != ENCODE_STATUS_OK {
+                        true -> proj_status,
+                        false -> writer_push_u64_le(writer, output_buffer, premise.route_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_establishment_route(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    route: EstablishmentRouteRecord
+) -> u8
+    reaches none
+{
+    match route.route_kind > PROGRESS_ROUTE_BOUNDARY_REQUIREMENT {
+        true -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, route.route_kind);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let owner_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, route.requirement_owner);
+                    match owner_status != ENCODE_STATUS_OK {
+                        true -> owner_status,
+                        false -> encode_nominal_identity(writer, output_buffer, text_pool, route.requirement)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- `encoding/encode/calling/{calling.rs, callbacks.rs}` ---
+
+public machine calling_policy_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-CALLING-POLICY\0"
+}
+
+public machine encode_declaration_abi(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    coordinate: u64,
+    requirement_start: u64,
+    requirement_length: u64,
+    declaring_app_start: u64,
+    declaring_app_length: u64,
+    operands: @[DeclarationAbiOperandRecord]
+) -> u8
+    reaches none
+{
+    let coord_status: u8 = writer_push_u64_le(writer, output_buffer, coordinate);
+    match coord_status != ENCODE_STATUS_OK {
+        true -> coord_status,
+        false -> {
+            let req_status: u8 = writer_push_framed_pool_span(writer, output_buffer, text_pool, requirement_start, requirement_length);
+            match req_status != ENCODE_STATUS_OK {
+                true -> req_status,
+                false -> {
+                    let app_status: u8 = writer_push_framed_pool_span(writer, output_buffer, text_pool, declaring_app_start, declaring_app_length);
+                    match app_status != ENCODE_STATUS_OK {
+                        true -> app_status,
+                        false -> {
+                            let count_status: u8 = writer_push_u64_le(writer, output_buffer, operands.length);
+                            match count_status != ENCODE_STATUS_OK {
+                                true -> count_status,
+                                false -> encode_operands_loop(writer, output_buffer, text_pool, operands, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_operands_loop(
+        inner_writer: @mutable PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_pool: @[u8],
+        inner_operands: @[DeclarationAbiOperandRecord],
+        operand_index: u64
+    ) -> u8
+        requires operand_index <= inner_operands.length
+        terminates by inner_operands.length - operand_index
+        reaches none
+    {
+        match operand_index == inner_operands.length {
+            true -> ENCODE_STATUS_OK,
+            false -> {
+                let entry: DeclarationAbiOperandRecord = inner_operands[operand_index];
+                let ord_status: u8 = writer_push_u32_le(inner_writer, inner_output, entry.ordinal);
+                match ord_status != ENCODE_STATUS_OK {
+                    true -> ord_status,
+                    false -> {
+                        let kind_status: u8 = writer_push_u8(inner_writer, inner_output, entry.operand_kind);
+                        match kind_status != ENCODE_STATUS_OK {
+                            true -> kind_status,
+                            false -> {
+                                let id_status: u8 = writer_push_framed_pool_span(
+                                    inner_writer,
+                                    inner_output,
+                                    inner_pool,
+                                    entry.identity_start,
+                                    entry.identity_length
+                                );
+                                match id_status != ENCODE_STATUS_OK {
+                                    true -> id_status,
+                                    false -> encode_operands_loop(inner_writer, inner_output, inner_pool, inner_operands, operand_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_native_parameter_origin(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    origin: NativeParameterOriginRecord
+) -> u8
+    reaches none
+{
+    match origin.origin_kind {
+        0u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, NATIVE_ORIGIN_SEMANTIC_FORMAL);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let ord_status: u8 = writer_push_u32_le(writer, output_buffer, origin.primary_ordinal);
+                    match ord_status != ENCODE_STATUS_OK {
+                        true -> ord_status,
+                        false -> writer_push_u16_le(writer, output_buffer, origin.shape_or_size)
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, NATIVE_ORIGIN_PRIVATE_CALLBACK);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let binder_status: u8 = writer_push_u32_le(writer, output_buffer, origin.primary_ordinal);
+                    match binder_status != ENCODE_STATUS_OK {
+                        true -> binder_status,
+                        false -> {
+                            let size_status: u8 = writer_push_u16_le(writer, output_buffer, origin.shape_or_size);
+                            match size_status != ENCODE_STATUS_OK {
+                                true -> size_status,
+                                false -> writer_push_u16_le(writer, output_buffer, origin.alignment)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_callback_destination(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    destination: CallbackDestinationRecord
+) -> u8
+    reaches none
+{
+    match destination.destination_kind {
+        0u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, CALLBACK_DEST_PARAMETER);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_u32_le(writer, output_buffer, destination.native_ordinal)
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, CALLBACK_DEST_FIELD);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let ord_status: u8 = writer_push_u32_le(writer, output_buffer, destination.native_ordinal);
+                    match ord_status != ENCODE_STATUS_OK {
+                        true -> ord_status,
+                        false -> writer_push_u32_le(writer, output_buffer, destination.layout_index)
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_layout_placement(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    placement: LayoutPlacementRecord
+) -> u8
+    reaches none
+{
+    match placement.placement_kind {
+        0u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, LAYOUT_PLACEMENT_AT);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> writer_push_u64_le(writer, output_buffer, placement.offset_or_container)
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = writer_push_u8(writer, output_buffer, LAYOUT_PLACEMENT_BITS);
+            match tag_status != ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let container_status: u8 = writer_push_u64_le(writer, output_buffer, placement.offset_or_container);
+                    match container_status != ENCODE_STATUS_OK {
+                        true -> container_status,
+                        false -> {
+                            let width_status: u8 = writer_push_u64_le(writer, output_buffer, placement.container_width);
+                            match width_status != ENCODE_STATUS_OK {
+                                true -> width_status,
+                                false -> {
+                                    let dst_status: u8 = writer_push_u64_le(writer, output_buffer, placement.destination_lsb);
+                                    match dst_status != ENCODE_STATUS_OK {
+                                        true -> dst_status,
+                                        false -> {
+                                            let src_status: u8 = writer_push_u64_le(writer, output_buffer, placement.source_lsb);
+                                            match src_status != ENCODE_STATUS_OK {
+                                                true -> src_status,
+                                                false -> writer_push_u64_le(writer, output_buffer, placement.bit_width)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+// --- `encoding/encode/representation.rs` ---
+
+public machine representation_policy_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-REPRESENTATION-POLICY\0"
+}
+
+public machine encode_opaque_representation_header(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    record: OpaqueRepresentationHeader
+) -> u8
+    reaches none
+{
+    let opaque_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, record.opaque);
+    match opaque_status != ENCODE_STATUS_OK {
+        true -> opaque_status,
+        false -> {
+            let carrier_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, record.carrier);
+            match carrier_status != ENCODE_STATUS_OK {
+                true -> carrier_status,
+                false -> {
+                    let owner_status: u8 = encode_nominal_owner(writer, output_buffer, record.selection_owner_kind, record.selection_owner_digest);
+                    match owner_status != ENCODE_STATUS_OK {
+                        true -> owner_status,
+                        false ->
+                            match record.origin_tag != OPAQUE_ORIGIN_NAMED_CONFORMANCE || record.lifecycle_tag != OPAQUE_LIFECYCLE_INERT || record.copy_disposition_tag > OPAQUE_COPY_CHECKED_SEMANTIC {
+                                true -> {
+                                    writer.status = ENCODE_STATUS_INVALID_TAG;
+                                    ENCODE_STATUS_INVALID_TAG
+                                },
+                                false -> {
+                                    let origin_status: u8 = writer_push_u8(writer, output_buffer, record.origin_tag);
+                                    match origin_status != ENCODE_STATUS_OK {
+                                        true -> origin_status,
+                                        false -> {
+                                            let lifecycle_status: u8 = writer_push_u8(writer, output_buffer, record.lifecycle_tag);
+                                            match lifecycle_status != ENCODE_STATUS_OK {
+                                                true -> lifecycle_status,
+                                                false -> writer_push_u8(writer, output_buffer, record.copy_disposition_tag)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- `encoding/encode/declarations/traits.rs` ---
+
+public machine encode_trait_parent(
+    writer: @mutable PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    parent: TraitParentRecord,
+    lifetime_arguments: @[u32]
+) -> u8
+    reaches none
+{
+    match parent.composition_kind > TRAIT_COMPOSITION_SERVICE_REACH || lifetime_arguments.length != parent.lifetime_count {
+        true -> {
+            writer.status = ENCODE_STATUS_INVALID_TAG;
+            ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let kind_status: u8 = writer_push_u8(writer, output_buffer, parent.composition_kind);
+            match kind_status != ENCODE_STATUS_OK {
+                true -> kind_status,
+                false -> {
+                    let identity_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, parent.parent_identity);
+                    match identity_status != ENCODE_STATUS_OK {
+                        true -> identity_status,
+                        false -> {
+                            let count_status: u8 = writer_push_u64_le(writer, output_buffer, lifetime_arguments.length);
+                            match count_status != ENCODE_STATUS_OK {
+                                true -> count_status,
+                                false -> {
+                                    let lifetimes_status: u8 = encode_u32_sequence(writer, output_buffer, lifetime_arguments, 0u64);
+                                    match lifetimes_status != ENCODE_STATUS_OK {
+                                        true -> lifetimes_status,
+                                        false -> writer_push_u64_le(writer, output_buffer, parent.argument_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_u32_sequence(
+        inner_writer: @mutable PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        values: @[u32],
+        value_index: u64
+    ) -> u8
+        requires value_index <= values.length
+        terminates by values.length - value_index
+        reaches none
+    {
+        match value_index == values.length {
+            true -> ENCODE_STATUS_OK,
+            false -> {
+                let item_status: u8 = writer_push_u32_le(inner_writer, inner_output, values[value_index]);
+                match item_status != ENCODE_STATUS_OK {
+                    true -> item_status,
+                    false -> encode_u32_sequence(inner_writer, inner_output, values, value_index + 1u64)
+                }
+            }
+        }
+    }
+}

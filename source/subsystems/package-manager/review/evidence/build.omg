@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use review_evidence_test.omg as rtest;
+use evidence_extra_test.omg as etest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,4 +9,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
     _ = builder.tests.group::<|rtest|::ReviewEvidenceTests::run, |rtest|::with_review_evidence_bufs>();
+    _ = builder.tests.group::<|etest|::EvidenceExtraTests::run>();
 }

@@ -1,0 +1,8 @@
+use package_manager_facade_test.omg as ftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_facade" };
+    _ = builder.tests.group::<|ftest|::PackageManagerFacadeTests::run>();
+}

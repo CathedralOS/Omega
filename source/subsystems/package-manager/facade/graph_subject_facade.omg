@@ -1,0 +1,584 @@
+// Canonical source-closure subject facade, root source request, resource
+// ceilings, observer projections, canonical text header/purpose/reach
+// framing, and budget-charged typed value recovery.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/graph/{root_request.rs,subject.rs,subject/text/{record.rs,values.rs}}` 1:1.
+
+public const SOURCE_CLOSURE_SUBJECT_ENCODING_VERSION: u16 = 13u16;
+public const SOURCE_CLOSURE_TEXT_VERSION: u64 = 8u64;
+
+// Absolute compiler ceilings (`dependencies/graph/subject.rs`).
+public const ABSOLUTE_RECORD_BYTE_LIMIT: u64 = 67108864u64;
+public const ABSOLUTE_PACKAGE_LIMIT: u64 = 16384u64;
+public const ABSOLUTE_DEPENDENCY_REQUEST_LIMIT: u64 = 262144u64;
+public const ABSOLUTE_IDENTITY_BYTE_LIMIT: u64 = 1048576u64;
+public const ABSOLUTE_REQUEST_BYTE_LIMIT: u64 = 1048576u64;
+
+public const DEFAULT_MAX_PACKAGES: u64 = 1024u64;
+public const DEFAULT_MAX_DEPENDENCY_REQUESTS: u64 = 16384u64;
+public const DEFAULT_MAX_IDENTITY_BYTES: u64 = 65536u64;
+public const DEFAULT_MAX_REQUEST_BYTES: u64 = 65536u64;
+
+// Git object ID algorithms (`hex_length`).
+public const GIT_OID_SHA1: u8 = 0u8;
+public const GIT_OID_SHA256: u8 = 1u8;
+
+// Root source request variants (`root_request.rs` & `subject.rs`).
+public const ROOT_SOURCE_BUNDLED: u8 = 0u8;
+public const ROOT_SOURCE_GIT: u8 = 1u8;
+public const ROOT_SOURCE_WORKSPACE_MEMBER: u8 = 2u8;
+public const ROOT_SOURCE_EXTERNAL_LOCAL: u8 = 3u8;
+
+// Catalog observer variants (`CatalogObserver`).
+public const CATALOG_OBSERVER_WORKSPACE: u8 = 0u8;
+public const CATALOG_OBSERVER_MEMBER: u8 = 1u8;
+
+public const NAV_KIND_ROOT: u8 = 0u8;
+public const NAV_KIND_MEMBER: u8 = 1u8;
+
+// Subject text & value validation status codes.
+public const SUBJECT_OK: u8 = 0u8;
+public const SUBJECT_ERR_UNSUPPORTED_VERSION: u8 = 1u8;
+public const SUBJECT_ERR_UNKNOWN_PURPOSE: u8 = 2u8;
+public const SUBJECT_ERR_UNORDERED_CEILING_SERVICE: u8 = 3u8;
+public const SUBJECT_ERR_BUDGET_EXCEEDED: u8 = 4u8;
+public const SUBJECT_ERR_INVALID_PACKAGE_NAME: u8 = 5u8;
+public const SUBJECT_ERR_INVALID_ALIAS: u8 = 6u8;
+public const SUBJECT_ERR_INVALID_RELATIVE_PATH: u8 = 7u8;
+public const SUBJECT_ERR_INVALID_HEX: u8 = 8u8;
+public const SUBJECT_ERR_LIMIT_EXCEEDED: u8 = 9u8;
+
+public data CanonicalSourceClosureSubjectLimits [copy] {
+    maximum_record_bytes: u64;
+    maximum_packages: u64;
+    maximum_dependency_requests: u64;
+    maximum_identity_bytes: u64;
+    maximum_request_bytes: u64;
+}
+
+public data PackageRootSourceRequestRecord [copy] {
+    request_kind: u8;
+    name_or_context_id: u64;
+    locator_hash: u64;
+    revision_hash: u64;
+    member_path_hash: u64;
+}
+
+public data CatalogObserverRecord [copy] {
+    observer_kind: u8;
+    lineage_id: u64;
+    resolution_id: u64;
+    member_navigation_kind: u8;
+    member_navigation_path_id: u64;
+}
+
+public data SubjectRecoveryBudget [copy] {
+    remaining_owned_bytes: u64;
+    used_owned_bytes: u64;
+    packages_counted: u64;
+    authored_requests_counted: u64;
+    dependency_requests_counted: u64;
+}
+
+public data PurposeDecodeResult [copy] {
+    status: u8;
+    purpose: u8;
+}
+
+public data TextValueRange [copy] {
+    start_offset: u64;
+    byte_length: u64;
+}
+
+public machine source_closure_subject_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-SOURCE-CLOSURE-SUBJECT\0"
+}
+
+public machine source_closure_subject_fingerprint_domain(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-SOURCE-CLOSURE-SUBJECT-FINGERPRINT\0"
+}
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    reaches none
+{
+    match left_value < right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+public machine subject_limits_default(
+) -> CanonicalSourceClosureSubjectLimits
+    reaches none
+{
+    CanonicalSourceClosureSubjectLimits {
+        maximum_record_bytes: ABSOLUTE_RECORD_BYTE_LIMIT,
+        maximum_packages: DEFAULT_MAX_PACKAGES,
+        maximum_dependency_requests: DEFAULT_MAX_DEPENDENCY_REQUESTS,
+        maximum_identity_bytes: DEFAULT_MAX_IDENTITY_BYTES,
+        maximum_request_bytes: DEFAULT_MAX_REQUEST_BYTES
+    }
+}
+
+public machine subject_limits_compiler_bounded(
+    requested: CanonicalSourceClosureSubjectLimits
+) -> CanonicalSourceClosureSubjectLimits
+    reaches none
+{
+    CanonicalSourceClosureSubjectLimits {
+        maximum_record_bytes: min_u64(requested.maximum_record_bytes, ABSOLUTE_RECORD_BYTE_LIMIT),
+        maximum_packages: min_u64(requested.maximum_packages, ABSOLUTE_PACKAGE_LIMIT),
+        maximum_dependency_requests: min_u64(requested.maximum_dependency_requests, ABSOLUTE_DEPENDENCY_REQUEST_LIMIT),
+        maximum_identity_bytes: min_u64(requested.maximum_identity_bytes, ABSOLUTE_IDENTITY_BYTE_LIMIT),
+        maximum_request_bytes: min_u64(requested.maximum_request_bytes, ABSOLUTE_REQUEST_BYTE_LIMIT)
+    }
+}
+
+public machine git_oid_hex_length(
+    algorithm: u8
+) -> u64
+    reaches none
+{
+    match algorithm {
+        0u8 -> 40u64,
+        1u8 -> 64u64,
+        _ -> 0u64
+    }
+}
+
+public machine catalog_observer_navigation_kind(
+    observer: CatalogObserverRecord
+) -> u8
+    reaches none
+{
+    match observer.observer_kind {
+        0u8 -> NAV_KIND_ROOT,
+        _ -> observer.member_navigation_kind
+    }
+}
+
+public machine catalog_observer_is_member(
+    observer: CatalogObserverRecord
+) -> bool
+    reaches none
+{
+    observer.observer_kind == CATALOG_OBSERVER_MEMBER
+}
+
+// --- `dependencies/graph/subject/text/{record.rs, values.rs}` ---
+
+public machine subject_budget_new(
+    maximum_owned_bytes: u64
+) -> SubjectRecoveryBudget
+    reaches none
+{
+    SubjectRecoveryBudget {
+        remaining_owned_bytes: maximum_owned_bytes,
+        used_owned_bytes: 0u64,
+        packages_counted: 0u64,
+        authored_requests_counted: 0u64,
+        dependency_requests_counted: 0u64
+    }
+}
+
+public machine subject_budget_charge(
+    budget: @mutable SubjectRecoveryBudget,
+    byte_count: u64
+) -> u8
+    reaches none
+{
+    match byte_count <= budget.remaining_owned_bytes && byte_count <= 18446744073709551615u64 - budget.used_owned_bytes {
+        false -> SUBJECT_ERR_BUDGET_EXCEEDED,
+        true -> {
+            budget.remaining_owned_bytes = budget.remaining_owned_bytes - byte_count;
+            budget.used_owned_bytes = budget.used_owned_bytes + byte_count;
+            SUBJECT_OK
+        }
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        left_slice: @[u8],
+        right_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index
+        reaches none
+    {
+        match byte_index == left_slice.length {
+            true -> true,
+            false ->
+                match left_slice[byte_index] == right_slice[byte_index] {
+                    false -> false,
+                    true -> compare_loop(left_slice, right_slice, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+machine bytes_strictly_less(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match left_bytes.length < right_bytes.length {
+        true -> compare_prefix(left_bytes, right_bytes, left_bytes.length, 0u64),
+        false -> compare_prefix(left_bytes, right_bytes, right_bytes.length, 0u64)
+    }
+
+    machine compare_prefix(
+        left_slice: @[u8],
+        right_slice: @[u8],
+        prefix_length: u64,
+        byte_index: u64
+    ) -> bool
+        requires prefix_length <= left_slice.length && prefix_length <= right_slice.length && byte_index <= prefix_length
+        terminates by prefix_length - byte_index
+        reaches none
+    {
+        match byte_index == prefix_length {
+            true -> left_slice.length < right_slice.length,
+            false ->
+                match left_slice[byte_index] != right_slice[byte_index] {
+                    true -> left_slice[byte_index] < right_slice[byte_index],
+                    false -> compare_prefix(left_slice, right_slice, prefix_length, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine parse_text_dependency_purpose(
+    token_bytes: @[u8]
+) -> PurposeDecodeResult
+    reaches none
+{
+    match bytes_equal(token_bytes, "product") {
+        true -> PurposeDecodeResult { status: SUBJECT_OK, purpose: 0u8 },
+        false ->
+            match bytes_equal(token_bytes, "build") {
+                true -> PurposeDecodeResult { status: SUBJECT_OK, purpose: 1u8 },
+                false -> PurposeDecodeResult { status: SUBJECT_ERR_UNKNOWN_PURPOSE, purpose: 0u8 }
+            }
+    }
+}
+
+public machine validate_text_subject_version(
+    observed_version: u64
+) -> u8
+    reaches none
+{
+    match observed_version == SOURCE_CLOSURE_TEXT_VERSION {
+        true -> SUBJECT_OK,
+        false -> SUBJECT_ERR_UNSUPPORTED_VERSION
+    }
+}
+
+// Validates that ceiling service identities in `max-reach` are non-empty,
+// distinct, and strictly lexicographically ascending (`record.rs::read_reach`).
+public machine validate_ordered_ceiling_services(
+    text_pool: @[u8],
+    service_ranges: @[TextValueRange],
+    budget: @mutable SubjectRecoveryBudget,
+    maximum_identity_bytes: u64
+) -> u8
+    reaches none
+{
+    check_loop(text_pool, service_ranges, budget, maximum_identity_bytes, 0u64)
+
+    machine check_loop(
+        pool: @[u8],
+        ranges: @[TextValueRange],
+        inner_budget: @mutable SubjectRecoveryBudget,
+        max_bytes: u64,
+        entry_index: u64
+    ) -> u8
+        requires entry_index <= ranges.length
+        terminates by ranges.length - entry_index
+        reaches none
+    {
+        match entry_index == ranges.length {
+            true -> SUBJECT_OK,
+            false -> {
+                let current_range: TextValueRange = ranges[entry_index];
+                match current_range.byte_length == 0u64 || current_range.byte_length > max_bytes || current_range.start_offset > pool.length || current_range.byte_length > pool.length - current_range.start_offset {
+                    true ->
+                        match current_range.byte_length > max_bytes {
+                            true -> SUBJECT_ERR_LIMIT_EXCEEDED,
+                            false -> SUBJECT_ERR_UNORDERED_CEILING_SERVICE
+                        },
+                    false -> {
+                        let charge_status: u8 = subject_budget_charge(inner_budget, current_range.byte_length);
+                        match charge_status != SUBJECT_OK {
+                            true -> charge_status,
+                            false -> {
+                                let order_ok: bool = match entry_index == 0u64 {
+                                    true -> true,
+                                    false -> {
+                                        let previous_range: TextValueRange = ranges[entry_index - 1u64];
+                                        match previous_range.start_offset <= pool.length && previous_range.byte_length <= pool.length - previous_range.start_offset {
+                                            false -> false,
+                                            true ->
+                                                bytes_strictly_less(
+                                                    @pool[previous_range.start_offset..previous_range.start_offset + previous_range.byte_length],
+                                                    @pool[current_range.start_offset..current_range.start_offset + current_range.byte_length]
+                                                )
+                                        }
+                                    }
+                                };
+                                match !order_ok {
+                                    true -> SUBJECT_ERR_UNORDERED_CEILING_SERVICE,
+                                    false -> check_loop(pool, ranges, inner_budget, max_bytes, entry_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Typed field validators & budget charges (`dependencies/graph/subject/text/values.rs`).
+
+machine is_ascii_identifier_start(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 65u8 && byte_value <= 90u8) || byte_value == 95u8
+}
+
+machine is_ascii_identifier_continue(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    is_ascii_identifier_start(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
+}
+
+public machine validate_text_package_name(
+    name_bytes: @[u8],
+    maximum_bytes: u64,
+    budget: @mutable SubjectRecoveryBudget
+) -> u8
+    reaches none
+{
+    match name_bytes.length == 0u64 || name_bytes.length > maximum_bytes {
+        true ->
+            match name_bytes.length > maximum_bytes {
+                true -> SUBJECT_ERR_LIMIT_EXCEEDED,
+                false -> SUBJECT_ERR_INVALID_PACKAGE_NAME
+            },
+        false -> {
+            let charge_status: u8 = subject_budget_charge(budget, name_bytes.length);
+            match charge_status != SUBJECT_OK {
+                true -> charge_status,
+                false ->
+                    match !is_ascii_identifier_start(name_bytes[0u64]) {
+                        true -> SUBJECT_ERR_INVALID_PACKAGE_NAME,
+                        false -> scan_ident(name_bytes, 1u64)
+                    }
+            }
+        }
+    }
+
+    machine scan_ident(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches none
+    {
+        match byte_index == bytes.length {
+            true -> SUBJECT_OK,
+            false ->
+                match is_ascii_identifier_continue(bytes[byte_index]) {
+                    false -> SUBJECT_ERR_INVALID_PACKAGE_NAME,
+                    true -> scan_ident(bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_text_alias_name(
+    alias_bytes: @[u8],
+    maximum_bytes: u64,
+    budget: @mutable SubjectRecoveryBudget
+) -> u8
+    reaches none
+{
+    let status: u8 = validate_text_package_name(alias_bytes, maximum_bytes, budget);
+    match status == SUBJECT_ERR_INVALID_PACKAGE_NAME {
+        true -> SUBJECT_ERR_INVALID_ALIAS,
+        false -> status
+    }
+}
+
+public machine validate_text_relative_path(
+    path_bytes: @[u8],
+    maximum_bytes: u64,
+    budget: @mutable SubjectRecoveryBudget
+) -> u8
+    reaches none
+{
+    match path_bytes.length == 0u64 || path_bytes.length > maximum_bytes {
+        true ->
+            match path_bytes.length > maximum_bytes {
+                true -> SUBJECT_ERR_LIMIT_EXCEEDED,
+                false -> SUBJECT_ERR_INVALID_RELATIVE_PATH
+            },
+        false -> {
+            // `values.rs::relative_path` charges the string read AND `value.len()` for parsed segments.
+            let charge_one: u8 = subject_budget_charge(budget, path_bytes.length);
+            match charge_one != SUBJECT_OK {
+                true -> charge_one,
+                false -> {
+                    let charge_two: u8 = subject_budget_charge(budget, path_bytes.length);
+                    match charge_two != SUBJECT_OK {
+                        true -> charge_two,
+                        false ->
+                            match path_bytes[0u64] == 47u8 || path_bytes[path_bytes.length - 1u64] == 47u8 {
+                                true -> SUBJECT_ERR_INVALID_RELATIVE_PATH,
+                                false -> check_segments(path_bytes, 0u64, 0u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_segments(
+        bytes: @[u8],
+        byte_index: u64,
+        segment_start: u64
+    ) -> u8
+        requires segment_start <= byte_index && byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches none
+    {
+        match byte_index == bytes.length {
+            true -> check_one_segment(bytes, segment_start, byte_index),
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                match current_byte == 0u8 || current_byte == 92u8 {
+                    true -> SUBJECT_ERR_INVALID_RELATIVE_PATH,
+                    false ->
+                        match current_byte == 47u8 {
+                            true -> {
+                                let seg_status: u8 = check_one_segment(bytes, segment_start, byte_index);
+                                match seg_status != SUBJECT_OK {
+                                    true -> seg_status,
+                                    false -> check_segments(bytes, byte_index + 1u64, byte_index + 1u64)
+                                }
+                            },
+                            false -> check_segments(bytes, byte_index + 1u64, segment_start)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_one_segment(
+        bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64
+    ) -> u8
+        requires start_offset <= end_offset && end_offset <= bytes.length
+        reaches none
+    {
+        let segment_length: u64 = end_offset - start_offset;
+        match segment_length == 0u64 {
+            true -> SUBJECT_ERR_INVALID_RELATIVE_PATH,
+            false ->
+                match segment_length == 1u64 && start_offset < bytes.length {
+                    true ->
+                        match bytes[start_offset] == 46u8 {
+                            true -> SUBJECT_ERR_INVALID_RELATIVE_PATH,
+                            false -> SUBJECT_OK
+                        },
+                    false ->
+                        match segment_length == 2u64 && start_offset < bytes.length && 1u64 < bytes.length - start_offset {
+                            true ->
+                                match bytes[start_offset] == 46u8 && bytes[start_offset + 1u64] == 46u8 {
+                                    true -> SUBJECT_ERR_INVALID_RELATIVE_PATH,
+                                    false -> SUBJECT_OK
+                                },
+                            false -> SUBJECT_OK
+                        }
+                }
+        }
+    }
+}
+
+public machine validate_text_hex_string(
+    hex_bytes: @[u8],
+    maximum_bytes: u64,
+    budget: @mutable SubjectRecoveryBudget
+) -> u8
+    reaches none
+{
+    match hex_bytes.length > maximum_bytes || (hex_bytes.length % 2u64) != 0u64 {
+        true ->
+            match hex_bytes.length > maximum_bytes {
+                true -> SUBJECT_ERR_LIMIT_EXCEEDED,
+                false -> SUBJECT_ERR_INVALID_HEX
+            },
+        false -> {
+            // `values.rs::hex_string` charges string bytes plus `value.len() / 2` decoded bytes.
+            let charge_str: u8 = subject_budget_charge(budget, hex_bytes.length);
+            match charge_str != SUBJECT_OK {
+                true -> charge_str,
+                false -> {
+                    let charge_decoded: u8 = subject_budget_charge(budget, hex_bytes.length / 2u64);
+                    match charge_decoded != SUBJECT_OK {
+                        true -> charge_decoded,
+                        false -> check_hex_loop(hex_bytes, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_hex_loop(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches none
+    {
+        match byte_index == bytes.length {
+            true -> SUBJECT_OK,
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                let is_lower_hex: bool = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
+                match is_lower_hex {
+                    false -> SUBJECT_ERR_INVALID_HEX,
+                    true -> check_hex_loop(bytes, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}

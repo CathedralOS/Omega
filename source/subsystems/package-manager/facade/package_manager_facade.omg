@@ -1,0 +1,347 @@
+// Top-level package-manager facade, bounded resource ceilings, and executed
+// dependency declaration ledgers & direct-call projection error mapping.
+// Mirrors `source-rust/subsystems/package-manager/{package_manager.rs,dependencies/declarations/dependencies/read/{read.rs,projection/calls.rs}}` 1:1.
+// --- Package command lifecycle & facade enums (`package_manager.rs`) ---
+
+public const COMMAND_KIND_ADD: u8 = 0u8;
+public const COMMAND_KIND_UPDATE: u8 = 1u8;
+public const COMMAND_KIND_REMOVE: u8 = 2u8;
+public const COMMAND_KIND_VERIFY: u8 = 3u8;
+
+public const COMMAND_STATUS_PREPARED: u8 = 0u8;
+public const COMMAND_STATUS_AWAITING_REVIEW: u8 = 1u8;
+public const COMMAND_STATUS_COMMITTED: u8 = 2u8;
+public const COMMAND_STATUS_DISCARDED: u8 = 3u8;
+
+public const COMMAND_ADMISSION_ACCEPT_ALL: u8 = 0u8;
+public const COMMAND_ADMISSION_INTERACTIVE: u8 = 1u8;
+public const COMMAND_ADMISSION_REJECT: u8 = 2u8;
+
+public const FACADE_OK: u8 = 0u8;
+public const FACADE_ERR_ALLOCATION_FAILED: u8 = 1u8;
+public const FACADE_ERR_INVALID_TRANSITION: u8 = 2u8;
+public const FACADE_ERR_CAPACITY_EXCEEDED: u8 = 3u8;
+
+// --- Dependency declaration projections (`read.rs` & `projection/calls.rs`) ---
+
+public const DEPENDENCY_PURPOSE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_PURPOSE_BUILD: u8 = 1u8;
+
+public const PACKAGE_SELECTION_ROOT: u8 = 0u8;
+public const PACKAGE_SELECTION_NAMED: u8 = 1u8;
+
+public const SOURCE_REQUEST_BUNDLED: u8 = 0u8;
+public const SOURCE_REQUEST_PATH: u8 = 1u8;
+public const SOURCE_REQUEST_GIT: u8 = 2u8;
+
+// Projection row errors (`projection/calls.rs`).
+public const ROW_ERROR_NONE: u8 = 0u8;
+public const ROW_ERROR_WRONG_RECEIVER: u8 = 1u8;
+public const ROW_ERROR_WRONG_ARGUMENTS: u8 = 2u8;
+
+public const PROJ_ERR_NONE: u8 = 0u8;
+public const PROJ_ERR_WRONG_DEPENDENCY_RECEIVER: u8 = 1u8;
+public const PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS: u8 = 2u8;
+public const PROJ_ERR_INVALID_ALIAS: u8 = 3u8;
+public const PROJ_ERR_DUPLICATE_ALIAS: u8 = 4u8;
+public const PROJ_ERR_SCOPE_CAPACITY: u8 = 5u8;
+
+public const MAX_SCOPE_DEPENDENCIES: u64 = 16u64;
+
+public data BoundedResourceLimits [copy] {
+    max_entries: u64;
+    max_bytes: u64;
+    max_depth: u64;
+}
+
+public data ReservationBudget [copy] {
+    remaining_bytes: u64;
+}
+
+public data PackageCommandTransactionState [copy] {
+    command_kind: u8;
+    status: u8;
+    has_review_pending: bool;
+}
+
+public data DependencySourceRequestRecord [copy] {
+    request_kind: u8;
+    has_explicit_alias: bool;
+    explicit_alias_id: u64;
+    package_or_location_id: u64;
+    revision_id: u64;
+    selection_kind: u8;
+    selected_package_id: u64;
+}
+
+public data DependencyUseRecord [copy] {
+    source_request: DependencySourceRequestRecord;
+    max_reach_service_count: u64;
+}
+
+public data ExecutedBuildRequestRecord [copy] {
+    is_dependency_request: bool;
+    purpose: u8;
+    alias_is_valid: bool;
+    dependency_use: DependencyUseRecord;
+}
+
+public data DependencyProjectionsSummary [copy] {
+    status: u8;
+    product_count: u64;
+    build_count: u64;
+    product_uses: [DependencyUseRecord; 16];
+    build_uses: [DependencyUseRecord; 16];
+}
+
+// --- `bounded_limits!` & `reserve!` semantics (`package_manager.rs`) ---
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    reaches none
+{
+    match left_value < right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+public machine clamp_bounded_limits(
+    requested: BoundedResourceLimits,
+    ceiling: BoundedResourceLimits
+) -> BoundedResourceLimits
+    reaches none
+{
+    BoundedResourceLimits {
+        max_entries: min_u64(requested.max_entries, ceiling.max_entries),
+        max_bytes: min_u64(requested.max_bytes, ceiling.max_bytes),
+        max_depth: min_u64(requested.max_depth, ceiling.max_depth)
+    }
+}
+
+public machine try_reserve_exact_bytes(
+    budget: @mutable ReservationBudget,
+    requested_bytes: u64
+) -> u8
+    reaches none
+{
+    match requested_bytes > budget.remaining_bytes {
+        true -> FACADE_ERR_ALLOCATION_FAILED,
+        false -> {
+            budget.remaining_bytes = budget.remaining_bytes - requested_bytes;
+            FACADE_OK
+        }
+    }
+}
+
+public machine advance_command_transaction(
+    transaction: @mutable PackageCommandTransactionState,
+    admission_mode: u8
+) -> u8
+    reaches none
+{
+    match transaction.status {
+        0u8 -> {
+            transaction.status = COMMAND_STATUS_AWAITING_REVIEW;
+            transaction.has_review_pending = true;
+            FACADE_OK
+        },
+        1u8 ->
+            match admission_mode {
+                0u8 -> {
+                    transaction.status = COMMAND_STATUS_COMMITTED;
+                    transaction.has_review_pending = false;
+                    FACADE_OK
+                },
+                1u8 -> {
+                    transaction.status = COMMAND_STATUS_COMMITTED;
+                    transaction.has_review_pending = false;
+                    FACADE_OK
+                },
+                2u8 -> {
+                    transaction.status = COMMAND_STATUS_DISCARDED;
+                    transaction.has_review_pending = false;
+                    FACADE_OK
+                },
+                _ -> FACADE_ERR_INVALID_TRANSITION
+            },
+        _ -> FACADE_ERR_INVALID_TRANSITION
+    }
+}
+
+// --- `dependencies/declarations/dependencies/read/read.rs` ---
+
+public machine dependency_purpose_name(
+    purpose: u8
+) -> @[u8]
+    reaches none
+{
+    match purpose {
+        0u8 -> "product",
+        1u8 -> "build",
+        _ -> ""
+    }
+}
+
+public machine resolved_alias_id(
+    request: DependencySourceRequestRecord,
+    default_package_name_id: u64
+) -> u64
+    reaches none
+{
+    match request.has_explicit_alias {
+        true -> request.explicit_alias_id,
+        false -> default_package_name_id
+    }
+}
+
+public machine project_executed_requests(
+    executed_requests: @[ExecutedBuildRequestRecord]
+) -> DependencyProjectionsSummary
+    reaches none
+{
+    mutable summary: DependencyProjectionsSummary;
+    summary.status = PROJ_ERR_NONE;
+    summary.product_count = 0u64;
+    summary.build_count = 0u64;
+    collect_loop(executed_requests, @mutable summary, 0u64);
+    summary
+
+    machine collect_loop(
+        requests: @[ExecutedBuildRequestRecord],
+        accumulator: @mutable DependencyProjectionsSummary,
+        request_index: u64
+    )
+        requires request_index <= requests.length
+        terminates by requests.length - request_index
+        reaches none
+    {
+        match request_index == requests.length || accumulator.status != PROJ_ERR_NONE {
+            true -> {},
+            false -> {
+                let current_request: ExecutedBuildRequestRecord = requests[request_index];
+                match !current_request.is_dependency_request {
+                    true -> collect_loop(requests, accumulator, request_index + 1u64),
+                    false ->
+                        match current_request.dependency_use.source_request.has_explicit_alias && !current_request.alias_is_valid {
+                            true -> {
+                                accumulator.status = PROJ_ERR_INVALID_ALIAS;
+                            },
+                            false -> {
+                                match current_request.purpose {
+                                    0u8 ->
+                                        match accumulator.product_count >= MAX_SCOPE_DEPENDENCIES {
+                                            true -> {
+                                                accumulator.status = PROJ_ERR_SCOPE_CAPACITY;
+                                            },
+                                            false -> {
+                                                accumulator.product_uses[accumulator.product_count] = current_request.dependency_use;
+                                                accumulator.product_count = accumulator.product_count + 1u64;
+                                            }
+                                        },
+                                    1u8 ->
+                                        match accumulator.build_count >= MAX_SCOPE_DEPENDENCIES {
+                                            true -> {
+                                                accumulator.status = PROJ_ERR_SCOPE_CAPACITY;
+                                            },
+                                            false -> {
+                                                accumulator.build_uses[accumulator.build_count] = current_request.dependency_use;
+                                                accumulator.build_count = accumulator.build_count + 1u64;
+                                            }
+                                        },
+                                    _ -> {
+                                        accumulator.status = PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS;
+                                    }
+                                };
+                                collect_loop(requests, accumulator, request_index + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine authored_request_count(
+    summary: @DependencyProjectionsSummary
+) -> u64
+    reaches none
+{
+    match summary.product_count <= MAX_SCOPE_DEPENDENCIES && summary.build_count <= MAX_SCOPE_DEPENDENCIES {
+        true -> summary.product_count + summary.build_count,
+        false -> MAX_SCOPE_DEPENDENCIES * 2u64
+    }
+}
+
+public machine validate_scope_alias_uniqueness(
+    uses: @[DependencyUseRecord],
+    selected_package_name_ids: @[u64]
+) -> u8
+    reaches none
+{
+    match uses.length != selected_package_name_ids.length {
+        true -> PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS,
+        false -> outer_loop(uses, selected_package_name_ids, 0u64)
+    }
+
+    machine outer_loop(
+        inner_uses: @[DependencyUseRecord],
+        inner_names: @[u64],
+        first_index: u64
+    ) -> u8
+        requires inner_uses.length == inner_names.length && first_index <= inner_uses.length
+        terminates by inner_uses.length - first_index
+        reaches none
+    {
+        match first_index == inner_uses.length {
+            true -> PROJ_ERR_NONE,
+            false -> {
+                let first_alias: u64 = resolved_alias_id(inner_uses[first_index].source_request, inner_names[first_index]);
+                let collision: bool = inner_loop(inner_uses, inner_names, first_alias, first_index + 1u64);
+                match collision {
+                    true -> PROJ_ERR_DUPLICATE_ALIAS,
+                    false -> outer_loop(inner_uses, inner_names, first_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine inner_loop(
+        inner_uses: @[DependencyUseRecord],
+        inner_names: @[u64],
+        target_alias: u64,
+        second_index: u64
+    ) -> bool
+        requires inner_uses.length == inner_names.length && second_index <= inner_uses.length
+        terminates by inner_uses.length - second_index
+        reaches none
+    {
+        match second_index == inner_uses.length {
+            true -> false,
+            false -> {
+                let candidate_alias: u64 = resolved_alias_id(inner_uses[second_index].source_request, inner_names[second_index]);
+                match candidate_alias == target_alias {
+                    true -> true,
+                    false -> inner_loop(inner_uses, inner_names, target_alias, second_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// --- `dependencies/declarations/dependencies/read/projection/calls.rs` ---
+
+public machine map_dependency_row_error(
+    row_error: u8
+) -> u8
+    reaches none
+{
+    match row_error {
+        0u8 -> PROJ_ERR_NONE,
+        1u8 -> PROJ_ERR_WRONG_DEPENDENCY_RECEIVER,
+        2u8 -> PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS,
+        _ -> PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS
+    }
+}

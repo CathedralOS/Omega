@@ -1,0 +1,766 @@
+// Comprehensive 1:1 tests for review_evidence binary encoders, bounded
+// recovery decoders, structural/contract validation, and record projections.
+
+use recovery_reader_and_intrinsics.omg as reader;
+use encode_callable_and_calling.omg as enc;
+use encode_public_providers_and_values.omg as epv;
+use recovery_calling_and_clauses.omg as rcc;
+use recovery_policy_components.omg as rpc;
+use record_contracts_and_expressions.omg as rce;
+use record_policy_records_and_signatures.omg as rps;
+
+public trait EvidenceExtraTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable digest: [u8; 32];
+    digest[0u64] = seed;
+    digest[31u64] = seed ^ 0x5au8;
+    digest
+}
+
+machine copy_into_pool(
+    source_bytes: @[u8],
+    pool_buffer: @mutable [u8],
+    write_offset: u64
+) -> u64
+    requires write_offset <= pool_buffer.length && source_bytes.length <= pool_buffer.length - write_offset
+    ensures result == write_offset + source_bytes.length
+    reaches none
+{
+    copy_step(source_bytes, pool_buffer, write_offset, 0u64);
+    write_offset + source_bytes.length
+
+    machine copy_step(
+        inner_source: @[u8],
+        inner_pool: @mutable [u8],
+        base_offset: u64,
+        byte_index: u64
+    )
+        requires base_offset <= inner_pool.length && inner_source.length <= inner_pool.length - base_offset && byte_index <= inner_source.length
+        terminates by inner_source.length - byte_index
+        reaches none
+    {
+        match byte_index == inner_source.length {
+            true -> {},
+            false -> {
+                inner_pool[base_offset + byte_index] = inner_source[byte_index];
+                copy_step(inner_source, inner_pool, base_offset, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine bytes_match(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> scan_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine scan_loop(
+        left_slice: @[u8],
+        right_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index
+        reaches none
+    {
+        match byte_index == left_slice.length {
+            true -> true,
+            false ->
+                match left_slice[byte_index] == right_slice[byte_index] {
+                    false -> false,
+                    true -> scan_loop(left_slice, right_slice, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine test_component_envelopes_and_version_checks()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    mutable wire_buffer: [u8; 64];
+    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+
+    // Round-trip every component envelope magic + version 80.
+    check_envelopes(0u8, @mutable wire_buffer[0u64..64u64], default_limits);
+
+    // Reject wrong version 79.
+    mutable bad_ver_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(64u64, 16u64);
+    assert_true(|enc|::encode_envelope_header(@mutable bad_ver_writer, @mutable wire_buffer[0u64..64u64], |enc|::callable_policy_magic(), 79u16) == |enc|::ENCODE_STATUS_OK);
+    let bad_len: u64 = bad_ver_writer.byte_offset;
+    assert_true(bad_len <= 64u64);
+    let init_bad: |reader|::ReaderInitResult = |reader|::reader_init(bad_len, default_limits);
+    assert_true(init_bad.status == |reader|::REC_OK);
+    mutable bad_reader: |reader|::PolicyRecoveryReader = init_bad.reader;
+    assert_true(|rpc|::recover_component_envelope_header(@mutable bad_reader, @wire_buffer[0u64..64u64], |rpc|::COMPONENT_CALLABLE) == |reader|::REC_ERR_UNSUPPORTED_VERSION);
+
+    // Reject mismatched envelope magic: longer representation envelope decoded as calling returns UNSUPPORTED_VERSION.
+    mutable repr_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(64u64, 16u64);
+    assert_true(|enc|::encode_envelope_header(
+        @mutable repr_writer,
+        @mutable wire_buffer[0u64..64u64],
+        |enc|::representation_policy_magic(),
+        |enc|::POLICY_ENVELOPE_VERSION
+    ) == |enc|::ENCODE_STATUS_OK);
+    let repr_len: u64 = repr_writer.byte_offset;
+    assert_true(repr_len <= 64u64);
+    let init_mismatch: |reader|::ReaderInitResult = |reader|::reader_init(repr_len, default_limits);
+    mutable mismatch_reader: |reader|::PolicyRecoveryReader = init_mismatch.reader;
+    assert_true(|rpc|::recover_component_envelope_header(@mutable mismatch_reader, @wire_buffer[0u64..64u64], |rpc|::COMPONENT_CALLING) == |reader|::REC_ERR_UNSUPPORTED_VERSION);
+
+    // Shorter calling envelope decoded as representation fails with UNEXPECTED_END.
+    mutable calling_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(64u64, 16u64);
+    assert_true(|enc|::encode_envelope_header(
+        @mutable calling_writer,
+        @mutable wire_buffer[0u64..64u64],
+        |enc|::calling_policy_magic(),
+        |enc|::POLICY_ENVELOPE_VERSION
+    ) == |enc|::ENCODE_STATUS_OK);
+    let call_len: u64 = calling_writer.byte_offset;
+    assert_true(call_len <= 64u64);
+    let init_short: |reader|::ReaderInitResult = |reader|::reader_init(call_len, default_limits);
+    mutable short_reader: |reader|::PolicyRecoveryReader = init_short.reader;
+    assert_true(|rpc|::recover_component_envelope_header(@mutable short_reader, @wire_buffer[0u64..64u64], |rpc|::COMPONENT_REPRESENTATION) == |reader|::REC_ERR_UNEXPECTED_END);
+
+    machine check_envelopes(
+        current_kind: u8,
+        scratch: @mutable [u8],
+        limits: |reader|::PackagePolicyRecoveryLimits
+    )
+        requires current_kind <= 7u8
+        terminates by 7u64 - (current_kind as u64)
+        crashes? Trap
+    {
+        match current_kind == 7u8 {
+            true -> {},
+            false -> {
+                mutable writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(scratch.length, 16u64);
+                let magic: @[u8] = |rpc|::component_envelope_magic(current_kind);
+                assert_true(|enc|::encode_envelope_header(@mutable writer, scratch, magic, |enc|::POLICY_ENVELOPE_VERSION) == |enc|::ENCODE_STATUS_OK);
+                let written: u64 = writer.byte_offset;
+                assert_true(written <= scratch.length);
+                let init_result: |reader|::ReaderInitResult = |reader|::reader_init(written, limits);
+                assert_true(init_result.status == |reader|::REC_OK);
+                mutable recovery: |reader|::PolicyRecoveryReader = init_result.reader;
+                assert_true(|rpc|::recover_component_envelope_header(@mutable recovery, scratch, current_kind) == |reader|::REC_OK);
+                assert_true(|reader|::reader_finish(@recovery) == |reader|::REC_OK);
+                check_envelopes(current_kind + 1u8, scratch, limits)
+            }
+        }
+    }
+}
+
+public machine test_calling_callbacks_representation_and_traits_roundtrip()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    mutable wire: [u8; 512];
+    let path_end: u64 = copy_into_pool("pkg::alpha::run", @mutable pool[0u64..256u64], 0u64);
+    assert_true(path_end == 15u64);
+    let carrier_end: u64 = copy_into_pool("pkg::alpha::Carrier", @mutable pool[0u64..256u64], path_end);
+    assert_true(carrier_end == 34u64);
+    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+
+    let opaque_id: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_PACKAGE,
+        owner_digest: make_digest(0x11u8),
+        path_start: 0u64,
+        path_length: path_end
+    };
+    let carrier_id: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+        owner_digest: make_digest(0x22u8),
+        path_start: path_end,
+        path_length: carrier_end - path_end
+    };
+
+    // Unresolved nominal owner must fail closed.
+    let unresolved_id: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
+        owner_digest: make_digest(0x00u8),
+        path_start: 0u64,
+        path_length: path_end
+    };
+    mutable fail_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
+    assert_true(|enc|::encode_nominal_identity(@mutable fail_writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], unresolved_id) == |enc|::ENCODE_STATUS_UNRESOLVED_OWNER);
+
+    // Encode native origins, callback destinations, layout placements, and opaque representation header.
+    mutable writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
+    let formal_origin: |enc|::NativeParameterOriginRecord = |enc|::NativeParameterOriginRecord {
+        origin_kind: |enc|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+        primary_ordinal: 3u32,
+        shape_or_size: 7u16,
+        alignment: 0u16
+    };
+    let callback_origin: |enc|::NativeParameterOriginRecord = |enc|::NativeParameterOriginRecord {
+        origin_kind: |enc|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+        primary_ordinal: 1u32,
+        shape_or_size: 16u16,
+        alignment: 8u16
+    };
+    let dest_field: |enc|::CallbackDestinationRecord = |enc|::CallbackDestinationRecord {
+        destination_kind: |enc|::CALLBACK_DEST_FIELD,
+        native_ordinal: 2u32,
+        layout_index: 5u32
+    };
+    let bits_place: |enc|::LayoutPlacementRecord = |enc|::LayoutPlacementRecord {
+        placement_kind: |enc|::LAYOUT_PLACEMENT_BITS,
+        offset_or_container: 8u64,
+        container_width: 64u64,
+        destination_lsb: 12u64,
+        source_lsb: 4u64,
+        bit_width: 16u64
+    };
+    let opaque_header: |enc|::OpaqueRepresentationHeader = |enc|::OpaqueRepresentationHeader {
+        opaque: opaque_id,
+        carrier: carrier_id,
+        selection_owner_kind: |enc|::NOMINAL_OWNER_PACKAGE,
+        selection_owner_digest: make_digest(0x33u8),
+        origin_tag: |enc|::OPAQUE_ORIGIN_NAMED_CONFORMANCE,
+        lifecycle_tag: |enc|::OPAQUE_LIFECYCLE_INERT,
+        copy_disposition_tag: |enc|::OPAQUE_COPY_CHECKED_SEMANTIC
+    };
+
+    assert_true(|enc|::encode_native_parameter_origin(@mutable writer, @mutable wire[0u64..512u64], formal_origin) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::encode_native_parameter_origin(@mutable writer, @mutable wire[0u64..512u64], callback_origin) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::encode_callback_destination(@mutable writer, @mutable wire[0u64..512u64], dest_field) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::encode_layout_placement(@mutable writer, @mutable wire[0u64..512u64], bits_place) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::encode_opaque_representation_header(@mutable writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], opaque_header) == |enc|::ENCODE_STATUS_OK);
+
+    let wire_len: u64 = writer.byte_offset;
+    assert_true(wire_len <= 512u64);
+    let init_res: |reader|::ReaderInitResult = |reader|::reader_init(wire_len, default_limits);
+    assert_true(init_res.status == |reader|::REC_OK);
+    mutable rec: |reader|::PolicyRecoveryReader = init_res.reader;
+
+    let dec_formal: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_formal.status == |reader|::REC_OK && dec_formal.origin.origin_kind == |enc|::NATIVE_ORIGIN_SEMANTIC_FORMAL && dec_formal.origin.primary_ordinal == 3u32
+        && dec_formal.origin.shape_or_size == 7u16);
+
+    let dec_cb: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_cb.status == |reader|::REC_OK && dec_cb.origin.origin_kind == |enc|::NATIVE_ORIGIN_PRIVATE_CALLBACK && dec_cb.origin.primary_ordinal == 1u32
+        && dec_cb.origin.shape_or_size == 16u16 && dec_cb.origin.alignment == 8u16);
+
+    let dec_dest: |rcc|::DecodedCallbackDestination = |rcc|::recover_callback_destination(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_dest.status == |reader|::REC_OK && dec_dest.destination.destination_kind == |enc|::CALLBACK_DEST_FIELD && dec_dest.destination.native_ordinal == 2u32
+        && dec_dest.destination.layout_index == 5u32);
+
+    let dec_place: |rcc|::DecodedLayoutPlacement = |rcc|::recover_layout_placement(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_place.status == |reader|::REC_OK && dec_place.placement.placement_kind == |enc|::LAYOUT_PLACEMENT_BITS && dec_place.placement.container_width == 64u64
+        && dec_place.placement.bit_width == 16u64);
+
+    let dec_opaque: |rpc|::DecodedOpaqueRepresentationHeader = |rpc|::recover_opaque_representation_header(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_opaque.status == |reader|::REC_OK && dec_opaque.header.copy_disposition_tag == |enc|::OPAQUE_COPY_CHECKED_SEMANTIC && dec_opaque.header.opaque.path_length == path_end);
+    assert_true(|reader|::reader_finish(@rec) == |reader|::REC_OK);
+
+    // Trait parent & signed i64 wire encoding checks.
+    mutable trait_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
+    let lifetimes: [u32; 2] = [0u32, 1u32];
+    let trait_parent: |enc|::TraitParentRecord = |enc|::TraitParentRecord {
+        composition_kind: |enc|::TRAIT_COMPOSITION_SERVICE_REACH,
+        parent_identity: opaque_id,
+        lifetime_count: 2u64,
+        argument_count: 1u64
+    };
+    assert_true(|enc|::encode_trait_parent(@mutable trait_writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], trait_parent, @lifetimes[0u64..2u64]) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::writer_push_i64_le(@mutable trait_writer, @mutable wire[0u64..512u64], -1i64) == |enc|::ENCODE_STATUS_OK);
+    assert_true(trait_writer.byte_offset > 48u64);
+}
+
+public machine test_data_properties_invocations_and_contracts_roundtrip()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    mutable wire: [u8; 512];
+    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+
+    // `data_properties` keeps multiplicity 0..2 and rejects non-zero policy tag (mirrors `clauses/signatures.rs` unit test).
+    mutable prop_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(16u64, 8u64);
+    assert_true(|epv|::encode_data_properties(@mutable prop_writer, @mutable wire[0u64..16u64], |epv|::MULTIPLICITY_LINEAR) == |enc|::ENCODE_STATUS_OK);
+    assert_true(prop_writer.byte_offset == 2u64 && wire[0u64] == 2u8 && wire[1u64] == 0u8);
+    let init_prop: |reader|::ReaderInitResult = |reader|::reader_init(2u64, default_limits);
+    mutable prop_reader: |reader|::PolicyRecoveryReader = init_prop.reader;
+    let dec_prop: |rcc|::DecodedDataProperties = |rcc|::recover_data_properties(@mutable prop_reader, @wire[0u64..2u64]);
+    assert_true(dec_prop.status == |reader|::REC_OK && dec_prop.multiplicity == |epv|::MULTIPLICITY_LINEAR);
+
+    let bad_prop_bytes: [u8; 2] = [0u8, 1u8];
+    let init_bad_prop: |reader|::ReaderInitResult = |reader|::reader_init(2u64, default_limits);
+    mutable bad_prop_reader: |reader|::PolicyRecoveryReader = init_bad_prop.reader;
+    assert_true(|rcc|::recover_data_properties(@mutable bad_prop_reader, @bad_prop_bytes[0u64..2u64]).status == |reader|::REC_ERR_INVALID_TAG);
+
+    // Projected synchronous invocation round-trip + truncated refusal (mirrors `clauses/behavior.rs` unit test).
+    let ops_end: u64 = copy_into_pool("operations", @mutable pool[0u64..256u64], 0u64);
+    assert_true(ops_end == 10u64);
+    let avail_end: u64 = copy_into_pool("Available", @mutable pool[0u64..256u64], ops_end);
+    assert_true(avail_end == 19u64);
+    let read_end: u64 = copy_into_pool("read", @mutable pool[0u64..256u64], avail_end);
+    assert_true(read_end == 23u64);
+    let steps: [|epv|::InvocationPathStepRecord; 5] = [
+        |epv|::InvocationPathStepRecord {
+            step_kind: |epv|::INVOCATION_STEP_REFERENT,
+            name_start: 0u64,
+            name_length: 0u64,
+            fixed_index: 0u64
+        },
+        |epv|::InvocationPathStepRecord {
+            step_kind: |epv|::INVOCATION_STEP_FIELD,
+            name_start: 0u64,
+            name_length: ops_end,
+            fixed_index: 0u64
+        },
+        |epv|::InvocationPathStepRecord {
+            step_kind: |epv|::INVOCATION_STEP_FIXED_INDEX,
+            name_start: 0u64,
+            name_length: 0u64,
+            fixed_index: 3u64
+        },
+        |epv|::InvocationPathStepRecord {
+            step_kind: |epv|::INVOCATION_STEP_CASE,
+            name_start: ops_end,
+            name_length: avail_end - ops_end,
+            fixed_index: 0u64
+        },
+        |epv|::InvocationPathStepRecord {
+            step_kind: |epv|::INVOCATION_STEP_FIELD,
+            name_start: avail_end,
+            name_length: read_end - avail_end,
+            fixed_index: 0u64
+        }
+    ];
+    let dummy_service: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_PACKAGE,
+        owner_digest: make_digest(0x44u8),
+        path_start: 0u64,
+        path_length: ops_end
+    };
+    mutable inv_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
+    assert_true(|epv|::encode_synchronous_invocation(
+        @mutable inv_writer,
+        @mutable wire[0u64..512u64],
+        @pool[0u64..256u64],
+        |epv|::SYNC_INVOCATION_PROJECTED_PARAMETER,
+        1u32,
+        dummy_service,
+        false,
+        0u64,
+        0u64,
+        @steps[0u64..5u64]
+    ) == |enc|::ENCODE_STATUS_OK);
+
+    let inv_len: u64 = inv_writer.byte_offset;
+    assert_true(inv_len > 1u64 && inv_len <= 512u64);
+    let init_inv: |reader|::ReaderInitResult = |reader|::reader_init(inv_len, default_limits);
+    mutable inv_reader: |reader|::PolicyRecoveryReader = init_inv.reader;
+    let dec_inv: |rcc|::DecodedSynchronousInvocation = |rcc|::recover_synchronous_invocation_header(@mutable inv_reader, @wire[0u64..512u64]);
+    assert_true(dec_inv.status == |reader|::REC_OK && dec_inv.invocation_kind == |epv|::SYNC_INVOCATION_PROJECTED_PARAMETER && dec_inv.parameter_position == 1u32
+        && dec_inv.step_count == 5u64);
+
+    let step0: |rcc|::DecodedInvocationStep = |rcc|::recover_invocation_step(@mutable inv_reader, @wire[0u64..512u64]);
+    let step1: |rcc|::DecodedInvocationStep = |rcc|::recover_invocation_step(@mutable inv_reader, @wire[0u64..512u64]);
+    let step2: |rcc|::DecodedInvocationStep = |rcc|::recover_invocation_step(@mutable inv_reader, @wire[0u64..512u64]);
+    let step3: |rcc|::DecodedInvocationStep = |rcc|::recover_invocation_step(@mutable inv_reader, @wire[0u64..512u64]);
+    let step4: |rcc|::DecodedInvocationStep = |rcc|::recover_invocation_step(@mutable inv_reader, @wire[0u64..512u64]);
+    assert_true(step0.status == |reader|::REC_OK && step0.step.step_kind == |epv|::INVOCATION_STEP_REFERENT);
+    assert_true(step1.status == |reader|::REC_OK && step1.step.step_kind == |epv|::INVOCATION_STEP_FIELD && step1.step.name_length == 10u64);
+    assert_true(step2.status == |reader|::REC_OK && step2.step.step_kind == |epv|::INVOCATION_STEP_FIXED_INDEX && step2.step.fixed_index == 3u64);
+    assert_true(step3.status == |reader|::REC_OK && step3.step.step_kind == |epv|::INVOCATION_STEP_CASE && step3.step.name_length == 9u64);
+    assert_true(step4.status == |reader|::REC_OK && step4.step.step_kind == |epv|::INVOCATION_STEP_FIELD && step4.step.name_length == 4u64);
+    assert_true(|reader|::reader_finish(@inv_reader) == |reader|::REC_OK);
+
+    // Truncated by 1 byte must fail on the last step.
+    let truncated_len: u64 = inv_len - 1u64;
+    let init_trunc: |reader|::ReaderInitResult = |reader|::reader_init(truncated_len, default_limits);
+    mutable trunc_reader: |reader|::PolicyRecoveryReader = init_trunc.reader;
+    let trunc_hdr: |rcc|::DecodedSynchronousInvocation = |rcc|::recover_synchronous_invocation_header(@mutable trunc_reader, @wire[0u64..512u64]);
+    assert_true(trunc_hdr.status == |reader|::REC_OK);
+    _ = |rcc|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
+    _ = |rcc|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
+    _ = |rcc|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
+    _ = |rcc|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
+    assert_true(|rcc|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]).status == |reader|::REC_ERR_UNEXPECTED_END);
+
+    // Contract header rejects `Requires` with `result_case`, round-trips `Ensures` with `result_case`.
+    let bad_contract: |epv|::CallableContractHeader = |epv|::CallableContractHeader {
+        contract_kind: |epv|::CONTRACT_KIND_REQUIRES,
+        has_result_case: true,
+        result_data: dummy_service,
+        result_case: dummy_service,
+        has_binding: false,
+        binding_start: 0u64,
+        binding_length: 0u64
+    };
+    mutable bad_c_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(256u64, 16u64);
+    assert_true(|epv|::encode_callable_contract_header(@mutable bad_c_writer, @mutable wire[0u64..256u64], @pool[0u64..256u64], bad_contract) == |enc|::ENCODE_STATUS_INVALID_CONTRACT);
+
+    let good_contract: |epv|::CallableContractHeader = |epv|::CallableContractHeader {
+        contract_kind: |epv|::CONTRACT_KIND_ENSURES,
+        has_result_case: true,
+        result_data: dummy_service,
+        result_case: dummy_service,
+        has_binding: true,
+        binding_start: avail_end,
+        binding_length: read_end - avail_end
+    };
+    mutable good_c_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(256u64, 16u64);
+    assert_true(|epv|::encode_callable_contract_header(@mutable good_c_writer, @mutable wire[0u64..256u64], @pool[0u64..256u64], good_contract) == |enc|::ENCODE_STATUS_OK);
+    let contract_len: u64 = good_c_writer.byte_offset;
+    assert_true(contract_len <= 256u64);
+    let init_good_c: |reader|::ReaderInitResult = |reader|::reader_init(contract_len, default_limits);
+    mutable good_c_reader: |reader|::PolicyRecoveryReader = init_good_c.reader;
+    let dec_c: |rcc|::DecodedCallableContractHeader = |rcc|::recover_callable_contract_header(@mutable good_c_reader, @wire[0u64..512u64]);
+    assert_true(dec_c.status == |reader|::REC_OK && dec_c.header.has_result_case && dec_c.header.has_binding && dec_c.header.binding_length == 4u64);
+    assert_true(|reader|::reader_finish(@good_c_reader) == |reader|::REC_OK);
+}
+
+public machine test_providers_locators_conformance_and_carry_roundtrip()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    mutable wire: [u8; 512];
+    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+
+    let lib_end: u64 = copy_into_pool("libc.so.6", @mutable pool[0u64..256u64], 0u64);
+    assert_true(lib_end == 9u64);
+    let sym_end: u64 = copy_into_pool("write", @mutable pool[0u64..256u64], lib_end);
+    assert_true(sym_end == 14u64);
+    let ver_end: u64 = copy_into_pool("GLIBC_2.2.5", @mutable pool[0u64..256u64], sym_end);
+    assert_true(ver_end == 25u64);
+
+    let elf_locator: |epv|::ForeignLocatorRecord = |epv|::ForeignLocatorRecord {
+        locator_kind: |epv|::FOREIGN_LOCATOR_ELF_VERSIONED,
+        part_one_start: 0u64,
+        part_one_length: lib_end,
+        part_two_start: lib_end,
+        part_two_length: sym_end - lib_end,
+        part_three_start: sym_end,
+        part_three_length: ver_end - sym_end,
+        pe_ordinal: 0u16
+    };
+    let carry: |epv|::CarryPolicyRecord = |epv|::CarryPolicyRecord {
+        suspension: |epv|::CARRY_SUSPENSION_ALLOWED,
+        cpu: |epv|::CARRY_CPU_ORIGIN,
+        host_thread: |epv|::CARRY_HOST_THREAD_ANY,
+        address: |epv|::CARRY_ADDRESS_STABLE
+    };
+    let binder_id: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_PACKAGE,
+        owner_digest: make_digest(0x77u8),
+        path_start: lib_end,
+        path_length: sym_end - lib_end
+    };
+
+    mutable writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
+    assert_true(|epv|::encode_foreign_locator(@mutable writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], elf_locator) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|epv|::encode_table_field_storage(
+        @mutable writer,
+        @mutable wire[0u64..512u64],
+        @pool[0u64..256u64],
+        |epv|::TABLE_STORAGE_CHECKED,
+        0u64,
+        lib_end,
+        lib_end,
+        sym_end - lib_end
+    ) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|epv|::encode_carry_policy(@mutable writer, @mutable wire[0u64..512u64], carry) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|epv|::encode_conformance_const_argument(
+        @mutable writer,
+        @mutable wire[0u64..512u64],
+        @pool[0u64..256u64],
+        |epv|::CONFORMANCE_CONST_CALLER_BINDER,
+        0u64,
+        lib_end,
+        sym_end,
+        ver_end - sym_end,
+        0u64,
+        0u64,
+        binder_id
+    ) == |enc|::ENCODE_STATUS_OK);
+
+    let wire_len: u64 = writer.byte_offset;
+    assert_true(wire_len <= 512u64);
+    let init_res: |reader|::ReaderInitResult = |reader|::reader_init(wire_len, default_limits);
+    mutable rec: |reader|::PolicyRecoveryReader = init_res.reader;
+
+    let dec_loc: |rpc|::DecodedForeignLocator = |rpc|::recover_foreign_locator(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_loc.status == |reader|::REC_OK && dec_loc.locator.locator_kind == |epv|::FOREIGN_LOCATOR_ELF_VERSIONED && dec_loc.locator.part_three_length == 11u64);
+
+    let dec_storage: |rpc|::DecodedTableFieldStorage = |rpc|::recover_table_field_storage(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_storage.status == |reader|::REC_OK && dec_storage.storage_kind == |epv|::TABLE_STORAGE_CHECKED && dec_storage.first_length == 9u64
+        && dec_storage.second_length == 5u64);
+
+    let dec_carry: |rpc|::DecodedCarryPolicy = |rpc|::recover_carry_policy(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_carry.status == |reader|::REC_OK && dec_carry.policy.suspension == |epv|::CARRY_SUSPENSION_ALLOWED && dec_carry.policy.host_thread == |epv|::CARRY_HOST_THREAD_ANY);
+
+    let dec_const: |rpc|::DecodedConformanceConstArgument = |rpc|::recover_conformance_const_argument(@mutable rec, @wire[0u64..512u64]);
+    assert_true(dec_const.status == |reader|::REC_OK && dec_const.argument_kind == |epv|::CONFORMANCE_CONST_CALLER_BINDER && dec_const.binder_identity.path_length == 5u64);
+    assert_true(|reader|::reader_finish(@rec) == |reader|::REC_OK);
+
+    assert_true(bytes_match(|epv|::operator_spelling_name(|epv|::OPERATOR_SHIFT_RIGHT), "shift_right"));
+    assert_true(|rcc|::decode_arithmetic_domain_name("Trapping").domain_tag == |reader|::ARITH_TRAPPING);
+    assert_true(|rcc|::decode_arithmetic_domain_name("Bogus").status == |reader|::REC_ERR_INVALID_TAG);
+}
+
+public machine test_structural_requirements_and_contract_validation()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    // Exact 1:1 matrix from `record/package/callable_policy/validation/structural.rs` unit test.
+    assert_true(|rce|::validate_integer_binary_types(|rce|::INT_BIN_WRAPPING_ADD, |rce|::PRIMITIVE_U8, |rce|::PRIMITIVE_U8, |rce|::PRIMITIVE_U8));
+    assert_true(|rce|::validate_integer_binary_types(
+        |rce|::INT_BIN_WRAPPING_ADD,
+        |rce|::PRIMITIVE_WIDE_INT,
+        |rce|::PRIMITIVE_WIDE_INT,
+        |rce|::PRIMITIVE_WIDE_INT
+    ));
+    assert_true(|rce|::validate_integer_binary_types(|rce|::INT_BIN_EXACT_ADD, |rce|::PRIMITIVE_ADDR, |rce|::PRIMITIVE_ADDR, |rce|::PRIMITIVE_U64));
+    assert_true(|rce|::validate_integer_binary_types(|rce|::INT_BIN_EXACT_SUBTRACT, |rce|::PRIMITIVE_U64, |rce|::PRIMITIVE_ADDR, |rce|::PRIMITIVE_ADDR));
+    assert_true(|rce|::validate_integer_binary_types(|rce|::INT_BIN_EXACT_SHIFT_LEFT, |rce|::PRIMITIVE_U64, |rce|::PRIMITIVE_U64, |rce|::PRIMITIVE_U8));
+    assert_true(!|rce|::validate_integer_binary_types(|rce|::INT_BIN_WRAPPING_ADD, |rce|::PRIMITIVE_F32, |rce|::PRIMITIVE_F32, |rce|::PRIMITIVE_F32));
+    assert_true(!|rce|::validate_integer_binary_types(|rce|::INT_BIN_WRAPPING_ADD, |rce|::PRIMITIVE_U64, |rce|::PRIMITIVE_F32, |rce|::PRIMITIVE_U64));
+    assert_true(!|rce|::validate_integer_binary_types(|rce|::INT_BIN_WRAPPING_ADD, |rce|::PRIMITIVE_U64, |rce|::PRIMITIVE_U8, |rce|::PRIMITIVE_U64));
+    assert_true(!|rce|::validate_integer_binary_types(|rce|::INT_BIN_EXACT_ADD, |rce|::PRIMITIVE_ADDR, |rce|::PRIMITIVE_ADDR, |rce|::PRIMITIVE_ADDR));
+
+    // Structural scalar/boolean AST validation: valid vs private local / private runtime index.
+    let scalars: [|rce|::StructuralScalarNode; 4] = [
+        |rce|::StructuralScalarNode {
+            node_kind: |rce|::STRUCT_SCALAR_PARAMETER,
+            primitive_type: |rce|::PRIMITIVE_ADDR,
+            binary_kind: 0u8,
+            parameter_position: 0u64,
+            text_length: 0u64,
+            range_min_length: 0u64,
+            range_max_length: 0u64,
+            left_index: 0u64,
+            right_index: 0u64,
+            path_start: 0u64,
+            path_length: 0u64
+        },
+        |rce|::StructuralScalarNode {
+            node_kind: |rce|::STRUCT_SCALAR_PARAMETER,
+            primitive_type: |rce|::PRIMITIVE_U64,
+            binary_kind: 0u8,
+            parameter_position: 1u64,
+            text_length: 0u64,
+            range_min_length: 0u64,
+            range_max_length: 0u64,
+            left_index: 0u64,
+            right_index: 0u64,
+            path_start: 0u64,
+            path_length: 0u64
+        },
+        |rce|::StructuralScalarNode {
+            node_kind: |rce|::STRUCT_SCALAR_INTEGER_BINARY,
+            primitive_type: |rce|::PRIMITIVE_ADDR,
+            binary_kind: |rce|::INT_BIN_EXACT_ADD,
+            parameter_position: 0u64,
+            text_length: 0u64,
+            range_min_length: 0u64,
+            range_max_length: 0u64,
+            left_index: 0u64,
+            right_index: 1u64,
+            path_start: 0u64,
+            path_length: 0u64
+        },
+        |rce|::StructuralScalarNode {
+            node_kind: |rce|::STRUCT_SCALAR_LOCAL,
+            primitive_type: |rce|::PRIMITIVE_U64,
+            binary_kind: 0u8,
+            parameter_position: 0u64,
+            text_length: 0u64,
+            range_min_length: 0u64,
+            range_max_length: 0u64,
+            left_index: 0u64,
+            right_index: 0u64,
+            path_start: 0u64,
+            path_length: 0u64
+        }
+    ];
+    let segments: [|rce|::StructuralPathSegmentRecord; 2] = [
+        |rce|::StructuralPathSegmentRecord {
+            segment_kind: |rce|::PATH_SEG_FIELD,
+            name_length: 4u64,
+            runtime_index_kind: 0u8,
+            runtime_index_position: 0u32
+        },
+        |rce|::StructuralPathSegmentRecord {
+            segment_kind: |rce|::PATH_SEG_RUNTIME_INDEX,
+            name_length: 0u64,
+            runtime_index_kind: |rce|::RUNTIME_IDX_ASSIGNMENT_INDEX,
+            runtime_index_position: 0u32
+        }
+    ];
+    let booleans: [|rce|::StructuralBooleanNode; 3] = [
+        |rce|::StructuralBooleanNode {
+            node_kind: |rce|::STRUCT_BOOL_INT_CMP,
+            primitive_type: 0u8,
+            parameter_position: 0u64,
+            case_length: 0u64,
+            left_index: 2u64,
+            right_index: 0u64,
+            path_start: 0u64,
+            path_length: 0u64
+        },
+        |rce|::StructuralBooleanNode {
+            node_kind: |rce|::STRUCT_BOOL_INT_CMP,
+            primitive_type: 0u8,
+            parameter_position: 0u64,
+            case_length: 0u64,
+            left_index: 3u64,
+            right_index: 1u64,
+            path_start: 0u64,
+            path_length: 0u64
+        },
+        |rce|::StructuralBooleanNode {
+            node_kind: |rce|::STRUCT_BOOL_FIELD,
+            primitive_type: 0u8,
+            parameter_position: 0u64,
+            case_length: 0u64,
+            left_index: 0u64,
+            right_index: 0u64,
+            path_start: 0u64,
+            path_length: 2u64
+        }
+    ];
+
+    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 0u64, 2u64, 0u64) == |rce|::STRUCT_VALID_OK);
+    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 1u64, 2u64, 0u64) == |rce|::STRUCT_ERR_PRIVATE_LOCAL);
+    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 2u64, 2u64, 0u64) == |rce|::STRUCT_ERR_PRIVATE_RUNTIME_INDEX);
+
+    // Contract validation & proposition binder checking.
+    let scope_binders: [|rce|::ScopeStaticBinderRecord; 2] = [
+        |rce|::ScopeStaticBinderRecord {
+            binder_kind: |rce|::SCOPE_BINDER_TYPE,
+            proposition_parameter_count: 0u64
+        },
+        |rce|::ScopeStaticBinderRecord {
+            binder_kind: |rce|::SCOPE_BINDER_PROPOSITION,
+            proposition_parameter_count: 2u64
+        }
+    ];
+    assert_true(|rce|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 1u32, 2u64) == |rce|::CONTRACT_VALID_OK);
+    assert_true(|rce|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 1u32, 1u64) == |rce|::CONTRACT_ERR_ARGUMENT_COUNT_MISMATCH);
+    assert_true(|rce|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 0u32, 0u64) == |rce|::CONTRACT_ERR_NOT_PROPOSITION_BINDER);
+
+    let prop_decl_binders: [|rce|::PropositionBinderDescriptor; 1] = [|rce|::PropositionBinderDescriptor { expected_kind: |epv|::PROP_BINDER_ARG_TYPE, has_valid_const_carrier: false }];
+    let good_prop_args: [|rce|::PropositionBinderArgumentDescriptor; 1] = [|rce|::PropositionBinderArgumentDescriptor { argument_kind: |epv|::PROP_BINDER_ARG_TYPE, value_kind: |epv|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 0u32, has_valid_value: true }];
+    let bad_prop_args: [|rce|::PropositionBinderArgumentDescriptor; 1] = [|rce|::PropositionBinderArgumentDescriptor { argument_kind: |epv|::PROP_BINDER_ARG_TYPE, value_kind: |epv|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 1u32, has_valid_value: true }];
+    assert_true(|rce|::validate_proposition_application_binders(
+        @scope_binders[0u64..2u64],
+        @prop_decl_binders[0u64..1u64],
+        @good_prop_args[0u64..1u64],
+        2u64,
+        2u64
+    ) == |rce|::CONTRACT_VALID_OK);
+    assert_true(|rce|::validate_proposition_application_binders(
+        @scope_binders[0u64..2u64],
+        @prop_decl_binders[0u64..1u64],
+        @bad_prop_args[0u64..1u64],
+        2u64,
+        2u64
+    ) == |rce|::CONTRACT_ERR_GENERIC_BINDER_ESCAPE);
+}
+
+public machine test_record_projections_lifetime_scope_and_service_parameter_identity()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    let scope_ok: |rps|::CallingLifetimeScopeResult = |rps|::calling_plan_lifetime_scope(|rps|::CallingPlanLifetimeHeader {
+        boundary_lifetime_parameter_count: 2u32,
+        application_lifetime_parameter_count: 3u32,
+        requirement_lifetime_parameter_count: 4u32
+    });
+    assert_true(scope_ok.status == |rps|::RECORD_VALID_OK && scope_ok.outer_lifetime_count == 5u32 && scope_ok.total_lifetime_count == 9u32);
+
+    let scope_overflow: |rps|::CallingLifetimeScopeResult = |rps|::calling_plan_lifetime_scope(|rps|::CallingPlanLifetimeHeader {
+        boundary_lifetime_parameter_count: 4294967295u32,
+        application_lifetime_parameter_count: 1u32,
+        requirement_lifetime_parameter_count: 0u32
+    });
+    assert_true(scope_overflow.status == |rps|::RECORD_ERR_LIFETIME_SCOPE_OVERFLOW);
+
+    // Service parameter identity formatting & comparison (`terminal_permissions/generics.rs`).
+    assert_true(|rps|::matches_service_parameter_identity("signature-type(named(name(service-parameter:0)),named)", 0u64));
+    assert_true(|rps|::matches_service_parameter_identity("signature-type(named(name(service-parameter:42)),named)", 42u64));
+    assert_true(!|rps|::matches_service_parameter_identity("signature-type(named(name(service-parameter:41)),named)", 42u64));
+
+    let id_lifetimes: [u32; 2] = [0u32, 1u32];
+    let bad_lifetimes: [u32; 2] = [1u32, 0u32];
+    let good_method: |rps|::TerminalServiceMethodHeader = |rps|::TerminalServiceMethodHeader {
+        schema_lifetime_parameter_count: 2u32,
+        application_lifetime_parameter_count: 0u32,
+        schema_argument_count: 1u64,
+        calling_plan_count: 0u64,
+        parameter_count: 2u64,
+        has_result: true
+    };
+    assert_true(|rps|::validate_terminal_service_method_telescope(2u32, 1u64, good_method, @id_lifetimes[0u64..2u64], true, true) == |rps|::RECORD_VALID_OK);
+    assert_true(|rps|::validate_terminal_service_method_telescope(2u32, 1u64, good_method, @bad_lifetimes[0u64..2u64], true, true) == |rps|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
+
+    let bad_generic_calling: |rps|::TerminalServiceMethodHeader = |rps|::TerminalServiceMethodHeader {
+        schema_lifetime_parameter_count: 2u32,
+        application_lifetime_parameter_count: 0u32,
+        schema_argument_count: 1u64,
+        calling_plan_count: 1u64,
+        parameter_count: 2u64,
+        has_result: true
+    };
+    assert_true(|rps|::validate_terminal_service_method_telescope(2u32, 1u64, bad_generic_calling, @id_lifetimes[0u64..2u64], true, true) == |rps|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
+
+    // Representation target & boundary value shape validation.
+    let target_ok: |rps|::RepresentationTargetSummary = |rps|::RepresentationTargetSummary {
+        target_profile_code: 0u8,
+        pointer_byte_size: 8u32,
+        pointer_alignment: 8u32,
+        max_scalar_alignment: 16u32
+    };
+    assert_true(|rps|::validate_representation_target_summary(target_ok) == |rps|::RECORD_VALID_OK);
+    let hfa_ok: |rps|::BoundaryValueShapeRecord = |rps|::BoundaryValueShapeRecord {
+        value_class: |rps|::VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
+        hfa_member_count: 4u8,
+        sysv_first_class: 0u8,
+        sysv_second_class: 0u8,
+        byte_size: 16u32,
+        alignment: 4u16
+    };
+    assert_true(|rps|::validate_boundary_value_shape(hfa_ok) == |rps|::RECORD_VALID_OK);
+    let hfa_bad: |rps|::BoundaryValueShapeRecord = |rps|::BoundaryValueShapeRecord {
+        value_class: |rps|::VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
+        hfa_member_count: 5u8,
+        sysv_first_class: 0u8,
+        sysv_second_class: 0u8,
+        byte_size: 20u32,
+        alignment: 4u16
+    };
+    assert_true(|rps|::validate_boundary_value_shape(hfa_bad) == |rps|::RECORD_ERR_INVALID_TARGET_ALIGNMENT);
+}

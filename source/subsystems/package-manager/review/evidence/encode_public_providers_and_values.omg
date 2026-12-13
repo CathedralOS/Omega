@@ -1,0 +1,955 @@
+// Canonical binary encoding for public API signatures, selected providers,
+// provider bindings, service methods, and policy value codecs (conformance,
+// contracts, declarations, effects, expressions, external supply, identity,
+// and boundary/carry policies).
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{public_api/*,selected_providers/*,values/*}` 1:1.
+
+use encode_callable_and_calling.omg as enc;
+
+// --- Public API type parameter and machine contract tags (`public_api/signatures.rs`) ---
+
+public const TYPE_PARAM_TYPE: u8 = 0u8;
+public const TYPE_PARAM_CONST: u8 = 1u8;
+public const TYPE_PARAM_MACHINE: u8 = 2u8;
+public const TYPE_PARAM_PROPOSITION: u8 = 3u8;
+public const TYPE_PARAM_VALUE: u8 = 4u8;
+public const TYPE_PARAM_IMPLEMENTATION: u8 = 5u8;
+
+public const MACHINE_CONTRACT_STRUCTURAL: u8 = 0u8;
+public const MACHINE_CONTRACT_NOMINAL: u8 = 1u8;
+public const MACHINE_CONTRACT_REQUIREMENT_IDENTITY: u8 = 2u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+// --- Selected provider binding, grant, authority, and service tags (`selected_providers/*`) ---
+
+public const PROVIDER_BINDING_SYSCALL: u8 = 0u8;
+public const PROVIDER_BINDING_COMPILER_INTRINSIC: u8 = 1u8;
+public const PROVIDER_BINDING_VTABLE_SLOT: u8 = 2u8;
+public const PROVIDER_BINDING_VTABLE_FIELD: u8 = 3u8;
+public const PROVIDER_BINDING_TABLE_FUNCTION: u8 = 4u8;
+public const PROVIDER_BINDING_CHECKED_ADAPTER: u8 = 5u8;
+public const PROVIDER_BINDING_IMPORT: u8 = 6u8;
+public const PROVIDER_BINDING_FUNCTION_FIELD: u8 = 7u8;
+
+public const TABLE_STORAGE_CHECKED: u8 = 0u8;
+public const TABLE_STORAGE_UNAVAILABLE: u8 = 1u8;
+
+public const GRANT_SELECTOR_PLAN_NAME: u8 = 0u8;
+public const GRANT_SELECTOR_PROVIDER_SLOT: u8 = 1u8;
+public const GRANT_SELECTOR_PROVIDER_APPLICATION: u8 = 2u8;
+
+public const PROVIDER_AUTHORITY_BUILD_OVERRIDE: u8 = 0u8;
+public const PROVIDER_AUTHORITY_TARGET_DEFAULT: u8 = 1u8;
+public const PROVIDER_COVERAGE_COMPLETE_FAMILY: u8 = 0u8;
+
+public const MEMBERSHIP_PROJ_FIELD: u8 = 0u8;
+public const MEMBERSHIP_PROJ_CASE: u8 = 1u8;
+public const MEMBERSHIP_PROJ_FIXED_INDEX: u8 = 2u8;
+public const MEMBERSHIP_SUBJECT_INPUT: u8 = 3u8;
+public const MEMBERSHIP_SUBJECT_NORMAL_INPUT: u8 = 4u8;
+public const MEMBERSHIP_SUBJECT_NORMAL_RESULT: u8 = 255u8;
+
+public const DOMAIN_PREDICATE_BODYLESS: u8 = 0u8;
+public const DOMAIN_PREDICATE_PRESENT: u8 = 1u8;
+public const ENTRY_AUTHORITY_ACCEPTS: u8 = 0u8;
+public const COMPLETION_NORMAL_RETURN: u8 = 0u8;
+public const COMPLETION_PROCESS_EXIT: u8 = 1u8;
+
+// --- Policy values tags (`values/*`) ---
+
+public const CONFORMANCE_CONST_EVALUATED: u8 = 0u8;
+public const CONFORMANCE_CONST_CALLER_BINDER: u8 = 1u8;
+public const CONFORMANCE_CONST_CALLER_EXPRESSION: u8 = 2u8;
+
+public const CONTRACT_KIND_REQUIRES: u8 = 0u8;
+public const CONTRACT_KIND_ENSURES: u8 = 1u8;
+public const CONTRACT_KIND_ENSURES_CASE: u8 = 2u8;
+
+public const CONTRACT_FACT_EXPRESSION: u8 = 0u8;
+public const CONTRACT_FACT_MEMBERSHIP: u8 = 1u8;
+public const CONTRACT_FACT_PROPOSITION: u8 = 2u8;
+public const CONTRACT_FACT_PROPOSITION_PARAMETER: u8 = 3u8;
+
+public const PROP_BINDER_ARG_TYPE: u8 = 0u8;
+public const PROP_BINDER_ARG_CONST: u8 = 1u8;
+public const PROP_BINDER_ARG_MACHINE: u8 = 2u8;
+
+public const PROP_BINDER_VAL_TYPE: u8 = 0u8;
+public const PROP_BINDER_VAL_GENERIC_BINDER: u8 = 1u8;
+public const PROP_BINDER_VAL_INTEGER: u8 = 2u8;
+public const PROP_BINDER_VAL_MACHINE: u8 = 3u8;
+
+public const CONST_MEANING_EVALUATED: u8 = 0u8;
+public const CONST_MEANING_TARGET_DEPENDENT: u8 = 1u8;
+
+public const SYNC_INVOCATION_PARAMETER: u8 = 0u8;
+public const SYNC_INVOCATION_SERVICE: u8 = 1u8;
+public const SYNC_INVOCATION_PROJECTED_PARAMETER: u8 = 2u8;
+
+public const INVOCATION_STEP_FIELD: u8 = 0u8;
+public const INVOCATION_STEP_FIXED_INDEX: u8 = 1u8;
+public const INVOCATION_STEP_CASE: u8 = 2u8;
+public const INVOCATION_STEP_REFERENT: u8 = 3u8;
+public const INVOCATION_STEP_ELEMENT: u8 = 4u8;
+
+// Operator spelling tags (`values/declarations.rs`).
+public const OPERATOR_ADD: u8 = 0u8;
+public const OPERATOR_SUBTRACT: u8 = 1u8;
+public const OPERATOR_MULTIPLY: u8 = 2u8;
+public const OPERATOR_DIVIDE: u8 = 3u8;
+public const OPERATOR_MODULO: u8 = 4u8;
+public const OPERATOR_EQUAL: u8 = 5u8;
+public const OPERATOR_NOT_EQUAL: u8 = 6u8;
+public const OPERATOR_LESS: u8 = 7u8;
+public const OPERATOR_LESS_EQUAL: u8 = 8u8;
+public const OPERATOR_GREATER: u8 = 9u8;
+public const OPERATOR_GREATER_EQUAL: u8 = 10u8;
+public const OPERATOR_INDEX: u8 = 11u8;
+public const OPERATOR_RANGE: u8 = 12u8;
+public const OPERATOR_BIT_AND: u8 = 13u8;
+public const OPERATOR_BIT_OR: u8 = 14u8;
+public const OPERATOR_BIT_XOR: u8 = 15u8;
+public const OPERATOR_BIT_NOT: u8 = 16u8;
+public const OPERATOR_SHIFT_LEFT: u8 = 17u8;
+public const OPERATOR_SHIFT_RIGHT: u8 = 18u8;
+
+// External policy bindings, foreign locators, and requirements (`values/external_policy.rs`).
+public const EXTERNAL_BINDING_SYSCALL: u8 = 0u8;
+public const EXTERNAL_BINDING_COMPILER_INTRINSIC: u8 = 1u8;
+public const EXTERNAL_BINDING_VTABLE_SLOT: u8 = 2u8;
+public const EXTERNAL_BINDING_VTABLE_FIELD: u8 = 3u8;
+public const EXTERNAL_BINDING_TABLE_FUNCTION: u8 = 4u8;
+public const EXTERNAL_BINDING_NORMALIZED_IMPORT: u8 = 5u8;
+public const EXTERNAL_BINDING_NORMALIZED_SYSCALL: u8 = 6u8;
+
+public const FOREIGN_LOCATOR_PE_BY_NAME: u8 = 0u8;
+public const FOREIGN_LOCATOR_PE_BY_ORDINAL: u8 = 1u8;
+public const FOREIGN_LOCATOR_ELF_VERSIONED: u8 = 2u8;
+public const FOREIGN_LOCATOR_MACHO_DYLIB_SYMBOL: u8 = 3u8;
+public const FOREIGN_LOCATOR_WASM_IMPORT: u8 = 4u8;
+
+public const EXTERNAL_REQ_TRAIT: u8 = 0u8;
+public const EXTERNAL_REQ_OPERATOR: u8 = 1u8;
+public const EXTERNAL_REQ_TOP_LEVEL: u8 = 2u8;
+
+// Callable supply and target context tags (`values/identity.rs`).
+public const CALLABLE_SUPPLY_CHECKED_BODY: u8 = 0u8;
+public const CALLABLE_SUPPLY_REQUIREMENT: u8 = 1u8;
+public const CALLABLE_SUPPLY_BOUNDARY: u8 = 2u8;
+public const CALLABLE_SUPPLY_ADMISSION_CLAIM: u8 = 3u8;
+public const CALLABLE_SUPPLY_EXTERNAL_REALIZATION: u8 = 4u8;
+public const CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT: u8 = 5u8;
+
+public const TARGET_CONTEXT_INDEPENDENT: u8 = 0u8;
+public const TARGET_CONTEXT_MEMBER: u8 = 1u8;
+
+public const APPLIED_RECEIVER_TAG: u8 = 2u8;
+
+// Boundary application and carry policy tags (`values/providers.rs`).
+public const BOUNDARY_APP_EMPTY: u8 = 0u8;
+public const BOUNDARY_APP_EXACT: u8 = 1u8;
+public const BOUNDARY_APP_ARG_TYPE: u8 = 0u8;
+public const BOUNDARY_APP_ARG_CONST: u8 = 1u8;
+
+public const CARRY_SUSPENSION_FORBIDDEN: u8 = 0u8;
+public const CARRY_SUSPENSION_ALLOWED: u8 = 1u8;
+public const CARRY_CPU_ORIGIN: u8 = 0u8;
+public const CARRY_CPU_ANY: u8 = 1u8;
+public const CARRY_HOST_THREAD_ORIGIN: u8 = 0u8;
+public const CARRY_HOST_THREAD_ANY: u8 = 1u8;
+public const CARRY_ADDRESS_STABLE: u8 = 0u8;
+public const CARRY_ADDRESS_MOVABLE: u8 = 1u8;
+
+// Contract expression wire tags (`values/expressions.rs`).
+public const CONTRACT_EXPR_BOOLEAN: u8 = 0u8;
+public const CONTRACT_EXPR_INTEGER: u8 = 1u8;
+public const CONTRACT_EXPR_PARAMETER: u8 = 2u8;
+public const CONTRACT_EXPR_RESULT: u8 = 3u8;
+public const CONTRACT_EXPR_GENERIC_BINDER: u8 = 4u8;
+public const CONTRACT_EXPR_NOMINAL: u8 = 5u8;
+public const CONTRACT_EXPR_DOMAIN_SUBJECT: u8 = 10u8;
+public const CONTRACT_EXPR_BYTE_SEQUENCE: u8 = 12u8;
+public const CONTRACT_EXPR_ARRAY: u8 = 14u8;
+public const CONTRACT_EXPR_CONSTRUCTOR: u8 = 15u8;
+public const CONTRACT_EXPR_INDEXED: u8 = 16u8;
+public const CONTRACT_EXPR_RANGE: u8 = 17u8;
+public const CONTRACT_EXPR_FLOAT: u8 = 19u8;
+public const CONTRACT_EXPR_TYPE_EQUALITY: u8 = 26u8;
+public const CONTRACT_EXPR_LAYOUT_QUERY: u8 = 27u8;
+public const CONTRACT_EXPR_CONSTANT: u8 = 28u8;
+public const CONTRACT_EXPR_CALLBACK_RESULT_RELATION: u8 = 30u8;
+
+public const LAYOUT_QUERY_SIZE: u8 = 0u8;
+public const LAYOUT_QUERY_ALIGNMENT: u8 = 1u8;
+
+public data CarryPolicyRecord [copy] {
+    suspension: u8;
+    cpu: u8;
+    host_thread: u8;
+    address: u8;
+}
+
+public data EvaluatedBindingProducerRecord [copy] {
+    declaration: |enc|::NominalIdentityRecord;
+    has_package: bool;
+    package_digest: [u8; 32];
+    callable_identity_start: u64;
+    callable_identity_length: u64;
+}
+
+public data ForeignLocatorRecord [copy] {
+    locator_kind: u8;
+    part_one_start: u64;
+    part_one_length: u64;
+    part_two_start: u64;
+    part_two_length: u64;
+    part_three_start: u64;
+    part_three_length: u64;
+    pe_ordinal: u16;
+}
+
+public data InvocationPathStepRecord [copy] {
+    step_kind: u8;
+    name_start: u64;
+    name_length: u64;
+    fixed_index: u64;
+}
+
+public data ServiceMembershipStepRecord [copy] {
+    projection_kind: u8;
+    identity_start: u64;
+    identity_length: u64;
+    fixed_index: u64;
+}
+
+public data CallableContractHeader [copy] {
+    contract_kind: u8;
+    has_result_case: bool;
+    result_data: |enc|::NominalIdentityRecord;
+    result_case: |enc|::NominalIdentityRecord;
+    has_binding: bool;
+    binding_start: u64;
+    binding_length: u64;
+}
+
+public machine selected_provider_policy_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-SELECTED-PROVIDER-POLICY\0"
+}
+
+public machine external_supply_policy_magic(
+) -> @[u8]
+    reaches none
+{
+    "OMEGA-EXTERNAL-SUPPLY-POLICY\0"
+}
+
+public machine operator_spelling_name(
+    spelling_tag: u8
+) -> @[u8]
+    reaches none
+{
+    match spelling_tag {
+        0u8 -> "add",
+        1u8 -> "subtract",
+        2u8 -> "multiply",
+        3u8 -> "divide",
+        4u8 -> "modulo",
+        5u8 -> "equal",
+        6u8 -> "not_equal",
+        7u8 -> "less",
+        8u8 -> "less_equal",
+        9u8 -> "greater",
+        10u8 -> "greater_equal",
+        11u8 -> "index",
+        12u8 -> "range",
+        13u8 -> "bit_and",
+        14u8 -> "bit_or",
+        15u8 -> "bit_xor",
+        16u8 -> "bit_not",
+        17u8 -> "shift_left",
+        18u8 -> "shift_right",
+        _ -> ""
+    }
+}
+
+public machine encode_data_properties(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    multiplicity_tag: u8
+) -> u8
+    reaches none
+{
+    match multiplicity_tag > MULTIPLICITY_LINEAR {
+        true -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let mult_status: u8 = |enc|::writer_push_u8(writer, output_buffer, multiplicity_tag);
+            match mult_status != |enc|::ENCODE_STATUS_OK {
+                true -> mult_status,
+                false -> |enc|::writer_push_u8(writer, output_buffer, 0u8)
+            }
+        }
+    }
+}
+
+public machine encode_callable_supply(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    supply_tag: u8
+) -> u8
+    reaches none
+{
+    match supply_tag <= CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT {
+        true -> |enc|::writer_push_u8(writer, output_buffer, supply_tag),
+        false -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_target_context(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    context_kind: u8,
+    target_start: u64,
+    target_length: u64
+) -> u8
+    reaches none
+{
+    match context_kind {
+        0u8 -> |enc|::writer_push_u8(writer, output_buffer, TARGET_CONTEXT_INDEPENDENT),
+        1u8 ->
+            match target_length == 0u64 {
+                true -> {
+                    writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+                    |enc|::ENCODE_STATUS_INVALID_TAG
+                },
+                false -> {
+                    let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, TARGET_CONTEXT_MEMBER);
+                    match tag_status != |enc|::ENCODE_STATUS_OK {
+                        true -> tag_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, target_start, target_length)
+                    }
+                }
+            },
+        _ -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_service_receiver(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    declaration: |enc|::NominalIdentityRecord,
+    has_application: bool,
+    application_start: u64,
+    application_length: u64
+) -> u8
+    reaches none
+{
+    match has_application {
+        false -> |enc|::encode_nominal_identity(writer, output_buffer, text_pool, declaration),
+        true -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, APPLIED_RECEIVER_TAG);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let decl_status: u8 = |enc|::encode_nominal_identity(writer, output_buffer, text_pool, declaration);
+                    match decl_status != |enc|::ENCODE_STATUS_OK {
+                        true -> decl_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, application_start, application_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_carry_policy(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    policy: CarryPolicyRecord
+) -> u8
+    reaches none
+{
+    match policy.suspension > CARRY_SUSPENSION_ALLOWED || policy.cpu > CARRY_CPU_ANY || policy.host_thread > CARRY_HOST_THREAD_ANY || policy.address > CARRY_ADDRESS_MOVABLE {
+        true -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let status_susp: u8 = |enc|::writer_push_u8(writer, output_buffer, policy.suspension);
+            match status_susp != |enc|::ENCODE_STATUS_OK {
+                true -> status_susp,
+                false -> {
+                    let status_cpu: u8 = |enc|::writer_push_u8(writer, output_buffer, policy.cpu);
+                    match status_cpu != |enc|::ENCODE_STATUS_OK {
+                        true -> status_cpu,
+                        false -> {
+                            let status_thread: u8 = |enc|::writer_push_u8(writer, output_buffer, policy.host_thread);
+                            match status_thread != |enc|::ENCODE_STATUS_OK {
+                                true -> status_thread,
+                                false -> |enc|::writer_push_u8(writer, output_buffer, policy.address)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_evaluated_producer(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    producer: EvaluatedBindingProducerRecord
+) -> u8
+    reaches none
+{
+    let decl_status: u8 = |enc|::encode_nominal_identity(writer, output_buffer, text_pool, producer.declaration);
+    match decl_status != |enc|::ENCODE_STATUS_OK {
+        true -> decl_status,
+        false -> {
+            let opt_status: u8 = match producer.has_package {
+                false -> |enc|::writer_push_u8(writer, output_buffer, 0u8),
+                true -> {
+                    let present_status: u8 = |enc|::writer_push_u8(writer, output_buffer, 1u8);
+                    match present_status != |enc|::ENCODE_STATUS_OK {
+                        true -> present_status,
+                        false -> |enc|::writer_push_digest(writer, output_buffer, producer.package_digest)
+                    }
+                }
+            };
+            match opt_status != |enc|::ENCODE_STATUS_OK {
+                true -> opt_status,
+                false ->
+                    |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, producer.callable_identity_start, producer.callable_identity_length)
+            }
+        }
+    }
+}
+
+public machine encode_foreign_locator(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    locator: ForeignLocatorRecord
+) -> u8
+    reaches none
+{
+    match locator.locator_kind {
+        0u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_PE_BY_NAME);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let lib_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_one_start, locator.part_one_length);
+                    match lib_status != |enc|::ENCODE_STATUS_OK {
+                        true -> lib_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_two_start, locator.part_two_length)
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_PE_BY_ORDINAL);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let lib_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_one_start, locator.part_one_length);
+                    match lib_status != |enc|::ENCODE_STATUS_OK {
+                        true -> lib_status,
+                        false -> |enc|::writer_push_u16_le(writer, output_buffer, locator.pe_ordinal)
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_ELF_VERSIONED);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let obj_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_one_start, locator.part_one_length);
+                    match obj_status != |enc|::ENCODE_STATUS_OK {
+                        true -> obj_status,
+                        false -> {
+                            let sym_status: u8 = |enc|::writer_push_framed_pool_span(
+                                writer,
+                                output_buffer,
+                                text_pool,
+                                locator.part_two_start,
+                                locator.part_two_length
+                            );
+                            match sym_status != |enc|::ENCODE_STATUS_OK {
+                                true -> sym_status,
+                                false ->
+                                    |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_three_start, locator.part_three_length)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        3u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_MACHO_DYLIB_SYMBOL);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let name_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_one_start, locator.part_one_length);
+                    match name_status != |enc|::ENCODE_STATUS_OK {
+                        true -> name_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_two_start, locator.part_two_length)
+                    }
+                }
+            }
+        },
+        4u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_WASM_IMPORT);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let mod_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_one_start, locator.part_one_length);
+                    match mod_status != |enc|::ENCODE_STATUS_OK {
+                        true -> mod_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, locator.part_two_start, locator.part_two_length)
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_synchronous_invocation(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    invocation_kind: u8,
+    parameter_position: u32,
+    service_declaration: |enc|::NominalIdentityRecord,
+    service_has_application: bool,
+    service_app_start: u64,
+    service_app_length: u64,
+    projected_steps: @[InvocationPathStepRecord]
+) -> u8
+    reaches none
+{
+    match invocation_kind {
+        0u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, SYNC_INVOCATION_PARAMETER);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> |enc|::writer_push_u32_le(writer, output_buffer, parameter_position)
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, SYNC_INVOCATION_SERVICE);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false ->
+                    encode_service_receiver(
+                        writer,
+                        output_buffer,
+                        text_pool,
+                        service_declaration,
+                        service_has_application,
+                        service_app_start,
+                        service_app_length
+                    )
+            }
+        },
+        2u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, SYNC_INVOCATION_PROJECTED_PARAMETER);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let pos_status: u8 = |enc|::writer_push_u32_le(writer, output_buffer, parameter_position);
+                    match pos_status != |enc|::ENCODE_STATUS_OK {
+                        true -> pos_status,
+                        false -> {
+                            let count_status: u8 = |enc|::writer_push_u64_le(writer, output_buffer, projected_steps.length);
+                            match count_status != |enc|::ENCODE_STATUS_OK {
+                                true -> count_status,
+                                false -> encode_steps_loop(writer, output_buffer, text_pool, projected_steps, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+
+    machine encode_steps_loop(
+        inner_writer: @mutable |enc|::PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_pool: @[u8],
+        steps: @[InvocationPathStepRecord],
+        step_index: u64
+    ) -> u8
+        requires step_index <= steps.length
+        terminates by steps.length - step_index
+        reaches none
+    {
+        match step_index == steps.length {
+            true -> |enc|::ENCODE_STATUS_OK,
+            false -> {
+                let step_item: InvocationPathStepRecord = steps[step_index];
+                let step_status: u8 = match step_item.step_kind {
+                    0u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, INVOCATION_STEP_FIELD);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false -> |enc|::writer_push_framed_pool_span(inner_writer, inner_output, inner_pool, step_item.name_start, step_item.name_length)
+                        }
+                    },
+                    1u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, INVOCATION_STEP_FIXED_INDEX);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false -> |enc|::writer_push_u64_le(inner_writer, inner_output, step_item.fixed_index)
+                        }
+                    },
+                    2u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, INVOCATION_STEP_CASE);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false -> |enc|::writer_push_framed_pool_span(inner_writer, inner_output, inner_pool, step_item.name_start, step_item.name_length)
+                        }
+                    },
+                    3u8 -> |enc|::writer_push_u8(inner_writer, inner_output, INVOCATION_STEP_REFERENT),
+                    4u8 -> |enc|::writer_push_u8(inner_writer, inner_output, INVOCATION_STEP_ELEMENT),
+                    _ -> {
+                        inner_writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+                        |enc|::ENCODE_STATUS_INVALID_TAG
+                    }
+                };
+                match step_status != |enc|::ENCODE_STATUS_OK {
+                    true -> step_status,
+                    false -> encode_steps_loop(inner_writer, inner_output, inner_pool, steps, step_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_callable_contract_header(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    contract: CallableContractHeader
+) -> u8
+    reaches none
+{
+    let kind_status: u8 = match contract.contract_kind == CONTRACT_KIND_REQUIRES && contract.has_result_case {
+        true -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_CONTRACT;
+            |enc|::ENCODE_STATUS_INVALID_CONTRACT
+        },
+        false ->
+            match contract.contract_kind {
+                0u8 -> |enc|::writer_push_u8(writer, output_buffer, CONTRACT_KIND_REQUIRES),
+                1u8 ->
+                    match contract.has_result_case {
+                        false -> |enc|::writer_push_u8(writer, output_buffer, CONTRACT_KIND_ENSURES),
+                        true -> {
+                            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, CONTRACT_KIND_ENSURES_CASE);
+                            match tag_status != |enc|::ENCODE_STATUS_OK {
+                                true -> tag_status,
+                                false -> {
+                                    let data_status: u8 = |enc|::encode_nominal_identity(writer, output_buffer, text_pool, contract.result_data);
+                                    match data_status != |enc|::ENCODE_STATUS_OK {
+                                        true -> data_status,
+                                        false -> |enc|::encode_nominal_identity(writer, output_buffer, text_pool, contract.result_case)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> {
+                    writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+                    |enc|::ENCODE_STATUS_INVALID_TAG
+                }
+            }
+    };
+    match kind_status != |enc|::ENCODE_STATUS_OK {
+        true -> kind_status,
+        false ->
+            match contract.has_binding {
+                false -> |enc|::writer_push_u8(writer, output_buffer, 0u8),
+                true -> {
+                    let present_status: u8 = |enc|::writer_push_u8(writer, output_buffer, 1u8);
+                    match present_status != |enc|::ENCODE_STATUS_OK {
+                        true -> present_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, contract.binding_start, contract.binding_length)
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_service_domain_membership(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    subject_tag: u8,
+    subject_input_index: u32,
+    projections: @[ServiceMembershipStepRecord],
+    domain_start: u64,
+    domain_length: u64
+) -> u8
+    reaches none
+{
+    let has_subject_prefix: bool = subject_tag == MEMBERSHIP_SUBJECT_INPUT || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_INPUT;
+    let valid_subject: bool = has_subject_prefix || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_RESULT;
+    match valid_subject {
+        false -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        },
+        true -> {
+            let prefix_count: u64 = match has_subject_prefix {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match projections.length <= 18446744073709551614u64 {
+                false -> {
+                    writer.status = |enc|::ENCODE_STATUS_BUFFER_FULL;
+                    |enc|::ENCODE_STATUS_BUFFER_FULL
+                },
+                true -> {
+                    let count_status: u8 = |enc|::writer_push_u64_le(writer, output_buffer, projections.length + prefix_count);
+                    match count_status != |enc|::ENCODE_STATUS_OK {
+                        true -> count_status,
+                        false -> {
+                            let prefix_status: u8 = match has_subject_prefix {
+                                false -> |enc|::ENCODE_STATUS_OK,
+                                true -> {
+                                    let sub_tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, subject_tag);
+                                    match sub_tag_status != |enc|::ENCODE_STATUS_OK {
+                                        true -> sub_tag_status,
+                                        false -> |enc|::writer_push_u32_le(writer, output_buffer, subject_input_index)
+                                    }
+                                }
+                            };
+                            match prefix_status != |enc|::ENCODE_STATUS_OK {
+                                true -> prefix_status,
+                                false -> {
+                                    let path_status: u8 = encode_projections_loop(writer, output_buffer, text_pool, projections, 0u64);
+                                    match path_status != |enc|::ENCODE_STATUS_OK {
+                                        true -> path_status,
+                                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, domain_start, domain_length)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_projections_loop(
+        inner_writer: @mutable |enc|::PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_pool: @[u8],
+        inner_steps: @[ServiceMembershipStepRecord],
+        step_index: u64
+    ) -> u8
+        requires step_index <= inner_steps.length
+        terminates by inner_steps.length - step_index
+        reaches none
+    {
+        match step_index == inner_steps.length {
+            true -> |enc|::ENCODE_STATUS_OK,
+            false -> {
+                let step_item: ServiceMembershipStepRecord = inner_steps[step_index];
+                let step_status: u8 = match step_item.projection_kind {
+                    0u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, MEMBERSHIP_PROJ_FIELD);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false ->
+                                |enc|::writer_push_framed_pool_span(inner_writer, inner_output, inner_pool, step_item.identity_start, step_item.identity_length)
+                        }
+                    },
+                    1u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, MEMBERSHIP_PROJ_CASE);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false ->
+                                |enc|::writer_push_framed_pool_span(inner_writer, inner_output, inner_pool, step_item.identity_start, step_item.identity_length)
+                        }
+                    },
+                    2u8 -> {
+                        let tag_status: u8 = |enc|::writer_push_u8(inner_writer, inner_output, MEMBERSHIP_PROJ_FIXED_INDEX);
+                        match tag_status != |enc|::ENCODE_STATUS_OK {
+                            true -> tag_status,
+                            false -> |enc|::writer_push_u64_le(inner_writer, inner_output, step_item.fixed_index)
+                        }
+                    },
+                    _ -> {
+                        inner_writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+                        |enc|::ENCODE_STATUS_INVALID_TAG
+                    }
+                };
+                match step_status != |enc|::ENCODE_STATUS_OK {
+                    true -> step_status,
+                    false -> encode_projections_loop(inner_writer, inner_output, inner_pool, inner_steps, step_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_table_field_storage(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    storage_kind: u8,
+    first_start: u64,
+    first_length: u64,
+    second_start: u64,
+    second_length: u64
+) -> u8
+    reaches none
+{
+    match storage_kind {
+        0u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, TABLE_STORAGE_CHECKED);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let app_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, first_start, first_length);
+                    match app_status != |enc|::ENCODE_STATUS_OK {
+                        true -> app_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, second_start, second_length)
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, TABLE_STORAGE_UNAVAILABLE);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, first_start, first_length)
+            }
+        },
+        _ -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}
+
+public machine encode_conformance_const_argument(
+    writer: @mutable |enc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    argument_kind: u8,
+    parameter_carrier_start: u64,
+    parameter_carrier_length: u64,
+    second_text_start: u64,
+    second_text_length: u64,
+    third_text_start: u64,
+    third_text_length: u64,
+    binder_identity: |enc|::NominalIdentityRecord
+) -> u8
+    reaches none
+{
+    match argument_kind {
+        0u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, CONFORMANCE_CONST_EVALUATED);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let param_status: u8 = |enc|::writer_push_framed_pool_span(
+                        writer,
+                        output_buffer,
+                        text_pool,
+                        parameter_carrier_start,
+                        parameter_carrier_length
+                    );
+                    match param_status != |enc|::ENCODE_STATUS_OK {
+                        true -> param_status,
+                        false -> {
+                            let decl_status: u8 = |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, second_text_start, second_text_length);
+                            match decl_status != |enc|::ENCODE_STATUS_OK {
+                                true -> decl_status,
+                                false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, third_text_start, third_text_length)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, CONFORMANCE_CONST_CALLER_BINDER);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let param_status: u8 = |enc|::writer_push_framed_pool_span(
+                        writer,
+                        output_buffer,
+                        text_pool,
+                        parameter_carrier_start,
+                        parameter_carrier_length
+                    );
+                    match param_status != |enc|::ENCODE_STATUS_OK {
+                        true -> param_status,
+                        false -> {
+                            let binder_status: u8 = |enc|::encode_nominal_identity(writer, output_buffer, text_pool, binder_identity);
+                            match binder_status != |enc|::ENCODE_STATUS_OK {
+                                true -> binder_status,
+                                false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, second_text_start, second_text_length)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, CONFORMANCE_CONST_CALLER_EXPRESSION);
+            match tag_status != |enc|::ENCODE_STATUS_OK {
+                true -> tag_status,
+                false -> {
+                    let param_status: u8 = |enc|::writer_push_framed_pool_span(
+                        writer,
+                        output_buffer,
+                        text_pool,
+                        parameter_carrier_start,
+                        parameter_carrier_length
+                    );
+                    match param_status != |enc|::ENCODE_STATUS_OK {
+                        true -> param_status,
+                        false -> |enc|::writer_push_framed_pool_span(writer, output_buffer, text_pool, second_text_start, second_text_length)
+                    }
+                }
+            }
+        },
+        _ -> {
+            writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
+            |enc|::ENCODE_STATUS_INVALID_TAG
+        }
+    }
+}

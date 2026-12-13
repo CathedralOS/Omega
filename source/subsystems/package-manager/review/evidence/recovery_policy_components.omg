@@ -1,0 +1,810 @@
+// Bounded binary recovery for policy component envelopes and component payloads:
+// baseline, conformance, external supply, public API, representation, and
+// selected providers (authority, bindings, service, signature).
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/recovery/policy/components/*` 1:1.
+
+use recovery_reader_and_intrinsics.omg as reader;
+use encode_callable_and_calling.omg as enc;
+use encode_public_providers_and_values.omg as epv;
+use recovery_calling_and_clauses.omg as rcc;
+
+// Component envelope identifiers matching `encoding/mod.rs`.
+public const COMPONENT_BASELINE: u8 = 0u8;
+public const COMPONENT_EXTERNAL_SUPPLY: u8 = 1u8;
+public const COMPONENT_CALLING: u8 = 2u8;
+public const COMPONENT_REPRESENTATION: u8 = 3u8;
+public const COMPONENT_SELECTED_PROVIDERS: u8 = 4u8;
+public const COMPONENT_TERMINAL_PERMISSIONS: u8 = 5u8;
+public const COMPONENT_CALLABLE: u8 = 6u8;
+
+public data DecodedConformanceConstArgument [copy] {
+    status: u8;
+    argument_kind: u8;
+    parameter_carrier_start: u64;
+    parameter_carrier_length: u64;
+    second_text_start: u64;
+    second_text_length: u64;
+    third_text_start: u64;
+    third_text_length: u64;
+    binder_identity: |enc|::NominalIdentityRecord;
+}
+
+public data DecodedOpaqueRepresentationHeader [copy] {
+    status: u8;
+    header: |enc|::OpaqueRepresentationHeader;
+}
+
+public data DecodedForeignLocator [copy] {
+    status: u8;
+    locator: |epv|::ForeignLocatorRecord;
+}
+
+public data DecodedTableFieldStorage [copy] {
+    status: u8;
+    storage_kind: u8;
+    first_start: u64;
+    first_length: u64;
+    second_start: u64;
+    second_length: u64;
+}
+
+public data DecodedProviderBindingSummary [copy] {
+    status: u8;
+    binding_kind: u8;
+    numeric_argument: i64;
+    has_optional_payload: bool;
+    primary_text_start: u64;
+    primary_text_length: u64;
+    secondary_text_start: u64;
+    secondary_text_length: u64;
+    table_declaration: |enc|::NominalIdentityRecord;
+    table_storage: DecodedTableFieldStorage;
+    locator: |epv|::ForeignLocatorRecord;
+    producer: |epv|::EvaluatedBindingProducerRecord;
+    machine_package_digest: [u8; 32];
+}
+
+public data DecodedServiceProgressRoute [copy] {
+    status: u8;
+    route: |enc|::EstablishmentRouteRecord;
+}
+
+public data DecodedCarryPolicy [copy] {
+    status: u8;
+    policy: |epv|::CarryPolicyRecord;
+}
+
+public data DecodedProviderGrantSelector [copy] {
+    status: u8;
+    selector_kind: u8;
+    has_application: bool;
+    application_start: u64;
+    application_length: u64;
+}
+
+public machine component_envelope_magic(
+    component_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match component_kind {
+        0u8 -> "OMEGA-PACKAGE-POLICY\0",
+        1u8 -> "OMEGA-EXTERNAL-SUPPLY-POLICY\0",
+        2u8 -> "OMEGA-CALLING-POLICY\0",
+        3u8 -> "OMEGA-REPRESENTATION-POLICY\0",
+        4u8 -> "OMEGA-SELECTED-PROVIDER-POLICY\0",
+        5u8 -> "OMEGA-TERMINAL-PERMISSION-POLICY\0",
+        6u8 -> "OMEGA-CALLABLE-POLICY\0",
+        _ -> ""
+    }
+}
+
+public machine recover_component_envelope_header(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8],
+    component_kind: u8
+) -> u8
+    reaches none
+{
+    match component_kind > COMPONENT_CALLABLE {
+        true -> |reader|::REC_ERR_INVALID_TAG,
+        false -> {
+            let magic_status: u8 = |reader|::reader_literal(recovery_reader, input_bytes, component_envelope_magic(component_kind));
+            match magic_status != |reader|::REC_OK {
+                true -> magic_status,
+                false -> {
+                    let version_result: |reader|::ReadU16Result = |reader|::reader_u16(recovery_reader, input_bytes);
+                    match version_result.status != |reader|::REC_OK {
+                        true -> version_result.status,
+                        false ->
+                            match version_result.value == |enc|::POLICY_ENVELOPE_VERSION {
+                                true -> |reader|::REC_OK,
+                                false -> |reader|::REC_ERR_UNSUPPORTED_VERSION
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- `components/conformance.rs` ---
+
+public machine recover_conformance_const_argument(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedConformanceConstArgument
+    reaches none
+{
+    mutable empty_digest: [u8; 32];
+    let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
+        owner_digest: empty_digest,
+        path_start: 0u64,
+        path_length: 0u64
+    };
+    let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match tag_result.status != |reader|::REC_OK {
+        true ->
+            DecodedConformanceConstArgument {
+                status: tag_result.status,
+                argument_kind: 0u8,
+                parameter_carrier_start: 0u64,
+                parameter_carrier_length: 0u64,
+                second_text_start: 0u64,
+                second_text_length: 0u64,
+                third_text_start: 0u64,
+                third_text_length: 0u64,
+                binder_identity: empty_nominal
+            },
+        false ->
+            match tag_result.value {
+                0u8 -> {
+                    let param_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                    match param_span.status != |reader|::REC_OK {
+                        true ->
+                            DecodedConformanceConstArgument {
+                                status: param_span.status,
+                                argument_kind: 0u8,
+                                parameter_carrier_start: 0u64,
+                                parameter_carrier_length: 0u64,
+                                second_text_start: 0u64,
+                                second_text_length: 0u64,
+                                third_text_start: 0u64,
+                                third_text_length: 0u64,
+                                binder_identity: empty_nominal
+                            },
+                        false -> {
+                            let decl_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                            match decl_span.status != |reader|::REC_OK {
+                                true ->
+                                    DecodedConformanceConstArgument {
+                                        status: decl_span.status,
+                                        argument_kind: 0u8,
+                                        parameter_carrier_start: 0u64,
+                                        parameter_carrier_length: 0u64,
+                                        second_text_start: 0u64,
+                                        second_text_length: 0u64,
+                                        third_text_start: 0u64,
+                                        third_text_length: 0u64,
+                                        binder_identity: empty_nominal
+                                    },
+                                false -> {
+                                    let val_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                                    DecodedConformanceConstArgument {
+                                        status: val_span.status,
+                                        argument_kind: |epv|::CONFORMANCE_CONST_EVALUATED,
+                                        parameter_carrier_start: param_span.start,
+                                        parameter_carrier_length: param_span.len,
+                                        second_text_start: decl_span.start,
+                                        second_text_length: decl_span.len,
+                                        third_text_start: val_span.start,
+                                        third_text_length: val_span.len,
+                                        binder_identity: empty_nominal
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                1u8 -> {
+                    let param_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                    match param_span.status != |reader|::REC_OK {
+                        true ->
+                            DecodedConformanceConstArgument {
+                                status: param_span.status,
+                                argument_kind: 1u8,
+                                parameter_carrier_start: 0u64,
+                                parameter_carrier_length: 0u64,
+                                second_text_start: 0u64,
+                                second_text_length: 0u64,
+                                third_text_start: 0u64,
+                                third_text_length: 0u64,
+                                binder_identity: empty_nominal
+                            },
+                        false -> {
+                            let binder_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
+                            match binder_decoded.status != |reader|::REC_OK {
+                                true ->
+                                    DecodedConformanceConstArgument {
+                                        status: binder_decoded.status,
+                                        argument_kind: 1u8,
+                                        parameter_carrier_start: 0u64,
+                                        parameter_carrier_length: 0u64,
+                                        second_text_start: 0u64,
+                                        second_text_length: 0u64,
+                                        third_text_start: 0u64,
+                                        third_text_length: 0u64,
+                                        binder_identity: empty_nominal
+                                    },
+                                false -> {
+                                    let carrier_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                                    DecodedConformanceConstArgument {
+                                        status: carrier_span.status,
+                                        argument_kind: |epv|::CONFORMANCE_CONST_CALLER_BINDER,
+                                        parameter_carrier_start: param_span.start,
+                                        parameter_carrier_length: param_span.len,
+                                        second_text_start: carrier_span.start,
+                                        second_text_length: carrier_span.len,
+                                        third_text_start: 0u64,
+                                        third_text_length: 0u64,
+                                        binder_identity: binder_decoded.identity
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let param_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                    match param_span.status != |reader|::REC_OK {
+                        true ->
+                            DecodedConformanceConstArgument {
+                                status: param_span.status,
+                                argument_kind: 2u8,
+                                parameter_carrier_start: 0u64,
+                                parameter_carrier_length: 0u64,
+                                second_text_start: 0u64,
+                                second_text_length: 0u64,
+                                third_text_start: 0u64,
+                                third_text_length: 0u64,
+                                binder_identity: empty_nominal
+                            },
+                        false -> {
+                            let expr_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                            DecodedConformanceConstArgument {
+                                status: expr_span.status,
+                                argument_kind: |epv|::CONFORMANCE_CONST_CALLER_EXPRESSION,
+                                parameter_carrier_start: param_span.start,
+                                parameter_carrier_length: param_span.len,
+                                second_text_start: expr_span.start,
+                                second_text_length: expr_span.len,
+                                third_text_start: 0u64,
+                                third_text_length: 0u64,
+                                binder_identity: empty_nominal
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    DecodedConformanceConstArgument {
+                        status: |reader|::REC_ERR_INVALID_TAG,
+                        argument_kind: 0u8,
+                        parameter_carrier_start: 0u64,
+                        parameter_carrier_length: 0u64,
+                        second_text_start: 0u64,
+                        second_text_length: 0u64,
+                        third_text_start: 0u64,
+                        third_text_length: 0u64,
+                        binder_identity: empty_nominal
+                    }
+            }
+    }
+}
+
+// --- `components/representation.rs` ---
+
+public machine recover_opaque_representation_header(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedOpaqueRepresentationHeader
+    reaches none
+{
+    mutable empty_digest: [u8; 32];
+    let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
+        owner_digest: empty_digest,
+        path_start: 0u64,
+        path_length: 0u64
+    };
+    let empty_header: |enc|::OpaqueRepresentationHeader = |enc|::OpaqueRepresentationHeader {
+        opaque: empty_nominal,
+        carrier: empty_nominal,
+        selection_owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
+        selection_owner_digest: empty_digest,
+        origin_tag: 0u8,
+        lifecycle_tag: 0u8,
+        copy_disposition_tag: 0u8
+    };
+    let opaque_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
+    match opaque_decoded.status != |reader|::REC_OK {
+        true -> DecodedOpaqueRepresentationHeader { status: opaque_decoded.status, header: empty_header },
+        false -> {
+            let carrier_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
+            match carrier_decoded.status != |reader|::REC_OK {
+                true -> DecodedOpaqueRepresentationHeader { status: carrier_decoded.status, header: empty_header },
+                false -> {
+                    let owner_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_owner(recovery_reader, input_bytes);
+                    match owner_decoded.status != |reader|::REC_OK {
+                        true -> DecodedOpaqueRepresentationHeader { status: owner_decoded.status, header: empty_header },
+                        false -> {
+                            let origin_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                            match origin_res.status != |reader|::REC_OK {
+                                true -> DecodedOpaqueRepresentationHeader { status: origin_res.status, header: empty_header },
+                                false ->
+                                    match origin_res.value != |enc|::OPAQUE_ORIGIN_NAMED_CONFORMANCE {
+                                        true -> DecodedOpaqueRepresentationHeader { status: |reader|::REC_ERR_INVALID_TAG, header: empty_header },
+                                        false -> {
+                                            let lifecycle_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                                            match lifecycle_res.status != |reader|::REC_OK {
+                                                true -> DecodedOpaqueRepresentationHeader { status: lifecycle_res.status, header: empty_header },
+                                                false ->
+                                                    match lifecycle_res.value != |enc|::OPAQUE_LIFECYCLE_INERT {
+                                                        true ->
+                                                            DecodedOpaqueRepresentationHeader { status: |reader|::REC_ERR_INVALID_TAG, header: empty_header },
+                                                        false -> {
+                                                            let copy_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                                                            match copy_res.status != |reader|::REC_OK {
+                                                                true -> DecodedOpaqueRepresentationHeader { status: copy_res.status, header: empty_header },
+                                                                false ->
+                                                                    match copy_res.value > |enc|::OPAQUE_COPY_CHECKED_SEMANTIC {
+                                                                        true ->
+                                                                            DecodedOpaqueRepresentationHeader {
+                                                                                status: |reader|::REC_ERR_INVALID_TAG,
+                                                                                header: empty_header
+                                                                            },
+                                                                        false ->
+                                                                            DecodedOpaqueRepresentationHeader {
+                                                                                status: |reader|::REC_OK,
+                                                                                header: |enc|::OpaqueRepresentationHeader {
+                                                                                    opaque: opaque_decoded.identity,
+                                                                                    carrier: carrier_decoded.identity,
+                                                                                    selection_owner_kind: owner_decoded.identity.owner_kind,
+                                                                                    selection_owner_digest: owner_decoded.identity.owner_digest,
+                                                                                    origin_tag: origin_res.value,
+                                                                                    lifecycle_tag: lifecycle_res.value,
+                                                                                    copy_disposition_tag: copy_res.value
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- `components/external.rs` & `components/selected_providers/bindings.rs` ---
+
+public machine recover_foreign_locator(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedForeignLocator
+    reaches none
+{
+    let empty_locator: |epv|::ForeignLocatorRecord = |epv|::ForeignLocatorRecord {
+        locator_kind: 0u8,
+        part_one_start: 0u64,
+        part_one_length: 0u64,
+        part_two_start: 0u64,
+        part_two_length: 0u64,
+        part_three_start: 0u64,
+        part_three_length: 0u64,
+        pe_ordinal: 0u16
+    };
+    let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match tag_result.status != |reader|::REC_OK {
+        true -> DecodedForeignLocator { status: tag_result.status, locator: empty_locator },
+        false ->
+            match tag_result.value {
+                0u8 -> {
+                    let lib_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                    match lib_span.status != |reader|::REC_OK {
+                        true -> DecodedForeignLocator { status: lib_span.status, locator: empty_locator },
+                        false -> {
+                            let exp_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                            DecodedForeignLocator {
+                                status: exp_span.status,
+                                locator: |epv|::ForeignLocatorRecord {
+                                    locator_kind: |epv|::FOREIGN_LOCATOR_PE_BY_NAME,
+                                    part_one_start: lib_span.start,
+                                    part_one_length: lib_span.len,
+                                    part_two_start: exp_span.start,
+                                    part_two_length: exp_span.len,
+                                    part_three_start: 0u64,
+                                    part_three_length: 0u64,
+                                    pe_ordinal: 0u16
+                                }
+                            }
+                        }
+                    }
+                },
+                1u8 -> {
+                    let lib_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                    match lib_span.status != |reader|::REC_OK {
+                        true -> DecodedForeignLocator { status: lib_span.status, locator: empty_locator },
+                        false -> {
+                            let ord_res: |reader|::ReadU16Result = |reader|::reader_u16(recovery_reader, input_bytes);
+                            DecodedForeignLocator {
+                                status: ord_res.status,
+                                locator: |epv|::ForeignLocatorRecord {
+                                    locator_kind: |epv|::FOREIGN_LOCATOR_PE_BY_ORDINAL,
+                                    part_one_start: lib_span.start,
+                                    part_one_length: lib_span.len,
+                                    part_two_start: 0u64,
+                                    part_two_length: 0u64,
+                                    part_three_start: 0u64,
+                                    part_three_length: 0u64,
+                                    pe_ordinal: ord_res.value
+                                }
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let obj_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                    match obj_span.status != |reader|::REC_OK {
+                        true -> DecodedForeignLocator { status: obj_span.status, locator: empty_locator },
+                        false -> {
+                            let sym_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                            match sym_span.status != |reader|::REC_OK {
+                                true -> DecodedForeignLocator { status: sym_span.status, locator: empty_locator },
+                                false -> {
+                                    let ver_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                                    DecodedForeignLocator {
+                                        status: ver_span.status,
+                                        locator: |epv|::ForeignLocatorRecord {
+                                            locator_kind: |epv|::FOREIGN_LOCATOR_ELF_VERSIONED,
+                                            part_one_start: obj_span.start,
+                                            part_one_length: obj_span.len,
+                                            part_two_start: sym_span.start,
+                                            part_two_length: sym_span.len,
+                                            part_three_start: ver_span.start,
+                                            part_three_length: ver_span.len,
+                                            pe_ordinal: 0u16
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                3u8 -> {
+                    let name_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                    match name_span.status != |reader|::REC_OK {
+                        true -> DecodedForeignLocator { status: name_span.status, locator: empty_locator },
+                        false -> {
+                            let sym_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                            DecodedForeignLocator {
+                                status: sym_span.status,
+                                locator: |epv|::ForeignLocatorRecord {
+                                    locator_kind: |epv|::FOREIGN_LOCATOR_MACHO_DYLIB_SYMBOL,
+                                    part_one_start: name_span.start,
+                                    part_one_length: name_span.len,
+                                    part_two_start: sym_span.start,
+                                    part_two_length: sym_span.len,
+                                    part_three_start: 0u64,
+                                    part_three_length: 0u64,
+                                    pe_ordinal: 0u16
+                                }
+                            }
+                        }
+                    }
+                },
+                4u8 -> {
+                    let mod_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                    match mod_span.status != |reader|::REC_OK {
+                        true -> DecodedForeignLocator { status: mod_span.status, locator: empty_locator },
+                        false -> {
+                            let sym_span: |reader|::ReadSpanResult = |reader|::reader_bytes(recovery_reader, input_bytes);
+                            DecodedForeignLocator {
+                                status: sym_span.status,
+                                locator: |epv|::ForeignLocatorRecord {
+                                    locator_kind: |epv|::FOREIGN_LOCATOR_WASM_IMPORT,
+                                    part_one_start: mod_span.start,
+                                    part_one_length: mod_span.len,
+                                    part_two_start: sym_span.start,
+                                    part_two_length: sym_span.len,
+                                    part_three_start: 0u64,
+                                    part_three_length: 0u64,
+                                    pe_ordinal: 0u16
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> DecodedForeignLocator {
+                        status: |reader|::REC_ERR_INVALID_TAG,
+                        locator: empty_locator
+                    }
+            }
+    }
+}
+
+public machine recover_table_field_storage(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedTableFieldStorage
+    reaches none
+{
+    let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match tag_result.status != |reader|::REC_OK {
+        true ->
+            DecodedTableFieldStorage {
+                status: tag_result.status,
+                storage_kind: 0u8,
+                first_start: 0u64,
+                first_length: 0u64,
+                second_start: 0u64,
+                second_length: 0u64
+            },
+        false ->
+            match tag_result.value {
+                0u8 -> {
+                    let app_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                    match app_span.status != |reader|::REC_OK {
+                        true ->
+                            DecodedTableFieldStorage {
+                                status: app_span.status,
+                                storage_kind: 0u8,
+                                first_start: 0u64,
+                                first_length: 0u64,
+                                second_start: 0u64,
+                                second_length: 0u64
+                            },
+                        false -> {
+                            let field_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                            DecodedTableFieldStorage {
+                                status: field_span.status,
+                                storage_kind: |epv|::TABLE_STORAGE_CHECKED,
+                                first_start: app_span.start,
+                                first_length: app_span.len,
+                                second_start: field_span.start,
+                                second_length: field_span.len
+                            }
+                        }
+                    }
+                },
+                1u8 -> {
+                    let reason_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                    DecodedTableFieldStorage {
+                        status: reason_span.status,
+                        storage_kind: |epv|::TABLE_STORAGE_UNAVAILABLE,
+                        first_start: reason_span.start,
+                        first_length: reason_span.len,
+                        second_start: 0u64,
+                        second_length: 0u64
+                    }
+                },
+                _ ->
+                    DecodedTableFieldStorage {
+                        status: |reader|::REC_ERR_INVALID_TAG,
+                        storage_kind: 0u8,
+                        first_start: 0u64,
+                        first_length: 0u64,
+                        second_start: 0u64,
+                        second_length: 0u64
+                    }
+            }
+    }
+}
+
+public machine recover_carry_policy(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedCarryPolicy
+    reaches none
+{
+    let empty_policy: |epv|::CarryPolicyRecord = |epv|::CarryPolicyRecord { suspension: 0u8, cpu: 0u8, host_thread: 0u8, address: 0u8 };
+    let susp_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match susp_res.status != |reader|::REC_OK || susp_res.value > |epv|::CARRY_SUSPENSION_ALLOWED {
+        true ->
+            DecodedCarryPolicy {
+                status: match susp_res.status != |reader|::REC_OK {
+                    true -> susp_res.status,
+                    false -> |reader|::REC_ERR_INVALID_TAG
+                },
+                policy: empty_policy
+            },
+        false -> {
+            let cpu_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+            match cpu_res.status != |reader|::REC_OK || cpu_res.value > |epv|::CARRY_CPU_ANY {
+                true ->
+                    DecodedCarryPolicy {
+                        status: match cpu_res.status != |reader|::REC_OK {
+                            true -> cpu_res.status,
+                            false -> |reader|::REC_ERR_INVALID_TAG
+                        },
+                        policy: empty_policy
+                    },
+                false -> {
+                    let thread_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                    match thread_res.status != |reader|::REC_OK || thread_res.value > |epv|::CARRY_HOST_THREAD_ANY {
+                        true ->
+                            DecodedCarryPolicy {
+                                status: match thread_res.status != |reader|::REC_OK {
+                                    true -> thread_res.status,
+                                    false -> |reader|::REC_ERR_INVALID_TAG
+                                },
+                                policy: empty_policy
+                            },
+                        false -> {
+                            let addr_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                            match addr_res.status != |reader|::REC_OK || addr_res.value > |epv|::CARRY_ADDRESS_MOVABLE {
+                                true ->
+                                    DecodedCarryPolicy {
+                                        status: match addr_res.status != |reader|::REC_OK {
+                                            true -> addr_res.status,
+                                            false -> |reader|::REC_ERR_INVALID_TAG
+                                        },
+                                        policy: empty_policy
+                                    },
+                                false ->
+                                    DecodedCarryPolicy {
+                                        status: |reader|::REC_OK,
+                                        policy: |epv|::CarryPolicyRecord {
+                                            suspension: susp_res.value,
+                                            cpu: cpu_res.value,
+                                            host_thread: thread_res.value,
+                                            address: addr_res.value
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine recover_service_progress_route(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedServiceProgressRoute
+    reaches none
+{
+    mutable empty_digest: [u8; 32];
+    let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
+        owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
+        owner_digest: empty_digest,
+        path_start: 0u64,
+        path_length: 0u64
+    };
+    let empty_route: |enc|::EstablishmentRouteRecord = |enc|::EstablishmentRouteRecord {
+        route_kind: 0u8,
+        requirement_owner: empty_nominal,
+        requirement: empty_nominal
+    };
+    let kind_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match kind_res.status != |reader|::REC_OK {
+        true -> DecodedServiceProgressRoute { status: kind_res.status, route: empty_route },
+        false ->
+            match kind_res.value > |enc|::PROGRESS_ROUTE_BOUNDARY_REQUIREMENT {
+                true -> DecodedServiceProgressRoute { status: |reader|::REC_ERR_INVALID_TAG, route: empty_route },
+                false -> {
+                    let owner_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
+                    match owner_decoded.status != |reader|::REC_OK {
+                        true -> DecodedServiceProgressRoute { status: owner_decoded.status, route: empty_route },
+                        false -> {
+                            let req_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
+                            DecodedServiceProgressRoute {
+                                status: req_decoded.status,
+                                route: |enc|::EstablishmentRouteRecord {
+                                    route_kind: kind_res.value,
+                                    requirement_owner: owner_decoded.identity,
+                                    requirement: req_decoded.identity
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine recover_provider_grant_selector(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedProviderGrantSelector
+    reaches none
+{
+    let tag_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+    match tag_res.status != |reader|::REC_OK {
+        true ->
+            DecodedProviderGrantSelector {
+                status: tag_res.status,
+                selector_kind: 0u8,
+                has_application: false,
+                application_start: 0u64,
+                application_length: 0u64
+            },
+        false ->
+            match tag_res.value {
+                0u8 ->
+                    DecodedProviderGrantSelector {
+                        status: |reader|::REC_OK,
+                        selector_kind: |epv|::GRANT_SELECTOR_PLAN_NAME,
+                        has_application: false,
+                        application_start: 0u64,
+                        application_length: 0u64
+                    },
+                1u8 ->
+                    DecodedProviderGrantSelector {
+                        status: |reader|::REC_OK,
+                        selector_kind: |epv|::GRANT_SELECTOR_PROVIDER_SLOT,
+                        has_application: false,
+                        application_start: 0u64,
+                        application_length: 0u64
+                    },
+                2u8 -> {
+                    let opt_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                    match opt_res.status != |reader|::REC_OK {
+                        true ->
+                            DecodedProviderGrantSelector {
+                                status: opt_res.status,
+                                selector_kind: |epv|::GRANT_SELECTOR_PROVIDER_APPLICATION,
+                                has_application: false,
+                                application_start: 0u64,
+                                application_length: 0u64
+                            },
+                        false ->
+                            match opt_res.value {
+                                0u8 ->
+                                    DecodedProviderGrantSelector {
+                                        status: |reader|::REC_OK,
+                                        selector_kind: |epv|::GRANT_SELECTOR_PROVIDER_APPLICATION,
+                                        has_application: false,
+                                        application_start: 0u64,
+                                        application_length: 0u64
+                                    },
+                                1u8 -> {
+                                    let app_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                                    DecodedProviderGrantSelector {
+                                        status: app_span.status,
+                                        selector_kind: |epv|::GRANT_SELECTOR_PROVIDER_APPLICATION,
+                                        has_application: true,
+                                        application_start: app_span.start,
+                                        application_length: app_span.len
+                                    }
+                                },
+                                _ ->
+                                    DecodedProviderGrantSelector {
+                                        status: |reader|::REC_ERR_INVALID_TAG,
+                                        selector_kind: |epv|::GRANT_SELECTOR_PROVIDER_APPLICATION,
+                                        has_application: false,
+                                        application_start: 0u64,
+                                        application_length: 0u64
+                                    }
+                            }
+                    }
+                },
+                _ ->
+                    DecodedProviderGrantSelector {
+                        status: |reader|::REC_ERR_INVALID_TAG,
+                        selector_kind: 0u8,
+                        has_application: false,
+                        application_start: 0u64,
+                        application_length: 0u64
+                    }
+            }
+    }
+}
