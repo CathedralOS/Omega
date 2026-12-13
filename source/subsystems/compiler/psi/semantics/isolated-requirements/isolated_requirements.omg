@@ -104,11 +104,6 @@ public data InlineFieldRow [copy] {
     is_numeric_or_owned_bytes: bool;
 }
 
-data LookupIdx [copy] {
-    found: bool;
-    index: u64;
-}
-
 machine inline_prefix_len_loop(
     segs: @[PathSeg],
     start: u64,
@@ -532,8 +527,7 @@ machine propagate_exposure_dfs(
     terminates by 1000001u64 * unvisited + pending_len
 {
     match pending_len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let top: u64 = pending_len - 1u64;
             let pos: u64 = pending[top];
@@ -544,16 +538,14 @@ machine propagate_exposure_dfs(
                         true -> propagate_exposure_dfs(steps, edges, exposed, pending, top, unvisited),
                         false ->
                             match unvisited > 0u64 {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     exposed[pos] = true;
                                     let next_len: u64 = push_all_edges_loop(edges, steps[pos].edges_start, steps[pos].edges_len, exposed, pending, top, 0u64);
                                     let next_u: u64 = unvisited - 1u64;
                                     match next_len <= pending.length && 1000001u64 * next_u + next_len < 1000001u64 * unvisited + pending_len {
                                         true -> propagate_exposure_dfs(steps, edges, exposed, pending, next_len, next_u),
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                                 }
                             }
@@ -600,8 +592,7 @@ machine clear_bools_loop(
     terminates by buf.length - idx
 {
     match idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = false;
             clear_bools_loop(buf, idx + 1u64)
@@ -636,147 +627,133 @@ public machine compute_isolated_requirement_sites(
     }
 }
 
-machine find_inline_type_loop(
+// Declaration handles are one-based. Zero denotes a missing identity.
+machine inline_type_handle(
     types: @[InlineTypeRow],
-    target: u64,
-    idx: u64
-) -> LookupIdx
-    requires idx <= types.length
-    terminates by types.length - idx
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= types.length
+    terminates by types.length - index
 {
-    match idx < types.length {
-        false -> LookupIdx { found: false, index: 0u64 },
-        true ->
-            match types[idx].id == target {
-                true -> LookupIdx { found: true, index: idx },
-                false -> find_inline_type_loop(types, target, idx + 1u64)
-            }
+    match {
+        index == types.length -> 0u64,
+        types[index].id == identity -> index + 1u64,
+        _ -> inline_type_handle(types, identity, index + 1u64)
     }
 }
 
-data InlineFieldOutcome [copy] {
-    ok: bool;
-    stack_len: u64;
+data InlineWork [copy] {
+    valid: bool;
+    count: u64;
 }
 
-machine push_inline_fields_loop(
-    fields: @[InlineFieldRow],
-    f_start: u64,
-    f_len: u64,
+machine enqueue_inline_type(
+    types: @[InlineTypeRow],
+    identity: u64,
+    visited: @mutable [bool],
     stack: @mutable [u64],
-    stack_len: u64,
-    off: u64
-) -> InlineFieldOutcome
-    requires off <= f_len
-    terminates by f_len - off
+    count: u64
+) -> InlineWork
+    requires count <= stack.length
+    ensures result.count <= stack.length
 {
-    match off < f_len {
-        false -> InlineFieldOutcome { ok: true, stack_len: stack_len },
-        true -> {
-            let fi: u64 = f_start +% off;
-            match fi < fields.length {
-                false -> InlineFieldOutcome { ok: false, stack_len: stack_len },
-                true -> {
-                    let f: InlineFieldRow = fields[fi];
-                    match f.is_erased {
-                        true -> push_inline_fields_loop(fields, f_start, f_len, stack, stack_len, off + 1u64),
-                        false ->
-                            match f.has_custom_storage {
-                                true -> InlineFieldOutcome { ok: false, stack_len: stack_len },
-                                false ->
-                                    match f.is_structural {
-                                        true ->
-                                            match stack_len < stack.length {
-                                                false -> InlineFieldOutcome { ok: false, stack_len: stack_len },
-                                                true -> {
-                                                    stack[stack_len] = f.child_type;
-                                                    push_inline_fields_loop(fields, f_start, f_len, stack, stack_len + 1u64, off + 1u64)
-                                                }
-                                            },
-                                        false ->
-                                            match f.is_numeric_or_owned_bytes {
-                                                false -> InlineFieldOutcome { ok: false, stack_len: stack_len },
-                                                true -> push_inline_fields_loop(fields, f_start, f_len, stack, stack_len, off + 1u64)
-                                            }
-                                    }
-                            }
-                    }
+    let unchanged: InlineWork = InlineWork { valid: true, count: count };
+    let invalid: InlineWork = InlineWork { valid: false, count: count };
+    // Adjacent fields of the same type share the last catalog lookup.
+    match {
+        identity == 0u64 -> invalid,
+        count > 0u64 && stack[count - 1u64] < types.length && types[stack[count - 1u64]].id == identity -> unchanged,
+        _ -> {
+            let handle: u64 = inline_type_handle(types, identity, 0u64);
+            match {
+                handle == 0u64 || handle > visited.length -> invalid,
+                visited[handle - 1u64] -> unchanged,
+                count == stack.length -> invalid,
+                _ -> {
+                    let slot: u64 = handle - 1u64;
+                    stack[count] = slot;
+                    visited[slot] = true;
+                    InlineWork { valid: true, count: count + 1u64 }
                 }
             }
         }
     }
 }
 
-machine inline_data_dfs(
+machine check_inline_fields(
+    types: @[InlineTypeRow],
+    fields: @[InlineFieldRow],
+    index: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    work: InlineWork
+) -> InlineWork
+    requires index <= fields.length && work.count <= stack.length
+    ensures result.count <= stack.length
+    terminates by fields.length - index
+{
+    match !work.valid || index == fields.length {
+        true -> work,
+        false -> {
+            let field: InlineFieldRow = fields[index];
+            let next: InlineWork = match {
+                field.is_erased -> work,
+                field.has_custom_storage -> InlineWork { valid: false, count: work.count },
+                field.is_structural -> enqueue_inline_type(types, field.child_type, visited, stack, work.count),
+                _ -> InlineWork { valid: field.is_numeric_or_owned_bytes, count: work.count }
+            };
+            check_inline_fields(types, fields, index + 1u64, visited, stack, next)
+        }
+    }
+}
+
+machine check_inline_types(
     types: @[InlineTypeRow],
     fields: @[InlineFieldRow],
     visited: @mutable [bool],
     stack: @mutable [u64],
-    stack_len: u64,
-    unvisited: u64
+    work: InlineWork,
+    remaining: u64
 ) -> bool
-    requires stack_len <= stack.length && stack.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + stack_len
+    requires work.count <= stack.length
+    terminates by remaining
 {
-    match stack_len == 0u64 {
-        true -> true,
-        false -> {
-            let top: u64 = stack_len - 1u64;
-            let type_id: u64 = stack[top];
-            let hit: LookupIdx = find_inline_type_loop(types, type_id, 0u64);
-            match hit.found && hit.index < types.length && hit.index < visited.length {
+    match {
+        !work.valid -> false,
+        work.count == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let count: u64 = work.count - 1u64;
+            let slot: u64 = stack[count];
+            match slot < types.length {
                 false -> false,
-                true ->
-                    match visited[hit.index] {
-                        true -> inline_data_dfs(types, fields, visited, stack, top, unvisited),
-                        false ->
-                            match unvisited > 0u64 {
-                                false -> false,
-                                true -> {
-                                    visited[hit.index] = true;
-                                    let next_u: u64 = unvisited - 1u64;
-                                    let ty: InlineTypeRow = types[hit.index];
-                                    match ty.has_erased_lifetimes {
-                                        true -> false,
-                                        false ->
-                                            match ty.shape_kind == TYPE_SCALAR_NUMERIC || ty.shape_kind == TYPE_ATOMIC_NUMERIC || ty.shape_kind == TYPE_OWNED_BYTES {
-                                                true -> inline_data_dfs(types, fields, visited, stack, top, next_u),
-                                                false ->
-                                                    match ty.shape_kind == TYPE_FIXED_ARRAY {
-                                                        true -> {
-                                                            stack[top] = ty.elem_type;
-                                                            inline_data_dfs(types, fields, visited, stack, top + 1u64, next_u)
-                                                        },
-                                                        false ->
-                                                            match ty.shape_kind == TYPE_PACKED_RECORD {
-                                                                false -> false,
-                                                                true -> {
-                                                                    let pushed: InlineFieldOutcome = push_inline_fields_loop(
-                                                                        fields,
-                                                                        ty.fields_start,
-                                                                        ty.fields_len,
-                                                                        stack,
-                                                                        top,
-                                                                        0u64
-                                                                    );
-                                                                    match pushed.ok && pushed.stack_len <= stack.length && 1000001u64 * next_u + pushed.stack_len < 1000001u64 * unvisited + stack_len {
-                                                                        false -> false,
-                                                                        true -> inline_data_dfs(types, fields, visited, stack, pushed.stack_len, next_u)
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+                true -> {
+                    let declaration: InlineTypeRow = types[slot];
+                    let rest: InlineWork = InlineWork { valid: true, count: count };
+                    let invalid: InlineWork = InlineWork { valid: false, count: count };
+                    let next: InlineWork = match {
+                        declaration.has_erased_lifetimes -> invalid,
+                        declaration.shape_kind == TYPE_SCALAR_NUMERIC || declaration.shape_kind == TYPE_ATOMIC_NUMERIC || declaration.shape_kind == TYPE_OWNED_BYTES ->
+                            rest,
+                        declaration.shape_kind == TYPE_FIXED_ARRAY -> enqueue_inline_type(types, declaration.elem_type, visited, stack, count),
+                        declaration.shape_kind != TYPE_PACKED_RECORD -> invalid,
+                        declaration.fields_len == 0u64 -> rest,
+                        declaration.fields_start > fields.length -> invalid,
+                        declaration.fields_len > fields.length - declaration.fields_start -> invalid,
+                        _ -> {
+                            let end: u64 = declaration.fields_start + declaration.fields_len;
+                            check_inline_fields(types, @fields[declaration.fields_start..end], 0u64, visited, stack, rest)
+                        }
+                    };
+                    check_inline_types(types, fields, visited, stack, next, remaining - 1u64)
+                }
             }
         }
     }
 }
 
-// 1:1 port of `boundary_accesses::inline_data`.
+// Each catalog slot enters the stack at most once per query.
 public machine check_inline_data(
     types: @[InlineTypeRow],
     fields: @[InlineFieldRow],
@@ -784,12 +761,7 @@ public machine check_inline_data(
     visited: @mutable [bool],
     stack: @mutable [u64]
 ) -> bool {
-    match stack.length == 0u64 || stack.length > 1000000u64 || types.length > 1000000u64 {
-        true -> false,
-        false -> {
-            clear_bools_loop(visited, 0u64);
-            stack[0u64] = root_type;
-            inline_data_dfs(types, fields, visited, stack, 1u64, types.length)
-        }
-    }
+    clear_bools_loop(visited, 0u64);
+    let initial: InlineWork = enqueue_inline_type(types, root_type, visited, stack, 0u64);
+    check_inline_types(types, fields, visited, stack, initial, types.length)
 }

@@ -140,6 +140,48 @@ public machine test_separation_and_abstract_calls()
     ));
 }
 
+public machine test_repeated_inline_fields_share_a_sparse_type_but_keep_their_storage()
+    satisfies IsolatedRequirementsTests::run
+    crashes? Trap
+{
+    mutable types: [|ir|::InlineTypeRow; 3];
+    types[0].id = 1000003;
+    types[0].shape_kind = |ir|::TYPE_SCALAR_NUMERIC;
+    types[1].id = 1;
+    types[1].shape_kind = |ir|::TYPE_PACKED_RECORD;
+    types[1].fields_len = 3;
+    types[2].id = 2;
+    types[2].shape_kind = |ir|::TYPE_OWNED_BYTES;
+    let child: |ir|::InlineFieldRow = |ir|::InlineFieldRow {
+        is_erased: false,
+        has_custom_storage: false,
+        is_structural: true,
+        child_type: 1000003,
+        is_numeric_or_owned_bytes: false
+    };
+    mutable fields: [|ir|::InlineFieldRow; 3] = [child, child, child];
+    mutable visited: [bool; 3];
+    mutable stack: [u64; 2];
+    require_true(|ir|::check_inline_data(@types[..2], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+    fields[2].has_custom_storage = true;
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+    fields[2].is_erased = true;
+    require_true(|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..1]));
+    types[0].has_erased_lifetimes = true;
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+    types[0].has_erased_lifetimes = false;
+    types[0].shape_kind = |ir|::TYPE_FIXED_ARRAY;
+    types[0].elem_type = 1;
+    require_true(|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..1]));
+    fields[1].child_type = 2;
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..1]));
+    require_true(|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+    require_true(!|ir|::check_inline_data(@types[..2], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..2], 1, @mutable visited[..], @mutable stack[..]));
+    types[1].fields_start = 18446744073709551615u64;
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
+}
+
 public machine test_exposure_cfg_and_inline_data()
     satisfies IsolatedRequirementsTests::run
     crashes? Trap

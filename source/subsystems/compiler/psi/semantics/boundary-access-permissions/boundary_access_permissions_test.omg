@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -92,6 +91,59 @@ public machine test_non_address_scalar_and_inline_data()
     assert_true(|bar|::inline_data_is_pure(@decls[..], 3u64));
     assert_true(!|bar|::inline_data_is_pure(@decls[..], 4u64));
     assert_true(!|bar|::inline_data_is_pure(@decls[..], 5u64));
+}
+
+public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    mutable declarations: [|bar|::InlineTypeDecl; 1000];
+    declarations[999].type_id = 1000003;
+    declarations[999].shape_kind = 2;
+    assert_true(|bar|::inline_data_is_pure(@declarations[..], 1000003));
+    assert_true(!|bar|::inline_data_is_pure(@declarations[..], 1));
+}
+
+public machine test_repeated_inline_children_fit_at_capacity()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    mutable declarations: [|bar|::InlineTypeDecl; 33];
+    fill(@mutable declarations[..], 0);
+    declarations[31].shape_kind = 2;
+    assert_true(|bar|::inline_data_is_pure(@declarations[..], 1));
+    declarations[31].shape_kind = 4;
+    mutable scheduled: [u64; 33];
+    declarations[32].shape_kind = 2;
+    assert_true(!|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..32]));
+    assert_true(|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
+    declarations[32].shape_kind = 5;
+    assert_true(!|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
+    declarations[32].shape_kind = 3;
+    declarations[32].child_a = 1;
+    assert_true(|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
+    declarations[32].child_a = 0;
+    assert_true(!|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
+
+    machine fill(
+        declarations: @mutable [|bar|::InlineTypeDecl],
+        index: u64
+    )
+        requires index <= declarations.length && declarations.length == 33u64
+        terminates by declarations.length - index
+    {
+        match index < declarations.length {
+            true -> {
+                declarations[index].type_id = index + 1u64;
+                declarations[index].shape_kind = 4;
+                declarations[index].leaf_fields_inline_ok = true;
+                declarations[index].child_a = index + 2u64;
+                declarations[index].child_b = index + 2u64;
+                fill(declarations, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_closed_boundary_arg_access_and_witness_root()

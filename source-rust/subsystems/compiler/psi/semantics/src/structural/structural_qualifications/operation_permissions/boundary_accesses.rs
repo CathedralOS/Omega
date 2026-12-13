@@ -24,81 +24,153 @@ fn inline_data(
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
 ) -> bool {
-    let numeric = non_address_scalar;
+    use crate::slot_worklist::SlotWorklist;
+    use terminal_psi::StructuralRecordStorage;
+
     let owned_bytes = |carrier| {
         matches!(
             carrier,
             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
         )
     };
-    let Some(root_ty) = types.find(root) else {
+    let Some(root_slot) = types.position(root) else {
         return false;
     };
-    if root_ty.has_erased_lifetimes {
-        return false;
-    }
-    match &root_ty.shape {
-        StructuralTypeShape::PrimitiveScalar(scalar) => return numeric(*scalar),
-        StructuralTypeShape::AtomicCell(cell) => return numeric(cell.scalar_type()),
-        StructuralTypeShape::ByteSequence(carrier) => return owned_bytes(*carrier),
-        StructuralTypeShape::FixedArray { .. }
-        | StructuralTypeShape::Record {
-            storage: terminal_psi::StructuralRecordStorage::Packed,
-            ..
-        }
-        | StructuralTypeShape::Sum { .. }
-        | StructuralTypeShape::Mixed { .. } => {}
-        _ => return false,
-    }
-    let mut pending = vec![root];
-    let mut visited = arena::IdSet::<StructuralTypeId>::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let Some(ty) = types.find(id) else {
+    // Visit the root directly so even a leaf late in a large catalog needs
+    // no heap storage. Backedges to it are already accounted for.
+    let enqueue = |pending: &mut SlotWorklist, identity| {
+        let Some(slot) = types.position(identity) else {
             return false;
         };
-        if ty.has_erased_lifetimes {
+        if slot != root_slot {
+            pending.enqueue_slot(slot);
+        }
+        true
+    };
+    let mut pending = SlotWorklist::default();
+    let mut slot = root_slot;
+    loop {
+        let declaration = types.get(slot);
+        if declaration.has_erased_lifetimes {
             return false;
         }
-        match &ty.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) if numeric(*scalar) => continue,
-            StructuralTypeShape::AtomicCell(cell) if numeric(cell.scalar_type()) => continue,
-            StructuralTypeShape::ByteSequence(carrier) if owned_bytes(*carrier) => continue,
+        match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) if non_address_scalar(*scalar) => {}
+            StructuralTypeShape::AtomicCell(cell) if non_address_scalar(cell.scalar_type()) => {}
+            StructuralTypeShape::ByteSequence(carrier) if owned_bytes(*carrier) => {}
             StructuralTypeShape::FixedArray { element, .. } => {
-                pending.push(*element);
-                continue;
+                if !enqueue(&mut pending, *element) {
+                    return false;
+                }
             }
             StructuralTypeShape::Record {
-                storage: terminal_psi::StructuralRecordStorage::Packed,
+                storage: StructuralRecordStorage::Packed,
                 ..
             }
             | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. } => {}
+            | StructuralTypeShape::Mixed { .. } => {
+                for field in declaration
+                    .shape
+                    .fields()
+                    .filter(|field| !field.relevance.is_erased())
+                {
+                    // Each field owns its storage even if its type is repeated.
+                    if field.storage.is_some() {
+                        return false;
+                    }
+                    if let Some(child) = field.field_type.as_structural() {
+                        if !enqueue(&mut pending, child) {
+                            return false;
+                        }
+                    } else if !field
+                        .field_type
+                        .scalar_type()
+                        .is_some_and(non_address_scalar)
+                        && !field
+                            .field_type
+                            .byte_sequence_carrier()
+                            .is_some_and(owned_bytes)
+                    {
+                        return false;
+                    }
+                }
+            }
             _ => return false,
         }
-        for (_, field) in ty
-            .shape
-            .fields_with_case()
-            .filter(|(_, f)| !f.relevance.is_erased())
-        {
-            if field.storage.is_some() {
-                return false;
-            }
-            if let Some(child) = field.field_type.as_structural() {
-                pending.push(child);
-            } else if !field.field_type.scalar_type().is_some_and(numeric)
-                && !field
-                    .field_type
-                    .byte_sequence_carrier()
-                    .is_some_and(owned_bytes)
-            {
-                return false;
-            }
-        }
+        let Some(next) = pending.pop() else {
+            return true;
+        };
+        slot = next;
     }
-    true
+}
+
+#[test]
+fn repeated_inline_fields_share_a_sparse_type_but_keep_their_storage() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use semantic_vocabulary::{AuthoredFieldStorage, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    let root = StructuralTypeId::new(1).unwrap();
+    let child = StructuralTypeId::new(1u64 << 48).unwrap();
+    let fields = (1..=33)
+        .map(|ordinal| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(ordinal)).unwrap(),
+            identity: TerminalIdentityIndex(ordinal),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(child),
+            storage: None,
+        })
+        .collect();
+    let declaration = |id, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex::ABSENT,
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape,
+    };
+    let mut types = [
+        declaration(
+            child,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        ),
+        declaration(
+            root,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+    let check =
+        |types: &[StructuralTypeDeclaration]| inline_data(&StructuralTypeIndex::new(types), root);
+    assert!(check(&types));
+    types[1].shape.fields_mut().last().unwrap().storage =
+        Some(AuthoredFieldStorage::Direct { byte_offset: 32 });
+    assert!(!check(&types));
+    types[1].shape.fields_mut().last().unwrap().relevance = BindingRelevance::Erased;
+    assert!(check(&types));
+    types[0].has_erased_lifetimes = true;
+    assert!(!check(&types));
+    assert!(!check(&types[1..]));
+    types[0].has_erased_lifetimes = false;
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element: root,
+        length: terminal_psi::ArrayExtent::Literal(1),
+    };
+    assert!(check(&types));
 }
 
 impl Permissions<'_, '_> {
