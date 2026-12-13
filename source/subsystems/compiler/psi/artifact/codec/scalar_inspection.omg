@@ -1,5 +1,7 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/declaration_foundations/declaration_foundations.omg as declarations;
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -90,7 +92,9 @@ machine close_scalar(
     |scalar|::reset_blocks(@mutable summary.blocks);
     mutable known: [u64; 128];
     transition {
-        module.status != |codec|::CODEC_OK || !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
+        module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
+        !root_services(@module.counts, @tables) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
         !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, module.counts.machine_count, @mutable graph) ->
             Inspection::UnsupportedShape,
@@ -107,6 +111,26 @@ machine close_scalar(
                 _ -> Inspection::Program { summary: move summary }
             }
         }
+    }
+}
+
+machine root_services(
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    mutable visits: [|foundation|::ServiceVisit; 128];
+    let services: u64 = counts.service_count;
+    let parents: u64 = counts.service_parent_count;
+    let roots: u64 = counts.concrete_reach_count;
+    transition services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
+        true ->
+            |declarations|::validate_root_services(
+                @tables.services[..services],
+                @tables.service_parents[..parents],
+                @mutable visits[..],
+                @tables.concrete_reach[..roots]
+            ) == |declarations|::OK,
+        _ -> false
     }
 }
 

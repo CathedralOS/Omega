@@ -4,6 +4,7 @@
 // Validates structural domain declarations, service parent graphs and installation reach bounds,
 // boundary machine declarations, and provider candidate conformances + scalar contracts.
 
+use service_reach_catalog.omg as svc;
 use foundation_validation/foundation_validation.omg as fv;
 
 public const OK: u32 = 0u32;
@@ -209,7 +210,7 @@ machine has_structural_type(
 }
 
 machine has_service(
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     service_id: u64,
     idx: u64
 ) -> bool
@@ -219,7 +220,7 @@ machine has_service(
     match idx >= services.length {
         true -> false,
         false ->
-            match services[idx].id == service_id {
+            match services[idx].service_id == service_id {
                 true -> true,
                 false -> has_service(services, service_id, idx + 1u64)
             }
@@ -281,7 +282,7 @@ machine find_machine_by_id(
 }
 
 machine require_known_services_slice(
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     service_ids: @[u64],
     start: u64,
     rem: u64
@@ -661,7 +662,7 @@ machine reach_union_matches_ceiling_general(
 }
 
 machine validate_install_deps_loop(
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     install_deps: @[InstallDependency],
     dep_upper_bounds: @[u64],
     boundaries: @[BoundaryDecl],
@@ -731,8 +732,24 @@ machine validate_install_deps_loop(
 
 // The wire catalog supplies strictly increasing service IDs. As in the Rust
 // receiver, validate the complete graph before consuming any reach rows.
+public machine validate_root_services(
+    services: @[|svc|::ServiceDeclarationRow],
+    service_parents: @[u64],
+    visits: @mutable [|fv|::ServiceVisit],
+    root_concrete: @[u64]
+) -> u32 {
+    let graph: u32 = |fv|::validate_service_parent_graph(services, service_parents, visits);
+    transition {
+        graph == |fv|::ERR_SERVICE_PARENT -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
+        graph == |fv|::ERR_SERVICE_CYCLE -> ERR_SERVICE_CYCLE,
+        graph == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE -> ERR_SERVICE_CLOSURE_INCOMPLETE,
+        graph != |fv|::ERR_OK -> ERR_SERVICE_CAPACITY,
+        _ -> require_known_services_slice(services, root_concrete, 0u64, root_concrete.length)
+    }
+}
+
 public machine validate_services(
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     service_parents: @[u64],
     visits: @mutable [|fv|::ServiceVisit],
     root_concrete: @[u64],
@@ -742,19 +759,10 @@ public machine validate_services(
     fixed_reaches: @[u64],
     pub_ceilings: @[u64]
 ) -> u32 {
-    let graph: u32 = |fv|::validate_service_parent_graph(services, service_parents, visits);
-    transition {
-        graph == |fv|::ERR_SERVICE_PARENT -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
-        graph == |fv|::ERR_SERVICE_CYCLE -> ERR_SERVICE_CYCLE,
-        graph == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE -> ERR_SERVICE_CLOSURE_INCOMPLETE,
-        graph != |fv|::ERR_OK -> ERR_SERVICE_CAPACITY,
-        _ -> {
-            let root_code: u32 = require_known_services_slice(services, root_concrete, 0u64, root_concrete.length);
-            transition root_code == OK {
-                false -> root_code,
-                true -> validate_install_deps_loop(services, install_deps, dep_upper_bounds, boundaries, fixed_reaches, pub_ceilings, 0u64)
-            }
-        }
+    let code: u32 = validate_root_services(services, service_parents, visits, root_concrete);
+    transition code == OK {
+        true -> validate_install_deps_loop(services, install_deps, dep_upper_bounds, boundaries, fixed_reaches, pub_ceilings, 0u64),
+        _ -> code
     }
 }
 
@@ -889,7 +897,7 @@ machine validate_boundary_normal_quals_loop(
 
 machine validate_boundary_tail(
     boundary: BoundaryDecl,
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     pub_ceilings: @[u64],
     fixed_reaches: @[u64],
     sync_entries: @[u64]
@@ -942,7 +950,7 @@ public machine validate_boundary_machine(
     boundary: BoundaryDecl,
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     params: @[BoundaryParam],
     req_clauses: @[BoundaryQualClause],
     norm_clauses: @[BoundaryQualClause],
@@ -1343,7 +1351,7 @@ public machine validate_provider_candidate(
     machines: @[MachineDecl],
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[|fv|::ServiceNode],
+    services: @[|svc|::ServiceDeclarationRow],
     boundary_scalar_params: @[u64],
     machine_scalar_params: @[u64],
     boundary_struct_params: @[BoundaryParam],

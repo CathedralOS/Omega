@@ -6,6 +6,8 @@
 // Mirrors:
 //   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs`
 
+use service_reach_catalog.omg as svc;
+
 public const ERR_OK: u32 = 0u32;
 public const ERR_IDENTITY_ABSENT: u32 = 1u32;
 public const ERR_IDENTITY_DUPLICATE: u32 = 2u32;
@@ -34,12 +36,6 @@ public data OpEntry [copy] {
 public data RegistrarPair [copy] {
     machine_id: u64;
     op_id: u64;
-}
-
-public data ServiceNode [copy] {
-    id: u64;
-    parent_start: u64;
-    parent_count: u64;
 }
 
 public data ProviderObligationRow [copy] {
@@ -535,7 +531,7 @@ data ServiceGraph [copy] {
 // Resolve every target before looking for cycles, then check closure even
 // when strictly decreasing IDs already prove the graph acyclic.
 public machine validate_service_parent_graph(
-    sorted_services: @[ServiceNode],
+    sorted_services: @[|svc|::ServiceDeclarationRow],
     parents_pool: @[u64],
     visits: @mutable [ServiceVisit]
 ) -> u32 {
@@ -558,7 +554,7 @@ public machine validate_service_parent_graph(
     // Count one step per edge and one return per service once for the whole
     // graph. Count even overlapping parent spans by their declared lengths.
     machine check_targets(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         slot: u64,
         steps: u64,
@@ -570,14 +566,14 @@ public machine validate_service_parent_graph(
         transition slot < services.length {
             false -> ServiceGraph { status: ERR_OK, descending: descending, steps: steps },
             true -> {
-                let node: ServiceNode = services[slot];
-                let start: u64 = node.parent_start;
-                let count: u64 = node.parent_count;
+                let node: |svc|::ServiceDeclarationRow = services[slot];
+                let start: u64 = node.parents_start;
+                let count: u64 = node.parents_count;
                 transition {
                     start > pool.length || count > pool.length - start -> ServiceGraph { status: ERR_SERVICE_PARENT, descending: false, steps: 0u64 },
                     count > 18446744073709551615u64 - steps -> ServiceGraph { status: ERR_CAPACITY, descending: false, steps: 0u64 },
                     _ -> {
-                        let row: ServiceGraph = check_row(services, pool, node.id, start, start + count, descending, steps + count);
+                        let row: ServiceGraph = check_row(services, pool, node.service_id, start, start + count, descending, steps + count);
                         transition row.status == ERR_OK {
                             true -> check_targets(services, pool, slot + 1u64, row.steps, row.descending),
                             false -> row
@@ -589,7 +585,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_row(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         id: u64,
         start: u64,
@@ -629,7 +625,7 @@ public machine validate_service_parent_graph(
     }
 
     machine find_service(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         id: u64,
         lo: u64,
         hi: u64
@@ -645,7 +641,7 @@ public machine validate_service_parent_graph(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < services.length {
                     false -> services.length,
                     true -> {
-                        let cur: u64 = services[mid].id;
+                        let cur: u64 = services[mid].service_id;
                         match cur == id {
                             true -> mid,
                             false ->
@@ -661,7 +657,7 @@ public machine validate_service_parent_graph(
     }
 
     machine lookup_service(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         id: u64
     ) -> u64
         ensures result <= services.length
@@ -669,7 +665,7 @@ public machine validate_service_parent_graph(
         match services.length == 0u64 {
             true -> 0u64,
             false -> {
-                let first_id: u64 = services[0u64].id;
+                let first_id: u64 = services[0u64].service_id;
                 match id < first_id {
                     true -> services.length,
                     false ->
@@ -677,7 +673,7 @@ public machine validate_service_parent_graph(
                             true -> 0u64,
                             false -> {
                                 let last_idx: u64 = services.length - 1u64;
-                                let last_id: u64 = services[last_idx].id;
+                                let last_id: u64 = services[last_idx].service_id;
                                 match id > last_id {
                                     true -> services.length,
                                     false ->
@@ -685,7 +681,7 @@ public machine validate_service_parent_graph(
                                             true -> last_idx,
                                             false -> {
                                                 let probe: u64 = id - 1u64;
-                                                match probe < services.length && services[probe].id == id {
+                                                match probe < services.length && services[probe].service_id == id {
                                                     true -> probe,
                                                     false -> find_service(services, id, 0u64, services.length)
                                                 }
@@ -700,7 +696,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_cycles(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         visits: @mutable [ServiceVisit],
         slot: u64,
@@ -728,7 +724,7 @@ public machine validate_service_parent_graph(
     }
 
     machine walk(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         visits: @mutable [ServiceVisit],
         slot: u64,
@@ -741,17 +737,17 @@ public machine validate_service_parent_graph(
             slot == services.length -> ERR_OK,
             slot > services.length || remaining == 0u64 -> ERR_CAPACITY,
             _ -> {
-                let node: ServiceNode = services[slot];
+                let node: |svc|::ServiceDeclarationRow = services[slot];
                 let frame: ServiceVisit = visits[slot];
                 let edge: u64 = frame.next_parent;
                 transition {
-                    edge == node.parent_count -> {
+                    edge == node.parents_count -> {
                         visits[slot].color = 2u8;
                         walk(services, pool, visits, frame.caller, remaining - 1u64)
                     },
-                    node.parent_start > pool.length || edge >= pool.length - node.parent_start -> ERR_SERVICE_PARENT,
+                    node.parents_start > pool.length || edge >= pool.length - node.parents_start -> ERR_SERVICE_PARENT,
                     _ -> {
-                        let parent: u64 = lookup_service(services, pool[node.parent_start + edge]);
+                        let parent: u64 = lookup_service(services, pool[node.parents_start + edge]);
                         visits[slot].next_parent = edge + 1u64;
                         transition {
                             parent >= services.length -> ERR_SERVICE_PARENT,
@@ -816,7 +812,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_node_closure(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         decl_start: u64,
         decl_count: u64,
@@ -835,9 +831,9 @@ public machine validate_service_parent_graph(
                 transition parent_slot < services.length {
                     false -> ERR_SERVICE_PARENT,
                     true -> {
-                        let parent: ServiceNode = services[parent_slot];
-                        let start: u64 = parent.parent_start;
-                        let count: u64 = parent.parent_count;
+                        let parent: |svc|::ServiceDeclarationRow = services[parent_slot];
+                        let start: u64 = parent.parents_start;
+                        let count: u64 = parent.parents_count;
                         transition {
                             start > pool.length || count > pool.length - start -> ERR_SERVICE_PARENT,
                             !ancestors_included(pool, decl_start, decl_count, start, count, 0u64) -> ERR_SERVICE_CLOSURE_INCOMPLETE,
@@ -850,7 +846,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_all_closure(
-        services: @[ServiceNode],
+        services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
         idx: u64
     ) -> u32
@@ -860,9 +856,9 @@ public machine validate_service_parent_graph(
         match idx >= services.length {
             true -> ERR_OK,
             false -> {
-                let node: ServiceNode = services[idx];
-                let start: u64 = node.parent_start;
-                let count: u64 = node.parent_count;
+                let node: |svc|::ServiceDeclarationRow = services[idx];
+                let start: u64 = node.parents_start;
+                let count: u64 = node.parents_count;
                 transition {
                     start > pool.length || count > pool.length - start -> ERR_SERVICE_PARENT,
                     _ -> {
