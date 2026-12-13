@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let n: i32 = -(0);
+    42
+}

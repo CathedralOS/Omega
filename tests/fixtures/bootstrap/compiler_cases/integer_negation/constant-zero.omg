@@ -1,0 +1,6 @@
+const X: i32 = 0;
+
+machine main() -> u8 {
+    let n: i32 = -X;
+    42
+}

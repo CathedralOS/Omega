@@ -1,0 +1,8 @@
+data Cell { x: i32; }
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.x = -2147483648;
+    let n: i32 = -cell.x;
+    42
+}
