@@ -1,0 +1,1236 @@
+// Unit tests for newly ported interpreter/memory-references modules:
+// capture, projection, placed, placed_scalar, and placed_transfer.
+
+use aggregate_views.omg;
+use capture.omg;
+use origin_backings.omg;
+use placed.omg;
+use placed_scalar.omg;
+use placed_transfer.omg;
+use projection.omg;
+
+public trait InterpreterMemoryReferencesExtraTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_condition(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_capture_lookups_carrier_access_and_contracts()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    let empty_row: |capture|::PathQualificationRow = |capture|::empty_qualification_row();
+    let row_first: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
+        domain_id: 2u64,
+        segment_count: 1u64,
+        segment_0: 10u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        first_is_referent: true
+    };
+    let row_middle: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
+        domain_id: 5u64,
+        segment_count: 2u64,
+        segment_0: 10u64,
+        segment_1: 20u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        first_is_referent: true
+    };
+    let row_last: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
+        domain_id: 7u64,
+        segment_count: 1u64,
+        segment_0: 30u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        first_is_referent: true
+    };
+    let row_missing: |capture|::PathQualificationRow = |capture|::PathQualificationRow {
+        domain_id: 6u64,
+        segment_count: 2u64,
+        segment_0: 10u64,
+        segment_1: 21u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        first_is_referent: true
+    };
+    let sorted_rows: [|capture|::PathQualificationRow; 8] = [
+        row_first,
+        row_middle,
+        row_last,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_first));
+    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_middle));
+    assert_condition(|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_last));
+    assert_condition(!|capture|::contains_sorted_qualification(sorted_rows, 3u64, row_missing));
+
+    let empty_domain: |capture|::StructuralDomainRecord = |capture|::empty_domain_record();
+    let domain_1: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
+        domain_id: 1u64,
+        carrier_type: 100u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_required_memberships: false,
+        has_predicate: true,
+        predicate_is_closed: true,
+        is_byte_predicate_carrier: false,
+        has_byte_qualification_predicates: false,
+        is_pure_predicate: true
+    };
+    let domain_2: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
+        domain_id: 2u64,
+        carrier_type: 101u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_required_memberships: false,
+        has_predicate: false,
+        predicate_is_closed: false,
+        is_byte_predicate_carrier: true,
+        has_byte_qualification_predicates: true,
+        is_pure_predicate: true
+    };
+    let domain_5: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
+        domain_id: 5u64,
+        carrier_type: 102u64,
+        has_content_projection: true,
+        has_establishment_routes: false,
+        has_required_memberships: false,
+        has_predicate: true,
+        predicate_is_closed: true,
+        is_byte_predicate_carrier: false,
+        has_byte_qualification_predicates: false,
+        is_pure_predicate: false
+    };
+    let domain_7: |capture|::StructuralDomainRecord = |capture|::StructuralDomainRecord {
+        domain_id: 7u64,
+        carrier_type: 103u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_required_memberships: false,
+        has_predicate: true,
+        predicate_is_closed: true,
+        is_byte_predicate_carrier: false,
+        has_byte_qualification_predicates: false,
+        is_pure_predicate: true
+    };
+    let domains: [|capture|::StructuralDomainRecord; 8] = [
+        domain_1,
+        domain_2,
+        domain_5,
+        domain_7,
+        empty_domain,
+        empty_domain,
+        empty_domain,
+        empty_domain
+    ];
+    let dense_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 2u64);
+    let sparse_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 5u64);
+    let missing_hit: |capture|::DomainLookupResult = |capture|::lookup_structural_domain(domains, 4u64, 6u64);
+    assert_condition(dense_hit.found && dense_hit.index == 1u64);
+    assert_condition(sparse_hit.found && sparse_hit.index == 2u64);
+    assert_condition(!missing_hit.found);
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 1u64));
+    assert_condition(|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 2u64));
+    assert_condition(!|capture|::domain_is_observable_for_shared_borrow(domains, 4u64, 5u64));
+
+    let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
+    let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIELD,
+        value: 4u64,
+        range_end: 0u64
+    };
+    let referent_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_REFERENT,
+        value: 0u64,
+        range_end: 0u64
+    };
+    let carrier_path: [|capture|::PathSegmentEntry; 4] = [field_seg, referent_seg, empty_seg, empty_seg];
+    let empty_frontier: |capture|::FrontierEntryRecord = |capture|::empty_frontier_entry();
+    let live_frontier_entry: |capture|::FrontierEntryRecord = |capture|::FrontierEntryRecord {
+        place_id: 9u64,
+        structural_type: 50u64,
+        path_length: 1u64,
+        segment_0: 4u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    };
+    let frontier_table: [|capture|::FrontierEntryRecord; 8] = [
+        live_frontier_entry,
+        empty_frontier,
+        empty_frontier,
+        empty_frontier,
+        empty_frontier,
+        empty_frontier,
+        empty_frontier,
+        empty_frontier
+    ];
+    let empty_claim: |capture|::LiveClaimRecord = |capture|::empty_live_claim();
+    let claim_table: [|capture|::LiveClaimRecord; 8] = [
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim
+    ];
+    let storage_ok: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
+        9u64,
+        50u64,
+        carrier_path,
+        2u64,
+        false,
+        0u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        |origin_backings|::ACCESS_OWNED,
+        false,
+        0u64,
+        false,
+        0u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        frontier_table,
+        1u64,
+        claim_table,
+        0u64,
+        false
+    );
+    assert_condition(storage_ok.ok && storage_ok.access == |origin_backings|::ACCESS_OWNED);
+    let ref_ok: |capture|::CarrierAccessResult = |capture|::reference_carrier_access(storage_ok);
+    assert_condition(ref_ok.ok);
+
+    let write_only_storage: |capture|::CarrierAccessResult = |capture|::storage_carrier_access(
+        9u64,
+        50u64,
+        carrier_path,
+        2u64,
+        true,
+        50u64,
+        |capture|::MULTIPLICITY_UNRESTRICTED,
+        |origin_backings|::ACCESS_WRITE_ONLY_BORROW,
+        false,
+        0u64,
+        false,
+        0u64,
+        |capture|::MULTIPLICITY_UNRESTRICTED,
+        frontier_table,
+        0u64,
+        claim_table,
+        0u64,
+        false
+    );
+    assert_condition(write_only_storage.ok && write_only_storage.access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW);
+    assert_condition(!|capture|::reference_carrier_access(write_only_storage).ok);
+
+    assert_condition(|capture|::validate_descriptor_borrow(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        50u64,
+        false,
+        0u64,
+        0u8,
+        0u8,
+        |capture|::PLACE_KIND_BYTE_SEQUENCE_LITERAL,
+        false,
+        false
+    ) == |capture|::CAPTURE_ERR_OK);
+    assert_condition(|capture|::validate_descriptor_borrow(
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        50u64,
+        false,
+        0u64,
+        0u8,
+        0u8,
+        |capture|::PLACE_KIND_BYTE_SEQUENCE_LITERAL,
+        false,
+        true
+    ) == |capture|::CAPTURE_ERR_MALFORMED);
+
+    let contract_ok: |capture|::ReferenceContractResult = |capture|::validate_reference_contract(true, 80u64, true, |origin_backings|::ACCESS_SHARED_BORROW);
+    assert_condition(contract_ok.ok && contract_ok.referent_type == 80u64);
+    assert_condition(!|capture|::validate_reference_contract(true, 80u64, true, |origin_backings|::ACCESS_OWNED).ok);
+
+    assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 4u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_OK);
+    assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 14u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_MALFORMED);
+
+    let norm_fixed: |capture|::ScalarRangeNormalizationResult = |capture|::normalize_fixed_range_scalar_view(false, true, true, 6u64);
+    assert_condition(norm_fixed.ok && norm_fixed.first_index == 6u64 && norm_fixed.set_stored_scalar);
+    assert_condition(!|capture|::normalize_fixed_range_scalar_view(false, true, false, 6u64).ok);
+
+    let agg_view_ok: |capture|::AggregateStorageViewCheck = |capture|::validate_aggregate_storage_view(
+        false,
+        true,
+        false,
+        true,
+        true,
+        8u64,
+        false,
+        0u64,
+        4u64,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        true,
+        16u64,
+        16u64,
+        true
+    );
+    assert_condition(agg_view_ok.ok && agg_view_ok.effective_byte_offset == 20u64);
+
+    let resident_arr_ok: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(
+        true,
+        true,
+        4u64,
+        16u64,
+        16u64,
+        2u64,
+        8u64,
+        8u64,
+        false
+    );
+    assert_condition(resident_arr_ok.ok && resident_arr_ok.effective_byte_offset == 6u64);
+    assert_condition(!|capture|::validate_resident_array_region(true, true, 10u64, 16u64, 16u64, 2u64, 8u64, 8u64, false).ok);
+
+    let required_only: [|capture|::PathQualificationRow; 8] = [
+        row_first,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let observed_pure_extra: [|capture|::PathQualificationRow; 8] = [
+        row_first,
+        row_last,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let carrier_matches: [bool; 8] = [true, true, false, false, false, false, false, false];
+    let mut_contract_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        required_only,
+        1u64,
+        required_only,
+        1u64,
+        observed_pure_extra,
+        carrier_matches,
+        2u64,
+        domains,
+        4u64,
+        false,
+        false,
+        true
+    );
+    assert_condition(mut_contract_ok.ok);
+
+    // Extra non-pure domain_5 is allowed on shared borrow but rejected on mutable borrow.
+    let observed_impure: [|capture|::PathQualificationRow; 8] = [
+        row_first,
+        row_middle,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let shared_impure_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        required_only,
+        1u64,
+        required_only,
+        1u64,
+        observed_impure,
+        carrier_matches,
+        2u64,
+        domains,
+        4u64,
+        false,
+        false,
+        true
+    );
+    let mut_impure_fail: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        required_only,
+        1u64,
+        required_only,
+        1u64,
+        observed_impure,
+        carrier_matches,
+        2u64,
+        domains,
+        4u64,
+        false,
+        false,
+        true
+    );
+    assert_condition(shared_impure_ok.ok);
+    assert_condition(!mut_impure_fail.ok && mut_impure_fail.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
+
+    assert_condition(|capture|::validate_upgrade_mutability(
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        30u64,
+        30u64,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW
+    ) == |capture|::CAPTURE_ERR_UNSUPPORTED_VARIANT);
+    assert_condition(|capture|::validate_upgrade_view_descriptor(
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        true,
+        |capture|::MULTIPLICITY_AFFINE,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        16u64,
+        16u64
+    ) == |capture|::CAPTURE_ERR_OK);
+
+    let install_affine: |capture|::InstallFormedReferenceCheck = |capture|::validate_install_formed_reference(
+        true,
+        |capture|::MULTIPLICITY_AFFINE,
+        |capture|::MULTIPLICITY_AFFINE,
+        false,
+        false,
+        false,
+        false
+    );
+    assert_condition(install_affine.ok && install_affine.track_affine_frontier);
+
+    let release_shared_field: |capture|::ReleaseReferencePlan = |capture|::plan_release_reference(
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true
+    );
+    assert_condition(release_shared_field.ok && release_shared_field.prune_view_subtree && release_shared_field.remove_inline_byte_cell && !release_shared_field.retire_home_companions);
+
+    let release_denied: |capture|::ReleaseReferencePlan = |capture|::plan_release_reference(
+        true,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+    );
+    assert_condition(!release_denied.ok && release_denied.error_code == |capture|::CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH);
+}
+
+machine test_projection_byte_owner_presentation_and_boundaries()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    let empty_owner: |projection|::CapturedByteOwnerRow = |projection|::empty_byte_owner_row();
+    let owner_row: |projection|::CapturedByteOwnerRow = |projection|::CapturedByteOwnerRow {
+        opaque_identity: 42u64,
+        structural_type: 90u64,
+        path_length: 2u64,
+        segment_0: 3u64,
+        segment_1: 7u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        has_byte_owner: true,
+        byte_owner_binding_id: 999u64
+    };
+    let owner_table: [|projection|::CapturedByteOwnerRow; 8] = [
+        owner_row,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner
+    ];
+    let hit: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
+    let miss: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 8u64, 0u64, 0u64);
+    assert_condition(hit.found && hit.byte_owner_binding_id == 999u64);
+    assert_condition(!miss.found);
+
+    let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
+    let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIELD,
+        value: 1u64,
+        range_end: 0u64
+    };
+    let index_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
+        value: 2u64,
+        range_end: 0u64
+    };
+    let referent_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_REFERENT,
+        value: 0u64,
+        range_end: 0u64
+    };
+    let rep_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_REPRESENTATION_VIEW,
+        value: 5u64,
+        range_end: 0u64
+    };
+    let arg_path: [|capture|::PathSegmentEntry; 4] = [field_seg, index_seg, referent_seg, empty_seg];
+
+    let presented: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
+        arg_path,
+        3u64,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        true,
+        false,
+        77u64,
+        55u64,
+        |aggregate_views|::TIP_AGGREGATE,
+        77u64,
+        55u64,
+        false,
+        true,
+        true,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        false,
+        false
+    );
+    assert_condition(presented.ok && !presented.validate_owned_claims && presented.owned_prefix_length == 2u64 && presented.has_aggregate_backing
+        && presented.presented_structural_type == 77u64 && presented.updated_placed_access == |origin_backings|::ACCESS_SHARED_BORROW);
+
+    let owned_agg_rejected: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
+        arg_path,
+        3u64,
+        |origin_backings|::ACCESS_OWNED,
+        false,
+        true,
+        77u64,
+        55u64,
+        |aggregate_views|::TIP_AGGREGATE,
+        77u64,
+        55u64,
+        false,
+        false,
+        true,
+        0u8,
+        true,
+        false,
+        false
+    );
+    assert_condition(!owned_agg_rejected.ok);
+
+    let desc_rewritten: |projection|::OwnedDescriptorPresentation = |projection|::present_owned_descriptor(10u64, 20u64, true, true);
+    assert_condition(desc_rewritten.ok && desc_rewritten.presented_structural_type == 20u64 && desc_rewritten.memberships_rewritten);
+    assert_condition(|projection|::select_borrowed_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_BORROWED_PRESENTATION);
+    assert_condition(|projection|::select_storage_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_SHARED_OBSERVATION);
+    assert_condition(|projection|::check_storage_projection_authority(
+        arg_path,
+        3u64,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        |origin_backings|::ACCESS_MUTABLE_BORROW
+    ) == |projection|::PROJECTION_ERR_MALFORMED);
+    assert_condition(|projection|::should_reroute_aggregate_array_loan(false, false, true, 2u64, |capture|::PATH_SEGMENT_FIXED_INDEX, true, false));
+
+    let elem_flags: [bool; 4] = [false, true, false, false];
+    let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(arg_path, elem_flags, 3u64);
+    assert_condition(elem_boundary.boundary_kind == |projection|::BOUNDARY_ELEMENT_VIEW_INDEX && elem_boundary.boundary_index == 1u64);
+
+    let no_elem_flags: [bool; 4] = [false, false, false, false];
+    let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(arg_path, no_elem_flags, 3u64);
+    assert_condition(ref_boundary.boundary_kind == |projection|::BOUNDARY_REFERENT && ref_boundary.boundary_index == 2u64);
+
+    let rep_path: [|capture|::PathSegmentEntry; 4] = [field_seg, rep_seg, empty_seg, empty_seg];
+    assert_condition(|projection|::activates_representation_aggregate_view(false, rep_path, 2u64));
+
+    let ev_step: |projection|::ElementViewIndexStep = |projection|::step_element_view_index_boundary(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        |aggregate_views|::TIP_AGGREGATE,
+        true
+    );
+    assert_condition(ev_step.ok && ev_step.activates_element_aggregate_view && ev_step.uses_shared_observation);
+    assert_condition(!|projection|::step_element_view_index_boundary(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        |aggregate_views|::TIP_SCALAR,
+        true
+    ).ok);
+
+    let deref_placed: |projection|::ProjectionDereferenceStep = |projection|::step_referent_dereference_boundary(
+        40u64,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        true,
+        40u64,
+        true,
+        false,
+        0u64,
+        true,
+        true,
+        45u64,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        true
+    );
+    assert_condition(deref_placed.ok && deref_placed.resolved_referent_type == 45u64 && deref_placed.retains_placed && deref_placed.uses_collection_scalar_storage);
+
+    let obs_ref: |projection|::ObservationRootPlan = |projection|::plan_observation_view_root(true);
+    let obs_val: |projection|::ObservationRootPlan = |projection|::plan_observation_view_root(false);
+    assert_condition(obs_ref.appends_referent && obs_ref.access == |origin_backings|::ACCESS_SHARED_BORROW);
+    assert_condition(!obs_val.appends_referent);
+}
+
+machine test_placed_authorization_and_backing()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    ram_ref.carrier = 200u64;
+    ram_ref.byte_offset = 16u64;
+    ram_ref.source_byte_length = 32u64;
+    ram_ref.home_machine_id = 11u64;
+    ram_ref.allocation_identity = 500u64;
+    ram_ref.presentation_type = 200u64;
+    ram_ref.source_type = 300u64;
+    ram_ref.source_identity = 500u64;
+    ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+
+    mutable slot_stable: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    slot_stable.carrier = 200u64;
+    slot_stable.view_field = 10u64;
+    slot_stable.boundary_id = 700u64;
+    slot_stable.access_slot = 0u32;
+    slot_stable.accessor_kind = |placed|::ACCESSOR_SWAP;
+    slot_stable.observation = |placed|::OBSERVATION_STABLE;
+    slot_stable.has_field_region = true;
+    slot_stable.region_byte_offset = 8u64;
+    slot_stable.region_byte_length = 16u64;
+
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, slot_stable, |placed|::ACCESSOR_SWAP, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
+    mutable slot_volatile: |placed|::AccessViewPlanSlot = slot_stable;
+    slot_volatile.observation = |placed|::OBSERVATION_VOLATILE;
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, slot_volatile, |placed|::ACCESSOR_TAKE, 8u64, 64u16) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, slot_volatile, |placed|::ACCESSOR_WRITE, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
+
+    mutable shared_ref: |placed|::AccessReference = ram_ref;
+    shared_ref.access = |origin_backings|::ACCESS_SHARED_BORROW;
+    assert_condition(|placed|::authorize_ram_transfer(shared_ref, slot_stable, |placed|::ACCESSOR_WRITE, 8u64, 64u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+
+    let empty_pe: |placed|::PrivateEntryRecord = |placed|::empty_private_entry_record();
+    let pe_entry: |placed|::PrivateEntryRecord = |placed|::PrivateEntryRecord {
+        recipe_id: 88u64,
+        allocation_identity: 500u64,
+        input_position: 0u32,
+        contents_byte_length: 8u64
+    };
+    let pe_table: [|placed|::PrivateEntryRecord; 4] = [pe_entry, empty_pe, empty_pe, empty_pe];
+    assert_condition(|placed|::validate_access_backing(ram_ref, false, false, 11u64, true, true, pe_table, 1u64) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::validate_access_backing(ram_ref, false, false, 99u64, true, true, pe_table, 1u64) == |placed|::PLACED_ERR_MALFORMED);
+
+    mutable resident_ref: |placed|::AccessReference = ram_ref;
+    resident_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
+    assert_condition(|placed|::validate_access_backing(resident_ref, true, false, 0u64, false, true, pe_table, 0u64) == |placed|::PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+
+    assert_condition(|placed|::should_retain_returned_access(
+        ram_ref,
+        false,
+        200u64,
+        500u64,
+        300u64,
+        500u64,
+        300u64,
+        false,
+        false,
+        |origin_backings|::ACCESS_SHARED_BORROW
+    ));
+    assert_condition(|placed|::validate_private_entry_ram_recipe(true, true, true, 300u64, 300u64, true, true, 501u64, pe_table, 1u64, true) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::validate_private_entry_ram_recipe(true, true, true, 300u64, 300u64, true, true, 500u64, pe_table, 1u64, true) == |placed|::PLACED_ERR_MALFORMED);
+}
+
+machine test_placed_private_entry_and_capture()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    let empty_pf: |placed|::PrivateEntryScalarField = |placed|::empty_private_entry_scalar_field();
+    let pf_0: |placed|::PrivateEntryScalarField = |placed|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 2u64, raw_bits: 4660u64 };
+    let pf_1: |placed|::PrivateEntryScalarField = |placed|::PrivateEntryScalarField { byte_offset: 4u64, byte_width: 4u64, raw_bits: 16909060u64 };
+    let pf_table: [|placed|::PrivateEntryScalarField; 8] = [
+        pf_0,
+        pf_1,
+        empty_pf,
+        empty_pf,
+        empty_pf,
+        empty_pf,
+        empty_pf,
+        empty_pf
+    ];
+    let obs: |placed|::PrivateEntryObservationResult = |placed|::observe_private_entry_ram_bytes(true, true, 8u64, pf_table, 2u64);
+    assert_condition(obs.ok && obs.byte_length == 8u64 && obs.bytes[0u64] == 52u8 && obs.bytes[1u64] == 18u8 && obs.bytes[4u64] == 4u8 && obs.bytes[7u64] == 1u8);
+    let obs_non_unit: |placed|::PrivateEntryObservationResult = |placed|::observe_private_entry_ram_bytes(false, true, 8u64, pf_table, 2u64);
+    assert_condition(!obs_non_unit.ok && obs_non_unit.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+
+    assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 16u64, 8u64) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::validate_capture_ram_home_geometry(true, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 16u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+    assert_condition(|placed|::validate_capture_resident_reference(true, true, true, 200u64, 200u64, true, true, false, true, true, 300u64, 300u64, true, true) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::validate_establish_access_reference_result(|capture|::MULTIPLICITY_AFFINE, false, false, false, false, false) == |placed|::PLACED_ERR_OK);
+}
+
+machine test_placed_projection_and_dispatch()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    ram_ref.carrier = 200u64;
+    ram_ref.byte_offset = 16u64;
+    ram_ref.source_byte_length = 32u64;
+    ram_ref.home_machine_id = 11u64;
+    ram_ref.allocation_identity = 500u64;
+    ram_ref.presentation_type = 200u64;
+    ram_ref.source_type = 300u64;
+    ram_ref.source_identity = 500u64;
+    ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+
+    mutable slot_stable: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    slot_stable.carrier = 200u64;
+    slot_stable.view_field = 10u64;
+    slot_stable.boundary_id = 700u64;
+    slot_stable.access_slot = 0u32;
+    slot_stable.accessor_kind = |placed|::ACCESSOR_SWAP;
+    slot_stable.observation = |placed|::OBSERVATION_STABLE;
+    slot_stable.has_field_region = true;
+    slot_stable.region_byte_offset = 8u64;
+    slot_stable.region_byte_length = 16u64;
+
+    let empty_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    let slots: [|placed|::AccessViewPlanSlot; 8] = [
+        slot_stable,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
+    let view_field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIELD,
+        value: 10u64,
+        range_end: 0u64
+    };
+    let sub_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIELD,
+        value: 22u64,
+        range_end: 0u64
+    };
+    let proj_prefix: [|capture|::PathSegmentEntry; 4] = [view_field_seg, sub_seg, empty_seg, empty_seg];
+    let proj_res: |placed|::ProjectPresentationResult = |placed|::project_access_presentation(
+        ram_ref,
+        true,
+        slots,
+        1u64,
+        proj_prefix,
+        2u64,
+        210u64,
+        501u64,
+        true
+    );
+    assert_condition(proj_res.ok && proj_res.updated.has_selected_field && proj_res.updated.selected_field == 0u32 && proj_res.updated.projection_length == 1u64
+        && proj_res.updated.projection_0 == 22u64);
+
+    let empty_ram_row: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
+    let struct_ram_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
+        source_field: 5u64,
+        byte_offset: 8u64,
+        logical_scalar: 0u64,
+        stored_scalar: 0u64,
+        structural_value_type: 410u64,
+        access_slot: 0u32,
+        transfer_width_bits: 64u16,
+        codec_is_structural: true
+    };
+    let ram_rows: [|placed|::AccessRamFieldRow; 8] = [
+        struct_ram_row,
+        empty_ram_row,
+        empty_ram_row,
+        empty_ram_row,
+        empty_ram_row,
+        empty_ram_row,
+        empty_ram_row,
+        empty_ram_row
+    ];
+    let dispatched: |placed|::AccessBoundaryDispatchResult = |placed|::dispatch_access_boundary(
+        slots,
+        1u64,
+        700u64,
+        2u64,
+        0u64,
+        true,
+        0u64,
+        true,
+        proj_res.updated,
+        true,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        210u64,
+        true,
+        210u64,
+        ram_rows,
+        1u64
+    );
+    assert_condition(dispatched.ok && dispatched.route == |placed|::DISPATCH_RAM_STRUCTURAL && dispatched.structural_value_type == 410u64);
+
+    mutable ext_ref: |placed|::AccessReference = proj_res.updated;
+    ext_ref.storage_kind = |placed|::ACCESS_STORAGE_EXTERNAL;
+    let ext_struct_rejected: |placed|::AccessBoundaryDispatchResult = |placed|::dispatch_access_boundary(
+        slots,
+        1u64,
+        700u64,
+        2u64,
+        0u64,
+        true,
+        0u64,
+        true,
+        ext_ref,
+        true,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        210u64,
+        true,
+        210u64,
+        ram_rows,
+        1u64
+    );
+    assert_condition(!ext_struct_rejected.ok && ext_struct_rejected.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+}
+
+machine test_placed_scalar_routes_and_cell_operations()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    ram_ref.carrier = 200u64;
+    ram_ref.byte_offset = 0u64;
+    ram_ref.source_byte_length = 16u64;
+    ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+    ram_ref.has_selected_field = true;
+    ram_ref.selected_field = 1u32;
+
+    mutable slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    slot.carrier = 200u64;
+    slot.access_slot = 1u32;
+    slot.field_byte_offset = 4u64;
+    slot.expected_width_bits = 32u16;
+    slot.observation = |placed|::OBSERVATION_STABLE;
+    slot.has_field_region = false;
+
+    let empty_row: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
+    let scalar_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
+        source_field: 15u64,
+        byte_offset: 4u64,
+        logical_scalar: 32u64,
+        stored_scalar: 32u64,
+        structural_value_type: 0u64,
+        access_slot: 1u32,
+        transfer_width_bits: 32u16,
+        codec_is_structural: false
+    };
+    let rows: [|placed|::AccessRamFieldRow; 8] = [
+        scalar_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+
+    let swap_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_SWAP,
+        ram_ref,
+        slot,
+        rows,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        1u64,
+        32u64,
+        true
+    );
+    assert_condition(swap_plan.ok && swap_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_RAM_DIRECT_FIELD && swap_plan.performs_read && swap_plan.performs_write
+        && swap_plan.transfer_byte_width == 4u64);
+
+    let swap_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(swap_plan, 100u64, true, 250u64);
+    assert_condition(swap_outcome.ok && swap_outcome.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR && swap_outcome.returned_value == 100u64
+        && swap_outcome.updated_cell_value == 250u64);
+
+    let write_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        true,
+        true,
+        |placed|::ACCESSOR_WRITE,
+        ram_ref,
+        slot,
+        rows,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        1u64,
+        32u64,
+        true
+    );
+    assert_condition(write_plan.ok && !write_plan.performs_read && write_plan.performs_write && write_plan.result_kind == |placed_scalar|::EFFECT_RESULT_UNIT);
+    let write_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(write_plan, 250u64, false, 777u64);
+    assert_condition(write_outcome.ok && write_outcome.updated_cell_value == 777u64 && write_outcome.returned_value == 0u64);
+
+    // Qualified RAM write is rejected with UNSUPPORTED_VARIANT, while read succeeds.
+    mutable qualified_ref: |placed|::AccessReference = ram_ref;
+    qualified_ref.source_has_qualifications = true;
+    let qual_write: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        true,
+        true,
+        |placed|::ACCESSOR_WRITE,
+        qualified_ref,
+        slot,
+        rows,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        1u64,
+        32u64,
+        true
+    );
+    assert_condition(!qual_write.ok && qual_write.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+
+    let qual_read: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_READ,
+        qualified_ref,
+        slot,
+        rows,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        false
+    );
+    assert_condition(qual_read.ok && qual_read.performs_read && !qual_read.performs_write);
+
+    mutable resident_ref: |placed|::AccessReference = ram_ref;
+    resident_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
+    let resident_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_READ,
+        resident_ref,
+        slot,
+        rows,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        false
+    );
+    assert_condition(resident_plan.ok && resident_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_PROVIDER_RESIDENT);
+}
+
+machine test_placed_transfer_geometry_overlap_and_custody()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    ram_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
+    ram_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
+    ram_ref.source_byte_length = 64u64;
+    ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+
+    mutable slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    slot.has_field_region = true;
+    slot.observation = |placed|::OBSERVATION_STABLE;
+    slot.region_byte_offset = 16u64;
+    slot.region_byte_length = 32u64;
+
+    mutable row: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
+    row.transfer_width_bits = 64u16;
+    row.codec_is_structural = true;
+    row.structural_value_type = 500u64;
+
+    assert_condition(|placed_transfer|::validate_placed_transfer_geometry(
+        ram_ref,
+        slot,
+        row,
+        |placed|::ACCESSOR_SWAP,
+        500u64,
+        500u64,
+        false,
+        16u64,
+        24u64,
+        24u64
+    ) == |placed|::PLACED_ERR_OK);
+    // Size 20 is not a multiple of 8-byte unit.
+    assert_condition(|placed_transfer|::validate_placed_transfer_geometry(
+        ram_ref,
+        slot,
+        row,
+        |placed|::ACCESSOR_SWAP,
+        500u64,
+        500u64,
+        false,
+        16u64,
+        20u64,
+        20u64
+    ) == |placed|::PLACED_ERR_MALFORMED);
+
+    mutable pe_ref: |placed|::AccessReference = ram_ref;
+    pe_ref.ram_home_kind = |placed|::RAM_HOME_PRIVATE_ENTRY;
+    assert_condition(|placed_transfer|::validate_placed_transfer_geometry(
+        pe_ref,
+        slot,
+        row,
+        |placed|::ACCESSOR_SWAP,
+        500u64,
+        500u64,
+        false,
+        16u64,
+        24u64,
+        24u64
+    ) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+
+    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
+        |placed|::ACCESSOR_SWAP,
+        |placed_transfer|::OP_RESULT_STRUCTURAL,
+        false,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        false,
+        true,
+        true,
+        2u64,
+        |origin_backings|::ACCESS_OWNED,
+        false
+    ) == |placed|::PLACED_ERR_OK);
+    // Resident cells in hole rejected for Take/Swap.
+    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
+        |placed|::ACCESSOR_TAKE,
+        |placed_transfer|::OP_RESULT_STRUCTURAL,
+        false,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        false,
+        true,
+        true,
+        1u64,
+        0u8,
+        true
+    ) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+    // Read on non-copyable rejected as malformed.
+    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
+        |placed|::ACCESSOR_READ,
+        |placed_transfer|::OP_RESULT_STRUCTURAL,
+        false,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        500u64,
+        |capture|::MULTIPLICITY_AFFINE,
+        false,
+        true,
+        true,
+        1u64,
+        0u8,
+        false
+    ) == |placed|::PLACED_ERR_MALFORMED);
+
+    let path_parent: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
+        length: 1u64,
+        segment_0: 3u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    };
+    let path_child: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
+        length: 2u64,
+        segment_0: 3u64,
+        segment_1: 5u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    };
+    let path_sibling: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
+        length: 2u64,
+        segment_0: 4u64,
+        segment_1: 5u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    };
+    assert_condition(|placed_transfer|::structural_paths_may_overlap(path_parent, path_child));
+    assert_condition(!|placed_transfer|::structural_paths_may_overlap(path_child, path_sibling));
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500u64, 500u64, true, true, true, 77u64, 77u64, path_parent, path_child) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500u64, 500u64, true, true, true, 77u64, 77u64, path_sibling, path_child) == |placed|::PLACED_ERR_OK);
+
+    let empty_comp: |placed_transfer|::LoanCompletionRecord = |placed_transfer|::empty_loan_completion();
+    let comp_local: |placed_transfer|::LoanCompletionRecord = |placed_transfer|::LoanCompletionRecord { place_id: 12u64, path: path_parent };
+    let completions: [|placed_transfer|::LoanCompletionRecord; 4] = [comp_local, empty_comp, empty_comp, empty_comp];
+
+    let empty_claim: |placed_transfer|::TransferClaimRecord = |placed_transfer|::empty_transfer_claim();
+    let claim_retired: |placed_transfer|::TransferClaimRecord = |placed_transfer|::TransferClaimRecord {
+        claim_id: 1u64,
+        place_id: 12u64,
+        has_place: true,
+        path: path_child
+    };
+    let claim_kept: |placed_transfer|::TransferClaimRecord = |placed_transfer|::TransferClaimRecord {
+        claim_id: 2u64,
+        place_id: 12u64,
+        has_place: true,
+        path: path_sibling
+    };
+    let live_claims: [|placed_transfer|::TransferClaimRecord; 8] = [
+        claim_retired,
+        claim_kept,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim
+    ];
+    let reissued_plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        |placed|::ACCESSOR_SWAP,
+        false,
+        true,
+        true,
+        2u64,
+        2u64,
+        12u64,
+        path_child,
+        completions,
+        1u64,
+        live_claims,
+        2u64
+    );
+    assert_condition(reissued_plan.ok && reissued_plan.is_local_owner && reissued_plan.reissued_local_claims && !reissued_plan.uses_window_move_custody
+        && reissued_plan.consumes_incoming_operand && reissued_plan.restores_store_frontier && reissued_plan.prunes_hole_subtree && reissued_plan.remaining_claim_count == 1u64
+        && reissued_plan.remaining_claims[0u64].claim_id == 2u64);
+
+    let window_move_plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        |placed|::ACCESSOR_TAKE,
+        false,
+        true,
+        false,
+        2u64,
+        2u64,
+        12u64,
+        path_sibling,
+        completions,
+        1u64,
+        live_claims,
+        2u64
+    );
+    assert_condition(window_move_plan.ok && !window_move_plan.reissued_local_claims && window_move_plan.uses_window_move_custody && !window_move_plan.restores_store_frontier
+        && window_move_plan.remaining_claim_count == 2u64);
+}

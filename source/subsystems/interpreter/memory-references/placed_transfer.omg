@@ -1,0 +1,436 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/placed/transfer.rs.
+// Mirrors `transfer_placed_value`: owned RAM frame geometry and stable-region
+// validation, accessor signature and copyability rules, guest-owned cell guard,
+// incoming operand overlap checking, and claim retirement / reissue / move /
+// store custody planning.
+
+use origin_backings.omg;
+use placed.omg;
+
+public const TRANSFER_MAX_PATH: u64 = 4u64;
+public const TRANSFER_MAX_COMPLETIONS: u64 = 4u64;
+public const TRANSFER_MAX_CLAIMS: u64 = 8u64;
+
+public const OP_RESULT_UNIT: u8 = 0u8;
+public const OP_RESULT_STRUCTURAL: u8 = 1u8;
+public const OP_RESULT_OTHER: u8 = 2u8;
+
+public data TransferPath [copy] {
+    length: u64;
+    segment_0: u64;
+    segment_1: u64;
+    segment_2: u64;
+    segment_3: u64;
+}
+
+public data LoanCompletionRecord [copy] {
+    place_id: u64;
+    path: TransferPath;
+}
+
+public data TransferClaimRecord [copy] {
+    claim_id: u64;
+    place_id: u64;
+    has_place: bool;
+    path: TransferPath;
+}
+
+public data PlacedTransferCustodyPlan [copy] {
+    ok: bool;
+    error_code: u8;
+    is_local_owner: bool;
+    reissued_local_claims: bool;
+    stages_result_subtree: bool;
+    uses_window_move_custody: bool;
+    has_incoming_operand: bool;
+    consumes_incoming_operand: bool;
+    restores_store_frontier: bool;
+    preserves_replaced_residents: bool;
+    prunes_hole_subtree: bool;
+    remaining_claim_count: u64;
+    remaining_claims: [TransferClaimRecord; 8];
+}
+
+public machine empty_transfer_path(
+) -> TransferPath {
+    TransferPath {
+        length: 0u64,
+        segment_0: 0u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    }
+}
+
+public machine empty_loan_completion(
+) -> LoanCompletionRecord {
+    LoanCompletionRecord { place_id: 0u64, path: empty_transfer_path() }
+}
+
+public machine empty_transfer_claim(
+) -> TransferClaimRecord {
+    TransferClaimRecord {
+        claim_id: 0u64,
+        place_id: 0u64,
+        has_place: false,
+        path: empty_transfer_path()
+    }
+}
+
+machine transfer_path_segment_at(
+    path: TransferPath,
+    segment_index: u64
+) -> u64 {
+    transition (segment_index == 0u64) {
+        true -> path.segment_0,
+        false -> {
+            transition (segment_index == 1u64) {
+                true -> path.segment_1,
+                false -> {
+                    transition (segment_index == 2u64) {
+                        true -> path.segment_2,
+                        false -> path.segment_3
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transfer_path_min(
+    first_value: u64,
+    second_value: u64
+) -> u64
+    ensures result <= first_value && result <= second_value
+{
+    transition (first_value <= second_value) {
+        true -> first_value,
+        false -> second_value
+    }
+}
+
+machine paths_equal_prefix_loop(
+    first_path: TransferPath,
+    second_path: TransferPath,
+    segment_index: u64,
+    prefix_limit: u64
+) -> bool
+    requires prefix_limit <= TRANSFER_MAX_PATH && segment_index <= prefix_limit
+    terminates by prefix_limit - segment_index
+{
+    transition (segment_index == prefix_limit) {
+        true -> true,
+        false -> {
+            let left_segment: u64 = transfer_path_segment_at(first_path, segment_index);
+            let right_segment: u64 = transfer_path_segment_at(second_path, segment_index);
+            transition (left_segment != right_segment) {
+                true -> false,
+                false -> paths_equal_prefix_loop(first_path, second_path, segment_index + 1u64, prefix_limit)
+            }
+        }
+    }
+}
+
+public machine transfer_path_starts_with(
+    candidate_path: TransferPath,
+    prefix_path: TransferPath
+) -> bool {
+    let clamped_candidate: u64 = transfer_path_min(candidate_path.length, TRANSFER_MAX_PATH);
+    let clamped_prefix: u64 = transfer_path_min(prefix_path.length, TRANSFER_MAX_PATH);
+    transition (clamped_candidate < clamped_prefix) {
+        true -> false,
+        false -> paths_equal_prefix_loop(candidate_path, prefix_path, 0u64, clamped_prefix)
+    }
+}
+
+// Mirrors `terminal_semantics::structural_paths_may_overlap`.
+public machine structural_paths_may_overlap(
+    first_path: TransferPath,
+    second_path: TransferPath
+) -> bool {
+    let clamped_first: u64 = transfer_path_min(first_path.length, TRANSFER_MAX_PATH);
+    let clamped_second: u64 = transfer_path_min(second_path.length, TRANSFER_MAX_PATH);
+    let shared_limit: u64 = transfer_path_min(clamped_first, clamped_second);
+    paths_equal_prefix_loop(first_path, second_path, 0u64, shared_limit)
+}
+
+// Mirrors geometry, alignment, stable-region policy, and RAM transfer authorization
+// at the top of `transfer_placed_value`.
+public machine validate_placed_transfer_geometry(
+    reference: |placed|::AccessReference,
+    slot: |placed|::AccessViewPlanSlot,
+    source_row: |placed|::AccessRamFieldRow,
+    accessor_kind: u8,
+    value_type: u64,
+    selected_structural_type: u64,
+    region_is_scalar: bool,
+    region_byte_offset: u64,
+    region_byte_length: u64,
+    layout_size: u64
+) -> u8 {
+    let is_owned_ram_frame: bool = reference.storage_kind == |placed|::ACCESS_STORAGE_RAM && reference.ram_home_kind == |placed|::RAM_HOME_FRAME;
+    transition (!is_owned_ram_frame) {
+        true -> |placed|::PLACED_ERR_UNSUPPORTED_VARIANT,
+        false -> {
+            transition (region_byte_offset > |placed|::PLACED_U64_MAX - layout_size) {
+                true -> |placed|::PLACED_ERR_MALFORMED,
+                false -> {
+                    let region_end: u64 = region_byte_offset + layout_size;
+                    let region_bad: bool = selected_structural_type != value_type || region_is_scalar || layout_size == 0u64 || region_byte_length != layout_size
+                        || region_end > reference.source_byte_length;
+                    transition (region_bad) {
+                        true -> |placed|::PLACED_ERR_MALFORMED,
+                        false -> {
+                            let unit_bytes: u64 = (source_row.transfer_width_bits / 8u16) as u64;
+                            transition (!slot.has_field_region || slot.observation != |placed|::OBSERVATION_STABLE || unit_bytes == 0u64) {
+                                true -> |placed|::PLACED_ERR_MALFORMED,
+                                false -> {
+                                    transition (slot.region_byte_offset > |placed|::PLACED_U64_MAX - slot.region_byte_length) {
+                                        true -> |placed|::PLACED_ERR_MALFORMED,
+                                        false -> {
+                                            let supplied_end: u64 = slot.region_byte_offset + slot.region_byte_length;
+                                            let supplied_bad: bool = layout_size % unit_bytes != 0u64 || region_byte_offset < slot.region_byte_offset
+                                                || region_end > supplied_end;
+                                            transition (supplied_bad) {
+                                                true -> |placed|::PLACED_ERR_MALFORMED,
+                                                false ->
+                                                    |placed|::authorize_ram_transfer(
+                                                        reference,
+                                                        slot,
+                                                        accessor_kind,
+                                                        region_byte_offset,
+                                                        source_row.transfer_width_bits
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors operation signature, copyability, result qualification subset,
+// structural argument arity, and guest-owned cell checks in `transfer_placed_value`.
+public machine validate_placed_transfer_signature(
+    accessor_kind: u8,
+    operation_result_kind: u8,
+    copyable: bool,
+    value_type: u64,
+    resident_multiplicity: u8,
+    result_structural_type: u64,
+    result_multiplicity: u8,
+    result_place_in_use: bool,
+    result_qualifications_contained: bool,
+    result_projected_qualifications_contained: bool,
+    structural_argument_count: u64,
+    incoming_argument_access: u8,
+    hole_contains_resident_cells: bool
+) -> u8 {
+    let result_matches_kind: bool = (operation_result_kind == OP_RESULT_UNIT && accessor_kind == |placed|::ACCESSOR_WRITE) || (operation_result_kind == OP_RESULT_STRUCTURAL
+        && (accessor_kind == |placed|::ACCESSOR_READ || accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_SWAP));
+    let read_uncopyable: bool = accessor_kind == |placed|::ACCESSOR_READ && !copyable;
+    let bad_structural_result: bool = operation_result_kind == OP_RESULT_STRUCTURAL && (result_structural_type != value_type || result_multiplicity != resident_multiplicity
+        || result_place_in_use || !result_qualifications_contained || !result_projected_qualifications_contained);
+    let is_write_or_swap: bool = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
+    let is_take_or_read: bool = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_READ;
+    let args_ok: bool = (is_write_or_swap && structural_argument_count == 2u64 && incoming_argument_access == |origin_backings|::ACCESS_OWNED)
+        || (is_take_or_read && structural_argument_count == 1u64);
+    transition (!result_matches_kind || read_uncopyable || bad_structural_result || !args_ok) {
+        true -> |placed|::PLACED_ERR_MALFORMED,
+        false -> {
+            let is_take_or_swap: bool = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_SWAP;
+            transition (is_take_or_swap && hole_contains_resident_cells) {
+                true -> |placed|::PLACED_ERR_UNSUPPORTED_VARIANT,
+                false -> |placed|::PLACED_ERR_OK
+            }
+        }
+    }
+}
+
+// Mirrors incoming operand type, restorable qualification, and same-identity overlap checks.
+public machine validate_placed_transfer_incoming_operand(
+    value_type: u64,
+    child_structural_type: u64,
+    restorable_qualifications_satisfied: bool,
+    restorable_projected_satisfied: bool,
+    child_is_access_value: bool,
+    child_opaque_identity: u64,
+    selected_opaque_identity: u64,
+    child_path: TransferPath,
+    selected_path: TransferPath
+) -> u8 {
+    let basic_bad: bool = child_structural_type != value_type || !restorable_qualifications_satisfied || !restorable_projected_satisfied;
+    transition (basic_bad) {
+        true -> |placed|::PLACED_ERR_MALFORMED,
+        false -> {
+            let overlaps_hole: bool = child_is_access_value && child_opaque_identity == selected_opaque_identity && structural_paths_may_overlap(
+                child_path,
+                selected_path
+            );
+            transition (overlaps_hole) {
+                true -> |placed|::PLACED_ERR_MALFORMED,
+                false -> |placed|::PLACED_ERR_OK
+            }
+        }
+    }
+}
+
+machine any_completion_matches_place_path_loop(
+    completions: [LoanCompletionRecord; 4],
+    completion_count: u64,
+    completion_index: u64,
+    place_id: u64,
+    target_path: TransferPath
+) -> bool
+    requires completion_count <= TRANSFER_MAX_COMPLETIONS && completion_index <= completion_count
+    terminates by completion_count - completion_index
+{
+    transition (completion_index == completion_count) {
+        true -> false,
+        false -> {
+            let completion: LoanCompletionRecord = completions[completion_index];
+            transition (completion.place_id == place_id && transfer_path_starts_with(target_path, completion.path)) {
+                true -> true,
+                false -> any_completion_matches_place_path_loop(completions, completion_count, completion_index + 1u64, place_id, target_path)
+            }
+        }
+    }
+}
+
+machine retain_non_retired_claims_loop(
+    live_claims: [TransferClaimRecord; 8],
+    claim_count: u64,
+    claim_index: u64,
+    completions: [LoanCompletionRecord; 4],
+    completion_count: u64,
+    output_claims: [TransferClaimRecord; 8],
+    output_count: u64
+) -> PlacedTransferCustodyPlan
+    requires claim_count <= TRANSFER_MAX_CLAIMS && claim_index <= claim_count
+    requires output_count <= claim_index
+    requires completion_count <= TRANSFER_MAX_COMPLETIONS
+    terminates by claim_count - claim_index
+{
+    transition (claim_index == claim_count) {
+        true ->
+            PlacedTransferCustodyPlan {
+                ok: true,
+                error_code: |placed|::PLACED_ERR_OK,
+                is_local_owner: false,
+                reissued_local_claims: false,
+                stages_result_subtree: false,
+                uses_window_move_custody: false,
+                has_incoming_operand: false,
+                consumes_incoming_operand: false,
+                restores_store_frontier: false,
+                preserves_replaced_residents: false,
+                prunes_hole_subtree: false,
+                remaining_claim_count: output_count,
+                remaining_claims: output_claims
+            },
+        false -> {
+            let claim: TransferClaimRecord = live_claims[claim_index];
+            let retired: bool = claim.has_place && any_completion_matches_place_path_loop(completions, completion_count, 0u64, claim.place_id, claim.path);
+            transition (retired) {
+                true -> retain_non_retired_claims_loop(live_claims, claim_count, claim_index + 1u64, completions, completion_count, output_claims, output_count),
+                false -> {
+                    transition (output_count < TRANSFER_MAX_CLAIMS) {
+                        true -> {
+                            mutable next_output: [TransferClaimRecord; 8] = output_claims;
+                            next_output[output_count] = claim;
+                            retain_non_retired_claims_loop(
+                                live_claims,
+                                claim_count,
+                                claim_index + 1u64,
+                                completions,
+                                completion_count,
+                                next_output,
+                                output_count + 1u64
+                            )
+                        },
+                        false ->
+                            retain_non_retired_claims_loop(
+                                live_claims,
+                                claim_count,
+                                claim_index + 1u64,
+                                completions,
+                                completion_count,
+                                output_claims,
+                                output_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors claim retirement/reissue, window move/store custody selection,
+// operand consumption, resident preservation, and hole pruning in `transfer_placed_value`.
+public machine plan_placed_transfer_custody(
+    accessor_kind: u8,
+    copyable: bool,
+    has_result: bool,
+    has_incoming: bool,
+    frame_depth: u64,
+    current_call_depth: u64,
+    frame_place_id: u64,
+    local_path: TransferPath,
+    completions: [LoanCompletionRecord; 4],
+    completion_count: u64,
+    live_claims: [TransferClaimRecord; 8],
+    claim_count: u64
+) -> PlacedTransferCustodyPlan
+    requires completion_count <= TRANSFER_MAX_COMPLETIONS
+    requires claim_count <= TRANSFER_MAX_CLAIMS
+{
+    let is_local_owner: bool = frame_depth == current_call_depth;
+    let reissued: bool = is_local_owner && any_completion_matches_place_path_loop(completions, completion_count, 0u64, frame_place_id, local_path);
+    let empty_claim: TransferClaimRecord = empty_transfer_claim();
+    let empty_table: [TransferClaimRecord; 8] = [
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim,
+        empty_claim
+    ];
+    let filtered: PlacedTransferCustodyPlan = match reissued {
+        true -> retain_non_retired_claims_loop(live_claims, claim_count, 0u64, completions, completion_count, empty_table, 0u64),
+        false ->
+            PlacedTransferCustodyPlan {
+                ok: true,
+                error_code: |placed|::PLACED_ERR_OK,
+                is_local_owner: is_local_owner,
+                reissued_local_claims: false,
+                stages_result_subtree: false,
+                uses_window_move_custody: false,
+                has_incoming_operand: false,
+                consumes_incoming_operand: false,
+                restores_store_frontier: false,
+                preserves_replaced_residents: false,
+                prunes_hole_subtree: false,
+                remaining_claim_count: claim_count,
+                remaining_claims: live_claims
+            }
+    };
+    mutable plan: PlacedTransferCustodyPlan = filtered;
+    plan.is_local_owner = is_local_owner;
+    plan.reissued_local_claims = reissued;
+    plan.stages_result_subtree = has_result;
+    plan.uses_window_move_custody = has_result && is_local_owner && accessor_kind != |placed|::ACCESSOR_READ && !reissued;
+    plan.has_incoming_operand = has_incoming;
+    plan.consumes_incoming_operand = has_incoming && !copyable;
+    plan.restores_store_frontier = has_incoming && is_local_owner;
+    plan.preserves_replaced_residents = has_incoming;
+    plan.prunes_hole_subtree = accessor_kind != |placed|::ACCESSOR_READ;
+    plan
+}

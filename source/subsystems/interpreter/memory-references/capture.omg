@@ -1,0 +1,1402 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/capture.rs.
+// Mirrors sorted qualification lookup, dense-indexed domain lookup,
+// storage/reference carrier access checks, descriptor borrow validation,
+// reference capture contract & storage-view validation, mutability upgrade,
+// formed reference installation, and reference release authorization.
+
+use origin_backings.omg;
+
+public const CAPTURE_MAX_QUALIFICATIONS: u64 = 8u64;
+public const CAPTURE_MAX_DOMAINS: u64 = 8u64;
+public const CAPTURE_MAX_PATH_SEGMENTS: u64 = 4u64;
+public const CAPTURE_MAX_FRONTIER_ENTRIES: u64 = 8u64;
+public const CAPTURE_MAX_CLAIMS: u64 = 8u64;
+public const CAPTURE_U64_MAX: u64 = 18446744073709551615u64;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const PATH_SEGMENT_FIELD: u8 = 0u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 1u8;
+public const PATH_SEGMENT_CASE: u8 = 2u8;
+public const PATH_SEGMENT_REFERENT: u8 = 3u8;
+public const PATH_SEGMENT_REPRESENTATION_VIEW: u8 = 4u8;
+public const PATH_SEGMENT_FIXED_RANGE: u8 = 5u8;
+
+public const PLACE_KIND_PARAMETER: u8 = 0u8;
+public const PLACE_KIND_OPERATION_RESULT: u8 = 1u8;
+public const PLACE_KIND_BYTE_SEQUENCE_LITERAL: u8 = 2u8;
+public const PLACE_KIND_OTHER: u8 = 3u8;
+
+public const CAPTURE_ERR_OK: u8 = 0u8;
+public const CAPTURE_ERR_MALFORMED: u8 = 1u8;
+public const CAPTURE_ERR_UNSUPPORTED_VARIANT: u8 = 2u8;
+public const CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH: u8 = 3u8;
+public const CAPTURE_ERR_REFERENCE_FORMATION: u8 = 4u8;
+
+public const CMP_LESS: u8 = 0u8;
+public const CMP_EQUAL: u8 = 1u8;
+public const CMP_GREATER: u8 = 2u8;
+
+public data PathSegmentEntry [copy] {
+    kind: u8;
+    value: u64;
+    range_end: u64;
+}
+
+public data PathQualificationRow [copy] {
+    domain_id: u64;
+    segment_count: u64;
+    segment_0: u64;
+    segment_1: u64;
+    segment_2: u64;
+    segment_3: u64;
+    first_is_referent: bool;
+}
+
+public data StructuralDomainRecord [copy] {
+    domain_id: u64;
+    carrier_type: u64;
+    has_content_projection: bool;
+    has_establishment_routes: bool;
+    has_required_memberships: bool;
+    has_predicate: bool;
+    predicate_is_closed: bool;
+    is_byte_predicate_carrier: bool;
+    has_byte_qualification_predicates: bool;
+    is_pure_predicate: bool;
+}
+
+public data DomainLookupResult [copy] {
+    found: bool;
+    index: u64;
+    record: StructuralDomainRecord;
+}
+
+public data FrontierEntryRecord [copy] {
+    place_id: u64;
+    structural_type: u64;
+    path_length: u64;
+    segment_0: u64;
+    segment_1: u64;
+    segment_2: u64;
+    segment_3: u64;
+}
+
+public data LiveClaimRecord [copy] {
+    place_id: u64;
+    path_length: u64;
+    segment_0: u64;
+    segment_1: u64;
+    segment_2: u64;
+    segment_3: u64;
+    has_place: bool;
+    multiplicity: u8;
+}
+
+public data CarrierAccessResult [copy] {
+    ok: bool;
+    access: u8;
+    error_code: u8;
+}
+
+public data ReferenceContractResult [copy] {
+    ok: bool;
+    referent_type: u64;
+    access: u8;
+    error_code: u8;
+}
+
+public data ScalarRangeNormalizationResult [copy] {
+    ok: bool;
+    first_index: u64;
+    set_stored_scalar: bool;
+    error_code: u8;
+}
+
+public data AggregateStorageViewCheck [copy] {
+    ok: bool;
+    effective_byte_offset: u64;
+    error_code: u8;
+}
+
+public data ResidentArrayRegionCheck [copy] {
+    ok: bool;
+    effective_byte_offset: u64;
+    error_code: u8;
+}
+
+public data CaptureContractCheck [copy] {
+    ok: bool;
+    error_code: u8;
+}
+
+public data InstallFormedReferenceCheck [copy] {
+    ok: bool;
+    track_affine_frontier: bool;
+    error_code: u8;
+}
+
+public data ReleaseReferencePlan [copy] {
+    ok: bool;
+    error_code: u8;
+    prune_view_subtree: bool;
+    remove_inline_byte_cell: bool;
+    retire_home_companions: bool;
+    record_retired_home: bool;
+    mark_retired_storage_dirty: bool;
+}
+
+public machine empty_path_segment(
+) -> PathSegmentEntry {
+    PathSegmentEntry { kind: PATH_SEGMENT_FIELD, value: 0u64, range_end: 0u64 }
+}
+
+public machine empty_qualification_row(
+) -> PathQualificationRow {
+    PathQualificationRow {
+        domain_id: 0u64,
+        segment_count: 0u64,
+        segment_0: 0u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        first_is_referent: false
+    }
+}
+
+public machine empty_domain_record(
+) -> StructuralDomainRecord {
+    StructuralDomainRecord {
+        domain_id: 0u64,
+        carrier_type: 0u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_required_memberships: false,
+        has_predicate: false,
+        predicate_is_closed: false,
+        is_byte_predicate_carrier: false,
+        has_byte_qualification_predicates: false,
+        is_pure_predicate: false
+    }
+}
+
+public machine empty_frontier_entry(
+) -> FrontierEntryRecord {
+    FrontierEntryRecord {
+        place_id: 0u64,
+        structural_type: 0u64,
+        path_length: 0u64,
+        segment_0: 0u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64
+    }
+}
+
+public machine empty_live_claim(
+) -> LiveClaimRecord {
+    LiveClaimRecord {
+        place_id: 0u64,
+        path_length: 0u64,
+        segment_0: 0u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        has_place: false,
+        multiplicity: MULTIPLICITY_UNRESTRICTED
+    }
+}
+
+machine compare_u64(
+    left_value: u64,
+    right_value: u64
+) -> u8 {
+    transition (left_value < right_value) {
+        true -> CMP_LESS,
+        false -> {
+            transition (left_value > right_value) {
+                true -> CMP_GREATER,
+                false -> CMP_EQUAL
+            }
+        }
+    }
+}
+
+machine qualification_segment_at(
+    row: PathQualificationRow,
+    segment_index: u64
+) -> u64 {
+    transition (segment_index == 0u64) {
+        true -> row.segment_0,
+        false -> {
+            transition (segment_index == 1u64) {
+                true -> row.segment_1,
+                false -> {
+                    transition (segment_index == 2u64) {
+                        true -> row.segment_2,
+                        false -> row.segment_3
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_qualification_segments_loop(
+    left_row: PathQualificationRow,
+    right_row: PathQualificationRow,
+    segment_index: u64,
+    common_limit: u64
+) -> u8
+    requires common_limit <= CAPTURE_MAX_PATH_SEGMENTS && segment_index <= common_limit
+    terminates by common_limit - segment_index
+{
+    transition (segment_index == common_limit) {
+        true -> compare_u64(left_row.segment_count, right_row.segment_count),
+        false -> {
+            let segment_order: u8 = compare_u64(qualification_segment_at(left_row, segment_index), qualification_segment_at(right_row, segment_index));
+            transition (segment_order != CMP_EQUAL) {
+                true -> segment_order,
+                false -> compare_qualification_segments_loop(left_row, right_row, segment_index + 1u64, common_limit)
+            }
+        }
+    }
+}
+
+machine min_u64_capture(
+    first_value: u64,
+    second_value: u64
+) -> u64
+    ensures result <= first_value && result <= second_value
+{
+    transition (first_value <= second_value) {
+        true -> first_value,
+        false -> second_value
+    }
+}
+
+// Total lexicographic ordering matching `StructuralPathQualification::cmp`.
+public machine compare_qualification_rows(
+    left_row: PathQualificationRow,
+    right_row: PathQualificationRow
+) -> u8 {
+    let clamped_left: u64 = min_u64_capture(left_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
+    let clamped_right: u64 = min_u64_capture(right_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
+    let common_limit: u64 = min_u64_capture(clamped_left, clamped_right);
+    let path_order: u8 = compare_qualification_segments_loop(left_row, right_row, 0u64, common_limit);
+    transition (path_order != CMP_EQUAL) {
+        true -> path_order,
+        false -> compare_u64(left_row.domain_id, right_row.domain_id)
+    }
+}
+
+machine binary_search_qualification_loop(
+    projected: [PathQualificationRow; 8],
+    count: u64,
+    lower_bound: u64,
+    span: u64,
+    target: PathQualificationRow
+) -> bool
+    requires count <= CAPTURE_MAX_QUALIFICATIONS
+    requires lower_bound <= count
+    requires span <= count - lower_bound
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lower_bound {
+                false -> false,
+                true -> {
+                    let middle_index: u64 = lower_bound + half;
+                    let order: u8 = compare_qualification_rows(projected[middle_index], target);
+                    match order == CMP_EQUAL {
+                        true -> true,
+                        false ->
+                            match order == CMP_LESS {
+                                true -> binary_search_qualification_loop(projected, count, middle_index + 1u64, span_minus_one - half, target),
+                                false -> binary_search_qualification_loop(projected, count, lower_bound, half, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `contains_sorted_qualification` with boundary fast paths and interior binary search.
+public machine contains_sorted_qualification(
+    projected: [PathQualificationRow; 8],
+    count: u64,
+    target: PathQualificationRow
+) -> bool
+    requires count <= CAPTURE_MAX_QUALIFICATIONS
+{
+    transition (count == 0u64) {
+        true -> false,
+        false -> {
+            let first_order: u8 = compare_qualification_rows(target, projected[0u64]);
+            transition (first_order == CMP_LESS) {
+                true -> false,
+                false -> {
+                    transition (first_order == CMP_EQUAL) {
+                        true -> true,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            transition (last_index == 0u64) {
+                                true -> false,
+                                false -> {
+                                    let last_order: u8 = compare_qualification_rows(target, projected[last_index]);
+                                    transition (last_order == CMP_GREATER) {
+                                        true -> false,
+                                        false -> {
+                                            transition (last_order == CMP_EQUAL) {
+                                                true -> true,
+                                                false -> {
+                                                    transition (last_index <= 1u64) {
+                                                        true -> false,
+                                                        false -> binary_search_qualification_loop(projected, count, 1u64, last_index - 1u64, target)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_domain_loop(
+    domains: [StructuralDomainRecord; 8],
+    count: u64,
+    lower_bound: u64,
+    span: u64,
+    domain_identity: u64
+) -> DomainLookupResult
+    requires count <= CAPTURE_MAX_DOMAINS
+    requires lower_bound <= count
+    requires span <= count - lower_bound
+    terminates by span
+{
+    match span == 0u64 {
+        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lower_bound {
+                false -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+                true -> {
+                    let middle_index: u64 = lower_bound + half;
+                    let candidate: StructuralDomainRecord = domains[middle_index];
+                    match candidate.domain_id == domain_identity {
+                        true -> DomainLookupResult { found: true, index: middle_index, record: candidate },
+                        false ->
+                            match candidate.domain_id < domain_identity {
+                                true -> binary_search_domain_loop(domains, count, middle_index + 1u64, span_minus_one - half, domain_identity),
+                                false -> binary_search_domain_loop(domains, count, lower_bound, half, domain_identity)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lookup_structural_domain`: first/last checks, dense index fast path, and binary search.
+public machine lookup_structural_domain(
+    domains: [StructuralDomainRecord; 8],
+    count: u64,
+    domain_identity: u64
+) -> DomainLookupResult
+    requires count <= CAPTURE_MAX_DOMAINS
+{
+    transition (count == 0u64) {
+        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+        false -> {
+            let first_domain: StructuralDomainRecord = domains[0u64];
+            transition (domain_identity < first_domain.domain_id) {
+                true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+                false -> {
+                    transition (domain_identity == first_domain.domain_id) {
+                        true -> DomainLookupResult { found: true, index: 0u64, record: first_domain },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            transition (last_index == 0u64) {
+                                true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+                                false -> {
+                                    let last_domain: StructuralDomainRecord = domains[last_index];
+                                    transition (domain_identity > last_domain.domain_id) {
+                                        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+                                        false -> {
+                                            transition (domain_identity == last_domain.domain_id) {
+                                                true -> DomainLookupResult { found: true, index: last_index, record: last_domain },
+                                                false -> {
+                                                    transition (last_index <= 1u64) {
+                                                        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
+                                                        false -> {
+                                                            transition (domain_identity > 0u64 && domain_identity - 1u64 < count) {
+                                                                true -> {
+                                                                    let dense_index: u64 = domain_identity - 1u64;
+                                                                    let dense_candidate: StructuralDomainRecord = domains[dense_index];
+                                                                    transition (dense_candidate.domain_id == domain_identity) {
+                                                                        true -> DomainLookupResult { found: true, index: dense_index, record: dense_candidate },
+                                                                        false ->
+                                                                            binary_search_domain_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
+                                                                    }
+                                                                },
+                                                                false -> binary_search_domain_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the `observable` closure for shared borrow capture in `capture_reference`.
+public machine domain_is_observable_for_shared_borrow(
+    domains: [StructuralDomainRecord; 8],
+    count: u64,
+    domain_identity: u64
+) -> bool
+    requires count <= CAPTURE_MAX_DOMAINS
+{
+    let lookup: DomainLookupResult = lookup_structural_domain(domains, count, domain_identity);
+    transition (!lookup.found) {
+        true -> false,
+        false -> {
+            let domain: StructuralDomainRecord = lookup.record;
+            transition (domain.has_content_projection || domain.has_establishment_routes || domain.has_required_memberships) {
+                true -> false,
+                false -> {
+                    transition (domain.has_predicate) {
+                        true -> domain.predicate_is_closed,
+                        false -> {
+                            domain.is_byte_predicate_carrier && domain.has_byte_qualification_predicates
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owns_unrestricted_carrier`.
+public machine owns_unrestricted_carrier(
+    has_parameter: bool,
+    parameter_structural_type: u64,
+    parameter_multiplicity: u8,
+    parameter_access: u8,
+    has_producing_operation: bool,
+    producer_declared_type: u64,
+    producer_result_place_matches: bool,
+    producer_result_type: u64,
+    producer_result_multiplicity: u8,
+    requested_structural_type: u64
+) -> bool {
+    transition (has_parameter) {
+        true -> {
+            parameter_structural_type == requested_structural_type && parameter_multiplicity == MULTIPLICITY_UNRESTRICTED && parameter_access == |origin_backings|::ACCESS_OWNED
+        },
+        false -> {
+            has_producing_operation && producer_declared_type == requested_structural_type && producer_result_place_matches && producer_result_type == producer_declared_type
+                && producer_result_multiplicity == MULTIPLICITY_UNRESTRICTED
+        }
+    }
+}
+
+machine path_prefix_before_referent_loop(
+    path: [PathSegmentEntry; 4],
+    path_length: u64,
+    segment_index: u64
+) -> u64
+    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS && segment_index <= path_length
+    ensures result <= path_length
+    terminates by path_length - segment_index
+{
+    transition (segment_index == path_length) {
+        true -> path_length,
+        false -> {
+            transition (path[segment_index].kind == PATH_SEGMENT_REFERENT) {
+                true -> segment_index,
+                false -> path_prefix_before_referent_loop(path, path_length, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+machine raw_segment_at(
+    segment_0: u64,
+    segment_1: u64,
+    segment_2: u64,
+    segment_3: u64,
+    segment_index: u64
+) -> u64 {
+    transition (segment_index == 0u64) {
+        true -> segment_0,
+        false -> {
+            transition (segment_index == 1u64) {
+                true -> segment_1,
+                false -> {
+                    transition (segment_index == 2u64) {
+                        true -> segment_2,
+                        false -> segment_3
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_starts_with_segments_loop(
+    path: [PathSegmentEntry; 4],
+    prefix_length: u64,
+    candidate_length: u64,
+    segment_0: u64,
+    segment_1: u64,
+    segment_2: u64,
+    segment_3: u64,
+    segment_index: u64
+) -> bool
+    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires candidate_length <= prefix_length
+    requires segment_index <= candidate_length
+    terminates by candidate_length - segment_index
+{
+    transition (segment_index == candidate_length) {
+        true -> true,
+        false -> {
+            let expected_value: u64 = raw_segment_at(segment_0, segment_1, segment_2, segment_3, segment_index);
+            transition (path[segment_index].value != expected_value) {
+                true -> false,
+                false ->
+                    prefix_starts_with_segments_loop(path, prefix_length, candidate_length, segment_0, segment_1, segment_2, segment_3, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+machine frontier_covers_prefix_loop(
+    frontier: [FrontierEntryRecord; 8],
+    frontier_count: u64,
+    entry_index: u64,
+    place_id: u64,
+    structural_type: u64,
+    path: [PathSegmentEntry; 4],
+    prefix_length: u64
+) -> bool
+    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
+    requires entry_index <= frontier_count
+    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    terminates by frontier_count - entry_index
+{
+    transition (entry_index == frontier_count) {
+        true -> false,
+        false -> {
+            let entry: FrontierEntryRecord = frontier[entry_index];
+            let matches_place_and_len: bool = entry.place_id == place_id && entry.path_length <= prefix_length && (entry.path_length > 0u64 || entry.structural_type == structural_type);
+            transition (matches_place_and_len) {
+                true -> {
+                    transition (prefix_starts_with_segments_loop(
+                            path,
+                            prefix_length,
+                            entry.path_length,
+                            entry.segment_0,
+                            entry.segment_1,
+                            entry.segment_2,
+                            entry.segment_3,
+                            0u64
+                        )) {
+                        true -> true,
+                        false -> frontier_covers_prefix_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
+                    }
+                },
+                false -> frontier_covers_prefix_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
+            }
+        }
+    }
+}
+
+machine claims_cover_prefix_loop(
+    claims: [LiveClaimRecord; 8],
+    claim_count: u64,
+    claim_index: u64,
+    place_id: u64,
+    path: [PathSegmentEntry; 4],
+    prefix_length: u64
+) -> bool
+    requires claim_count <= CAPTURE_MAX_CLAIMS
+    requires claim_index <= claim_count
+    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    terminates by claim_count - claim_index
+{
+    transition (claim_index == claim_count) {
+        true -> false,
+        false -> {
+            let claim: LiveClaimRecord = claims[claim_index];
+            let matches_claim: bool = claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && claim.path_length <= prefix_length;
+            transition (matches_claim) {
+                true -> {
+                    transition (prefix_starts_with_segments_loop(
+                            path,
+                            prefix_length,
+                            claim.path_length,
+                            claim.segment_0,
+                            claim.segment_1,
+                            claim.segment_2,
+                            claim.segment_3,
+                            0u64
+                        )) {
+                        true -> true,
+                        false -> claims_cover_prefix_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
+                    }
+                },
+                false -> claims_cover_prefix_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
+            }
+        }
+    }
+}
+
+// Mirrors `storage_carrier_access`.
+public machine storage_carrier_access(
+    place_id: u64,
+    structural_type: u64,
+    path: [PathSegmentEntry; 4],
+    path_length: u64,
+    has_parameter: bool,
+    parameter_structural_type: u64,
+    parameter_multiplicity: u8,
+    parameter_access: u8,
+    has_producing_operation: bool,
+    producer_declared_type: u64,
+    producer_result_place_matches: bool,
+    producer_result_type: u64,
+    producer_result_multiplicity: u8,
+    frontier: [FrontierEntryRecord; 8],
+    frontier_count: u64,
+    claims: [LiveClaimRecord; 8],
+    claim_count: u64,
+    resident_storage_region_covered: bool
+) -> CarrierAccessResult
+    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
+    requires claim_count <= CAPTURE_MAX_CLAIMS
+{
+    let is_borrowed_param: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
+    transition (is_borrowed_param) {
+        true -> {
+            let valid_borrow_kind: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
+                || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
+            transition (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR || !valid_borrow_kind) {
+                true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
+                false -> {
+                    transition (parameter_multiplicity == MULTIPLICITY_UNRESTRICTED) {
+                        true -> CarrierAccessResult {
+                                ok: true,
+                                access: parameter_access,
+                                error_code: CAPTURE_ERR_OK
+                            },
+                        false -> {
+                            let prefix_length: u64 = path_prefix_before_referent_loop(path, path_length, 0u64);
+                            let resident: bool = frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length)
+                                || claims_cover_prefix_loop(claims, claim_count, 0u64, place_id, path, prefix_length) || resident_storage_region_covered;
+                            transition (resident) {
+                                true -> CarrierAccessResult {
+                                        ok: true,
+                                        access: parameter_access,
+                                        error_code: CAPTURE_ERR_OK
+                                    },
+                                false -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let unrestricted_owned: bool = owns_unrestricted_carrier(
+                has_parameter,
+                parameter_structural_type,
+                parameter_multiplicity,
+                parameter_access,
+                has_producing_operation,
+                producer_declared_type,
+                producer_result_place_matches,
+                producer_result_type,
+                producer_result_multiplicity,
+                structural_type
+            );
+            transition (unrestricted_owned) {
+                true -> CarrierAccessResult {
+                        ok: true,
+                        access: |origin_backings|::ACCESS_OWNED,
+                        error_code: CAPTURE_ERR_OK
+                    },
+                false -> {
+                    let prefix_length: u64 = path_prefix_before_referent_loop(path, path_length, 0u64);
+                    let resident: bool = frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length)
+                        || claims_cover_prefix_loop(claims, claim_count, 0u64, place_id, path, prefix_length) || resident_storage_region_covered;
+                    transition (resident) {
+                        true -> CarrierAccessResult {
+                                ok: true,
+                                access: |origin_backings|::ACCESS_OWNED,
+                                error_code: CAPTURE_ERR_OK
+                            },
+                        false -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_carrier_access`.
+public machine reference_carrier_access(
+    storage_result: CarrierAccessResult
+) -> CarrierAccessResult {
+    transition (!storage_result.ok || storage_result.access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW) {
+        true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
+        false -> storage_result
+    }
+}
+
+// Mirrors `validate_descriptor_borrow`.
+public machine validate_descriptor_borrow(
+    source_access: u8,
+    requested_access: u8,
+    root_structural_type: u64,
+    has_owned_block_source: bool,
+    block_param_type: u64,
+    block_param_access: u8,
+    block_param_multiplicity: u8,
+    place_kind: u8,
+    producer_is_unrestricted: bool,
+    carrier_access_ok: bool
+) -> u8 {
+    let valid_requested: bool = requested_access == |origin_backings|::ACCESS_SHARED_BORROW || requested_access == |origin_backings|::ACCESS_MUTABLE_BORROW;
+    transition (!valid_requested || !|origin_backings|::access_covers(source_access, requested_access)) {
+        true -> CAPTURE_ERR_MALFORMED,
+        false -> {
+            transition (has_owned_block_source) {
+                true -> {
+                    transition (block_param_type != root_structural_type) {
+                        true -> CAPTURE_ERR_MALFORMED,
+                        false -> {
+                            transition (block_param_access != |origin_backings|::ACCESS_OWNED) {
+                                true -> {
+                                    transition (block_param_multiplicity != MULTIPLICITY_LINEAR && |origin_backings|::access_covers(
+                                            block_param_access,
+                                            requested_access
+                                        )) {
+                                        true -> CAPTURE_ERR_OK,
+                                        false -> CAPTURE_ERR_MALFORMED
+                                    }
+                                },
+                                false -> {
+                                    transition (block_param_multiplicity == MULTIPLICITY_UNRESTRICTED && requested_access == |origin_backings|::ACCESS_SHARED_BORROW) {
+                                        true -> CAPTURE_ERR_OK,
+                                        false -> {
+                                            transition (carrier_access_ok) {
+                                                true -> CAPTURE_ERR_OK,
+                                                false -> CAPTURE_ERR_MALFORMED
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let unrestricted_shared: bool = requested_access == |origin_backings|::ACCESS_SHARED_BORROW && (place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL
+                        || (place_kind == PLACE_KIND_OPERATION_RESULT && producer_is_unrestricted));
+                    transition (unrestricted_shared || carrier_access_ok) {
+                        true -> CAPTURE_ERR_OK,
+                        false -> CAPTURE_ERR_MALFORMED
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_contract`.
+public machine validate_reference_contract(
+    is_reference_shape: bool,
+    referent_type: u64,
+    referent_exists: bool,
+    access: u8
+) -> ReferenceContractResult {
+    transition (!is_reference_shape || !referent_exists || access == |origin_backings|::ACCESS_OWNED) {
+        true -> ReferenceContractResult {
+                ok: false,
+                referent_type: 0u64,
+                access: 0u8,
+                error_code: CAPTURE_ERR_MALFORMED
+            },
+        false -> ReferenceContractResult {
+                ok: true,
+                referent_type: referent_type,
+                access: access,
+                error_code: CAPTURE_ERR_OK
+            }
+    }
+}
+
+// Mirrors runtime byte-window endpoint validation in `capture_reference`.
+public machine validate_byte_window_endpoints(
+    start_is_unsigned_u64: bool,
+    start_is_address: bool,
+    end_is_unsigned_u64: bool,
+    end_is_address: bool,
+    start_offset: u64,
+    end_offset: u64,
+    window_byte_length: u64
+) -> u8 {
+    transition (!start_is_unsigned_u64 || start_is_address || !end_is_unsigned_u64 || end_is_address) {
+        true -> CAPTURE_ERR_MALFORMED,
+        false -> {
+            transition (start_offset > end_offset || end_offset > window_byte_length) {
+                true -> CAPTURE_ERR_MALFORMED,
+                false -> CAPTURE_ERR_OK
+            }
+        }
+    }
+}
+
+// Mirrors fixed-range scalar codec normalization in `capture_reference`.
+public machine normalize_fixed_range_scalar_view(
+    has_window_end: bool,
+    window_accepts_range: bool,
+    byte_offset_is_zero: bool,
+    range_start: u64
+) -> ScalarRangeNormalizationResult {
+    transition (has_window_end) {
+        true -> ScalarRangeNormalizationResult {
+                ok: true,
+                first_index: 0u64,
+                set_stored_scalar: true,
+                error_code: CAPTURE_ERR_OK
+            },
+        false -> {
+            transition (!window_accepts_range || !byte_offset_is_zero) {
+                true -> ScalarRangeNormalizationResult {
+                        ok: false,
+                        first_index: 0u64,
+                        set_stored_scalar: false,
+                        error_code: CAPTURE_ERR_MALFORMED
+                    },
+                false -> ScalarRangeNormalizationResult {
+                        ok: true,
+                        first_index: range_start,
+                        set_stored_scalar: true,
+                        error_code: CAPTURE_ERR_OK
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors aggregate storage view offset and containment validation in `capture_reference`.
+public machine validate_aggregate_storage_view(
+    has_stored_scalar: bool,
+    offset_is_unsigned: bool,
+    offset_is_address: bool,
+    view_source_compatible: bool,
+    has_closed_geometry: bool,
+    referent_byte_length: u64,
+    has_window_end: bool,
+    raw_byte_offset: u64,
+    array_window_offset: u64,
+    has_captured_byte_region: bool,
+    captured_region_byte_length: u64,
+    is_byte_endpoint: bool,
+    source_length_matches_referent: bool,
+    has_projected_aggregate_view: bool,
+    projected_backing_matches: bool,
+    projected_view_offset: u64,
+    projected_view_length: u64,
+    original_layout_matches_view: bool
+) -> AggregateStorageViewCheck {
+    transition (has_stored_scalar) {
+        true -> AggregateStorageViewCheck {
+                ok: false,
+                effective_byte_offset: 0u64,
+                error_code: CAPTURE_ERR_MALFORMED
+            },
+        false -> {
+            transition (!offset_is_unsigned || offset_is_address || !view_source_compatible) {
+                true -> AggregateStorageViewCheck {
+                        ok: false,
+                        effective_byte_offset: 0u64,
+                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
+                    },
+                false -> {
+                    transition (!has_closed_geometry) {
+                        true -> AggregateStorageViewCheck {
+                                ok: false,
+                                effective_byte_offset: 0u64,
+                                error_code: CAPTURE_ERR_UNSUPPORTED_VARIANT
+                            },
+                        false -> {
+                            let relative_offset: u64 = match has_window_end {
+                                true -> 0u64,
+                                false -> raw_byte_offset
+                            };
+                            transition (relative_offset > CAPTURE_U64_MAX - array_window_offset) {
+                                true -> AggregateStorageViewCheck {
+                                        ok: false,
+                                        effective_byte_offset: 0u64,
+                                        error_code: CAPTURE_ERR_MALFORMED
+                                    },
+                                false -> {
+                                    let combined_offset: u64 = relative_offset + array_window_offset;
+                                    transition (has_captured_byte_region) {
+                                        true -> {
+                                            transition (combined_offset > CAPTURE_U64_MAX - referent_byte_length || combined_offset + referent_byte_length > captured_region_byte_length) {
+                                                true -> AggregateStorageViewCheck {
+                                                        ok: false,
+                                                        effective_byte_offset: 0u64,
+                                                        error_code: CAPTURE_ERR_MALFORMED
+                                                    },
+                                                false ->
+                                                    AggregateStorageViewCheck {
+                                                        ok: true,
+                                                        effective_byte_offset: combined_offset,
+                                                        error_code: CAPTURE_ERR_OK
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (is_byte_endpoint) {
+                                                true ->
+                                                    AggregateStorageViewCheck {
+                                                        ok: true,
+                                                        effective_byte_offset: combined_offset,
+                                                        error_code: CAPTURE_ERR_OK
+                                                    },
+                                                false -> {
+                                                    transition (relative_offset != 0u64 || !source_length_matches_referent) {
+                                                        true ->
+                                                            AggregateStorageViewCheck {
+                                                                ok: false,
+                                                                effective_byte_offset: 0u64,
+                                                                error_code: CAPTURE_ERR_MALFORMED
+                                                            },
+                                                        false -> {
+                                                            transition (!has_projected_aggregate_view) {
+                                                                true ->
+                                                                    AggregateStorageViewCheck {
+                                                                        ok: true,
+                                                                        effective_byte_offset: combined_offset,
+                                                                        error_code: CAPTURE_ERR_OK
+                                                                    },
+                                                                false -> {
+                                                                    transition (!projected_backing_matches || !original_layout_matches_view || combined_offset > CAPTURE_U64_MAX - referent_byte_length
+                                                                            || combined_offset + referent_byte_length > projected_view_length
+                                                                            || projected_view_offset > CAPTURE_U64_MAX - combined_offset) {
+                                                                        true ->
+                                                                            AggregateStorageViewCheck {
+                                                                                ok: false,
+                                                                                effective_byte_offset: 0u64,
+                                                                                error_code: CAPTURE_ERR_MALFORMED
+                                                                            },
+                                                                        false ->
+                                                                            AggregateStorageViewCheck {
+                                                                                ok: true,
+                                                                                effective_byte_offset: projected_view_offset + combined_offset,
+                                                                                error_code: CAPTURE_ERR_OK
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture_resident_array_region` bounds and cell ownership checks.
+public machine validate_resident_array_region(
+    element_matches_u8: bool,
+    selected_cell_matches_loan: bool,
+    element_index: u64,
+    array_literal_length: u64,
+    loan_length: u64,
+    byte_offset: u64,
+    byte_length: u64,
+    region_byte_length: u64,
+    backing_has_prior_byte_region: bool
+) -> ResidentArrayRegionCheck {
+    transition (!element_matches_u8) {
+        true -> ResidentArrayRegionCheck {
+                ok: false,
+                effective_byte_offset: 0u64,
+                error_code: CAPTURE_ERR_MALFORMED
+            },
+        false -> {
+            transition (!selected_cell_matches_loan) {
+                true -> ResidentArrayRegionCheck {
+                        ok: false,
+                        effective_byte_offset: 0u64,
+                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
+                    },
+                false -> {
+                    transition (element_index > CAPTURE_U64_MAX - byte_offset) {
+                        true -> ResidentArrayRegionCheck {
+                                ok: false,
+                                effective_byte_offset: 0u64,
+                                error_code: CAPTURE_ERR_MALFORMED
+                            },
+                        false -> {
+                            let effective_offset: u64 = element_index + byte_offset;
+                            let out_of_bounds: bool = element_index >= array_literal_length || loan_length != array_literal_length || region_byte_length != byte_length
+                                || effective_offset > CAPTURE_U64_MAX - region_byte_length || effective_offset + region_byte_length > array_literal_length
+                                || backing_has_prior_byte_region;
+                            transition (out_of_bounds) {
+                                true -> ResidentArrayRegionCheck {
+                                        ok: false,
+                                        effective_byte_offset: 0u64,
+                                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
+                                    },
+                                false -> ResidentArrayRegionCheck {
+                                        ok: true,
+                                        effective_byte_offset: effective_offset,
+                                        error_code: CAPTURE_ERR_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_requested_start_with_referent_loop(
+    requested: [PathQualificationRow; 8],
+    requested_count: u64,
+    row_index: u64
+) -> bool
+    requires requested_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= requested_count
+    terminates by requested_count - row_index
+{
+    transition (row_index == requested_count) {
+        true -> true,
+        false -> {
+            transition (!requested[row_index].first_is_referent) {
+                true -> false,
+                false -> all_requested_start_with_referent_loop(requested, requested_count, row_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_required_in_observed_loop(
+    required_rows: [PathQualificationRow; 8],
+    required_count: u64,
+    row_index: u64,
+    observed_rows: [PathQualificationRow; 8],
+    observed_count: u64
+) -> bool
+    requires required_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= required_count
+    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
+    terminates by required_count - row_index
+{
+    transition (row_index == required_count) {
+        true -> true,
+        false -> {
+            transition (!contains_sorted_qualification(observed_rows, observed_count, required_rows[row_index])) {
+                true -> false,
+                false -> all_required_in_observed_loop(required_rows, required_count, row_index + 1u64, observed_rows, observed_count)
+            }
+        }
+    }
+}
+
+machine extra_observed_are_pure_predicates_loop(
+    observed_rows: [PathQualificationRow; 8],
+    observed_carrier_matches: [bool; 8],
+    observed_count: u64,
+    row_index: u64,
+    required_rows: [PathQualificationRow; 8],
+    required_count: u64,
+    domains: [StructuralDomainRecord; 8],
+    domain_count: u64
+) -> bool
+    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= observed_count
+    requires required_count <= CAPTURE_MAX_QUALIFICATIONS
+    requires domain_count <= CAPTURE_MAX_DOMAINS
+    terminates by observed_count - row_index
+{
+    transition (row_index == observed_count) {
+        true -> true,
+        false -> {
+            let candidate: PathQualificationRow = observed_rows[row_index];
+            transition (contains_sorted_qualification(required_rows, required_count, candidate)) {
+                true ->
+                    extra_observed_are_pure_predicates_loop(
+                        observed_rows,
+                        observed_carrier_matches,
+                        observed_count,
+                        row_index + 1u64,
+                        required_rows,
+                        required_count,
+                        domains,
+                        domain_count
+                    ),
+                false -> {
+                    let lookup: DomainLookupResult = lookup_structural_domain(domains, domain_count, candidate.domain_id);
+                    transition (!lookup.found || !lookup.record.is_pure_predicate || !observed_carrier_matches[row_index]) {
+                        true -> false,
+                        false ->
+                            extra_observed_are_pure_predicates_loop(
+                                observed_rows,
+                                observed_carrier_matches,
+                                observed_count,
+                                row_index + 1u64,
+                                required_rows,
+                                required_count,
+                                domains,
+                                domain_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the final captured reference contract validation in `capture_reference`.
+public machine validate_captured_reference_contract(
+    source_access: u8,
+    reference_access: u8,
+    requested_rows: [PathQualificationRow; 8],
+    requested_count: u64,
+    required_rows: [PathQualificationRow; 8],
+    required_count: u64,
+    observed_rows: [PathQualificationRow; 8],
+    observed_carrier_matches: [bool; 8],
+    observed_count: u64,
+    domains: [StructuralDomainRecord; 8],
+    domain_count: u64,
+    has_aggregate_view: bool,
+    field_compatible: bool,
+    source_compatible: bool
+) -> CaptureContractCheck
+    requires requested_count <= CAPTURE_MAX_QUALIFICATIONS
+    requires required_count <= CAPTURE_MAX_QUALIFICATIONS
+    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
+    requires domain_count <= CAPTURE_MAX_DOMAINS
+{
+    let base_ok: bool = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_loop(
+        requested_rows,
+        requested_count,
+        0u64
+    ) && all_required_in_observed_loop(required_rows, required_count, 0u64, observed_rows, observed_count) && (has_aggregate_view || field_compatible
+        || source_compatible);
+    transition (!base_ok) {
+        true -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION },
+        false -> {
+            transition (reference_access == |origin_backings|::ACCESS_SHARED_BORROW) {
+                true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
+                false -> {
+                    transition (extra_observed_are_pure_predicates_loop(
+                            observed_rows,
+                            observed_carrier_matches,
+                            observed_count,
+                            0u64,
+                            required_rows,
+                            required_count,
+                            domains,
+                            domain_count
+                        )) {
+                        true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
+                        false -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `upgrade_mutability` contract checks.
+public machine validate_upgrade_mutability(
+    projected_qualifications_subset: bool,
+    source_access: u8,
+    input_referent_type: u64,
+    result_referent_type: u64,
+    input_access: u8,
+    result_access: u8,
+    has_placed: bool,
+    placed_backing_valid: bool,
+    placed_access: u8
+) -> u8 {
+    let valid_upgrade: bool = projected_qualifications_subset && source_access == |origin_backings|::ACCESS_SHARED_BORROW && input_referent_type == result_referent_type
+        && input_access == |origin_backings|::ACCESS_SHARED_BORROW && result_access == |origin_backings|::ACCESS_MUTABLE_BORROW;
+    transition (!valid_upgrade) {
+        true -> CAPTURE_ERR_MALFORMED,
+        false -> {
+            transition (!has_placed) {
+                true -> CAPTURE_ERR_OK,
+                false -> {
+                    transition (!placed_backing_valid) {
+                        true -> CAPTURE_ERR_MALFORMED,
+                        false -> {
+                            transition (!|origin_backings|::access_covers(placed_access, result_access)) {
+                                true -> CAPTURE_ERR_UNSUPPORTED_VARIANT,
+                                false -> CAPTURE_ERR_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `upgrade_view_descriptor` contract checks.
+public machine validate_upgrade_view_descriptor(
+    source_access: u8,
+    shapes_match: bool,
+    result_multiplicity: u8,
+    result_has_qualifications: bool,
+    result_has_claims: bool,
+    result_place_occupied: bool,
+    result_has_affine_discard: bool,
+    result_producer_matches: bool,
+    descriptor_borrow_valid: bool,
+    is_borrowed_byte_carrier: bool,
+    is_bounded_byte_view_output: bool,
+    byte_descriptor_length: u64,
+    bounded_view_capacity: u64
+) -> u8 {
+    let header_ok: bool = source_access == |origin_backings|::ACCESS_SHARED_BORROW && shapes_match && result_multiplicity == MULTIPLICITY_AFFINE
+        && !result_has_qualifications && !result_has_claims && !result_place_occupied && !result_has_affine_discard && result_producer_matches
+        && descriptor_borrow_valid;
+    transition (!header_ok) {
+        true -> CAPTURE_ERR_MALFORMED,
+        false -> {
+            transition (is_borrowed_byte_carrier && is_bounded_byte_view_output && byte_descriptor_length != bounded_view_capacity) {
+                true -> CAPTURE_ERR_MALFORMED,
+                false -> CAPTURE_ERR_OK
+            }
+        }
+    }
+}
+
+// Mirrors `install_formed_reference` contract checks.
+public machine validate_install_formed_reference(
+    reference_contract_ok: bool,
+    result_multiplicity: u8,
+    declared_multiplicity: u8,
+    result_has_qualifications: bool,
+    result_has_claims: bool,
+    result_place_occupied: bool,
+    result_has_affine_discard: bool
+) -> InstallFormedReferenceCheck {
+    let valid_install: bool = reference_contract_ok && result_multiplicity == declared_multiplicity && !result_has_qualifications && !result_has_claims
+        && !result_place_occupied && !result_has_affine_discard;
+    transition (!valid_install) {
+        true -> InstallFormedReferenceCheck {
+                ok: false,
+                track_affine_frontier: false,
+                error_code: CAPTURE_ERR_MALFORMED
+            },
+        false -> InstallFormedReferenceCheck {
+                ok: true,
+                track_affine_frontier: declared_multiplicity == MULTIPLICITY_AFFINE,
+                error_code: CAPTURE_ERR_OK
+            }
+    }
+}
+
+// Mirrors `release_reference` authorization and disposal planning.
+public machine plan_release_reference(
+    operation_result_is_unit: bool,
+    is_view_descriptor: bool,
+    is_borrowed_byte_carrier: bool,
+    carrier_backing_present: bool,
+    has_placed: bool,
+    placed_backing_valid: bool,
+    has_released_byte_cell: bool,
+    path_is_empty: bool,
+    path_is_single_field: bool,
+    is_shared_readable_byte_view: bool,
+    owns_linear_claim: bool,
+    is_copyable_carrier: bool,
+    has_live_linear_claim_on_source: bool,
+    producer_is_linear_owner: bool,
+    consumed_affine_projection: bool,
+    owns_unrestricted: bool,
+    has_retired_descriptor_homes: bool,
+    has_structural_value_at_source: bool
+) -> ReleaseReferencePlan {
+    transition (!operation_result_is_unit || !carrier_backing_present || (has_placed && !placed_backing_valid)) {
+        true ->
+            ReleaseReferencePlan {
+                ok: false,
+                error_code: CAPTURE_ERR_MALFORMED,
+                prune_view_subtree: false,
+                remove_inline_byte_cell: false,
+                retire_home_companions: false,
+                record_retired_home: false,
+                mark_retired_storage_dirty: false
+            },
+        false -> {
+            let owned_shared_field: bool = has_released_byte_cell && path_is_single_field && is_shared_readable_byte_view && !owns_linear_claim
+                && is_copyable_carrier && has_live_linear_claim_on_source && producer_is_linear_owner;
+            transition (!consumed_affine_projection && !owned_shared_field && !owns_unrestricted) {
+                true ->
+                    ReleaseReferencePlan {
+                        ok: false,
+                        error_code: CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH,
+                        prune_view_subtree: false,
+                        remove_inline_byte_cell: false,
+                        retire_home_companions: false,
+                        record_retired_home: false,
+                        mark_retired_storage_dirty: false
+                    },
+                false ->
+                    ReleaseReferencePlan {
+                        ok: true,
+                        error_code: CAPTURE_ERR_OK,
+                        prune_view_subtree: is_view_descriptor,
+                        remove_inline_byte_cell: is_view_descriptor && is_borrowed_byte_carrier && has_released_byte_cell,
+                        retire_home_companions: is_view_descriptor && path_is_empty,
+                        record_retired_home: path_is_empty && has_structural_value_at_source,
+                        mark_retired_storage_dirty: has_retired_descriptor_homes
+                    }
+            }
+        }
+    }
+}
