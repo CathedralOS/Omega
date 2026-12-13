@@ -257,3 +257,261 @@ public machine should_apply_callable_signature_requests(
 ) -> bool {
     root_count > 0u64
 }
+
+// 1:1 mirror of Stage 03 `expressions/runtime_callables.rs::ScopeBucket`:
+// inline-16 scope coordinate bucket spilling into a power-of-two open-addressed
+// slot table for O(1) runtime-callable scope interning without O(N^2) shifts.
+
+public const SCOPE_BUCKET_INLINE_LIMIT: u64 = 16u64;
+public const SCOPE_BUCKET_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ScopeCoordinateKey [copy] {
+    kind: u8;
+    owner_index: u32;
+    owner_generation: u32;
+    supplying_index: u32;
+    supplying_generation: u32;
+    parameters_start: u32;
+    parameters_count: u32;
+    result_index: u32;
+    contract_index: u32;
+}
+
+public data ScopeBucketEntry [copy] {
+    coordinate: ScopeCoordinateKey;
+    scope_id: u64;
+}
+
+public data ScopeBucketState [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public data ScopeBucketLookup [copy] {
+    found: bool;
+    scope_id: u64;
+}
+
+public machine new_scope_bucket_state(
+) -> ScopeBucketState {
+    ScopeBucketState { entry_count: 0u64, using_open_slots: false }
+}
+
+machine scope_coordinates_equal(
+    left: ScopeCoordinateKey,
+    right: ScopeCoordinateKey
+) -> bool {
+    left.kind == right.kind && left.owner_index == right.owner_index && left.owner_generation == right.owner_generation && left.supplying_index == right.supplying_index
+        && left.supplying_generation == right.supplying_generation && left.parameters_start == right.parameters_start && left.parameters_count == right.parameters_count
+        && left.result_index == right.result_index && left.contract_index == right.contract_index
+}
+
+machine mix_scope_u64(
+    raw_value: u64
+) -> u64 {
+    let step_one: u64 = raw_value ^ (raw_value >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine hash_scope_coordinate(
+    coordinate: ScopeCoordinateKey
+) -> u64 {
+    let part_a: u64 = mix_scope_u64((coordinate.kind as u64) ^ ((coordinate.owner_index as u64) << 8u64));
+    let part_b: u64 = mix_scope_u64((coordinate.supplying_index as u64) ^ ((coordinate.supplying_generation as u64) << 32u64));
+    let part_c: u64 = mix_scope_u64((coordinate.parameters_start as u64) ^ ((coordinate.parameters_count as u64) << 32u64));
+    let part_d: u64 = mix_scope_u64((coordinate.result_index as u64) ^ ((coordinate.contract_index as u64) << 32u64));
+    mix_scope_u64(part_a ^ part_b ^ part_c ^ part_d ^ (coordinate.owner_generation as u64))
+}
+
+machine clear_scope_bucket_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = SCOPE_BUCKET_EMPTY_SLOT;
+            clear_scope_bucket_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_scope_bucket_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == SCOPE_BUCKET_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_scope_bucket_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_scope_bucket_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[ScopeBucketEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = hash_scope_coordinate(entries[entry_index].coordinate) % slot_count;
+            _ = place_scope_bucket_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_scope_bucket_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine lookup_scope_bucket_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[ScopeBucketEntry],
+    coordinate: ScopeCoordinateKey
+) -> ScopeBucketLookup
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> ScopeBucketLookup { found: false, scope_id: 0u64 },
+        false -> {
+            let entry: ScopeBucketEntry = entries[entry_index];
+            match scope_coordinates_equal(entry.coordinate, coordinate) {
+                true -> ScopeBucketLookup { found: true, scope_id: entry.scope_id },
+                false -> lookup_scope_bucket_inline_step(entry_index + 1u64, entry_limit, entries, coordinate)
+            }
+        }
+    }
+}
+
+machine lookup_scope_bucket_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[ScopeBucketEntry],
+    slots: @[u64],
+    coordinate: ScopeCoordinateKey
+) -> ScopeBucketLookup
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> ScopeBucketLookup { found: false, scope_id: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == SCOPE_BUCKET_EMPTY_SLOT {
+                true -> ScopeBucketLookup { found: false, scope_id: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        false -> ScopeBucketLookup { found: false, scope_id: 0u64 },
+                        true -> {
+                            let entry: ScopeBucketEntry = entries[stored_entry_index];
+                            match scope_coordinates_equal(entry.coordinate, coordinate) {
+                                true -> ScopeBucketLookup { found: true, scope_id: entry.scope_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    lookup_scope_bucket_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, coordinate)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine scope_bucket_lookup(
+    bucket: ScopeBucketState,
+    entries: @[ScopeBucketEntry],
+    slots: @[u64],
+    coordinate: ScopeCoordinateKey
+) -> ScopeBucketLookup {
+    let entry_limit: u64 = match bucket.entry_count <= entries.length {
+        true -> bucket.entry_count,
+        false -> entries.length
+    };
+    match bucket.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = hash_scope_coordinate(coordinate) % slots.length;
+            lookup_scope_bucket_open_step(0u64, start_slot, slots.length, entry_limit, entries, slots, coordinate)
+        },
+        false -> lookup_scope_bucket_inline_step(0u64, entry_limit, entries, coordinate)
+    }
+}
+
+public machine scope_bucket_insert(
+    bucket: @mutable ScopeBucketState,
+    entries: @mutable [ScopeBucketEntry],
+    slots: @mutable [u64],
+    coordinate: ScopeCoordinateKey,
+    scope_id: u64
+) -> bool {
+    let entry_index: u64 = bucket.entry_count;
+    match entry_index < entries.length {
+        false -> false,
+        true -> {
+            entries[entry_index] = ScopeBucketEntry { coordinate: coordinate, scope_id: scope_id };
+            let next_count: u64 = entry_index + 1u64;
+            bucket.entry_count = next_count;
+            match next_count > SCOPE_BUCKET_INLINE_LIMIT && slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match bucket.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = hash_scope_coordinate(coordinate) % slots.length;
+                            place_scope_bucket_slot_step(0u64, start_slot, slots.length, entry_index, slots)
+                        },
+                        false -> {
+                            _ = clear_scope_bucket_slots_step(0u64, slots.length, slots);
+                            _ = rebuild_scope_bucket_slots_step(0u64, next_count, slots.length, @entries[..], slots);
+                            bucket.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
