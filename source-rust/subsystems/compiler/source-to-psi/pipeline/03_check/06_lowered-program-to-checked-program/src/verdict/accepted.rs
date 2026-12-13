@@ -174,11 +174,14 @@ fn impossible_authored_arms<'a>(
     branches: &'a [Branch],
     impossible: &'a [ImpossibleArm],
 ) -> impl Iterator<Item = (&'a Branch, &'a ImpossibleArm)> {
-    let mut by_block: Vec<_> = impossible.iter().collect();
+    if impossible.is_empty() || branches.is_empty() {
+        return Vec::new().into_iter();
+    }
+    let mut by_block: Vec<&'a ImpossibleArm> = impossible.iter().collect();
     if by_block.len() > 1 && !by_block.is_sorted_by_key(|arm| arm.block) {
         by_block.sort_unstable_by_key(|arm| arm.block);
     }
-    let refutation = move |block| {
+    let refutation = |block| {
         by_block
             .binary_search_by_key(&block, |arm| arm.block)
             .ok()
@@ -186,28 +189,57 @@ fn impossible_authored_arms<'a>(
     };
     let span_key =
         |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-    let mut excluded: Vec<_> = branches
-        .iter()
-        .filter(|branch| refutation(branch.block).is_none())
-        .filter_map(|branch| branch.arm.span().map(span_key))
-        .collect();
-    if excluded.len() > 1 {
-        if !excluded.is_sorted() {
-            excluded.sort_unstable();
+
+    let mut reachable_spans = Vec::new();
+    let mut candidates: Vec<(usize, &'a ImpossibleArm)> = Vec::new();
+    for (branch_index, branch) in branches.iter().enumerate() {
+        if let Some(arm) = refutation(branch.block) {
+            candidates.push((branch_index, arm));
+        } else if let Some(span) = branch.arm.span() {
+            reachable_spans.push(span_key(span));
         }
-        excluded.dedup();
     }
-    branches.iter().filter_map(move |branch| {
-        let impossible = refutation(branch.block)?;
-        if let Some(span) = branch.arm.span() {
-            let key = span_key(span);
-            match excluded.binary_search(&key) {
-                Ok(_) => return None,
-                Err(pos) => excluded.insert(pos, key),
+    if candidates.is_empty() {
+        return Vec::new().into_iter();
+    }
+    if reachable_spans.len() > 1 {
+        if !reachable_spans.is_sorted() {
+            reachable_spans.sort_unstable();
+        }
+        reachable_spans.dedup();
+    }
+
+    let mut keep = vec![false; candidates.len()];
+    let mut spanned_candidates = Vec::new();
+    for (candidate_index, &(branch_index, _)) in candidates.iter().enumerate() {
+        match branches[branch_index].arm.span() {
+            None => keep[candidate_index] = true,
+            Some(span) => {
+                let key = span_key(span);
+                if reachable_spans.binary_search(&key).is_err() {
+                    spanned_candidates.push((key, candidate_index));
+                }
             }
         }
-        Some((branch, impossible))
-    })
+    }
+    if spanned_candidates.len() > 1 {
+        spanned_candidates.sort_unstable_by(|left, right| {
+            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        });
+        spanned_candidates.dedup_by(|right, left| left.0 == right.0);
+    }
+    for (_, candidate_index) in spanned_candidates {
+        keep[candidate_index] = true;
+    }
+
+    let selected: Vec<(&'a Branch, &'a ImpossibleArm)> = candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(candidate_index, (branch_index, arm))| {
+            keep[candidate_index].then_some((&branches[branch_index], arm))
+        })
+        .collect();
+    selected.into_iter()
 }
 
 #[cfg(test)]
@@ -217,6 +249,7 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
     use source_text::{SourceId, SourceSpan, Span};
 
     let source = SourceOrigin::Authored(SourceSpan::new(SourceId(1), Span::new(4, 8)));
+    let second_source = SourceOrigin::Authored(SourceSpan::new(SourceId(1), Span::new(12, 20)));
     let blocks = [BlockId::new(2).unwrap(), BlockId::new(7).unwrap()];
     let branches = blocks.map(|block| Branch {
         block,
@@ -236,7 +269,52 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
         impossible_authored_arms(&branches, &impossible[1..]).count(),
         0
     );
-    assert_eq!(impossible_authored_arms(&branches, &impossible).count(), 1);
+    let warned: Vec<_> = impossible_authored_arms(&branches, &impossible).collect();
+    assert_eq!(warned.len(), 1);
+    assert_eq!(warned[0].0.block, blocks[0]);
+
+    // Preserves authored branch order across distinct spans and unspanned arms.
+    let mixed_branches = [
+        Branch {
+            block: BlockId::new(10).unwrap(),
+            decided_in: BlockId::new(1).unwrap(),
+            arm: second_source,
+            condition: second_source,
+        },
+        Branch {
+            block: BlockId::new(11).unwrap(),
+            decided_in: BlockId::new(1).unwrap(),
+            arm: source,
+            condition: source,
+        },
+        Branch {
+            block: BlockId::new(12).unwrap(),
+            decided_in: BlockId::new(1).unwrap(),
+            arm: second_source,
+            condition: second_source,
+        },
+    ];
+    let mixed_impossible = [
+        ImpossibleArm {
+            block: BlockId::new(12).unwrap(),
+            premises: Vec::new(),
+        },
+        ImpossibleArm {
+            block: BlockId::new(10).unwrap(),
+            premises: Vec::new(),
+        },
+        ImpossibleArm {
+            block: BlockId::new(11).unwrap(),
+            premises: Vec::new(),
+        },
+    ];
+    let mixed_blocks: Vec<_> = impossible_authored_arms(&mixed_branches, &mixed_impossible)
+        .map(|(branch, _)| branch.block)
+        .collect();
+    assert_eq!(
+        mixed_blocks,
+        vec![BlockId::new(10).unwrap(), BlockId::new(11).unwrap()]
+    );
 }
 
 #[cfg(any(test, feature = "test-support"))]
