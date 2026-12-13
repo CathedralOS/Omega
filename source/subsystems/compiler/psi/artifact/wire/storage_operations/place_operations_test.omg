@@ -1,0 +1,175 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use place_operations.omg as operations;
+
+public trait PlaceOperationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_place_root_framing()
+    satisfies PlaceOperationTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable operation: |operations|::PlaceOperation;
+    operation.place = 9;
+    operation.action = |operations|::PlaceAction::PrimitiveScalarRead;
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 9 && bytes[0] == 62 && bytes[1] == 9);
+    operation.action = |operations|::PlaceAction::ReleaseReference;
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 18 && bytes[9] == 70);
+    operation.action = |operations|::PlaceAction::StructuralLeafCopy;
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 31 && bytes[18] == 84 && bytes[27] == 0);
+    operation.action = |operations|::PlaceAction::WriteOnlyPrimitiveStore { value: 11 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 48 && bytes[31] == 43 && bytes[40] == 11);
+    operation.action = |operations|::PlaceAction::RestrictedPrimitiveStore { value: 11, obligation: 12 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 77 && bytes[48] == 116 && bytes[57] == 0 && bytes[61] == 11 && bytes[69] == 12);
+
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable decoded: |operations|::PlaceOperation;
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 9);
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 18);
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 31);
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 48);
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 77);
+    assert_true(decoded.path.len == 0 && decoded.place == 9);
+    match decoded.action {
+        |operations|::PlaceAction::RestrictedPrimitiveStore { value, obligation } -> assert_true(value == 11 && obligation == 12),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_projected_read_release_and_store()
+    satisfies PlaceOperationTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 96];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = 1;
+    mutable operation: |operations|::PlaceOperation;
+    operation.action = |operations|::PlaceAction::PrimitiveScalarRead;
+    operation.place = 1;
+    operation.path.len = 1;
+    operation.path.segments[0].tag = |places|::SEG_FIELD;
+    operation.path.segments[0].field_index = 56;
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 19 && bytes[1] == 89 && bytes[10] == 1 && bytes[14] == 1 && bytes[15] == 56);
+    operation.action = |operations|::PlaceAction::ReleaseReference;
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 37 && bytes[19] == 108);
+    operation.action = |operations|::PlaceAction::WriteOnlyPrimitiveStore { value: 3 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 63 && bytes[37] == 90 && bytes[55] == 3);
+    operation.action = |operations|::PlaceAction::RestrictedPrimitiveStore { value: 3, obligation: 8 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    mutable decoded: |operations|::PlaceOperation;
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 19);
+    assert_true(decoded.place == 1 && decoded.path.len == 1 && decoded.path.segments[0].field_index == 56);
+    match decoded.action {
+        |operations|::PlaceAction::PrimitiveScalarRead -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 37);
+    match decoded.action {
+        |operations|::PlaceAction::ReleaseReference -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 63);
+    match decoded.action {
+        |operations|::PlaceAction::WriteOnlyPrimitiveStore { value } -> assert_true(value == 3),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_place_operation_refusals()
+    satisfies PlaceOperationTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 34];
+    bytes[0] = 116;
+    bytes[1] = 1;
+    bytes[9] = 1;
+    bytes[13] = 1;
+    bytes[14] = 56;
+    bytes[18] = 3;
+    bytes[26] = 8;
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable operation: |operations|::PlaceOperation;
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 34 && operation.path.len == 1 && operation.path.segments[0].field_index == 56);
+    assert_true(reject_prefixes(@bytes[..], 34));
+    bytes[26] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[26] = 8;
+    bytes[18] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[18] = 3;
+    bytes[13] = |places|::SEG_ALL_ELEMENTS;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[9] = 0;
+    bytes[0] = 89;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[0] = 108;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[0] = 90;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[0] = 85;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+    bytes[0] = 62;
+    bytes[1] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+
+    machine reject(
+        input: @[u8],
+        expected: u8
+    ) -> bool {
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        mutable row: |operations|::PlaceOperation;
+        row.place = 5;
+        let status: u8 = |operations|::decode_place_operation(@mutable reader, input, @mutable row);
+        status == expected && reader.offset == 0 && row.place == 5
+    }
+
+    machine reject_prefixes(
+        input: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= input.length
+        terminates by length
+    {
+        transition {
+            length == 0 -> true,
+            !reject(@input[..length - 1], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
+            _ -> reject_prefixes(input, length - 1)
+        }
+    }
+}
