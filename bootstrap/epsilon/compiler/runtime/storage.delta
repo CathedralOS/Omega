@@ -12,7 +12,7 @@
 
 ; A view's private descriptor home is never an authored place. Other reads
 ; preserve the actual home so receiver and indexed assignment can project it.
-(def epsilon_compiled_read ((place EpsilonRuntimePlace)
+(def read_place ((place EpsilonRuntimePlace)
   (store EpsilonRuntimeStore) (output Bytes) (offset Int)) EpsilonEvaluatorOutcome
   (match (epsilon_runtime_read place store)
     (NoEpsilonRuntimeValue (EpsilonEvaluatorInternal offset))
@@ -77,7 +77,7 @@
 
 ; A nullary stored case has an authored span and no payload. A sparse zero
 ; selects only the first case of its own checked declaration.
-(def epsilon_compiled_case_is ((value EpsilonRuntimeValue) (ownerStart Int)
+(def is_case ((value EpsilonRuntimeValue) (ownerStart Int)
   (ownerEnd Int) (start Int) (end Int) (first Int)) Int
   (match value
     ((EpsilonRuntimeInteger scalar) 0)
@@ -136,7 +136,7 @@
 ; Match a stored sum case against its checked span and payload types. A sparse
 ; zero aggregate of the same owner materializes the first declared case with
 ; typed zero payloads.
-(def epsilon_compiled_sum_case_matches ((value EpsilonRuntimeValue) (ownerStart Int)
+(def matches_case ((value EpsilonRuntimeValue) (ownerStart Int)
   (ownerEnd Int) (start Int) (end Int) (first Int) (parameters EpsilonParameterList))
   EpsilonCompiledSumMatch
   (match value

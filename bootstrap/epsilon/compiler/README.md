@@ -26,6 +26,14 @@ Statement stores and outputs use `u` and `w`. The terminal pattern binds
 `z` only in its own arm. All these names are private to the emitted code.
 [Name encoder](emission.delta) · [Stored expression templates](pool.delta)
 
+The storage runtime also appears in every generated expression that can
+continue or stop. Its private `step_value`, `step_int`, `step_effect` and
+`step_place` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
+can continue. The matching `Stop` variant carries the entire terminal outcome.
+These short names keep repeated calls and patterns within the Delta source
+budget. The compiler and its linked storage runtime must agree on them.
+[Step types](runtime/storage_values.delta) · [Step functions](runtime/storage_effects.delta)
+
 ## Assemble and run a program
 
 `compiler.parts` lists the complete compiler source in order. Paths are relative

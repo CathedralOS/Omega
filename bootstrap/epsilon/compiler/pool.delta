@@ -50,18 +50,18 @@
             "v" "p" "s" "o" "x"
             "u" "w" "(if " "(eq " "0")
             (let steps EpsilonPoolSteps (EpsilonPoolStepsAt
-              "(match (epsilon_compiled_value_step "
-              "(match (epsilon_compiled_check_store "
-              ")\n((EpsilonContinueValue "
-              ")\n((EpsilonStopValue z) z)\n)"
-              "(match (epsilon_compiled_scalar_step "
-              ")\n((EpsilonContinueScalar x"
-              ")\n((EpsilonStopScalar z) z)\n)"
-              "(match (epsilon_compiled_effect_step "
-              ")\n((EpsilonContinueEffect u"
-              ")\n((EpsilonStopEffect z) z)\n)"
-              "(match (epsilon_compiled_place_step "
-              ")\n((EpsilonStopPlace z) z)\n)")
+              "(match (step_value "
+              "(match (check_store "
+              ")\n((NextV "
+              ")\n((StopV z) z)\n)"
+              "(match (step_int "
+              ")\n((NextI x"
+              ")\n((StopI z) z)\n)"
+              "(match (step_effect "
+              ")\n((NextE u"
+              ")\n((StopE z) z)\n)"
+              "(match (step_place "
+              ")\n((StopP z) z)\n)")
               (let steps2 EpsilonPoolSteps2 (EpsilonPoolSteps2At
                 "v" " p" " s" " o" " w"
                 ") " "(let s" " EpsilonRuntimeStore " " (let o" " Bytes "
@@ -78,7 +78,7 @@
                     "(EpsilonNameSpan " "(EpsilonNamedType " "(EpsilonI32Type " "(EpsilonU8Type "
                     "(EpsilonIntegerSpan " "(EpsilonArrayType " "(EpsilonViewType "
                     "NoEpsilonRuntimePath" "(MoreEpsilonRuntimePath (EpsilonRuntimeField "
-                    "(EpsilonRuntimePlaceAt " "(epsilon_compiled_place_field " "(let ep_leaf_type EpsilonType ")
+                    "(EpsilonRuntimePlaceAt " "(at_field " "(let ep_leaf_type EpsilonType ")
                     (let mach EpsilonPoolMach (EpsilonPoolMachAt
                       "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)"
                       "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)"
@@ -91,10 +91,10 @@
                       ")\n((EpsilonRuntimeAllocated "
                       "ep_leaf_type")
                       (let ops EpsilonPoolOps (EpsilonPoolOpsAt
-                        "epsilon_compiled_case_is" "epsilon_compiled_sum_case_matches"
+                        "is_case" "matches_case"
                         "(EpsilonCompiledSumMatched ep_valid_payloads)" "EpsilonCompiledSumMissed"
-                        "epsilon_runtime_release_since" "epsilon_compiled_read"
-                        "epsilon_compiled_from_pure" "epsilon_evaluator_index_value"
+                        "epsilon_runtime_release_since" "read_place"
+                        "from_pure" "epsilon_evaluator_index_value"
                         "EpsilonRuntimeViewValue" "EpsilonEvaluatorValue"
                         "EpsilonRuntimeSumValue" "field_value field_place field_store field_output")
                         (EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)))))))))))))
