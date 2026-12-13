@@ -1175,6 +1175,86 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
 }
 
 #[test]
+fn primitive_binding_uses_structural_slots_and_preserves_error_order() {
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::scalar_storage::ScalarStorageRows;
+    use crate::{TerminalScalarValue, TerminalStructuralPrimitiveValue};
+    let mut program = empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let machine = &mut module.machines[0];
+    machine.structural_parameters = vec![
+        parameter(1, 0, 2, StructuralMultiplicity::Affine),
+        parameter(2, 1, 1, StructuralMultiplicity::Affine),
+        parameter(3, 2, 2, StructuralMultiplicity::Affine),
+    ];
+    let declarations = [
+        affine_declaration(1, boolean_array()),
+        affine_declaration(
+            2,
+            terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                semantic_vocabulary::ScalarType::Boolean,
+            ),
+        ),
+    ];
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    let mut values = RuntimeRows::new(None);
+    for id in [1, 3] {
+        values.insert(place(id), value(id, 2, Vec::new())).unwrap();
+    }
+    let argument = |argument_index| TerminalStructuralPrimitiveValue {
+        argument_index,
+        value: TerminalScalarValue::Boolean(true),
+    };
+    let bind = |arguments: &[TerminalStructuralPrimitiveValue], initialized: &[u32], storage| {
+        super::bind_structural_primitive_values(
+            machine,
+            &types,
+            &values,
+            arguments,
+            storage,
+            initialized,
+            None,
+        )
+    };
+    let empty = || ScalarStorageRows::new(None);
+    let (_, places) = bind(&[argument(2), argument(0)], &[], empty()).unwrap();
+    assert_eq!(places.get(&2).unwrap().opaque_identity, 3);
+    assert_eq!(places.get(&0).unwrap().opaque_identity, 1);
+    for index in [1, 2, u32::MAX] {
+        assert_eq!(
+            bind(&[argument(2), argument(index)], &[], empty()).unwrap_err(),
+            TerminalInterpretError::StructuralPrimitiveValueInvalid {
+                argument_index: index
+            }
+        );
+    }
+    let initialized = [1, 0, 0];
+    assert_eq!(
+        bind(&[], &initialized, empty()).unwrap_err(),
+        TerminalInterpretError::StructuralPrimitiveValueCount {
+            expected: 1,
+            actual: 0
+        }
+    );
+    assert!(matches!(
+        bind(&[argument(2)], &initialized, empty()),
+        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+    ));
+    let mut storage = empty();
+    storage
+        .insert(
+            places.get(&0).unwrap().clone(),
+            TerminalScalarValue::Boolean(false),
+        )
+        .unwrap();
+    let (_, places) = bind(&[argument(2)], &initialized, storage).unwrap();
+    assert_eq!(places.len(), 2);
+    assert_eq!(places.get(&0).unwrap().opaque_identity, 1);
+}
+
+#[test]
 fn retained_lender_requires_the_exact_projected_child_for_distinct_sources() {
     let mut parameters = [
         parameter(1, 0, 1, StructuralMultiplicity::Affine),
