@@ -95,67 +95,236 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
 }
 
 // Only the selected arm initializes its storage at runtime. At check time every
-// arm uses its own pattern and statement offsets, including the terminal operand.
+// arm uses its own pattern and statement offsets, including any nested
+// statement matches, local initializers, assignments, and terminal operands.
 machine OmegaScalarCompiler::check_case_arm_body(@mutable self, source: @[u8], owner: i32, state: i32,
     expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
-    transition row.payload2 >= 0 {
-        true -> next(base, row.payload0 + 1)
-        _ -> unsupported()
-    }
-    machine next(base: i32, index: i32) {
+    let outer: OmegaBranchFact = self.value_guard;
+    let outer_first: i32 = self.first_operand_fact;
+    let outer_count: i32 = self.operand_fact_count;
+    let ok: i32 = self.check_case_arm_statements(source, owner, state, base, expression, expected, row,
+        self.stable_predicate(state, outer.condition));
+    self.restore_branch_scope(outer, outer_first, outer_count);
+    return ok;
+}
+
+machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[u8], owner: i32, state: i32,
+    base: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, initial_stable: i32) -> i32 {
+    transition true { true -> next(row.payload0 + 1, initial_stable) }
+    machine next(index: i32, stable: i32) {
         transition index < row.payload1 - 1 {
-            true -> statement(base, index, self.parser.statements[index])
-            _ -> result(base)
+            true -> statement(index, stable, self.parser.statements[index])
+            _ -> final_result(stable)
         }
     }
-    machine statement(base: i32, index: i32, item: OmegaStatementSyntax) {
+    machine statement(index: i32, stable: i32, item: OmegaStatementSyntax) {
         transition item.kind {
-            OmegaStatementKind::LocalData -> local(base, index, item.item_index, self.parser.local_data_statements[item.item_index])
+            OmegaStatementKind::CaseArmBody -> next(self.parser.arm_scope_ends[index], stable)
+            OmegaStatementKind::LocalData -> local(index, stable, item.item_index, self.parser.local_data_statements[item.item_index])
+            OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[item.item_index])
+            OmegaStatementKind::Call -> call_stmt(index, stable)
+            OmegaStatementKind::Discard -> discard_stmt(index, stable, item.item_index)
+            OmegaStatementKind::MatchTest -> match_test(index, stable, item.item_index)
+            OmegaStatementKind::MatchOtherwise -> next(index + 1, stable)
+            OmegaStatementKind::MatchEnd -> next(index + 1, stable)
+            OmegaStatementKind::ArmJoin -> next(index + 1, stable)
+            OmegaStatementKind::ArmResult -> arm_result(index, stable, item.item_index)
             _ -> unsupported()
         }
     }
-    machine local(base: i32, index: i32, slot: i32, local: OmegaLocalDataStatementSyntax) {
-        transition local.role {
-            OmegaLocalBindingRole::Declared -> declared(base, index, slot, local)
-            _ -> unsupported()
+    machine local(index: i32, stable: i32, slot: i32, item: OmegaLocalDataStatementSyntax) {
+        transition item.role {
+            OmegaLocalBindingRole::Declared -> local_declared(index, stable, slot, item)
+            _ -> local_checked(index, stable, slot, item)
         }
     }
-    machine declared(base: i32, index: i32, slot: i32, local: OmegaLocalDataStatementSyntax) {
-        let local_type: i32 = self.scalar_type(source, local.type_reference);
-        transition (local.is_mutable == 0) && (local.has_initial_value == 1) &&
-            (local_type > 0) && (local_type != 2) && (local_type < 400000) &&
-            (self.type_copy(source, local_type) == 1) {
-            true -> binding(base, index, slot, local)
-            _ -> unsupported()
+    machine local_declared(index: i32, stable: i32, slot: i32, item: OmegaLocalDataStatementSyntax) {
+        transition self.pattern_binding(source, item.name) >= 0 {
+            true -> duplicate(item.name.start)
+            _ -> local_init(index, stable, slot, item)
         }
     }
-    machine binding(base: i32, index: i32, slot: i32, local: OmegaLocalDataStatementSyntax) {
-        transition self.pattern_binding(source, local.name) >= 0 {
-            true -> duplicate(local.name.start)
-            _ -> checked(base, index, local, self.check_declared_local(source, owner, state, index - base, slot))
+    machine local_init(index: i32, stable: i32, slot: i32, item: OmegaLocalDataStatementSyntax) {
+        transition item.has_initial_value {
+            1 -> local_init_fact(index, stable, slot, item.initial_value)
+            _ -> local_run(index, stable, slot)
         }
     }
-    machine checked(base: i32, index: i32, local: OmegaLocalDataStatementSyntax, ok: i32) {
-        transition ok {
-            1 -> checked_readonly(base, index, local)
+    machine local_init_fact(index: i32, stable: i32, slot: i32, init_expr: i32) {
+        let next_stable: i32 = self.retain_statement_fact(state, stable, init_expr);
+        transition true { true -> local_run(index, next_stable, slot) }
+    }
+    machine local_checked(index: i32, stable: i32, slot: i32, item: OmegaLocalDataStatementSyntax) {
+        transition true { true -> local_run(index, stable, slot) }
+    }
+    machine local_run(index: i32, stable: i32, slot: i32) {
+        transition self.check_declared_local(source, owner, state, index - base, slot) {
+            1 -> next(index + 1, stable)
             _ -> return 0
         }
     }
-    machine checked_readonly(base: i32, index: i32, local: OmegaLocalDataStatementSyntax) {
-        transition (self.pure_value(local.initial_value) == 1) ||
-            (self.read_only_value(local.initial_value, 16) == 1) {
-            true -> next(base, index + 1)
+    machine store(index: i32, stable: i32, assign: OmegaAssignmentStatementSyntax) {
+        let s1: i32 = self.retain_statement_fact(state, stable, assign.target);
+        let s2: i32 = self.retain_statement_fact(state, s1, assign.value);
+        let ok: i32 = self.check_store_value(source, owner, state, index - base, assign.target, assign.value, assign.start);
+        transition s2 {
+            1 -> advance(index, 1, ok)
+            _ -> wrote(index, ok)
+        }
+    }
+    machine wrote(index: i32, ok: i32) {
+        self.expire_volatile_facts(state);
+        transition true { true -> advance(index, 1, ok) }
+    }
+    machine call_stmt(index: i32, stable: i32) {
+        transition stable {
+            1 -> invoke_stmt(index, 1)
+            _ -> invalidate_call(index)
+        }
+    }
+    machine invalidate_call(index: i32) {
+        self.expire_volatile_facts(state);
+        transition true { true -> invoke_stmt(index, 1) }
+    }
+    machine invoke_stmt(index: i32, stable: i32) {
+        transition self.check_statement_call(source, owner, state, index, 0) {
+            OmegaStatementCallFlow::Returns -> next(index + 1, stable)
+            _ -> return 0
+        }
+    }
+    machine discard_stmt(index: i32, stable: i32, expr: i32) {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Call -> discard_kind(index, stable, expr,
+                self.expression_type(source, owner, state, index - base, expr))
+            OmegaExpressionKind::CaseMatch -> discard_kind(index, stable, expr,
+                self.expression_type(source, owner, state, index - base, expr))
+            OmegaExpressionKind::Match -> discard_kind(index, stable, expr,
+                self.expression_type(source, owner, state, index - base, expr))
             _ -> unsupported()
         }
     }
-    machine result(base: i32) {
+    machine discard_kind(index: i32, stable: i32, expr: i32, kind: i32) {
+        transition (kind > 0) && (self.type_copy(source, kind) == 1) {
+            true -> discard_check(index, self.retain_statement_fact(state, stable, expr), expr, kind)
+            _ -> unsupported()
+        }
+    }
+    machine discard_check(index: i32, next_stable: i32, expr: i32, kind: i32) {
+        transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, kind)) }
+    }
+    machine match_test(index: i32, stable: i32, subject: i32) {
+        let next_stable: i32 = self.retain_statement_fact(state, stable, subject);
+        transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, subject, 1)) }
+    }
+    machine arm_result(index: i32, stable: i32, expr: i32) {
+        let arm_expected: i32 = self.case_arm_result_expected(source, state, row.payload0, index, expected);
+        transition arm_expected > 0 {
+            true -> arm_result_expr(index, stable, expr, arm_expected)
+            _ -> unsupported()
+        }
+    }
+    machine arm_result_expr(index: i32, stable: i32, expr: i32, arm_expected: i32) {
+        transition expr >= 0 {
+            true -> arm_result_value(index, self.retain_statement_fact(state, stable, expr), expr, arm_expected)
+            _ -> arm_result_empty(index, stable, arm_expected)
+        }
+    }
+    machine arm_result_value(index: i32, next_stable: i32, expr: i32, arm_expected: i32) {
+        transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, arm_expected)) }
+    }
+    machine arm_result_empty(index: i32, stable: i32, arm_expected: i32) {
+        transition (index > row.payload0 + 1) &&
+            (self.is_arm_join_stmt(index - 1) == 1) {
+            true -> next(index + 1, stable)
+            _ -> arm_result_unit(index, stable, arm_expected)
+        }
+    }
+    machine arm_result_unit(index: i32, stable: i32, arm_expected: i32) {
+        transition arm_expected == 2 {
+            true -> next(index + 1, stable)
+            _ -> reject_missing()
+        }
+    }
+    machine advance(index: i32, stable: i32, ok: i32) {
+        transition ok {
+            1 -> next(index + 1, stable)
+            _ -> return 0
+        }
+    }
+    machine final_result(stable: i32) {
+        transition row.payload2 >= 0 {
+            true -> final_value()
+            _ -> final_join()
+        }
+    }
+    machine final_value() {
         transition self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected) {
             1 -> done()
             _ -> return 0
         }
     }
+    machine final_join() {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> done()
+            _ -> final_unit()
+        }
+    }
+    machine final_unit() {
+        transition expected == 2 {
+            true -> done()
+            _ -> unsupported()
+        }
+    }
     machine done() { self.value_kinds[expression] = OmegaCheckedValueKind::CaseArmBody; return 1; }
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
+    machine reject_missing() { self.record_reject(-1, 4, row.payload3); return 0; }
     machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}
+
+machine OmegaScalarCompiler::is_arm_join_stmt(@mutable self, index: i32) -> i32 {
+    transition self.parser.statements[index].kind {
+        OmegaStatementKind::ArmJoin -> return 1
+        _ -> return 0
+    }
+}
+
+// Resolve the expected type of an ArmResult inside a CaseArmBody. Inner
+// MatchEnd-closed matches initialize a local (`JoinedMatchValue`); ArmJoin
+// chains that exit the CaseArmBody inherit the CaseArmBody's expected type.
+machine OmegaScalarCompiler::case_arm_result_expected(
+    @mutable self, source: @[u8], state: i32, arm_start: i32, statement: i32, outer_expected: i32
+) -> i32 {
+    transition true { true -> step(self.enclosing_match_edges[statement]) }
+    machine step(edge: i32) {
+        transition edge > 0 {
+            true -> check_test(edge - 1)
+            _ -> neg(edge)
+        }
+    }
+    machine neg(edge: i32) {
+        transition edge < 0 {
+            true -> check_test(-1 - edge)
+            _ -> return outer_expected
+        }
+    }
+    machine check_test(test: i32) {
+        transition test > arm_start {
+            true -> check_end(test, self.parser.match_ends[test])
+            _ -> return outer_expected
+        }
+    }
+    machine check_end(test: i32, end: i32) {
+        transition end > test {
+            true -> end_kind(test, self.parser.statements[end].kind)
+            _ -> return -1
+        }
+    }
+    machine end_kind(test: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
+            OmegaStatementKind::MatchEnd -> return self.arm_value_expected(source, state, statement)
+            _ -> return -1
+        }
+    }
 }

@@ -614,14 +614,55 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine eq_successor(index: i32, need: i32, row: OmegaEntryBound, term: i32) {
-        transition (need == 0) && (left_offset == 0) && (row.root == left) {
+        transition (left_offset == 0) && (row.root == left) {
             true -> eq_successor_term(index, need, self.equation_terms[term])
             _ -> bound(index + 1, need)
         }
     }
     machine eq_successor_term(index: i32, need: i32, node: OmegaEquationTerm) {
         transition node {
-            OmegaEquationTerm::Addition{a, b} -> eq_successor_pair(index, need, self.equation_terms[a], self.equation_terms[b], 1)
+            OmegaEquationTerm::Addition{a, b} -> eq_add_only_inclusive(index, need, a, b)
+            OmegaEquationTerm::Difference{a, b} -> eq_diff_const(index, need, self.equation_terms[a], self.equation_terms[b])
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_add_only_inclusive(index: i32, need: i32, a: i32, b: i32) {
+        transition need == 0 {
+            true -> eq_successor_pair(index, need, self.equation_terms[a], self.equation_terms[b], 1)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_diff_const(index: i32, need: i32, minuend: OmegaEquationTerm, subtrahend: OmegaEquationTerm) {
+        transition subtrahend {
+            OmegaEquationTerm::Constant{step} -> eq_diff_minuend(index, need, minuend, step)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_diff_minuend(index: i32, need: i32, minuend: OmegaEquationTerm, step: i32) {
+        transition step >= need {
+            true -> eq_diff_base(index, need, minuend)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_diff_base(index: i32, need: i32, minuend: OmegaEquationTerm) {
+        transition minuend {
+            OmegaEquationTerm::SliceLength{slot} -> eq_diff_slice(index, need, slot)
+            OmegaEquationTerm::Parameter{base} -> eq_diff_param(index, need, base)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_diff_slice(index: i32, need: i32, slot: i32) {
+        transition ((slot == right) && (offset == 8)) ||
+            (self.entry_order_path(state_index, slot, 8, right, offset, -1, 0) == 1) {
+            true -> return 1
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_diff_param(index: i32, need: i32, base: i32) {
+        transition (base != left) && (self.preserve_entry_place(state_index, before, base, 0) == 1) &&
+            (((base == right) && (offset == 0)) ||
+             (self.entry_order_path(state_index, base, 0, right, offset, -1, 0) == 1)) {
+            true -> return 1
             _ -> bound(index + 1, need)
         }
     }
@@ -1983,20 +2024,32 @@ machine OmegaScalarCompiler::joined_match_meets_bound(
     }
     machine inspect(first_stmt: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::CaseArmBody -> walk(first_stmt, self.parser.arm_scope_ends[cursor], limit, found)
             OmegaStatementKind::ArmResult -> check_arm(first_stmt, cursor, limit, found, row.item_index)
             _ -> walk(first_stmt, cursor + 1, limit, found)
         }
     }
     machine check_arm(first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
         transition self.arm_belongs_to_match(cursor, test) {
-            1 -> prove_arm(first_stmt, cursor, limit, expr)
+            1 -> prove_arm(first_stmt, cursor, limit, found, expr)
             _ -> walk(first_stmt, cursor + 1, limit, found)
         }
     }
-    machine prove_arm(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
-        transition (expr >= 0) &&
-            (self.joined_match_arm_meets_bound(source, state_index, cursor - first_stmt, expr, bound) == 1) {
+    machine prove_arm(first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> prove_arm_expr(first_stmt, cursor, limit, expr)
+            _ -> prove_arm_join_close(first_stmt, cursor, limit, found)
+        }
+    }
+    machine prove_arm_expr(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
+        transition self.joined_match_arm_meets_bound(source, state_index, cursor - first_stmt, expr, bound) == 1 {
             true -> walk(first_stmt, cursor + 1, limit, 1)
+            _ -> return 0
+        }
+    }
+    machine prove_arm_join_close(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> walk(first_stmt, cursor + 1, limit, found)
             _ -> return 0
         }
     }

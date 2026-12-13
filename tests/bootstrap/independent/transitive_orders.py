@@ -7347,14 +7347,14 @@ machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64) }
              encode([("app", 0)], [], [(0, pos_nested)], 0, b"main", paths=["main.omg"])[0], 42),
             ("i8-i16-carriers-and-successor-transitive-slice",
              encode([("app", 0)], [], [(0, pos_i8_i16_succ)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("nested-value-match-outer-add",
+             encode([("app", 0)], [], [(0, neg_nested_outer_add)], 0, b"main", paths=["main.omg"])[0], 0),
+            ("nested-value-match-inner-add",
+             encode([("app", 0)], [], [(0, neg_nested_inner_add)], 0, b"main", paths=["main.omg"])[0], 0),
+            ("nested-value-match-call-arg",
+             encode([("app", 0)], [], [(0, neg_nested_call_arg)], 0, b"main", paths=["main.omg"])[0], 0),
         ],
         [
-            ("nested-value-match-outer-add-refused",
-             encode([("app", 0)], [], [(0, neg_nested_outer_add)], 0, b"main", paths=["main.omg"])[0], 2),
-            ("nested-value-match-inner-add-refused",
-             encode([("app", 0)], [], [(0, neg_nested_inner_add)], 0, b"main", paths=["main.omg"])[0], 2),
-            ("nested-value-match-call-arg-refused",
-             encode([("app", 0)], [], [(0, neg_nested_call_arg)], 0, b"main", paths=["main.omg"])[0], 2),
             ("nested-value-match-bad-arm-type-refused",
              encode([("app", 0)], [], [(0, neg_nested_bad_type)], 0, b"main", paths=["main.omg"])[0], 1),
             ("i8-pos-literal-overflow-refused",
@@ -12868,15 +12868,6 @@ machine main() -> u8 {
             b"g(next, idx + 1u64)",
         ),
         neg_case(
-            "case-arm-body-mutating-call-refused",
-            rb"data K [copy] { case A; case B; }" + b"\n"
-            + rb"machine bump(s: @mutable [u32]) -> u32 { match s.length > 0u64 { true -> { s[0u64] = 1u32; 1u32 }, false -> 0u32 } }" + b"\n"
-            + rb"machine f(k: K, s: @mutable [u32]) -> u32 { match k { K::A -> { let v: u32 = bump(s); v }, K::B -> 0u32 } }" + b"\n"
-            + rb"machine main() -> u8 { 42u8 }",
-            2,
-            b"{ let v: u32 = bump(s); v }",
-        ),
-        neg_case(
             "i64-min-sub-one-underflow-refused",
             rb"machine f() -> i64 { let m: i64 = -9223372036854775807i64 - 1i64; m - 1i64 }" + b"\n"
             + rb"machine main() -> u8 { 42u8 }",
@@ -12909,8 +12900,18 @@ machine main() -> u8 {
         ),
     ]
 
+    mut_case_arm_src = (
+        rb"data K [copy] { case A; case B; }" + b"\n"
+        + rb"machine bump(s: @mutable [u32]) -> u32 { match s.length > 0u64 { true -> { s[0u64] = 1u32; 1u32 }, false -> 0u32 } }" + b"\n"
+        + rb"machine f(k: K, s: @mutable [u32]) -> u32 { match k { K::A -> { let v: u32 = bump(s); v }, K::B -> 0u32 } }" + b"\n"
+        + rb"machine main() -> u8 { mutable arr: [u32; 2] = [0u32, 0u32]; match f(K::A, @mutable arr[..]) == 1u32 && arr[0u64] == 1u32 { true -> 42u8, false -> 1u8 } }"
+    )
+
     return (
-        [("full-subrange-reborrow-case-match-joined-lower-and-i64-min", application_packet(pos_src.decode()), 42)],
+        [
+            ("full-subrange-reborrow-case-match-joined-lower-and-i64-min", application_packet(pos_src.decode()), 42),
+            ("case-arm-body-mutating-call", application_packet(mut_case_arm_src.decode()), 42),
+        ],
         neg_cases,
     )
 
@@ -13267,6 +13268,251 @@ machine main() -> u8 {
     )
 
 
+def equation_difference_and_general_case_arm_body_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Tag [copy] {
+    case First;
+    case Second;
+    case Third;
+}
+
+data Verdict [copy] {
+    case Yes;
+    case No;
+    case Maybe;
+}
+
+machine probe_masked(
+    buckets: @[u64],
+    mask: u64,
+    idx: u64,
+    rem: u64,
+    target: u64
+) -> u64
+    requires buckets.length > 0u64 && mask == buckets.length - 1u64 && idx < buckets.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> 99u64,
+        false -> {
+            match buckets[idx] == target {
+                true -> idx,
+                false -> {
+                    let next: u64 = (idx + 1u64) & mask;
+                    probe_masked(buckets, mask, next, rem - 1u64, target)
+                }
+            }
+        }
+    }
+}
+
+machine find_in_table(buckets: @[u64], target: u64) -> u64 {
+    let cap: u64 = buckets.length;
+    match cap == 0u64 || (cap & (cap - 1u64)) != 0u64 {
+        true -> 99u64,
+        false -> {
+            let mask: u64 = cap - 1u64;
+            let start: u64 = target & mask;
+            probe_masked(buckets, mask, start, cap, target)
+        }
+    }
+}
+
+machine nested_case_arm_verdict(tag: Tag, b1: bool, b2: bool) -> Verdict {
+    let v: Verdict = match tag {
+        Tag::First -> {
+            match b1 {
+                false -> Verdict::Maybe,
+                true -> {
+                    match b2 {
+                        true -> Verdict::Yes,
+                        false -> Verdict::No
+                    }
+                }
+            }
+        },
+        Tag::Second -> Verdict::No,
+        Tag::Third -> Verdict::Maybe
+    };
+    v
+}
+
+machine worklist_case_step(
+    tag: Tag,
+    flag: bool,
+    stack: @mutable [u64],
+    sp: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    budget: u64
+) -> u64
+    requires sp <= stack.length && out_len <= out.length
+    ensures result <= out.length
+    terminates by budget
+{
+    match budget == 0u64 || sp == 0u64 {
+        true -> out_len,
+        false -> {
+            let top: u64 = sp - 1u64;
+            match tag {
+                Tag::First -> {
+                    let next_out: u64 = match flag {
+                        false -> out_len,
+                        true -> {
+                            match out_len < out.length {
+                                true -> {
+                                    out[out_len] = stack[top];
+                                    out_len + 1u64
+                                },
+                                false -> out_len
+                            }
+                        }
+                    };
+                    worklist_case_step(Tag::Second, flag, stack, top, out, next_out, budget - 1u64)
+                },
+                Tag::Second -> {
+                    stack[top] = 77u64;
+                    let p1: u64 = top + 1u64;
+                    let p2: u64 = match p1 < stack.length {
+                        true -> {
+                            stack[p1] = 88u64;
+                            p1 + 1u64
+                        },
+                        false -> p1
+                    };
+                    worklist_case_step(Tag::First, true, stack, p2, out, out_len, budget - 1u64)
+                },
+                Tag::Third -> worklist_case_step(Tag::First, false, stack, top, out, out_len, budget - 1u64)
+            }
+        }
+    }
+}
+
+machine unbraced_nested_write(tag: Tag, ok: bool, buf: @mutable [u64], idx: u64) -> u64
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match tag {
+        Tag::First ->
+            match ok {
+                false -> idx,
+                true ->
+                    match idx < buf.length {
+                        false -> idx,
+                        true -> {
+                            buf[idx] = 55u64;
+                            unbraced_nested_write(Tag::Second, ok, buf, idx + 1u64)
+                        }
+                    }
+            },
+        Tag::Second -> idx,
+        Tag::Third -> idx
+    }
+}
+
+machine main() -> u8 {
+    let table: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let slot: u64 = find_in_table(@table[..], 30u64);
+    let v: Verdict = nested_case_arm_verdict(Tag::First, true, true);
+    let v_ok: bool = match v { Verdict::Yes -> true, _ -> false };
+    mutable stack: [u64; 4] = [11u64, 22u64, 0u64, 0u64];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n: u64 = worklist_case_step(Tag::First, true, @mutable stack[..], 2u64, @mutable out[..], 0u64, 3u64);
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let w: u64 = unbraced_nested_write(Tag::First, true, @mutable buf[..], 0u64);
+    match slot == 2u64 && v_ok && n == 2u64 && out[0u64] == 22u64 && out[1u64] == 88u64 && w == 1u64 && buf[0u64] == 55u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "eq-diff-zero-step-strict-refused",
+            rb"machine f(b: @[u64], mask: u64) -> u64 requires mask == b.length - 0u64 { b[mask] }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"b[mask]",
+        ),
+        neg_case(
+            "eq-diff-wrong-const-refused",
+            rb"machine need(b: @[u64], mask: u64) -> u64 requires b.length > 0u64 && mask == b.length - 1u64 { mask }" + b"\n"
+            + rb"machine f(b: @[u64]) -> u64 requires b.length >= 2u64 { need(b, b.length - 2u64) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(b, b.length - 2u64)",
+        ),
+        neg_case(
+            "eq-diff-wrong-slice-refused",
+            rb"machine need(a: @[u64], b: @[u64], mask: u64) -> u64 requires b.length > 0u64 && mask == b.length - 1u64 { mask }" + b"\n"
+            + rb"machine f(a: @[u64], b: @[u64]) -> u64 requires a.length > 0u64 && b.length > 0u64 { need(a, b, a.length - 1u64) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(a, b, a.length - 1u64)",
+        ),
+        neg_case(
+            "eq-diff-noncommutative-refused",
+            rb"machine need(a: u64, b: u64, d: u64) -> u64 requires a >= b && d == a - b { d }" + b"\n"
+            + rb"machine f(a: u64, b: u64) -> u64 requires a >= b && b >= a { need(a, b, b - a) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(a, b, b - a)",
+        ),
+        neg_case(
+            "case-arm-volatile-guard-after-write-refused",
+            rb"data K [copy] { case A; case B; }" + b"\n"
+            + rb"machine f(k: K) -> u64 {" + b"\n"
+            + rb"    mutable x: u64 = 10u64;" + b"\n"
+            + rb"    let y: u64 = match x > 0u64 {" + b"\n"
+            + rb"        true -> match k { K::A -> { x = 0u64; 10u64 / x }, K::B -> 1u64 }," + b"\n"
+            + rb"        false -> 0u64" + b"\n"
+            + rb"    };" + b"\n"
+            + rb"    y" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"/ x",
+        ),
+        neg_case(
+            "case-arm-aliasing-call-write-refused",
+            rb"data K [copy] { case A; case B; }" + b"\n"
+            + rb"machine consume(s: @[u64], v: u64) -> u64 { v }" + b"\n"
+            + rb"machine f(k: K) -> u64 {" + b"\n"
+            + rb"    mutable a: [u64; 2] = [1u64, 2u64];" + b"\n"
+            + rb"    consume(@a[..], match k { K::A -> { a[0u64] = 9u64; 1u64 }, K::B -> 0u64 })" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine f(",
+        ),
+        neg_case(
+            "case-arm-exit-contract-oob-refused",
+            rb"data K [copy] { case A; case B; }" + b"\n"
+            + rb"machine f(k: K, out: @[u64]) -> u64 requires out.length < 100u64 ensures result <= out.length {" + b"\n"
+            + rb"    match k {" + b"\n"
+            + rb"        K::A -> { let n: u64 = out.length + 1u64; n }," + b"\n"
+            + rb"        K::B -> out.length" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result <= out.length",
+        ),
+    ]
+
+    return (
+        [("equation-difference-and-general-case-arm-body", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -13522,6 +13768,9 @@ if __name__ == "__main__":
     cd_pr84_pos, cd_pr84_neg = cross_depth_guard_call_slice_match_sum_guard_and_midpoint_exit_cases()
     programs.extend(cd_pr84_pos)
     refusals.extend(cd_pr84_neg)
+    eq_pr85_pos, eq_pr85_neg = equation_difference_and_general_case_arm_body_cases()
+    programs.extend(eq_pr85_pos)
+    refusals.extend(eq_pr85_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -1052,6 +1052,31 @@ machine OmegaScalarCompiler::match_bound_eval(
                 self.parser.expressions[value], bound)
             OmegaCheckedValueKind::CaseMatch -> return self.case_match_meets_bound(source, state, before,
                 self.parser.expressions[value], bound)
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_bound(self.parser.expressions[value])
+            _ -> return 0
+        }
+    }
+    machine case_arm_bound(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> case_arm_expr_bound(row.payload1 - 1 - base, row.payload2)
+            _ -> case_arm_join_bound(row)
+        }
+    }
+    machine case_arm_expr_bound(arm_before: i32, arm_expr: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state);
+        let ok: i32 = self.match_bound_eval(source, state, arm_before, arm_expr, bound,
+            self.value_guard.condition, self.value_guard.truth);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+    machine case_arm_join_bound(row: OmegaExpressionSyntax) {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> return self.joined_match_meets_bound(source, state,
+                self.parser.statements[row.payload1 - 2].item_index, bound)
             _ -> return 0
         }
     }

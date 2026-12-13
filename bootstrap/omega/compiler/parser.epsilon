@@ -7695,7 +7695,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition frame.consumer {
             OmegaExpressionConsumer::LocalDataInitialValue -> value_match_promote_empty(frame, mode)
             OmegaExpressionConsumer::TransitionResult -> nested_value_match_root(self.match_depth - 1, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine value_match_promote_empty(frame: OmegaMatchExpressionFrame, mode: i32) {
@@ -7706,14 +7706,22 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             (self.suspended_expression_frames[depth].groups == 0) &&
             (self.suspended_expression_frames[depth].prefixes == 0) {
             true -> select_statement_arm(frame, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     // A nested value match whose arm opens a `{ ... }` block or a named
     // catch-all binder can be promoted into the enclosing `let` initializer's
     // joined match when every enclosing frame up to that `let` is a plain value
     // match with an empty expression stack. Pure expression-only nested matches
-    // remain `MatchExpr`.
+    // remain `MatchExpr`; when a braced value-match arm sits inside a CaseMatch
+    // or non-promotable expression, fall back to a `CaseArmBody` block.
+    machine block_arm_fallback(mode: i32) {
+        let cur: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition (mode == 0) && (self.parsing_const == 0) && (cur.block_test < 0) {
+            true -> open_named_block()
+            _ -> incomplete_root()
+        }
+    }
     machine nested_value_match_root(idx: i32, mode: i32) {
         let depth: i32 = self.suspended_expression_frame_count - (self.match_depth - idx);
         let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
@@ -7724,39 +7732,39 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             (self.suspended_expression_frames[depth].groups == 0) &&
             (self.suspended_expression_frames[depth].prefixes == 0) {
             true -> nested_value_match_step(idx, frame, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine nested_value_match_step(idx: i32, frame: OmegaMatchExpressionFrame, mode: i32) {
         transition frame.position {
             OmegaMatchPosition::Value -> nested_value_match_consumer(idx, frame, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine nested_value_match_consumer(idx: i32, frame: OmegaMatchExpressionFrame, mode: i32) {
         transition frame.consumer {
             OmegaExpressionConsumer::LocalDataInitialValue -> nested_value_match_found(idx, frame, mode)
             OmegaExpressionConsumer::TransitionResult -> nested_value_match_parent(idx, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine nested_value_match_found(idx: i32, frame: OmegaMatchExpressionFrame, mode: i32) {
         transition (frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0) {
             true -> promote_value_match_chain(idx, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine nested_value_match_parent(idx: i32, mode: i32) {
         transition idx > 0 {
             true -> nested_value_match_check_parent(idx - 1, self.match_frames[idx - 1], mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine nested_value_match_check_parent(parent: i32, pframe: OmegaMatchExpressionFrame, mode: i32) {
         transition (pframe.named_patterns == 0) && (pframe.reading_arm_body == 0) &&
             ((pframe.reading_false_arm == 0) || (pframe.block_test >= 0) || (pframe.first_arm >= 0)) {
             true -> nested_value_match_root(parent, mode)
-            _ -> incomplete_root()
+            _ -> block_arm_fallback(mode)
         }
     }
     machine promote_value_match_chain(idx: i32, mode: i32) {

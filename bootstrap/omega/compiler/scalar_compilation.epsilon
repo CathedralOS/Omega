@@ -1651,7 +1651,33 @@ machine OmegaScalarCompiler::expression_type(
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
         transition row.payload2 >= 0 {
             true -> return self.expression_type(source, owner, state_index, row.payload1 - 1 - base, row.payload2)
+            _ -> case_arm_join_type(base, row)
+        }
+    }
+    machine case_arm_join_type(base: i32, row: OmegaExpressionSyntax) {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> case_arm_join_walk(base, row.payload0 + 1, row.payload1 - 2,
+                self.parser.statements[row.payload1 - 2].item_index)
             _ -> return -1
+        }
+    }
+    machine case_arm_join_walk(base: i32, cursor: i32, limit: i32, test: i32) {
+        transition cursor < limit {
+            true -> case_arm_join_stmt(base, cursor, limit, test, self.parser.statements[cursor])
+            _ -> return -1
+        }
+    }
+    machine case_arm_join_stmt(base: i32, cursor: i32, limit: i32, test: i32, stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::CaseArmBody -> case_arm_join_walk(base, self.parser.arm_scope_ends[cursor], limit, test)
+            OmegaStatementKind::ArmResult -> case_arm_join_result(base, cursor, limit, test, stmt.item_index)
+            _ -> case_arm_join_walk(base, cursor + 1, limit, test)
+        }
+    }
+    machine case_arm_join_result(base: i32, cursor: i32, limit: i32, test: i32, expr: i32) {
+        transition (expr >= 0) && (self.arm_belongs_to_match(cursor, test) == 1) {
+            true -> return self.expression_type(source, owner, state_index, cursor - base, expr)
+            _ -> case_arm_join_walk(base, cursor + 1, limit, test)
         }
     }
     machine match_type(row: OmegaExpressionSyntax) {

@@ -7,6 +7,7 @@ data OmegaEquationTerm {
     case SliceLength(slot: i32);
     case Addition(left: i32, right: i32);
     case Product(left: i32, right: i32);
+    case Difference(left: i32, right: i32);
 }
 
 machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u8], state: i32, row: OmegaBinaryExpressionSyntax) -> i32 {
@@ -32,6 +33,7 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
         transition op.operator {
             OmegaBinaryOperatorKind::Add -> simple(result, value, op)
             OmegaBinaryOperatorKind::Multiply -> parameter(result, value)
+            OmegaBinaryOperatorKind::Subtract -> parameter(result, value)
             _ -> sum()
         }
     }
@@ -127,6 +129,7 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
         transition op.operator {
             OmegaBinaryOperatorKind::Add -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1))
             OmegaBinaryOperatorKind::Multiply -> product(op)
+            OmegaBinaryOperatorKind::Subtract -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1))
             _ -> return -1
         }
     }
@@ -145,6 +148,7 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
         transition op.operator {
             OmegaBinaryOperatorKind::Add -> save(OmegaEquationTerm::Addition(a, b))
             OmegaBinaryOperatorKind::Multiply -> save(OmegaEquationTerm::Product(a, b))
+            OmegaBinaryOperatorKind::Subtract -> save(OmegaEquationTerm::Difference(a, b))
             _ -> return -1
         }
     }
@@ -216,6 +220,7 @@ data OmegaEquationHead {
     case SliceLength(slot: i32);
     case Addition(left: OmegaEquationValue, right: OmegaEquationValue);
     case Product(left: OmegaEquationValue, right: OmegaEquationValue);
+    case Difference(left: OmegaEquationValue, right: OmegaEquationValue);
 }
 
 machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: OmegaEquationValue) -> OmegaEquationHead {
@@ -231,6 +236,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
             OmegaEquationTerm::SliceLength{slot} -> return OmegaEquationHead::SliceLength(slot)
             OmegaEquationTerm::Addition{left, right} -> return OmegaEquationHead::Addition(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
             OmegaEquationTerm::Product{left, right} -> return OmegaEquationHead::Product(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
+            OmegaEquationTerm::Difference{left, right} -> return OmegaEquationHead::Difference(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
         }
     }
     machine checked(expression: i32) {
@@ -238,6 +244,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
             OmegaCheckedValueKind::Literal -> constant(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place(expression, self.sum_operand(state, expression))
             OmegaCheckedValueKind::ExactAddition -> binary(expression)
+            OmegaCheckedValueKind::ExactSubtraction -> binary(expression)
             OmegaCheckedValueKind::ExactWordArithmetic -> binary(expression)
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary(expression)
             _ -> return OmegaEquationHead::Unknown
@@ -270,6 +277,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
         transition op.operator {
             OmegaBinaryOperatorKind::Add -> return OmegaEquationHead::Addition(OmegaEquationValue::Checked(op.left), OmegaEquationValue::Checked(op.right))
             OmegaBinaryOperatorKind::Multiply -> return OmegaEquationHead::Product(OmegaEquationValue::Checked(op.left), OmegaEquationValue::Checked(op.right))
+            OmegaBinaryOperatorKind::Subtract -> return OmegaEquationHead::Difference(OmegaEquationValue::Checked(op.left), OmegaEquationValue::Checked(op.right))
             _ -> return OmegaEquationHead::Unknown
         }
     }
@@ -290,6 +298,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         OmegaEquationTerm::SliceLength{slot} -> slice_length(head, slot)
         OmegaEquationTerm::Addition{left, right} -> addition(head, left, right)
         OmegaEquationTerm::Product{left, right} -> product(head, left, right)
+        OmegaEquationTerm::Difference{left, right} -> difference(head, left, right)
     }
     machine constant(node: OmegaEquationHead, expected: i32) {
         transition node { OmegaEquationHead::Constant{value} -> return value == expected _ -> return 0 }
@@ -383,6 +392,14 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     }
     machine product(node: OmegaEquationHead, left: i32, right: i32) {
         transition node { OmegaEquationHead::Product{x, y} -> children(left, right, x, y) _ -> return 0 }
+    }
+    machine difference(node: OmegaEquationHead, left: i32, right: i32) {
+        transition node {
+            OmegaEquationHead::Difference{x, y} ->
+                return (self.match_equation_term(state, left, x, bindings) == 1) &&
+                    (self.match_equation_term(state, right, y, bindings) == 1)
+            _ -> return 0
+        }
     }
     machine children(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
         transition (self.match_equation_term(state, left, x, bindings) == 1) &&
@@ -600,11 +617,15 @@ machine OmegaScalarCompiler::evaluate_equation_term(@mutable self, term: i32, fi
         OmegaEquationTerm::SliceLength{slot} -> slice_literal(self.equation_argument(slot, first, count, target))
         OmegaEquationTerm::Addition{a,b} -> add(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
         OmegaEquationTerm::Product{a,b} -> multiply(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
+        OmegaEquationTerm::Difference{a,b} -> diff(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
     }
     machine literal(expression: i32) { transition expression >= 0 { true -> return self.interval_literal(expression) _ -> return -1 } }
     machine slice_literal(expression: i32) { transition expression >= 0 { true -> return self.checked_known_slice_length(expression) _ -> return -1 } }
     machine add(a: i32, b: i32) { return omega_small_unsigned_sum(a, b); }
     machine multiply(a: i32, b: i32) { return omega_small_unsigned_product(a, b); }
+    machine diff(a: i32, b: i32) {
+        transition (a >= 0) && (b >= 0) && (a >= b) { true -> return a - b _ -> return -1 }
+    }
 }
 
 // A negative result means that the nonnegative value exceeds this checker's
