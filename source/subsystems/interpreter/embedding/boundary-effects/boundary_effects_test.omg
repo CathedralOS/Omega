@@ -1,6 +1,8 @@
+use boundary_predicates.omg as bp;
 use boundary_results.omg as br;
 use byte_buffers.omg as bb;
 use crash_and_loans.omg as cal;
+use original_storage.omg as os;
 use processor_state_and_supplies.omg as pss;
 
 public trait InterpreterEmbeddingBoundaryEffectsTests {
@@ -15,8 +17,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -562,4 +563,745 @@ public machine test_byte_buffers_companion_admission_and_effective_access()
     require_true(|bb|::storage_arguments_are_unique_in_bounds(@unique_args[..], 3u64, 5u64));
     require_true(!|bb|::storage_arguments_are_unique_in_bounds(@duplicate_args[..], 3u64, 5u64));
     require_true(!|bb|::storage_arguments_are_unique_in_bounds(@out_of_range_args[..], 2u64, 5u64));
+}
+
+machine sample_prop_node(
+    kind: u8
+) -> |bp|::PropositionNode {
+    |bp|::PropositionNode {
+        kind: kind,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: |bp|::FLOAT_FORMAT_NONE,
+        right_literal_format: |bp|::FLOAT_FORMAT_NONE,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_EQ,
+        float_format: |bp|::FLOAT_FORMAT_NONE,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    }
+}
+
+public machine test_original_storage_roots_loans_and_scalar_path_binary_search()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    let root_one: |os|::TerminalOriginalStorageRoot = |os|::TerminalOriginalStorageRoot {
+        artifact_identity: 11u64,
+        namespace_id: 22u64,
+        allocation_id: 33u64
+    };
+    require_true(|os|::root_artifact(root_one) == 11u64);
+    require_true(|os|::root_namespace(root_one) == 22u64);
+    require_true(|os|::root_allocation(root_one) == 33u64);
+    require_true(|os|::root_equals(root_one, root_one));
+
+    // Segment pool holding referent + 4 sorted projection (view -> target) pairs:
+    //   [0]: Field(10)           (referent)
+    //   [1]: Field(1)  -> [2]: Field(101)
+    //   [3]: Field(3)  -> [4]: Field(103)
+    //   [5]: Field(5)  -> [6]: Field(105)
+    //   [7]: Field(9)  -> [8]: Field(109)
+    let segments: [|os|::CanonicalPathSegment; 9] = [
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 10u64 },
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 1u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 101u64
+        },
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 3u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 103u64
+        },
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 5u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 105u64
+        },
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 9u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 109u64
+        }
+    ];
+    let projections: [|os|::ScalarProjectionEntry; 4] = [
+        |os|::ScalarProjectionEntry {
+            view_start: 1u64,
+            view_len: 1u64,
+            target_start: 2u64,
+            target_len: 1u64
+        },
+        |os|::ScalarProjectionEntry {
+            view_start: 3u64,
+            view_len: 1u64,
+            target_start: 4u64,
+            target_len: 1u64
+        },
+        |os|::ScalarProjectionEntry {
+            view_start: 5u64,
+            view_len: 1u64,
+            target_start: 6u64,
+            target_len: 1u64
+        },
+        |os|::ScalarProjectionEntry {
+            view_start: 7u64,
+            view_len: 1u64,
+            target_start: 8u64,
+            target_len: 1u64
+        }
+    ];
+
+    let request: |os|::TerminalOriginalStorageRequest = |os|::TerminalOriginalStorageRequest {
+        root: root_one,
+        structural_type_id: 50u64,
+        argument_index: 0u64,
+        referent_start: 0u64,
+        referent_len: 1u64,
+        access: |os|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        values_start: 0u64,
+        values_len: 0u64,
+        allocation_contents_start: 0u64,
+        allocation_contents_len: 0u64,
+        argument_path_start: 0u64,
+        argument_path_len: 0u64,
+        view_type_id: 51u64,
+        references_start: 0u64,
+        references_len: 0u64,
+        has_scalar_projection: true,
+        projection_start: 0u64,
+        projection_len: 4u64,
+        has_byte_extent: true,
+        byte_extent: 16u64,
+        has_byte_window: true,
+        byte_window_start: 4u64,
+        byte_window_len: 8u64
+    };
+    let projected_loan: |os|::TerminalOriginalStorageLoan = |os|::request_to_loan(request);
+    require_true(|os|::root_equals(projected_loan.root, root_one) && projected_loan.has_byte_window && projected_loan.byte_window_len == 8u64);
+
+    mutable resolved_buf: [|os|::CanonicalPathSegment; 4] = [
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 },
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 },
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 },
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 }
+    ];
+
+    // Endpoint hits (first and last), interior binary-search hit (Field(5) -> Field(105)),
+    // below-first miss, interior gap miss, and above-last miss.
+    let q_first: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 1u64 }];
+    let q_mid: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 5u64 }];
+    let q_last: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 9u64 }];
+    let q_below: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 0u64 }];
+    let q_gap: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 4u64 }];
+    let q_above: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 12u64 }];
+
+    let res_first: |os|::ScalarPathResolution = |os|::loan_resolve_scalar_path(
+        projected_loan,
+        @projections[..],
+        @segments[..],
+        @q_first[..],
+        1u64,
+        @mutable resolved_buf[..]
+    );
+    require_true(res_first.status == |os|::PATH_RESOLVE_FOUND && res_first.resolved_len == 1u64 && resolved_buf[0u64].segment_value == 101u64);
+    let res_mid: |os|::ScalarPathResolution = |os|::loan_resolve_scalar_path(
+        projected_loan,
+        @projections[..],
+        @segments[..],
+        @q_mid[..],
+        1u64,
+        @mutable resolved_buf[..]
+    );
+    require_true(res_mid.status == |os|::PATH_RESOLVE_FOUND && res_mid.resolved_len == 1u64 && resolved_buf[0u64].segment_value == 105u64);
+    let res_last: |os|::ScalarPathResolution = |os|::loan_resolve_scalar_path(
+        projected_loan,
+        @projections[..],
+        @segments[..],
+        @q_last[..],
+        1u64,
+        @mutable resolved_buf[..]
+    );
+    require_true(res_last.status == |os|::PATH_RESOLVE_FOUND && res_last.resolved_len == 1u64 && resolved_buf[0u64].segment_value == 109u64);
+    require_true(|os|::loan_resolve_scalar_path(projected_loan, @projections[..], @segments[..], @q_below[..], 1u64, @mutable resolved_buf[..]).status == |os|::PATH_RESOLVE_NONE);
+    require_true(|os|::loan_resolve_scalar_path(projected_loan, @projections[..], @segments[..], @q_gap[..], 1u64, @mutable resolved_buf[..]).status == |os|::PATH_RESOLVE_NONE);
+    require_true(|os|::loan_resolve_scalar_path(projected_loan, @projections[..], @segments[..], @q_above[..], 1u64, @mutable resolved_buf[..]).status == |os|::PATH_RESOLVE_NONE);
+
+    // Without scalar projection, scalar_path concatenates referent + view_path.
+    let direct_loan: |os|::TerminalOriginalStorageLoan = |os|::TerminalOriginalStorageLoan {
+        root: root_one,
+        referent_start: 0u64,
+        referent_len: 1u64,
+        has_scalar_projection: false,
+        projection_start: 0u64,
+        projection_len: 0u64,
+        has_byte_window: false,
+        byte_window_start: 0u64,
+        byte_window_len: 0u64
+    };
+    let res_concat: |os|::ScalarPathResolution = |os|::loan_resolve_scalar_path(
+        direct_loan,
+        @projections[..],
+        @segments[..],
+        @q_mid[..],
+        1u64,
+        @mutable resolved_buf[..]
+    );
+    require_true(res_concat.status == |os|::PATH_RESOLVE_FOUND && res_concat.resolved_len == 2u64);
+    require_true(resolved_buf[0u64].segment_value == 10u64 && resolved_buf[1u64].segment_value == 5u64);
+}
+
+public machine test_boundary_predicates_observation_phases_nan_and_postconditions()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `completion_observes_only_shared_borrows`.
+    let params: [|bp|::StructuralParameterDescriptor; 2] = [
+        |bp|::StructuralParameterDescriptor {
+            place_id: 1u64,
+            position: 0u64,
+            access: |bp|::ACCESS_SHARED_BORROW
+        },
+        |bp|::StructuralParameterDescriptor {
+            place_id: 2u64,
+            position: 1u64,
+            access: |bp|::ACCESS_MUTABLE_BORROW
+        }
+    ];
+    let comp_p1: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_COMPLETION, @params[..], 2u64, 1u64);
+    let comp_p2: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_COMPLETION, @params[..], 2u64, 2u64);
+    let comp_p3: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_COMPLETION, @params[..], 2u64, 3u64);
+    require_true(comp_p1.status == |bp|::PRED_STATUS_OK && comp_p1.has_position && comp_p1.position == 0u64);
+    require_true(comp_p2.status == |bp|::PRED_STATUS_OK && !comp_p2.has_position);
+    require_true(comp_p3.status == |bp|::PRED_STATUS_OK && !comp_p3.has_position);
+
+    let entry_p1: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_ENTRY, @params[..], 2u64, 1u64);
+    let entry_p2: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_ENTRY, @params[..], 2u64, 2u64);
+    let entry_p3: |bp|::ObservedArgumentLookup = |bp|::observed_argument_for_phase(|bp|::OBSERVATION_PHASE_ENTRY, @params[..], 2u64, 3u64);
+    require_true(entry_p1.status == |bp|::PRED_STATUS_OK && entry_p1.has_position && entry_p1.position == 0u64);
+    require_true(entry_p2.status == |bp|::PRED_STATUS_OK && entry_p2.has_position && entry_p2.position == 1u64);
+    require_true(entry_p3.status == |bp|::PRED_ERR_MALFORMED);
+
+    // Write-only access guards.
+    require_true(|bp|::validate_byte_predicate_access(|bp|::ACCESS_WRITE_ONLY_BORROW) == |bp|::PRED_ERR_WRITE_ONLY_BYTE_PREDICATE);
+    require_true(|bp|::validate_read_alignment_access(true, |bp|::ACCESS_WRITE_ONLY_BORROW) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_read_extent_access(|bp|::ACCESS_WRITE_ONLY_BORROW, true, |bp|::SHAPE_ELEMENT_VIEW) == |bp|::PRED_ERR_WRITE_ONLY_EXTENT_REFERENT);
+    require_true(|bp|::validate_read_extent_access(|bp|::ACCESS_WRITE_ONLY_BORROW, false, |bp|::SHAPE_ELEMENT_VIEW) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_read_extent_access(|bp|::ACCESS_WRITE_ONLY_BORROW, false, |bp|::SHAPE_BYTE_SEQUENCE) == |bp|::PRED_ERR_EXTENT_REQUIRES_LIVE_VIEW);
+    require_true(|bp|::validate_read_primitive_access(|bp|::ACCESS_WRITE_ONLY_BORROW) == |bp|::PRED_ERR_WRITE_ONLY_FIELD_READ);
+
+    // 2. Mirrors `closed_guard_keeps_a_deciding_child_beside_an_unknown_sibling` and
+    //    `input_observations_false_conjunct_ignores_child_order` and `float_guard_decides_literal_ieee_comparison`.
+    let empty_bound: [|bp|::BoundScalarEntry; 1] = [|bp|::BoundScalarEntry { is_undetermined_nan: false, nan_format: 0u8, type_tag: 0u64, raw_bits: 0u64 }];
+    let no_agg: |bp|::ReturnedAggregateObservation = |bp|::ReturnedAggregateObservation {
+        has_result_place: false,
+        result_place_id: 0u64,
+        expected_structural_type_id: 0u64,
+        actual_structural_type_id: 0u64,
+        has_selected_case: false,
+        selected_case_id: 0u64
+    };
+    let conj_false_first: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_CONJUNCTION,
+        valid_in_context: true,
+        first_child: 1u64,
+        second_child: 2u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 0u8,
+        float_format: 0u8,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let conj_unknown_first: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_CONJUNCTION,
+        valid_in_context: true,
+        first_child: 2u64,
+        second_child: 1u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 0u8,
+        float_format: 0u8,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let imp_unknown_to_true: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IMPLICATION,
+        valid_in_context: true,
+        first_child: 2u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 0u8,
+        float_format: 0u8,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let f32_lt_1_2: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        left_literal_bits: 1065353216u64,
+        right_literal_bits: 1073741824u64,
+        float_comparison_kind: |bp|::FCMP_LT,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let f32_eq_nan: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        left_literal_bits: 2143289344u64,
+        right_literal_bits: 2143289344u64,
+        float_comparison_kind: |bp|::FCMP_EQ,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let f32_mismatched_fmt: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY64,
+        left_literal_bits: 1065353216u64,
+        right_literal_bits: 4611686018427387904u64,
+        float_comparison_kind: |bp|::FCMP_LT,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let prop_dag: [|bp|::PropositionNode; 9] = [
+        sample_prop_node(|bp|::PROP_TRUTH),
+        sample_prop_node(|bp|::PROP_FALSEHOOD),
+        sample_prop_node(|bp|::PROP_UNKNOWN_ATOM),
+        conj_false_first,
+        conj_unknown_first,
+        imp_unknown_to_true,
+        f32_lt_1_2,
+        f32_eq_nan,
+        f32_mismatched_fmt
+    ];
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 3u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 4u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 5u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 6u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 7u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 8u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+
+    // 3. Mirrors `undetermined_nan_closes_meaning_and_ieee_boundary_promises`.
+    let nan_f32: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: |bp|::SCALAR_VALUE_UNDETERMINED_NAN_F32,
+        type_tag: 32u64,
+        raw_bits: 0u64,
+        literal_valid: false
+    };
+    require_true(|bp|::scalar_value_has_literal(nan_f32) == |bp|::PRED_ERR_UNSUPPORTED_MACHINE_LITERAL);
+    let nan_nodes: [|bp|::PropositionNode; 3] = [
+        |bp|::PropositionNode {
+            kind: |bp|::PROP_FLOAT_ROUNDTRIP,
+            valid_in_context: true,
+            first_child: 0u64,
+            second_child: 0u64,
+            left_value_id: 1u64,
+            right_value_id: 0u64,
+            left_is_literal: false,
+            right_is_literal: false,
+            left_literal_format: 0u8,
+            right_literal_format: 0u8,
+            left_literal_bits: 0u64,
+            right_literal_bits: 0u64,
+            float_comparison_kind: 0u8,
+            float_format: |bp|::FLOAT_FORMAT_BINARY32,
+            subject_root_place: 0u64,
+            expected_case_id: 0u64,
+            byte_predicate_holds: false
+        },
+        |bp|::PropositionNode {
+            kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+            valid_in_context: true,
+            first_child: 0u64,
+            second_child: 0u64,
+            left_value_id: 1u64,
+            right_value_id: 1u64,
+            left_is_literal: false,
+            right_is_literal: false,
+            left_literal_format: 0u8,
+            right_literal_format: 0u8,
+            left_literal_bits: 0u64,
+            right_literal_bits: 0u64,
+            float_comparison_kind: |bp|::FCMP_NEQ,
+            float_format: |bp|::FLOAT_FORMAT_BINARY32,
+            subject_root_place: 0u64,
+            expected_case_id: 0u64,
+            byte_predicate_holds: false
+        },
+        |bp|::PropositionNode {
+            kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+            valid_in_context: true,
+            first_child: 0u64,
+            second_child: 0u64,
+            left_value_id: 1u64,
+            right_value_id: 1u64,
+            left_is_literal: false,
+            right_is_literal: false,
+            left_literal_format: 0u8,
+            right_literal_format: 0u8,
+            left_literal_bits: 0u64,
+            right_literal_bits: 0u64,
+            float_comparison_kind: |bp|::FCMP_EQ,
+            float_format: |bp|::FLOAT_FORMAT_BINARY32,
+            subject_root_place: 0u64,
+            expected_case_id: 0u64,
+            byte_predicate_holds: false
+        }
+    ];
+    let nan_ok_roots: [u64; 2] = [0u64, 1u64];
+    let nan_eq_roots: [u64; 1] = [2u64];
+    let empty_tags: [u64; 1] = [0u64];
+    let empty_args: [|bp|::ScalarArgumentSummary; 1] = [nan_f32];
+    mutable bound_scratch: [|bp|::BoundScalarEntry; 4] = [
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: 0u8,
+            type_tag: 0u64,
+            raw_bits: 0u64
+        },
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: 0u8,
+            type_tag: 0u64,
+            raw_bits: 0u64
+        },
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: 0u8,
+            type_tag: 0u64,
+            raw_bits: 0u64
+        },
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: 0u8,
+            type_tag: 0u64,
+            raw_bits: 0u64
+        }
+    ];
+    require_true(|bp|::validate_output_guarantees(
+        @nan_ok_roots[..],
+        2u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        true,
+        32u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        nan_f32,
+        no_agg,
+        @mutable bound_scratch[..],
+        @nan_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_output_guarantees(
+        @nan_eq_roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        true,
+        32u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        nan_f32,
+        no_agg,
+        @mutable bound_scratch[..],
+        @nan_nodes[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
+
+    // 4. Mirrors `a_boundary_guarantee_observes_the_returned_case`.
+    let case_nodes: [|bp|::PropositionNode; 1] = [|bp|::PropositionNode { kind: |bp|::PROP_STRUCTURAL_CASE_MEMBERSHIP, valid_in_context: true, first_child: 0u64, second_child: 0u64, left_value_id: 0u64, right_value_id: 0u64, left_is_literal: false, right_is_literal: false, left_literal_format: 0u8, right_literal_format: 0u8, left_literal_bits: 0u64, right_literal_bits: 0u64, float_comparison_kind: 0u8, float_format: 0u8, subject_root_place: 9u64, expected_case_id: 1u64, byte_predicate_holds: false }];
+    let case_roots: [u64; 1] = [0u64];
+    let agg_match: |bp|::ReturnedAggregateObservation = |bp|::ReturnedAggregateObservation {
+        has_result_place: true,
+        result_place_id: 9u64,
+        expected_structural_type_id: 1u64,
+        actual_structural_type_id: 1u64,
+        has_selected_case: true,
+        selected_case_id: 1u64
+    };
+    let agg_wrong_case: |bp|::ReturnedAggregateObservation = |bp|::ReturnedAggregateObservation {
+        has_result_place: true,
+        result_place_id: 9u64,
+        expected_structural_type_id: 1u64,
+        actual_structural_type_id: 1u64,
+        has_selected_case: true,
+        selected_case_id: 2u64
+    };
+    let agg_no_case: |bp|::ReturnedAggregateObservation = |bp|::ReturnedAggregateObservation {
+        has_result_place: true,
+        result_place_id: 9u64,
+        expected_structural_type_id: 1u64,
+        actual_structural_type_id: 1u64,
+        has_selected_case: false,
+        selected_case_id: 0u64
+    };
+    require_true(|bp|::validate_output_guarantees(
+        @case_roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_AGGREGATE,
+        nan_f32,
+        agg_match,
+        @mutable bound_scratch[..],
+        @case_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_output_guarantees(
+        @case_roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_AGGREGATE,
+        nan_f32,
+        agg_wrong_case,
+        @mutable bound_scratch[..],
+        @case_nodes[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
+    require_true(|bp|::validate_output_guarantees(
+        @case_roots[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_AGGREGATE,
+        nan_f32,
+        agg_no_case,
+        @mutable bound_scratch[..],
+        @case_nodes[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_UNKNOWN);
+
+    // 5. Mirrors `boundary_scalar_postconditions_use_actual_formals_and_result`.
+    let u64_tags: [u64; 1] = [64u64];
+    let arg_17: [|bp|::ScalarArgumentSummary; 1] = [|bp|::ScalarArgumentSummary { value_kind: |bp|::SCALAR_VALUE_INTEGER, type_tag: 64u64, raw_bits: 17u64, literal_valid: true }];
+    let ret_17: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: |bp|::SCALAR_VALUE_INTEGER,
+        type_tag: 64u64,
+        raw_bits: 17u64,
+        literal_valid: true
+    };
+    let ret_18: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: |bp|::SCALAR_VALUE_INTEGER,
+        type_tag: 64u64,
+        raw_bits: 18u64,
+        literal_valid: true
+    };
+    let scalar_eq_nodes: [|bp|::PropositionNode; 3] = [
+        |bp|::PropositionNode {
+            kind: |bp|::PROP_SCALAR_EQUAL,
+            valid_in_context: true,
+            first_child: 0u64,
+            second_child: 0u64,
+            left_value_id: 2u64,
+            right_value_id: 1u64,
+            left_is_literal: false,
+            right_is_literal: false,
+            left_literal_format: 0u8,
+            right_literal_format: 0u8,
+            left_literal_bits: 0u64,
+            right_literal_bits: 0u64,
+            float_comparison_kind: 0u8,
+            float_format: 0u8,
+            subject_root_place: 0u64,
+            expected_case_id: 0u64,
+            byte_predicate_holds: false
+        },
+        sample_prop_node(|bp|::PROP_UNKNOWN_ATOM),
+        |bp|::PropositionNode {
+            kind: |bp|::PROP_SCALAR_EQUAL,
+            valid_in_context: false,
+            first_child: 0u64,
+            second_child: 0u64,
+            left_value_id: 3u64,
+            right_value_id: 2u64,
+            left_is_literal: false,
+            right_is_literal: false,
+            left_literal_format: 0u8,
+            right_literal_format: 0u8,
+            left_literal_bits: 0u64,
+            right_literal_bits: 0u64,
+            float_comparison_kind: 0u8,
+            float_format: 0u8,
+            subject_root_place: 0u64,
+            expected_case_id: 0u64,
+            byte_predicate_holds: false
+        }
+    ];
+    let root_eq: [u64; 1] = [0u64];
+    let root_unk: [u64; 1] = [1u64];
+    let root_foreign: [u64; 1] = [2u64];
+    require_true(|bp|::validate_output_guarantees(
+        @root_eq[..],
+        1u64,
+        true,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        true,
+        64u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        ret_17,
+        no_agg,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_output_guarantees(
+        @root_eq[..],
+        1u64,
+        true,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        true,
+        64u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        ret_18,
+        no_agg,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
+    require_true(|bp|::validate_output_guarantees(
+        @root_unk[..],
+        1u64,
+        true,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        true,
+        64u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        ret_17,
+        no_agg,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_UNKNOWN);
+    require_true(|bp|::validate_output_guarantees(
+        @root_foreign[..],
+        1u64,
+        true,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        true,
+        64u64,
+        |bp|::EFFECT_RESULT_SCALAR,
+        ret_17,
+        no_agg,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+
+    // Input requirements check resource limits, false, unknown, and empty fast path.
+    require_true(|bp|::validate_input_requirements(
+        @root_unk[..],
+        0u64,
+        false,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_input_requirements(
+        @root_unk[..],
+        1u64,
+        false,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_ERR_RESOURCE_LIMIT);
+    require_true(|bp|::validate_input_requirements(
+        @root_unk[..],
+        1u64,
+        true,
+        @u64_tags[..],
+        1u64,
+        @arg_17[..],
+        1u64,
+        @mutable bound_scratch[..],
+        @scalar_eq_nodes[..]
+    ) == |bp|::PRED_ERR_INPUT_REQUIREMENT_UNKNOWN);
 }

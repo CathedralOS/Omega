@@ -3,6 +3,8 @@ use {compiler_foundation}/semantic-records/integer_types.omg as types;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use scalar-operations/boolean_and_float_ops.omg as bf;
 use scalar-operations/float_result_policy.omg as fp;
+use scalar-operations/integer_ops.omg as int_ops;
+use scalar-operations/trapping_ops.omg as trap_ops;
 use {compiler_psi}/semantics/integer_operations.omg as integers;
 
 public trait InterpreterScalarOperationsTests {
@@ -16,8 +18,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -194,4 +195,137 @@ machine test_boolean_float_and_host_address_comparisons()
     assert_true(|bf|::eval_host_address_ordering(h1, h2) == |bf|::ORD_LESS);
     assert_true(|bf|::eval_host_address_ordering(h1, plain) == |bf|::ORD_ERROR);
     assert_true(|bf|::eval_host_address_ordering(plain, plain) == |bf|::ORD_NONE);
+}
+
+machine test_integer_ops_host_addresses_obligations_and_bit_ops()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    // Mirrors `exact_arithmetic_without_a_result_reports_its_false_obligation` and
+    // `wrapping_arithmetic_without_a_result_is_malformed`.
+    let add_violated: |int_ops|::ScalarOpOutcome = |int_ops|::unrepresentable_result_error(|int_ops|::INT_OP_EXACT_ADD, 7u64);
+    assert_true(add_violated.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && add_violated.obligation_id == 7u64);
+    let mul_violated: |int_ops|::ScalarOpOutcome = |int_ops|::unrepresentable_result_error(|int_ops|::INT_OP_EXACT_MULTIPLY, 7u64);
+    assert_true(mul_violated.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && mul_violated.obligation_id == 7u64);
+    let div_violated: |int_ops|::ScalarOpOutcome = |int_ops|::unrepresentable_result_error(|int_ops|::INT_OP_WRAPPING_DIVIDE, 7u64);
+    assert_true(div_violated.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && div_violated.obligation_id == 7u64);
+    let cast_violated: |int_ops|::ScalarOpOutcome = |int_ops|::unrepresentable_result_error(|int_ops|::INT_OP_EXACT_CAST, 7u64);
+    assert_true(cast_violated.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && cast_violated.obligation_id == 7u64);
+    let wrap_malformed: |int_ops|::ScalarOpOutcome = |int_ops|::unrepresentable_result_error(|int_ops|::INT_OP_WRAPPING_ADD, 7u64);
+    assert_true(wrap_malformed.status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    // Mirrors `host_addresses_compare_only_with_host_addresses_and_null`.
+    let address_type: |types|::IntegerType = |types|::int_type_supported_address();
+    let unsigned_64: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 64u16).value;
+    let host_7000: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(address_type, 28672u64);
+    let host_8000: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(address_type, 32768u64);
+    let host_7001: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(address_type, 28673u64);
+    let interp_zero: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(address_type, |types|::int_val_u(0u64));
+    let interp_7001: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(address_type, |types|::int_val_u(28673u64));
+    let count_zero: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_64, |types|::int_val_u(0u64));
+
+    assert_true(|int_ops|::host_address_ordering_check(host_7000, host_7000) == |int_ops|::HOST_ORD_EQUAL);
+    assert_true(|int_ops|::host_address_ordering_check(host_7000, host_8000) == |int_ops|::HOST_ORD_LESS);
+    assert_true(|int_ops|::host_address_ordering_check(host_7000, interp_zero) == |int_ops|::HOST_ORD_GREATER);
+    assert_true(|int_ops|::host_address_ordering_check(interp_7001, interp_7001) == |int_ops|::HOST_ORD_NONE);
+    assert_true(|int_ops|::host_address_ordering_check(host_7001, interp_7001) == |int_ops|::HOST_ORD_MIXED);
+    assert_true(|int_ops|::host_address_ordering_check(interp_7001, host_7001) == |int_ops|::HOST_ORD_MIXED);
+    assert_true(|int_ops|::host_address_ordering_check(host_7000, count_zero) == |int_ops|::HOST_ORD_MIXED);
+
+    let eq_host: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_equal(true, host_7000, host_7000);
+    assert_true(eq_host.status == |int_ops|::SCALAR_FLOW_ADVANCE && eq_host.result_cell.boolean_value);
+    let lt_host: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_order_compare(true, false, interp_zero, host_7000);
+    assert_true(lt_host.status == |int_ops|::SCALAR_FLOW_ADVANCE && lt_host.result_cell.boolean_value);
+    let mixed_cmp: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_equal(true, host_7001, interp_7001);
+    assert_true(mixed_cmp.status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+
+    // Bit operations on u32 and u64: trailing_zeros, leading_zeros, swap_bytes.
+    let unsigned_32: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 32u16).value;
+    let signed_32: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 32u16).value;
+    let u32_cell: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_32, |types|::int_val_u(305419896u64));
+    let tz32: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_TRAILING_ZEROS, unsigned_32, u32_cell);
+    let lz32: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_LEADING_ZEROS, unsigned_32, u32_cell);
+    let swap32: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_SWAP_BYTES, unsigned_32, u32_cell);
+    assert_true(tz32.status == |int_ops|::SCALAR_FLOW_ADVANCE && tz32.result_cell.integer_value.unsigned_val == 3u64);
+    assert_true(lz32.status == |int_ops|::SCALAR_FLOW_ADVANCE && lz32.result_cell.integer_value.unsigned_val == 3u64);
+    // 0x12345678 byte-swapped is 0x78563412 = 2018915346.
+    assert_true(swap32.status == |int_ops|::SCALAR_FLOW_ADVANCE && swap32.result_cell.integer_value.unsigned_val == 2018915346u64);
+
+    let u64_zero: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_64, |types|::int_val_u(0u64));
+    let lz64: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_LEADING_ZEROS, unsigned_64, u64_zero);
+    assert_true(lz64.status == |int_ops|::SCALAR_FLOW_ADVANCE && lz64.result_cell.integer_value.unsigned_val == 64u64);
+    // Signed carrier is rejected for bit ops.
+    let i32_cell: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed_32, |types|::int_val_s(8i64));
+    assert_true(|int_ops|::execute_integer_bit_op(|int_ops|::BIT_OP_TRAILING_ZEROS, signed_32, i32_cell).status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    // Bitwise, shifts, exact/wrapping/saturating arithmetic, and casts.
+    let unsigned_8: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16).value;
+    let signed_8: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 8u16).value;
+    let u8_200: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(200u64));
+    let u8_100: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(100u64));
+    let exact_add_overflow: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_EXACT_ADD, unsigned_8, u8_200, u8_100, 42u64);
+    assert_true(exact_add_overflow.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && exact_add_overflow.obligation_id == 42u64);
+    let wrap_add: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_ADD, unsigned_8, u8_200, u8_100, 0u64);
+    assert_true(wrap_add.status == |int_ops|::SCALAR_FLOW_ADVANCE && wrap_add.result_cell.integer_value.unsigned_val == 44u64);
+    let sat_add: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_SATURATING_ADD, unsigned_8, u8_200, u8_100, 0u64);
+    assert_true(sat_add.status == |int_ops|::SCALAR_FLOW_ADVANCE && sat_add.result_cell.integer_value.unsigned_val == 255u64);
+
+    let i8_min: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed_8, |types|::int_val_s(-128i64));
+    let i8_neg1: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed_8, |types|::int_val_s(-1i64));
+    let wrap_div: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_DIVIDE, signed_8, i8_min, i8_neg1, 9u64);
+    assert_true(wrap_div.status == |int_ops|::SCALAR_FLOW_ADVANCE && wrap_div.result_cell.integer_value.signed_val == -128i64);
+    let sat_div: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_SATURATING_DIVIDE, signed_8, i8_min, i8_neg1, 9u64);
+    assert_true(sat_div.status == |int_ops|::SCALAR_FLOW_ADVANCE && sat_div.result_cell.integer_value.signed_val == 127i64);
+    let wrap_rem: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_REMAINDER, signed_8, i8_min, i8_neg1, 9u64);
+    assert_true(wrap_rem.status == |int_ops|::SCALAR_FLOW_ADVANCE && wrap_rem.result_cell.integer_value.signed_val == 0i64);
+
+    let widened_ok: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_widen(unsigned_32, u8_200);
+    assert_true(widened_ok.status == |int_ops|::SCALAR_FLOW_ADVANCE && widened_ok.result_cell.integer_value.unsigned_val == 200u64);
+    let exact_cast_fail: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_exact_cast(signed_8, u8_200, 19u64);
+    assert_true(exact_cast_fail.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED && exact_cast_fail.obligation_id == 19u64);
+}
+
+machine test_trapping_ops_advance_crash_sites_and_malformed_operands()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let unsigned_8: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16).value;
+    let signed_8: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_SIGNED, 8u16).value;
+    let site: |trap_ops|::OperationSiteContext = |trap_ops|::OperationSiteContext {
+        machine_id: 3u64,
+        block_id: 5u64,
+        operation_id: 11u64,
+        live_claim_count: 2u64,
+        frontier_lower_bound_digest: 777u64
+    };
+    let u8_200: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(200u64));
+    let u8_55: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(55u64));
+    let u8_56: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(56u64));
+    let u8_4: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(4u64));
+    let u8_0: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unsigned_8, |types|::int_val_u(0u64));
+    let i8_10: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(signed_8, |types|::int_val_s(10i64));
+
+    let add_ok: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, unsigned_8, u8_200, u8_55, site);
+    assert_true(add_ok.flow == |trap_ops|::TRAP_FLOW_ADVANCE && add_ok.result_cell.integer_value.unsigned_val == 255u64 && !add_ok.crash_record.recorded);
+
+    let add_trap: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, unsigned_8, u8_200, u8_56, site);
+    assert_true(add_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED && add_trap.crash_record.recorded);
+    assert_true(add_trap.crash_record.machine_id == 3u64 && add_trap.crash_record.block_id == 5u64 && add_trap.crash_record.operation_id == 11u64);
+    assert_true(add_trap.crash_record.crash_cause == |trap_ops|::CRASH_CAUSE_TRAP && add_trap.crash_record.frontier_lower_bound_digest == 777u64);
+
+    let div_zero: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_DIVIDE, true, unsigned_8, u8_200, u8_0, site);
+    assert_true(div_zero.flow == |trap_ops|::TRAP_FLOW_CRASHED);
+
+    let shl_trap: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_SHIFT_LEFT, true, unsigned_8, u8_55, u8_4, site);
+    assert_true(shl_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED);
+
+    let conv_ok: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_CONVERT, true, unsigned_8, i8_10, u8_0, site);
+    assert_true(conv_ok.flow == |trap_ops|::TRAP_FLOW_ADVANCE && conv_ok.result_cell.integer_value.unsigned_val == 10u64);
+
+    let conv_trap: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_CONVERT, true, signed_8, u8_200, u8_0, site);
+    assert_true(conv_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED);
+
+    // Mismatched operand type is malformed, not a Trap crash.
+    let mismatch: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, unsigned_8, u8_200, i8_10, site);
+    assert_true(mismatch.flow == |trap_ops|::TRAP_FLOW_MALFORMED);
 }

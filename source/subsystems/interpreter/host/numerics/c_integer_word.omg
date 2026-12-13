@@ -1,0 +1,519 @@
+// Interpret exact C library bindings of the form `int f(int)` (`CIntegerWordImport`)
+// over their admitted signed 32-bit integer word: `abs` and `toupper` share one ABI
+// and differ only in the value they compute.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/c_integer_word.rs` 1:1.
+
+public const C_INT_FUNC_NONE: u8 = 0u8;
+public const C_INT_FUNC_ABS: u8 = 1u8;
+public const C_INT_FUNC_TOUPPER: u8 = 2u8;
+
+public const PLATFORM_LOCATOR_ELF_LIBC: u8 = 1u8;
+public const PLATFORM_LOCATOR_MACHO_DYLIB: u8 = 2u8;
+public const PLATFORM_LOCATOR_PE_BY_NAME: u8 = 3u8;
+public const PLATFORM_LOCATOR_OTHER: u8 = 4u8;
+
+public const RESULT_KIND_UNIT: u8 = 0u8;
+public const RESULT_KIND_SIGNED_I32: u8 = 1u8;
+public const RESULT_KIND_OTHER: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const C_INT_STATUS_NOT_APPLICABLE: u8 = 0u8;
+public const C_INT_STATUS_ADMITTED: u8 = 1u8;
+public const C_INT_STATUS_OK_UNIT: u8 = 2u8;
+public const C_INT_STATUS_OK_SCALAR: u8 = 3u8;
+public const C_INT_ERR_INVALID_RESULT_TYPE: u8 = 4u8;
+public const C_INT_ERR_INVALID_PARAMETERS: u8 = 5u8;
+public const C_INT_ERR_BORROWED_OR_MULTI_LANE: u8 = 6u8;
+public const C_INT_ERR_INVALID_PAYLOAD_PATH: u8 = 7u8;
+public const C_INT_ERR_MISSING_APPLICATION: u8 = 8u8;
+public const C_INT_ERR_APPLICATION_MISMATCH: u8 = 9u8;
+public const C_INT_ERR_INVALID_ARG_ENVELOPE: u8 = 10u8;
+public const C_INT_ERR_INVALID_RESULT_ENVELOPE: u8 = 11u8;
+public const C_INT_ERR_EXACT_CALL_MISMATCH: u8 = 12u8;
+public const C_INT_ERR_INVALID_EFFECT_OPERANDS: u8 = 13u8;
+public const C_INT_ERR_ABS_UNREPRESENTABLE: u8 = 14u8;
+public const C_INT_ERR_TOUPPER_OUT_OF_DOMAIN: u8 = 15u8;
+
+public const I32_MIN_VALUE: i64 = -2147483648i64;
+public const I32_MAX_VALUE: i64 = 2147483647i64;
+
+public data CIntegerWordEvalOutcome [copy] {
+    status: u8;
+    value: i64;
+}
+
+public data CIntegerWordAdmissionInput [copy] {
+    locator_kind: u8;
+    result_kind: u8;
+    scalar_parameter_count: u64;
+    scalar_parameter_is_i32: bool;
+    structural_parameter_count: u64;
+    parameter_order_is_single_scalar: bool;
+    parameter_order_is_single_structural: bool;
+    structural_parameter_access: u8;
+    structural_parameter_type_id: u64;
+    payload_path_valid: bool;
+    payload_path_digest: u64;
+    has_calling_application: bool;
+    application_plan_matches: bool;
+    application_commitment_nonzero: bool;
+    opaque_application_count: u64;
+    application_parameter_count: u64;
+    application_has_result: bool;
+    parameter_envelope_byte_size: u16;
+    parameter_envelope_alignment: u16;
+    result_envelope_byte_size: u16;
+    result_envelope_alignment: u16;
+    result_envelope_contains_record: bool;
+    exact_foreign_call_admitted: bool;
+}
+
+public data CIntegerWordImport [copy] {
+    function_kind: u8;
+    result_is_unit: bool;
+    has_payload_envelope: bool;
+    structural_parameter_type_id: u64;
+    payload_path_digest: u64;
+}
+
+public data CIntegerWordAdmissionOutcome [copy] {
+    status: u8;
+    admitted: CIntegerWordImport;
+}
+
+public data CIntegerWordEffectInput [copy] {
+    result_is_unit: bool;
+    byte_buffer_count: u64;
+    scalar_argument_count: u64;
+    scalar_argument_is_signed_i32: bool;
+    scalar_argument_value: i64;
+    structural_argument_count: u64;
+    structural_argument_type_id: u64;
+    storage_buffer_count: u64;
+    storage_is_structural: bool;
+    storage_cell_count: u64;
+    storage_argument_index: u64;
+    storage_access: u8;
+    storage_structural_type_id: u64;
+    storage_cell_path_digest: u64;
+    storage_cell_is_signed_i32: bool;
+    storage_cell_value: i64;
+}
+
+public data CIntegerWordEffectOutcome [copy] {
+    status: u8;
+    scalar_value: i64;
+}
+
+public machine empty_c_integer_word_import(
+) -> CIntegerWordImport {
+    CIntegerWordImport {
+        function_kind: C_INT_FUNC_NONE,
+        result_is_unit: false,
+        has_payload_envelope: false,
+        structural_parameter_type_id: 0u64,
+        payload_path_digest: 0u64
+    }
+}
+
+machine bytes_match(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> scan_bytes(left_bytes, right_bytes, 0u64)
+    }
+
+    machine scan_bytes(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        match byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] != second_slice[byte_index] {
+                    true -> false,
+                    false -> scan_bytes(first_slice, second_slice, byte_index + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+machine ascii_lowercase_byte(
+    raw_byte: u8
+) -> u8 {
+    match raw_byte >= 65u8 && raw_byte <= 90u8 {
+        true -> raw_byte + 32u8,
+        false -> raw_byte
+    }
+}
+
+machine bytes_match_ascii_case_insensitive(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length != right_bytes.length {
+        true -> false,
+        false -> scan_folded(left_bytes, right_bytes, 0u64)
+    }
+
+    machine scan_folded(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        match byte_index < first_slice.length {
+            true ->
+                match ascii_lowercase_byte(first_slice[byte_index]) != ascii_lowercase_byte(second_slice[byte_index]) {
+                    true -> false,
+                    false -> scan_folded(first_slice, second_slice, byte_index + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+// Mirrors `matches_locator` (`c_integer_word.rs:276-290`):
+// matches `abs` and `toupper` on ELF libc, macOS `libSystem.B.dylib` (with or without
+// `/usr/lib/` prefix), and Windows PE `msvcrt.dll`.
+public machine matches_c_integer_word_locator(
+    locator_kind: u8,
+    library_name: @[u8],
+    symbol_name: @[u8]
+) -> u8 {
+    let sym_abs: [u8; 3] = [97u8, 98u8, 115u8];
+    let sym_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let sym_abs_macho: [u8; 4] = [95u8, 97u8, 98u8, 115u8];
+    let sym_toupper_macho: [u8; 8] = [95u8, 116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let lib_system_full: [u8; 26] = [
+        47u8,
+        117u8,
+        115u8,
+        114u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let lib_system_short: [u8; 17] = [
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let lib_msvcrt: [u8; 10] = [
+        109u8,
+        115u8,
+        118u8,
+        99u8,
+        114u8,
+        116u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+
+    match locator_kind == PLATFORM_LOCATOR_ELF_LIBC {
+        true ->
+            match bytes_match(symbol_name, @sym_abs[..]) {
+                true -> C_INT_FUNC_ABS,
+                false ->
+                    match bytes_match(symbol_name, @sym_toupper[..]) {
+                        true -> C_INT_FUNC_TOUPPER,
+                        false -> C_INT_FUNC_NONE
+                    }
+            },
+        false ->
+            match locator_kind == PLATFORM_LOCATOR_MACHO_DYLIB {
+                true -> {
+                    let lib_ok: bool = bytes_match(library_name, @lib_system_full[..]) || bytes_match(library_name, @lib_system_short[..]);
+                    match !lib_ok {
+                        true -> C_INT_FUNC_NONE,
+                        false ->
+                            match bytes_match(symbol_name, @sym_abs_macho[..]) || bytes_match(symbol_name, @sym_abs[..]) {
+                                true -> C_INT_FUNC_ABS,
+                                false ->
+                                    match bytes_match(symbol_name, @sym_toupper_macho[..]) || bytes_match(symbol_name, @sym_toupper[..]) {
+                                        true -> C_INT_FUNC_TOUPPER,
+                                        false -> C_INT_FUNC_NONE
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match locator_kind == PLATFORM_LOCATOR_PE_BY_NAME {
+                        true ->
+                            match !bytes_match_ascii_case_insensitive(library_name, @lib_msvcrt[..]) {
+                                true -> C_INT_FUNC_NONE,
+                                false ->
+                                    match bytes_match(symbol_name, @sym_abs[..]) {
+                                        true -> C_INT_FUNC_ABS,
+                                        false ->
+                                            match bytes_match(symbol_name, @sym_toupper[..]) {
+                                                true -> C_INT_FUNC_TOUPPER,
+                                                false -> C_INT_FUNC_NONE
+                                            }
+                                    }
+                            },
+                        false -> C_INT_FUNC_NONE
+                    }
+            }
+    }
+}
+
+public machine signed_i32_admits(
+    candidate_value: i64
+) -> bool {
+    candidate_value >= I32_MIN_VALUE && candidate_value <= I32_MAX_VALUE
+}
+
+// Mirrors `CIntegerWordFunction::evaluate` (`c_integer_word.rs:45-67`):
+// `abs` refuses `i32::MIN`; `toupper` accepts only EOF (`-1`) and `0..=255` and
+// uppercases ASCII `'a'..='z'` in the default "C" locale.
+public machine evaluate_c_integer_word(
+    function_kind: u8,
+    argument_value: i64
+) -> CIntegerWordEvalOutcome {
+    match function_kind == C_INT_FUNC_ABS {
+        true ->
+            match argument_value <= I32_MIN_VALUE || argument_value > I32_MAX_VALUE {
+                true -> CIntegerWordEvalOutcome { status: C_INT_ERR_ABS_UNREPRESENTABLE, value: 0i64 },
+                false -> {
+                    let absolute_value: i64 = match argument_value < 0i64 {
+                        true -> 0i64 - argument_value,
+                        false -> argument_value
+                    };
+                    CIntegerWordEvalOutcome { status: C_INT_STATUS_OK_SCALAR, value: absolute_value }
+                }
+            },
+        false ->
+            match function_kind == C_INT_FUNC_TOUPPER {
+                true ->
+                    match argument_value < -1i64 || argument_value > 255i64 {
+                        true -> CIntegerWordEvalOutcome { status: C_INT_ERR_TOUPPER_OUT_OF_DOMAIN, value: 0i64 },
+                        false -> {
+                            let converted_value: i64 = match argument_value >= 97i64 && argument_value <= 122i64 {
+                                true -> argument_value - 32i64,
+                                false -> argument_value
+                            };
+                            CIntegerWordEvalOutcome { status: C_INT_STATUS_OK_SCALAR, value: converted_value }
+                        }
+                    },
+                false -> CIntegerWordEvalOutcome { status: C_INT_ERR_INVALID_EFFECT_OPERANDS, value: 0i64 }
+            }
+    }
+}
+
+// Mirrors `CIntegerWordImport::admit` (`c_integer_word.rs:78-179`).
+public machine admit_c_integer_word(
+    admission_input: CIntegerWordAdmissionInput,
+    library_name: @[u8],
+    symbol_name: @[u8]
+) -> CIntegerWordAdmissionOutcome {
+    let function_kind: u8 = matches_c_integer_word_locator(admission_input.locator_kind, library_name, symbol_name);
+    match function_kind == C_INT_FUNC_NONE {
+        true -> CIntegerWordAdmissionOutcome {
+                status: C_INT_STATUS_NOT_APPLICABLE,
+                admitted: empty_c_integer_word_import()
+            },
+        false ->
+            match admission_input.result_kind != RESULT_KIND_UNIT && admission_input.result_kind != RESULT_KIND_SIGNED_I32 {
+                true -> CIntegerWordAdmissionOutcome {
+                        status: C_INT_ERR_INVALID_RESULT_TYPE,
+                        admitted: empty_c_integer_word_import()
+                    },
+                false -> {
+                    let result_is_unit: bool = admission_input.result_kind == RESULT_KIND_UNIT;
+                    let is_direct_scalar_lane: bool = admission_input.scalar_parameter_count == 1u64 && admission_input.scalar_parameter_is_i32
+                        && admission_input.structural_parameter_count == 0u64 && admission_input.parameter_order_is_single_scalar;
+                    let parameter_error: u8 = match is_direct_scalar_lane {
+                        true -> C_INT_STATUS_ADMITTED,
+                        false ->
+                            match admission_input.structural_parameter_count != 1u64 {
+                                true -> C_INT_ERR_INVALID_PARAMETERS,
+                                false ->
+                                    match admission_input.scalar_parameter_count != 0u64 || !admission_input.parameter_order_is_single_structural
+                                            || admission_input.structural_parameter_access != ACCESS_OWNED {
+                                        true -> C_INT_ERR_BORROWED_OR_MULTI_LANE,
+                                        false ->
+                                            match !admission_input.payload_path_valid {
+                                                true -> C_INT_ERR_INVALID_PAYLOAD_PATH,
+                                                false -> C_INT_STATUS_ADMITTED
+                                            }
+                                    }
+                            }
+                    };
+                    match parameter_error != C_INT_STATUS_ADMITTED {
+                        true -> CIntegerWordAdmissionOutcome {
+                                status: parameter_error,
+                                admitted: empty_c_integer_word_import()
+                            },
+                        false ->
+                            match !admission_input.has_calling_application {
+                                true -> CIntegerWordAdmissionOutcome {
+                                        status: C_INT_ERR_MISSING_APPLICATION,
+                                        admitted: empty_c_integer_word_import()
+                                    },
+                                false -> {
+                                    let expected_has_result: bool = !result_is_unit;
+                                    let application_ok: bool = admission_input.application_plan_matches && admission_input.application_commitment_nonzero
+                                        && admission_input.opaque_application_count == 0u64 && admission_input.application_parameter_count == 1u64
+                                        && admission_input.application_has_result == expected_has_result;
+                                    match !application_ok {
+                                        true -> CIntegerWordAdmissionOutcome {
+                                                status: C_INT_ERR_APPLICATION_MISMATCH,
+                                                admitted: empty_c_integer_word_import()
+                                            },
+                                        false ->
+                                            match admission_input.parameter_envelope_byte_size != 4u16 || admission_input.parameter_envelope_alignment != 4u16 {
+                                                true ->
+                                                    CIntegerWordAdmissionOutcome {
+                                                        status: C_INT_ERR_INVALID_ARG_ENVELOPE,
+                                                        admitted: empty_c_integer_word_import()
+                                                    },
+                                                false -> {
+                                                    let result_envelope_bad: bool = expected_has_result && (admission_input.result_envelope_byte_size != 4u16
+                                                        || admission_input.result_envelope_alignment != 4u16 || admission_input.result_envelope_contains_record);
+                                                    match result_envelope_bad {
+                                                        true ->
+                                                            CIntegerWordAdmissionOutcome {
+                                                                status: C_INT_ERR_INVALID_RESULT_ENVELOPE,
+                                                                admitted: empty_c_integer_word_import()
+                                                            },
+                                                        false ->
+                                                            match !admission_input.exact_foreign_call_admitted {
+                                                                true ->
+                                                                    CIntegerWordAdmissionOutcome {
+                                                                        status: C_INT_ERR_EXACT_CALL_MISMATCH,
+                                                                        admitted: empty_c_integer_word_import()
+                                                                    },
+                                                                false ->
+                                                                    CIntegerWordAdmissionOutcome {
+                                                                        status: C_INT_STATUS_ADMITTED,
+                                                                        admitted: CIntegerWordImport {
+                                                                            function_kind: function_kind,
+                                                                            result_is_unit: result_is_unit,
+                                                                            has_payload_envelope: !is_direct_scalar_lane,
+                                                                            structural_parameter_type_id: admission_input.structural_parameter_type_id,
+                                                                            payload_path_digest: admission_input.payload_path_digest
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `CIntegerWordImport::storage_requirements` (`c_integer_word.rs:187-196`).
+public machine c_integer_word_requires_argument_zero_storage(
+    adapter: CIntegerWordImport
+) -> bool {
+    adapter.has_payload_envelope
+}
+
+// Mirrors `CIntegerWordImport::handle_effect_with_buffers` (`c_integer_word.rs:200-272`).
+public machine handle_c_integer_word_effect(
+    adapter: CIntegerWordImport,
+    effect_input: CIntegerWordEffectInput
+) -> CIntegerWordEffectOutcome {
+    match effect_input.result_is_unit != adapter.result_is_unit || effect_input.byte_buffer_count != 0u64 {
+        true -> CIntegerWordEffectOutcome {
+                status: C_INT_ERR_INVALID_EFFECT_OPERANDS,
+                scalar_value: 0i64
+            },
+        false -> {
+            let operands_ok: bool = match adapter.has_payload_envelope {
+                true ->
+                    effect_input.storage_buffer_count == 1u64 && effect_input.storage_is_structural && effect_input.structural_argument_count == 1u64
+                        && effect_input.storage_cell_count == 1u64 && effect_input.scalar_argument_count == 0u64 && effect_input.storage_argument_index == 0u64
+                        && effect_input.storage_access == ACCESS_OWNED && effect_input.storage_structural_type_id == adapter.structural_parameter_type_id
+                        && effect_input.storage_structural_type_id == effect_input.structural_argument_type_id && effect_input.storage_cell_path_digest == adapter.payload_path_digest
+                        && effect_input.storage_cell_is_signed_i32,
+                false ->
+                    effect_input.scalar_argument_count == 1u64 && effect_input.scalar_argument_is_signed_i32 && effect_input.structural_argument_count == 0u64
+                        && effect_input.storage_buffer_count == 0u64
+            };
+            match !operands_ok {
+                true -> CIntegerWordEffectOutcome {
+                        status: C_INT_ERR_INVALID_EFFECT_OPERANDS,
+                        scalar_value: 0i64
+                    },
+                false -> {
+                    let extracted_value: i64 = match adapter.has_payload_envelope {
+                        true -> effect_input.storage_cell_value,
+                        false -> effect_input.scalar_argument_value
+                    };
+                    match !signed_i32_admits(extracted_value) {
+                        true -> CIntegerWordEffectOutcome {
+                                status: C_INT_ERR_INVALID_EFFECT_OPERANDS,
+                                scalar_value: 0i64
+                            },
+                        false -> {
+                            let computed: CIntegerWordEvalOutcome = evaluate_c_integer_word(adapter.function_kind, extracted_value);
+                            match computed.status != C_INT_STATUS_OK_SCALAR {
+                                true -> CIntegerWordEffectOutcome { status: computed.status, scalar_value: 0i64 },
+                                false ->
+                                    match adapter.result_is_unit {
+                                        true -> CIntegerWordEffectOutcome { status: C_INT_STATUS_OK_UNIT, scalar_value: 0i64 },
+                                        false -> CIntegerWordEffectOutcome { status: C_INT_STATUS_OK_SCALAR, scalar_value: computed.value }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

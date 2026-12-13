@@ -1,0 +1,183 @@
+// Terminal Psi trapping integer operations and operation-site crash recording.
+// Mirrors `source-rust/subsystems/interpreter/instructions/execution/scalar_operations/trapping.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/integer_types.omg as types;
+use scalar-operations/integer_ops.omg as int_ops;
+
+public const TRAPPING_OP_ADD: u8 = 0u8;
+public const TRAPPING_OP_SUBTRACT: u8 = 1u8;
+public const TRAPPING_OP_MULTIPLY: u8 = 2u8;
+public const TRAPPING_OP_DIVIDE: u8 = 3u8;
+public const TRAPPING_OP_REMAINDER: u8 = 4u8;
+public const TRAPPING_OP_SHIFT_LEFT: u8 = 5u8;
+public const TRAPPING_OP_SHIFT_RIGHT: u8 = 6u8;
+public const TRAPPING_OP_CONVERT: u8 = 7u8;
+
+public const TRAP_FLOW_ADVANCE: u8 = 0u8;
+public const TRAP_FLOW_CRASHED: u8 = 1u8;
+public const TRAP_FLOW_MALFORMED: u8 = 2u8;
+public const TRAP_FLOW_HOST_ADDRESS_MIXED: u8 = 3u8;
+
+public const CRASH_CAUSE_TRAP: u8 = 1u8;
+
+public data OperationSiteContext [copy] {
+    machine_id: u64;
+    block_id: u64;
+    operation_id: u64;
+    live_claim_count: u64;
+    frontier_lower_bound_digest: u64;
+}
+
+public data OperationCrashRecord [copy] {
+    recorded: bool;
+    machine_id: u64;
+    block_id: u64;
+    operation_id: u64;
+    crash_cause: u8;
+    live_claim_count: u64;
+    frontier_lower_bound_digest: u64;
+}
+
+public data TrappingOpOutcome [copy] {
+    flow: u8;
+    result_cell: |int_ops|::TerminalScalarCell;
+    crash_record: OperationCrashRecord;
+}
+
+public machine empty_crash_record(
+) -> OperationCrashRecord {
+    OperationCrashRecord {
+        recorded: false,
+        machine_id: 0u64,
+        block_id: 0u64,
+        operation_id: 0u64,
+        crash_cause: 0u8,
+        live_claim_count: 0u64,
+        frontier_lower_bound_digest: 0u64
+    }
+}
+
+// Mirrors `TerminalExecution::operation_trap` (`trapping.rs:9-22`).
+public machine build_operation_trap(
+    site: OperationSiteContext
+) -> OperationCrashRecord {
+    OperationCrashRecord {
+        recorded: true,
+        machine_id: site.machine_id,
+        block_id: site.block_id,
+        operation_id: site.operation_id,
+        crash_cause: CRASH_CAUSE_TRAP,
+        live_claim_count: site.live_claim_count,
+        frontier_lower_bound_digest: site.frontier_lower_bound_digest
+    }
+}
+
+machine trapping_outcome_from_exact(
+    result_type: |types|::IntegerType,
+    computed: |types|::OptIntegerVal,
+    site: OperationSiteContext
+) -> TrappingOpOutcome {
+    match computed.some {
+        true ->
+            TrappingOpOutcome {
+                flow: TRAP_FLOW_ADVANCE,
+                result_cell: |int_ops|::make_integer_cell(result_type, computed.value),
+                crash_record: empty_crash_record()
+            },
+        false -> TrappingOpOutcome {
+                flow: TRAP_FLOW_CRASHED,
+                result_cell: |int_ops|::empty_scalar_cell(),
+                crash_record: build_operation_trap(site)
+            }
+    }
+}
+
+// Mirrors `TerminalExecution::execute_trapping_integer` (`trapping.rs:24-195`).
+public machine execute_trapping_integer(
+    trapping_operation: u8,
+    result_is_integer: bool,
+    result_type: |types|::IntegerType,
+    left_operand: |int_ops|::TerminalScalarCell,
+    right_operand: |int_ops|::TerminalScalarCell,
+    site: OperationSiteContext
+) -> TrappingOpOutcome {
+    match {
+        !result_is_integer -> TrappingOpOutcome {
+                flow: TRAP_FLOW_MALFORMED,
+                result_cell: |int_ops|::empty_scalar_cell(),
+                crash_record: empty_crash_record()
+            },
+        trapping_operation == TRAPPING_OP_CONVERT ->
+            match {
+                left_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS ->
+                    TrappingOpOutcome {
+                        flow: TRAP_FLOW_HOST_ADDRESS_MIXED,
+                        result_cell: |int_ops|::empty_scalar_cell(),
+                        crash_record: empty_crash_record()
+                    },
+                left_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER ->
+                    TrappingOpOutcome {
+                        flow: TRAP_FLOW_MALFORMED,
+                        result_cell: |int_ops|::empty_scalar_cell(),
+                        crash_record: empty_crash_record()
+                    },
+                _ ->
+                    trapping_outcome_from_exact(
+                        result_type,
+                        |types|::int_type_exact_cast_val(left_operand.integer_type, result_type, left_operand.integer_value),
+                        site
+                    )
+            },
+        left_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS || right_operand.cell_kind == |int_ops|::SCALAR_CELL_HOST_ADDRESS ->
+            TrappingOpOutcome {
+                flow: TRAP_FLOW_HOST_ADDRESS_MIXED,
+                result_cell: |int_ops|::empty_scalar_cell(),
+                crash_record: empty_crash_record()
+            },
+        left_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER || right_operand.cell_kind != |int_ops|::SCALAR_CELL_INTEGER ->
+            TrappingOpOutcome {
+                flow: TRAP_FLOW_MALFORMED,
+                result_cell: |int_ops|::empty_scalar_cell(),
+                crash_record: empty_crash_record()
+            },
+        trapping_operation == TRAPPING_OP_SHIFT_LEFT || trapping_operation == TRAPPING_OP_SHIFT_RIGHT ->
+            match !|types|::int_type_eq(left_operand.integer_type, result_type) {
+                true -> TrappingOpOutcome {
+                        flow: TRAP_FLOW_MALFORMED,
+                        result_cell: |int_ops|::empty_scalar_cell(),
+                        crash_record: empty_crash_record()
+                    },
+                false -> {
+                    let shifted: |types|::OptIntegerVal = match trapping_operation == TRAPPING_OP_SHIFT_LEFT {
+                        true ->
+                            |types|::int_type_exact_shift_left(result_type, left_operand.integer_value, right_operand.integer_type, right_operand.integer_value),
+                        false ->
+                            |types|::int_type_exact_shift_right(
+                                result_type,
+                                left_operand.integer_value,
+                                right_operand.integer_type,
+                                right_operand.integer_value
+                            )
+                    };
+                    trapping_outcome_from_exact(result_type, shifted, site)
+                }
+            },
+        !|types|::int_type_eq(left_operand.integer_type, result_type) || !|types|::int_type_eq(right_operand.integer_type, result_type) ->
+            TrappingOpOutcome {
+                flow: TRAP_FLOW_MALFORMED,
+                result_cell: |int_ops|::empty_scalar_cell(),
+                crash_record: empty_crash_record()
+            },
+        _ -> {
+            let computed: |types|::OptIntegerVal = match {
+                trapping_operation == TRAPPING_OP_ADD -> |types|::int_type_exact_add(result_type, left_operand.integer_value, right_operand.integer_value),
+                trapping_operation == TRAPPING_OP_SUBTRACT -> |types|::int_type_exact_sub(result_type, left_operand.integer_value, right_operand.integer_value),
+                trapping_operation == TRAPPING_OP_MULTIPLY -> |types|::int_type_exact_mul(result_type, left_operand.integer_value, right_operand.integer_value),
+                trapping_operation == TRAPPING_OP_DIVIDE ->
+                    |types|::int_type_exact_div_rem(result_type, left_operand.integer_value, right_operand.integer_value, false),
+                _ -> |types|::int_type_exact_div_rem(result_type, left_operand.integer_value, right_operand.integer_value, true)
+            };
+            trapping_outcome_from_exact(result_type, computed, site)
+        }
+    }
+}

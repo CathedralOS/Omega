@@ -1,0 +1,448 @@
+// Original-storage roots, loans, requests, references, and binary-searched scalar
+// projection path resolution for boundary effects.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs` 1:1.
+
+public const PATH_SEGMENT_FIELD: u8 = 0u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 1u8;
+public const PATH_SEGMENT_REFERENT: u8 = 2u8;
+
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const PATH_CMP_LESS: u8 = 0u8;
+public const PATH_CMP_EQUAL: u8 = 1u8;
+public const PATH_CMP_GREATER: u8 = 2u8;
+
+public const PATH_RESOLVE_FOUND: u8 = 0u8;
+public const PATH_RESOLVE_NONE: u8 = 1u8;
+public const PATH_RESOLVE_CAPACITY_EXHAUSTED: u8 = 2u8;
+
+public data TerminalOriginalStorageRoot [copy] {
+    artifact_identity: u64;
+    namespace_id: u64;
+    allocation_id: u64;
+}
+
+public data OriginalStorageAllocation [copy] {
+    root: TerminalOriginalStorageRoot;
+    structural_type_id: u64;
+}
+
+public data CanonicalPathSegment [copy] {
+    segment_kind: u8;
+    segment_value: u64;
+}
+
+public data ScalarProjectionEntry [copy] {
+    view_start: u64;
+    view_len: u64;
+    target_start: u64;
+    target_len: u64;
+}
+
+public data TerminalOriginalStorageLoan [copy] {
+    root: TerminalOriginalStorageRoot;
+    referent_start: u64;
+    referent_len: u64;
+    has_scalar_projection: bool;
+    projection_start: u64;
+    projection_len: u64;
+    has_byte_window: bool;
+    byte_window_start: u64;
+    byte_window_len: u64;
+}
+
+public data TerminalOriginalScalarValue [copy] {
+    path_start: u64;
+    path_len: u64;
+    scalar_value_bits: u64;
+    has_backing: bool;
+    backing_id: u64;
+}
+
+public data TerminalOriginalReferenceValue [copy] {
+    path_start: u64;
+    path_len: u64;
+    target: TerminalOriginalStorageLoan;
+    referent_type_id: u64;
+    access: u8;
+}
+
+public data TerminalOriginalStorageRequest [copy] {
+    root: TerminalOriginalStorageRoot;
+    structural_type_id: u64;
+    argument_index: u64;
+    referent_start: u64;
+    referent_len: u64;
+    access: u8;
+    values_start: u64;
+    values_len: u64;
+    allocation_contents_start: u64;
+    allocation_contents_len: u64;
+    argument_path_start: u64;
+    argument_path_len: u64;
+    view_type_id: u64;
+    references_start: u64;
+    references_len: u64;
+    has_scalar_projection: bool;
+    projection_start: u64;
+    projection_len: u64;
+    has_byte_extent: bool;
+    byte_extent: u64;
+    has_byte_window: bool;
+    byte_window_start: u64;
+    byte_window_len: u64;
+}
+
+public data ScalarPathResolution [copy] {
+    status: u8;
+    resolved_len: u64;
+}
+
+// Mirrors `TerminalOriginalStorageRoot` accessors (`original_storage.rs:23-33`).
+public machine root_artifact(
+    root: TerminalOriginalStorageRoot
+) -> u64 {
+    root.artifact_identity
+}
+
+public machine root_namespace(
+    root: TerminalOriginalStorageRoot
+) -> u64 {
+    root.namespace_id
+}
+
+public machine root_allocation(
+    root: TerminalOriginalStorageRoot
+) -> u64 {
+    root.allocation_id
+}
+
+public machine root_equals(
+    first_root: TerminalOriginalStorageRoot,
+    second_root: TerminalOriginalStorageRoot
+) -> bool {
+    first_root.artifact_identity == second_root.artifact_identity && first_root.namespace_id == second_root.namespace_id && first_root.allocation_id == second_root.allocation_id
+}
+
+// Mirrors `TerminalOriginalStorageRequest::loan` (`original_storage.rs:102-109`).
+public machine request_to_loan(
+    request: TerminalOriginalStorageRequest
+) -> TerminalOriginalStorageLoan {
+    TerminalOriginalStorageLoan {
+        root: request.root,
+        referent_start: request.referent_start,
+        referent_len: request.referent_len,
+        has_scalar_projection: request.has_scalar_projection,
+        projection_start: request.projection_start,
+        projection_len: request.projection_len,
+        has_byte_window: request.has_byte_window,
+        byte_window_start: request.byte_window_start,
+        byte_window_len: request.byte_window_len
+    }
+}
+
+public machine compare_path_segment(
+    first_segment: CanonicalPathSegment,
+    second_segment: CanonicalPathSegment
+) -> u8 {
+    match first_segment.segment_kind < second_segment.segment_kind {
+        true -> PATH_CMP_LESS,
+        false ->
+            match first_segment.segment_kind > second_segment.segment_kind {
+                true -> PATH_CMP_GREATER,
+                false ->
+                    match first_segment.segment_value < second_segment.segment_value {
+                        true -> PATH_CMP_LESS,
+                        false ->
+                            match first_segment.segment_value > second_segment.segment_value {
+                                true -> PATH_CMP_GREATER,
+                                false -> PATH_CMP_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+public machine compare_path_slices(
+    first_pool: @[CanonicalPathSegment],
+    first_start: u64,
+    first_len: u64,
+    second_pool: @[CanonicalPathSegment],
+    second_start: u64,
+    second_len: u64
+) -> u8
+    requires first_start <= first_pool.length
+    requires first_len <= first_pool.length - first_start
+    requires second_start <= second_pool.length
+    requires second_len <= second_pool.length - second_start
+{
+    compare_loop(first_pool, first_start, first_len, second_pool, second_start, second_len, 0u64)
+
+    machine compare_loop(
+        left_pool: @[CanonicalPathSegment],
+        left_base: u64,
+        left_total: u64,
+        right_pool: @[CanonicalPathSegment],
+        right_base: u64,
+        right_total: u64,
+        offset: u64
+    ) -> u8
+        requires left_base <= left_pool.length
+        requires left_total <= left_pool.length - left_base
+        requires right_base <= right_pool.length
+        requires right_total <= right_pool.length - right_base
+        requires offset <= left_total
+        requires offset <= right_total
+        terminates by left_total - offset
+    {
+        match offset < left_total && offset < right_total {
+            true -> {
+                let cmp: u8 = compare_path_segment(left_pool[left_base + offset], right_pool[right_base + offset]);
+                match cmp != PATH_CMP_EQUAL {
+                    true -> cmp,
+                    false -> compare_loop(left_pool, left_base, left_total, right_pool, right_base, right_total, offset + 1u64)
+                }
+            },
+            false ->
+                match left_total < right_total {
+                    true -> PATH_CMP_LESS,
+                    false ->
+                        match left_total > right_total {
+                            true -> PATH_CMP_GREATER,
+                            false -> PATH_CMP_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+machine copy_path_range(
+    source_pool: @[CanonicalPathSegment],
+    source_start: u64,
+    source_len: u64,
+    destination: @mutable [CanonicalPathSegment],
+    destination_offset: u64
+) -> bool
+    requires source_start <= source_pool.length
+    requires source_len <= source_pool.length - source_start
+    requires destination_offset <= destination.length
+{
+    match source_len > destination.length - destination_offset {
+        true -> false,
+        false -> copy_loop(source_pool, source_start, source_len, destination, destination_offset, 0u64)
+    }
+
+    machine copy_loop(
+        src_pool: @[CanonicalPathSegment],
+        src_base: u64,
+        count: u64,
+        dst_pool: @mutable [CanonicalPathSegment],
+        dst_base: u64,
+        element_index: u64
+    ) -> bool
+        requires src_base <= src_pool.length
+        requires count <= src_pool.length - src_base
+        requires dst_base <= dst_pool.length
+        requires count <= dst_pool.length - dst_base
+        requires element_index <= count
+        terminates by count - element_index
+    {
+        match element_index < count {
+            true -> {
+                dst_pool[dst_base + element_index] = src_pool[src_base + element_index];
+                copy_loop(src_pool, src_base, count, dst_pool, dst_base, element_index + 1u64)
+            },
+            false -> true
+        }
+    }
+}
+
+machine copy_projection_target(
+    entry: ScalarProjectionEntry,
+    segment_pool: @[CanonicalPathSegment],
+    destination: @mutable [CanonicalPathSegment]
+) -> ScalarPathResolution {
+    match entry.target_start > segment_pool.length || entry.target_len > segment_pool.length - entry.target_start {
+        true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+        false ->
+            match copy_path_range(segment_pool, entry.target_start, entry.target_len, destination, 0u64) {
+                true -> ScalarPathResolution { status: PATH_RESOLVE_FOUND, resolved_len: entry.target_len },
+                false -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 }
+            }
+    }
+}
+
+machine compare_entry_with_view(
+    entry: ScalarProjectionEntry,
+    segment_pool: @[CanonicalPathSegment],
+    view_path: @[CanonicalPathSegment],
+    view_len: u64
+) -> u8
+    requires view_len <= view_path.length
+{
+    match entry.view_start > segment_pool.length || entry.view_len > segment_pool.length - entry.view_start {
+        true -> PATH_CMP_LESS,
+        false -> compare_path_slices(view_path, 0u64, view_len, segment_pool, entry.view_start, entry.view_len)
+    }
+}
+
+machine binary_search_interior_projection(
+    projections: @[ScalarProjectionEntry],
+    limit_index: u64,
+    low_index: u64,
+    span: u64,
+    segment_pool: @[CanonicalPathSegment],
+    view_path: @[CanonicalPathSegment],
+    view_len: u64,
+    destination: @mutable [CanonicalPathSegment]
+) -> ScalarPathResolution
+    requires limit_index <= projections.length
+    requires low_index <= limit_index
+    requires span <= limit_index - low_index
+    requires view_len <= view_path.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < limit_index - low_index {
+                false -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let middle_entry: ScalarProjectionEntry = projections[middle_index];
+                    let cmp: u8 = compare_entry_with_view(middle_entry, segment_pool, view_path, view_len);
+                    match cmp == PATH_CMP_EQUAL {
+                        true -> copy_projection_target(middle_entry, segment_pool, destination),
+                        false ->
+                            match cmp == PATH_CMP_LESS {
+                                true ->
+                                    binary_search_interior_projection(projections, limit_index, low_index, half, segment_pool, view_path, view_len, destination),
+                                false ->
+                                    binary_search_interior_projection(
+                                        projections,
+                                        limit_index,
+                                        middle_index + 1u64,
+                                        span_minus_one - half,
+                                        segment_pool,
+                                        view_path,
+                                        view_len,
+                                        destination
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalOriginalStorageLoan::scalar_path` (`original_storage.rs:141-175`):
+// when `has_scalar_projection` is set, checks first endpoint, last endpoint, and binary
+// searches the sorted interior slice `projection[1..last_index]`; otherwise concatenates
+// `self.referent` followed by `view_path`.
+public machine loan_resolve_scalar_path(
+    loan: TerminalOriginalStorageLoan,
+    projections: @[ScalarProjectionEntry],
+    segment_pool: @[CanonicalPathSegment],
+    view_path: @[CanonicalPathSegment],
+    view_len: u64,
+    destination: @mutable [CanonicalPathSegment]
+) -> ScalarPathResolution
+    requires view_len <= view_path.length
+{
+    match loan.has_scalar_projection {
+        true -> {
+            let proj_start: u64 = loan.projection_start;
+            let proj_len: u64 = loan.projection_len;
+            match proj_len == 0u64 || proj_start >= projections.length {
+                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                false ->
+                    match proj_len > projections.length - proj_start {
+                        true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                        false -> {
+                            let proj_end: u64 = proj_start + proj_len;
+                            let first_entry: ScalarProjectionEntry = projections[proj_start];
+                            let first_cmp: u8 = compare_entry_with_view(first_entry, segment_pool, view_path, view_len);
+                            match first_cmp == PATH_CMP_LESS {
+                                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                                false ->
+                                    match first_cmp == PATH_CMP_EQUAL {
+                                        true -> copy_projection_target(first_entry, segment_pool, destination),
+                                        false ->
+                                            match proj_len == 1u64 {
+                                                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                                                false -> {
+                                                    let last_index: u64 = proj_end - 1u64;
+                                                    match last_index >= projections.length {
+                                                        true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                                                        false -> {
+                                                            let last_entry: ScalarProjectionEntry = projections[last_index];
+                                                            let last_cmp: u8 = compare_entry_with_view(last_entry, segment_pool, view_path, view_len);
+                                                            match last_cmp == PATH_CMP_GREATER {
+                                                                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                                                                false ->
+                                                                    match last_cmp == PATH_CMP_EQUAL {
+                                                                        true -> copy_projection_target(last_entry, segment_pool, destination),
+                                                                        false -> {
+                                                                            let interior_start: u64 = proj_start + 1u64;
+                                                                            match interior_start >= last_index {
+                                                                                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                                                                                false ->
+                                                                                    binary_search_interior_projection(
+                                                                                        projections,
+                                                                                        last_index,
+                                                                                        interior_start,
+                                                                                        last_index - interior_start,
+                                                                                        segment_pool,
+                                                                                        view_path,
+                                                                                        view_len,
+                                                                                        destination
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        false -> {
+            let ref_start: u64 = loan.referent_start;
+            let ref_len: u64 = loan.referent_len;
+            match ref_start > segment_pool.length {
+                true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                false ->
+                    match ref_len > segment_pool.length - ref_start {
+                        true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+                        false ->
+                            match ref_len > destination.length {
+                                true -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 },
+                                false ->
+                                    match view_len > destination.length - ref_len {
+                                        true -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 },
+                                        false -> {
+                                            let referent_ok: bool = copy_path_range(segment_pool, ref_start, ref_len, destination, 0u64);
+                                            let view_ok: bool = copy_path_range(view_path, 0u64, view_len, destination, ref_len);
+                                            match referent_ok && view_ok {
+                                                true -> ScalarPathResolution { status: PATH_RESOLVE_FOUND, resolved_len: ref_len + view_len },
+                                                false -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
