@@ -367,11 +367,15 @@ own empty ranges. The appended Build owns the remaining imports. Qualified
 lookups check visibility and ambiguity within the selected file. Bare test
 operands still search across files. Resetting the parser discards these ranges.
 
-Build lookup retains up to 8,192 constant declarations across files so
-the resolver can check names from earlier files. Constants and mathematical
+Both [Build lookup](../../../tests/bootstrap/independent/build_constant_rows.epsilon)
+and the [Product directory](../../../tests/bootstrap/independent/product_constant_rows.epsilon)
+retain up to 8,192 constants across files. Constants and mathematical
 `let` declarations share these rows. Each still consumes one of the file's
-4,096 roots. Ordinary compilation keeps its 4,096 constant rows.
-[Constant storage controls](../../../tests/bootstrap/independent/build_constant_rows.epsilon)
+4,096 roots. Product replay checks the retained prefix separately from
+the file's local count. Single-pool compilation keeps its 4,096 roots.
+The scalar checker reserves array handles 65,536 through 73,727 for
+constants, 73,728 through 90,111 for state results and 90,112 through
+94,207 for nested elements.
 
 Build lookup retains up to 131,072 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type

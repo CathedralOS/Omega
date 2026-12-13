@@ -488,12 +488,12 @@ data OmegaScalarCompiler {
     // Checked top-level scalar constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating (cycle detection), 2 evaluated.
     constant_image: OmegaConstantImage;
-    const_states: [i32; 4096];
-    const_carriers: [i32; 4096];
+    const_states: [i32; 8192];
+    const_carriers: [i32; 8192];
     has_attached_constants: i32;
-    const_types: [i32; 4096];
-    const_lows: [i32; 4096];
-    const_highs: [i32; 4096];
+    const_types: [i32; 8192];
+    const_lows: [i32; 8192];
+    const_highs: [i32; 8192];
     const_eval_low: i32;
     const_eval_high: i32;
 }
@@ -4866,7 +4866,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine owned_result(index: i32, kind: i32, array: i32) {
         transition self.construction.active {
-            1 -> retained_result(index, kind, self.retain_array_shape(source, 53248 + index, array))
+            1 -> retained_result(index, kind, self.retain_array_shape(source, 57344 + index, array))
             _ -> retain_result(index, kind)
         }
     }
@@ -7318,8 +7318,8 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
         transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
             ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
             (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) ||
-            ((row >= 86016) && (row - 86016 < self.construction.element_shape_count)) {
+            (row >= 16384) && (row < 90112)) || ((row >= 65536) && (row < 73728)) ||
+            ((row >= 90112) && (row - 90112 < self.construction.element_shape_count)) {
             true -> return row
             _ -> return -1
         }
@@ -7369,7 +7369,7 @@ machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], ar
 // A descriptor can cross a unit boundary, so its row must be independent of
 // file-local syntax. Equal byte sizes alone do not establish equal types.
 machine omega_row_element(kind: i32) -> i32 {
-    return (kind >= 286016) && (kind < 290112);
+    return (kind >= 290112) && (kind < 294208);
 }
 
 machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index: i32) -> i32 {
@@ -7386,13 +7386,13 @@ machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index:
     }
     machine find(element: i32, count: i32, slot: i32) {
         transition slot < self.construction.element_shape_count {
-            true -> compare(element, count, slot, self.construction.arrays[69632 + slot])
+            true -> compare(element, count, slot, self.construction.arrays[73728 + slot])
             _ -> reserve(element, count, slot)
         }
     }
     machine compare(element: i32, count: i32, slot: i32, shape: OmegaConstructionArray) {
         transition (shape.element == element) && (shape.count == count) {
-            true -> return omega_fixed_array_type(86016 + slot, 0)
+            true -> return omega_fixed_array_type(90112 + slot, 0)
             _ -> find(element, count, slot + 1)
         }
     }
@@ -7403,10 +7403,10 @@ machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index:
         }
     }
     machine retain(element: i32, count: i32, slot: i32) {
-        self.construction.arrays[69632 + slot].element = element;
-        self.construction.arrays[69632 + slot].count = count;
+        self.construction.arrays[73728 + slot].element = element;
+        self.construction.arrays[73728 + slot].count = count;
         self.construction.element_shape_count = slot + 1;
-        return omega_fixed_array_type(86016 + slot, 0);
+        return omega_fixed_array_type(90112 + slot, 0);
     }
 }
 
@@ -7422,7 +7422,7 @@ machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i3
         }
     }
     machine named_const(const_idx: i32) {
-        transition (const_idx >= 0) && (const_idx < 4096) && (self.const_states[const_idx] == 2) &&
+        transition (const_idx >= 0) && (const_idx < 8192) && (self.const_states[const_idx] == 2) &&
             ((self.const_types[const_idx] == 8) || (self.const_types[const_idx] == 32) || (self.const_types[const_idx] == 64)) &&
             (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
             true -> return self.const_lows[const_idx]

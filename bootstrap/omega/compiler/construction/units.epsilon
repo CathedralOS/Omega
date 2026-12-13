@@ -88,9 +88,9 @@ data OmegaConstructionDirectory {
     parameter_rows: [i32; 16384];
     parameter_states: [i32; 16384];
     // Persistent array shapes by owner: 32768 field and payload rows, then
-    // 16384 parameters, 4096 constants and 16384 state results.
+    // 16384 parameters, 8192 constants and 16384 state results.
     // The last 4096 rows intern plain scalar arrays used as elements.
-    arrays: [OmegaConstructionArray; 73728];
+    arrays: [OmegaConstructionArray; 77824];
     element_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 16384];
     // A positive tag names an ordinary trait, a negative tag names a
@@ -116,7 +116,7 @@ data OmegaConstructionDirectory {
     service_requirement_counts: [i32; 4096];
     service_parameter_counts: [i32; 4096];
     service_starts: [i32; 4096];
-    consts: [OmegaConstructionConst; 4096];
+    consts: [OmegaConstructionConst; 8192];
     aliases: [OmegaConstructionDeclaration; 4096];
     boundary_machines: [OmegaConstructionDeclaration; 4096];
     implementations: [OmegaConstructionDeclaration; 4096];
@@ -314,7 +314,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
             (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) &&
             (self.parser.ordinary_trait_count <= 4096 - self.construction.total.trait_count) &&
             (self.parser.domain_count <= 4096 - self.construction.total.domain_count) &&
-            (self.parser.const_count <= 4096 - self.construction.total.const_count) &&
+            (self.parser.const_count <= 8192 - self.construction.total.const_count) &&
             (self.parser.boundary_machine_count <= 4096 - self.construction.total.boundary_machine_count) &&
             (self.parser.implementation_count <= 4096 - self.construction.total.implementation_count) {
             true -> domain_item(unit, 0)
@@ -819,6 +819,7 @@ machine OmegaScalarCompiler::parse_construction_unit(@mutable self, source: @[u8
     self.parser.boundary_trait_count = first.service_count;
     self.parser.type_alias_count = first.alias_count;
     self.parser.const_count = first.const_count;
+    self.parser.product_const_pool_active = 1;
     self.parser.boundary_machine_count = first.boundary_machine_count;
     self.parser.implementation_count = first.implementation_count;
     self.parser.unit_index = unit;
