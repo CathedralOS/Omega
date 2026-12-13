@@ -586,3 +586,41 @@ public machine test_build_bound_facts_csr_and_merge()
     let e0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 2u64, 3u64, c0);
     assert_true(e0.present && e0.fact_index == 2u64);
 }
+
+public machine test_build_and_lookup_overflow_value_facts_csr()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    mutable overflow_pairs: [|ft|::ValueFactPair; 6] = [
+        |ft|::ValueFactPair { value_id: 50u64, fact_index: 8u64 },
+        |ft|::ValueFactPair { value_id: 20u64, fact_index: 6u64 },
+        |ft|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
+        |ft|::ValueFactPair { value_id: 50u64, fact_index: 3u64 },
+        |ft|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
+        |ft|::ValueFactPair { value_id: 50u64, fact_index: 8u64 }
+    ];
+    mutable overflow_keys: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable overflow_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable overflow_facts: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let summary: |ft|::OverflowCsrSummary = |ft|::build_overflow_value_facts_csr(
+        @mutable overflow_pairs[..],
+        6u64,
+        @mutable overflow_keys[..],
+        @mutable overflow_offsets[..],
+        @mutable overflow_facts[..]
+    );
+    assert_true(summary.key_count == 2u64 && summary.fact_count == 4u64);
+    assert_true(overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
+
+    let r20: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 20u64);
+    assert_true(r20.start == 0u64 && r20.end == 2u64);
+    assert_true(overflow_facts[0u64] == 2u64 && overflow_facts[1u64] == 6u64);
+
+    let r50: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 50u64);
+    assert_true(r50.start == 2u64 && r50.end == 4u64);
+    assert_true(overflow_facts[2u64] == 3u64 && overflow_facts[3u64] == 8u64);
+
+    let r_miss: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 35u64);
+    assert_true(r_miss.start == r_miss.end);
+}
