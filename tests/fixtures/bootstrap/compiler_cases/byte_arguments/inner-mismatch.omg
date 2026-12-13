@@ -1,0 +1,7 @@
+machine take(b: u8) -> u8 { b }
+
+machine echo(v: u8) -> u8 { v }
+
+machine wide() -> u64 { 42 }
+
+machine main() -> u8 { take(echo(wide())) }

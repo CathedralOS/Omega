@@ -1,0 +1,5 @@
+machine main() -> u8 { twice() }
+
+machine twice() -> u8 { _ = take(256); take(42) }
+
+machine take(b: u8) -> u8 { b }

@@ -1,0 +1,7 @@
+machine main() -> u8 { nested() }
+
+machine nested() -> u8 { take(wide()) }
+
+machine wide() -> u64 { 42 }
+
+machine take(b: u8) -> u8 { b }

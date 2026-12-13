@@ -1,0 +1,7 @@
+machine main() -> u8 { take(wide(), byte()) }
+
+machine take(first: u8, second: u8) -> u8 { first }
+
+machine wide() -> u64 { 42 }
+
+machine byte() -> u8 { 42 }

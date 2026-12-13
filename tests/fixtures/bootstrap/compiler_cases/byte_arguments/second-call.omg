@@ -1,0 +1,5 @@
+machine main() -> u8 { take(echo((42))) }
+
+machine echo(v: u8) -> u8 { v }
+
+machine take(b: u8) -> u8 { b }
