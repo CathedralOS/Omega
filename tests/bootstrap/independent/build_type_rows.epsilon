@@ -86,7 +86,28 @@ machine Main::main(@mutable self) {
     assert self.compiler.parser.resource_requested == 49153;
     self.compiler.parser.reset_syntax();
     assert self.compiler.parser.build_array_count == 0;
+    self.domain_requirement();
     self.console.exit_process(42);
+}
+
+// The Build parser can defer a Product machine body, but a service
+// signature uses its domain before that body is loaded. With no sealed
+// supplier the qualified parameter must remain unsupported.
+machine Main::domain_requirement(@mutable self) {
+    let source: @[u8] = "domain [u8]::Name requires |bytes|::no_nul(@self[..]); public boundary trait Files { machine inspect(path: @[u8] in Name); }";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.parse_build_designators(source);
+    self.complete();
+    assert self.compiler.parser.domain_count == 1;
+    assert self.compiler.parser.boundary_trait_count == 1;
+    let param: i32 = self.compiler.parser.callable_signatures[0].first_parameter;
+    let view: i32 = self.compiler.parser.machine_parameters[param].type_reference;
+    assert self.compiler.abstract_service_type(source, view, 1) == 0;
+    let predicate: i32 = self.compiler.parser.domains[0].first_requirement;
+    assert self.compiler.parser.requirements[predicate].expression >= 0;
+    assert self.compiler.parser.requirements[predicate].expression < self.compiler.parser.expression_count;
+    self.compiler.parser.requirements[predicate].expression = -1;
+    assert self.compiler.abstract_service_type(source, view, 1) == 0;
 }
 
 machine Main::complete(@mutable self) {

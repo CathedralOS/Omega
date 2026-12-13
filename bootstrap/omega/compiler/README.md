@@ -195,6 +195,9 @@ handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
 During Build lookup, Product machine headers retain their parameters, return
 types and source spans. Free machine bodies occupy one brace-delimited span.
+Domain predicates stay live because a service parameter can require a
+qualified view before Product compilation. A missing predicate cannot
+establish that qualification.
 Provider implementations retain their checked signatures and forwarding bodies.
 During Build replay, a ProcessExit implementation whose body needs another
 backend keeps its source location. Selecting it for Alpha reports Incomplete
