@@ -28,7 +28,7 @@ pub struct ResolvedSignatureInputs<'program> {
         &'program crate::source_resolved::types::TypeReference,
     )>,
     pub expressions: Vec<(usize, crate::source_resolved::expression::ExpressionHandle)>,
-    visited_expressions: Vec<(usize, u32, u32)>,
+    visited_expressions: VisitedExpressionSet,
     pub static_arguments: Vec<(
         usize,
         &'program crate::source_resolved::expression::StaticMachineArgument,
@@ -42,6 +42,63 @@ pub struct ResolvedSignatureInputs<'program> {
 }
 
 const SORTED_BOUND_THRESHOLD: usize = 8;
+const INITIAL_VISITED_TABLE_SLOTS: usize = 8;
+
+#[inline]
+fn visited_key_slot_hash(scope: usize, arena_index: u32, generation: u32) -> u64 {
+    let low = arena_index as u64;
+    let gen_part = generation as u64;
+    let mixed_a = (scope as u64) ^ (low << 17) ^ (low >> 7) ^ (gen_part << 29) ^ (gen_part >> 3);
+    let mixed_b = mixed_a ^ (mixed_a >> 33);
+    mixed_b ^ (mixed_b >> 16)
+}
+
+/// Open-addressed power-of-two linear-probing set for deduplicating visited
+/// `(scope, arena_index, generation)` expression keys in O(1) amortized time
+/// without heap allocation when no expressions are visited.
+#[derive(Default)]
+struct VisitedExpressionSet {
+    slots: Vec<Option<(usize, u32, u32)>>,
+    count: usize,
+}
+
+impl VisitedExpressionSet {
+    fn insert(&mut self, key: (usize, u32, u32)) -> bool {
+        if self.slots.is_empty() {
+            self.rehash(INITIAL_VISITED_TABLE_SLOTS);
+        } else if (self.count + 1) * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (visited_key_slot_hash(key.0, key.1, key.2) as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => {
+                    self.slots[slot_index] = Some(key);
+                    self.count += 1;
+                    return true;
+                }
+                Some(existing) if existing == key => return false,
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot_index = (visited_key_slot_hash(entry.0, entry.1, entry.2) as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry);
+        }
+        self.slots = next_slots;
+    }
+}
 
 #[inline]
 fn symbol_order_key(symbol: SymbolHandle) -> (u32, u32) {
@@ -403,9 +460,8 @@ impl<'program> ResolvedSignatureInputs<'program> {
             return;
         }
         let visit_key = (scope, expression.arena_index(), expression.generation());
-        match self.visited_expressions.binary_search(&visit_key) {
-            Ok(_) => return,
-            Err(pos) => self.visited_expressions.insert(pos, visit_key),
+        if !self.visited_expressions.insert(visit_key) {
+            return;
         }
         self.expressions.push((scope, expression));
         let table = &program.tables.bodies.expressions;
@@ -649,5 +705,32 @@ pub fn callee_uses_value_binding(
         }
         crate::source_resolved::expression::ExpressionNode::TypeExpression(_) => false,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod visited_expression_set_tests {
+    use super::VisitedExpressionSet;
+
+    #[test]
+    fn open_addressed_set_deduplicates_and_rehashes_cleanly() {
+        let mut visited = VisitedExpressionSet::default();
+        assert!(visited.slots.is_empty());
+        assert!(visited.insert((1, 5, 1)));
+        assert!(visited.insert((0, 9, 1)));
+        assert!(!visited.insert((1, 5, 1)));
+        assert!(visited.insert((1, 5, 2)));
+        // Force multiple rehashes across scopes, indices, and generations.
+        for scope in 0..4usize {
+            for arena_index in 0..16u32 {
+                let inserted = visited.insert((scope, arena_index, 3));
+                assert!(inserted);
+                assert!(!visited.insert((scope, arena_index, 3)));
+            }
+        }
+        assert_eq!(visited.count, 3 + 64);
+        assert!(visited.slots.len() >= 128);
+        assert!(!visited.insert((0, 9, 1)));
+        assert!(!visited.insert((1, 5, 2)));
     }
 }

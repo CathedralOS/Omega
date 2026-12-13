@@ -1,7 +1,7 @@
 /*
     Callable value-binding priority, lexical signature-input scopes, and
-    O(log N) visited-expression deduplication matching
-    `symbol-resolved-trees/nodes/callable_values.rs`.
+    visited-expression deduplication (open-addressed linear probing and sorted
+    table helper) matching `symbol-resolved-trees/nodes/callable_values.rs`.
 */
 
 public const INVALID_HANDLE: u32 = 0u32;
@@ -259,8 +259,7 @@ machine shift_visited_right(
     terminates by cursor - pos
 {
     match cursor > pos {
-        false -> {
-        },
+        false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_visited_right(entries, pos, cursor - 1u64)
@@ -289,5 +288,79 @@ public machine insert_visited_expression(
             entries[pos] = key;
             VisitedInsertResult { inserted: true, new_len: len + 1u64 }
         }
+    }
+}
+
+public machine visited_key_slot_hash(
+    key: VisitedExpressionKey
+) -> u64 {
+    let low: u64 = key.arena_index as u64;
+    let generation_part: u64 = key.generation as u64;
+    let mixed_a: u64 = key.scope ^ (low << 17u64) ^ (low >> 7u64) ^ (generation_part << 29u64) ^ (generation_part >> 3u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+machine probe_visited_slot_step(
+    occupied: @mutable [bool],
+    keys: @mutable [VisitedExpressionKey],
+    table_len: u64,
+    slot_index: u64,
+    key: VisitedExpressionKey,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires slot_index < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match occupied[slot_index] {
+                false -> {
+                    occupied[slot_index] = true;
+                    keys[slot_index] = key;
+                    true
+                },
+                true ->
+                    match visited_key_equal(keys[slot_index], key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_visited_slot_step(occupied, keys, table_len, next_slot, key, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+/*
+    Insert a visited expression key into an open-addressed linear-probing table
+    of size `table_len`, mirroring `VisitedExpressionSet::insert` in Rust.
+*/
+public machine insert_visited_expression_open(
+    occupied: @mutable [bool],
+    keys: @mutable [VisitedExpressionKey],
+    table_len: u64,
+    current_count: u64,
+    key: VisitedExpressionKey
+) -> VisitedInsertResult
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires current_count < table_len
+    ensures result.new_len <= current_count + 1u64
+    ensures result.new_len <= table_len
+{
+    let start_slot: u64 = visited_key_slot_hash(key) % table_len;
+    let inserted: bool = probe_visited_slot_step(occupied, keys, table_len, start_slot, key, table_len);
+    match inserted {
+        true -> VisitedInsertResult { inserted: true, new_len: current_count + 1u64 },
+        false -> VisitedInsertResult { inserted: false, new_len: current_count }
     }
 }
