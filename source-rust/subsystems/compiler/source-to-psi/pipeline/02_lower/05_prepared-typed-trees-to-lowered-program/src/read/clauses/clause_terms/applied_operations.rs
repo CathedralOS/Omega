@@ -167,11 +167,13 @@ impl Program<'_> {
                 Some((conformance, row)) => (conformance.symbol, row.requirement, false),
                 None => (member, member, true),
             };
-        if self.applied_operations.iter().any(|known| {
-            known.realization == member
-                && known.supplier == supplier
-                && (known.owner == id || known.everywhere)
-        }) {
+        if self
+            .applied_operations_by_realization
+            .find_index(&self.applied_operations, member, |known| {
+                known.supplier == supplier && (known.owner == id || known.everywhere)
+            })
+            .is_some()
+        {
             return Ok(());
         }
         let (declaration, state) = self.declaration(id, member)?;
@@ -303,7 +305,7 @@ impl Program<'_> {
         } else {
             self.selected_clause_declaration(id, supplier, requirement, member)?
         };
-        self.applied_operations.push(crate::read::AppliedOperation {
+        self.push_applied_operation(crate::read::AppliedOperation {
             owner: id,
             supplier,
             requirement,
@@ -721,12 +723,12 @@ impl Program<'_> {
         requirement: SymbolHandle,
         realization: SymbolHandle,
     ) -> Checked<ClauseDeclaration> {
-        if let Some(known) = self.applied_operations.iter().find(|operation| {
-            operation.supplier == supplier
-                && operation.requirement == requirement
-                && operation.realization == realization
-        }) {
-            return Ok(known.declaration);
+        if let Some(operation_index) = self.applied_operations_by_realization.find_index(
+            &self.applied_operations,
+            realization,
+            |operation| operation.supplier == supplier && operation.requirement == requirement,
+        ) {
+            return Ok(self.applied_operations[operation_index].declaration);
         }
         let identity = |reason: &'static str| crate::publication::identity(id, reason);
         let mut identities = match self.publication {
@@ -855,12 +857,14 @@ impl Program<'_> {
             left: applied,
             right: applied + 1,
         });
-        if let Some(known) = self.applied_operations.iter_mut().find(|known| {
-            known.owner == id && known.realization == member && known.statement == statement
-        }) {
-            known.everywhere |= self.denoting;
+        if let Some(operation_index) = self.applied_operations_by_realization.find_index(
+            &self.applied_operations,
+            member,
+            |known| known.owner == id && known.statement == statement,
+        ) {
+            self.applied_operations[operation_index].everywhere |= self.denoting;
         } else {
-            self.applied_operations.push(crate::read::AppliedOperation {
+            self.push_applied_operation(crate::read::AppliedOperation {
                 owner: id,
                 supplier,
                 requirement,
@@ -871,6 +875,17 @@ impl Program<'_> {
             });
         }
         Ok(())
+    }
+
+    fn push_applied_operation(&mut self, operation: crate::read::AppliedOperation) {
+        let operation_index = self.applied_operations.len();
+        let realization = operation.realization;
+        self.applied_operations.push(operation);
+        self.applied_operations_by_realization.record(
+            &self.applied_operations,
+            operation_index,
+            realization,
+        );
     }
 
     fn require_callback_relation_signature(

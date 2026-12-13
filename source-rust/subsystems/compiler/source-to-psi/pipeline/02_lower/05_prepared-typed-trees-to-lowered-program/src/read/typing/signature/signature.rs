@@ -236,6 +236,7 @@ impl Program<'_> {
             generic: Vec::new(),
             named_records: Vec::new(),
             declaring: Vec::new(),
+            owner_law_buckets: OwnerLawBucketIndex::default(),
         };
         let mut refused = Vec::new();
         let diagnostic = MachineId::new(1).expect("1 is nonzero");
@@ -423,6 +424,15 @@ impl Program<'_> {
             return Err(refused);
         }
         // Record rewrite licenses where a law and its operations share a trait conformance.
+        let mut function_satisfactions_by_entry: Vec<(u32, usize)> = Vec::new();
+        for (satisfaction_index, other) in satisfactions.iter().enumerate() {
+            if let Some(Read::Function(entry)) = converter.functions.get(other.machine) {
+                function_satisfactions_by_entry.push((*entry, satisfaction_index));
+            }
+        }
+        if function_satisfactions_by_entry.len() > 1 {
+            function_satisfactions_by_entry.sort_unstable_by_key(|&(entry, _)| entry);
+        }
         let mut licenses = Vec::new();
         for satisfaction in satisfactions {
             let Some(Read::Laws(laws)) = converter.machines.get(satisfaction.machine) else {
@@ -435,15 +445,17 @@ impl Program<'_> {
                     continue;
                 };
                 let conforms = |operation: u32| {
-                    satisfactions.iter().any(|other| {
-                        other.declaring_trait == satisfaction.declaring_trait
-                            && other.scope == satisfaction.scope
-                            && other.group == satisfaction.group
-                            && matches!(
-                                converter.functions.get(other.machine),
-                                Some(Read::Function(entry)) if *entry == operation
-                            )
-                    })
+                    let start = function_satisfactions_by_entry
+                        .partition_point(|&(entry, _)| entry < operation);
+                    function_satisfactions_by_entry[start..]
+                        .iter()
+                        .take_while(|&&(entry, _)| entry == operation)
+                        .any(|&(_, other_index)| {
+                            let other = &satisfactions[other_index];
+                            other.declaring_trait == satisfaction.declaring_trait
+                                && other.scope == satisfaction.scope
+                                && other.group == satisfaction.group
+                        })
                 };
                 use terminal_check_tables::mathematics::OperandLaw;
                 let over = match law {
@@ -764,6 +776,124 @@ struct Converter<'p, 't> {
     named_records: Vec<(SymbolHandle, Option<u32>)>,
     /// Data records currently being declared, outermost first.
     declaring: Vec<StructuralTypeId>,
+    /// Lazy-synced owner-bucket index over `signature.laws` for O(owner_laws) obligation lookup.
+    owner_law_buckets: OwnerLawBucketIndex,
+}
+
+const OWNER_LAW_INLINE_THRESHOLD: usize = 16;
+
+fn symbol_pair_hash(key: (u32, u32)) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+#[derive(Default)]
+struct OwnerLawBucketIndex {
+    indexed_law_count: usize,
+    buckets: Vec<((u32, u32), usize)>,
+    slots: Vec<Option<usize>>,
+    next_in_bucket: Vec<Option<usize>>,
+}
+
+impl OwnerLawBucketIndex {
+    fn sync(&mut self, laws: &[Law]) {
+        if laws.len() <= OWNER_LAW_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = laws
+                .len()
+                .saturating_mul(2)
+                .max(OWNER_LAW_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.slots = vec![None; capacity];
+            self.buckets.clear();
+            self.next_in_bucket = vec![None; laws.len()];
+            self.indexed_law_count = 0;
+        } else if self.next_in_bucket.len() < laws.len() {
+            self.next_in_bucket.resize(laws.len(), None);
+        }
+        for (law_index, law) in laws.iter().enumerate().skip(self.indexed_law_count) {
+            self.link_law(law_index, symbol_key(law.machine));
+        }
+        self.indexed_law_count = laws.len();
+    }
+
+    fn rehash_buckets(&mut self, new_capacity: usize) {
+        let mask = new_capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; new_capacity];
+        for (bucket_index, &(owner_key, _)) in self.buckets.iter().enumerate() {
+            let mut slot_position = symbol_pair_hash(owner_key) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(bucket_index);
+        }
+        self.slots = slots;
+    }
+
+    fn link_law(&mut self, law_index: usize, owner_key: (u32, u32)) {
+        let mask = self.slots.len() - 1;
+        let mut slot_position = symbol_pair_hash(owner_key) & mask;
+        loop {
+            match self.slots[slot_position] {
+                None => {
+                    let bucket_index = self.buckets.len();
+                    self.buckets.push((owner_key, law_index));
+                    self.next_in_bucket[law_index] = None;
+                    if self.buckets.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                        self.rehash_buckets(self.slots.len().saturating_mul(2));
+                    } else {
+                        self.slots[slot_position] = Some(bucket_index);
+                    }
+                    return;
+                }
+                Some(bucket_index) if self.buckets[bucket_index].0 == owner_key => {
+                    let previous_head = self.buckets[bucket_index].1;
+                    self.next_in_bucket[law_index] = Some(previous_head);
+                    self.buckets[bucket_index].1 = law_index;
+                    return;
+                }
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn find_matching_law(
+        &mut self,
+        laws: &[Law],
+        owner: SymbolHandle,
+        matches_law: impl Fn(&Law) -> bool,
+    ) -> Option<usize> {
+        self.sync(laws);
+        if self.slots.is_empty() {
+            return laws
+                .iter()
+                .position(|law| law.machine == owner && matches_law(law));
+        }
+        let owner_key = symbol_key(owner);
+        let mask = self.slots.len() - 1;
+        let mut slot_position = symbol_pair_hash(owner_key) & mask;
+        let mut head = None;
+        while let Some(bucket_index) = self.slots[slot_position] {
+            if self.buckets[bucket_index].0 == owner_key {
+                head = Some(self.buckets[bucket_index].1);
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let mut earliest_match: Option<usize> = None;
+        let mut current = head;
+        while let Some(law_index) = current {
+            if matches_law(&laws[law_index]) {
+                earliest_match = Some(earliest_match.map_or(law_index, |prev| prev.min(law_index)));
+            }
+            current = self.next_in_bucket[law_index];
+        }
+        earliest_match
+    }
 }
 
 /// Value-indexed data entry: its family index and each case's constraints and child indices.
@@ -988,5 +1118,63 @@ mod symbol_index_tests {
         assert_eq!(lookup_machine_index(&rows, (10, 1)), Some(m1));
         assert_eq!(lookup_machine_index(&rows, (5, 0)), Some(m2));
         assert_eq!(lookup_machine_index(&rows, (99, 0)), None);
+    }
+
+    #[test]
+    fn owner_law_bucket_index_syncs_incrementally_and_preserves_earliest_match() {
+        use super::{Law, LawCase, LawProof, OwnerLawBucketIndex};
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let range = builder.insert_children(
+            root,
+            (0..24).map(|_| (SymbolKind::Machine, SymbolNameRef::Static("owner"))),
+        );
+        let handles: Vec<SymbolHandle> = (0..24).map(|i| range.handle_at(i)).collect();
+
+        let make_law = |machine: SymbolHandle, statement: u32| Law {
+            machine,
+            clause: 0,
+            statement,
+            formals: Vec::new(),
+            premises: Vec::new(),
+            goal: mathematical_kernel::TermHandle::default(),
+            declared: None,
+            proof: LawProof::Direct(LawCase::default()),
+            formal_names: Vec::new(),
+            machine_name: String::new(),
+            text: String::new(),
+            source: None,
+        };
+
+        let mut laws: Vec<Law> = handles
+            .iter()
+            .enumerate()
+            .map(|(i, &sym)| make_law(sym, i as u32))
+            .collect();
+        laws.push(make_law(handles[3], 999));
+
+        let mut bucket_index = OwnerLawBucketIndex::default();
+        assert_eq!(
+            bucket_index.find_matching_law(&laws, handles[3], |law| law.statement == 3
+                || law.statement == 999),
+            Some(3)
+        );
+        assert!(!bucket_index.slots.is_empty());
+        assert_eq!(
+            bucket_index.find_matching_law(&laws, handles[3], |law| law.statement == 999),
+            Some(24)
+        );
+        laws.push(make_law(handles[10], 777));
+        assert_eq!(
+            bucket_index.find_matching_law(&laws, handles[10], |law| law.statement == 777),
+            Some(25)
+        );
+        assert_eq!(
+            bucket_index.find_matching_law(&laws, handles[0], |law| law.statement == 777),
+            None
+        );
     }
 }

@@ -601,14 +601,15 @@ impl<'p> Converter<'p, '_> {
             });
         }
         let owner = self.program.machine_symbol(valuing.owner)?;
-        if let Some(known) = self.signature.laws.iter().find(|law| {
-            law.machine == owner
-                && self.signature.arena.structurally_equal(
-                    self.signature.declarations[law.statement as usize].ty,
-                    statement,
-                )
-        }) {
-            return Ok(known.statement);
+        let arena = &self.signature.arena;
+        let declarations = &self.signature.declarations;
+        if let Some(law_index) =
+            self.owner_law_buckets
+                .find_matching_law(&self.signature.laws, owner, |law| {
+                    arena.structurally_equal(declarations[law.statement as usize].ty, statement)
+                })
+        {
+            return Ok(self.signature.laws[law_index].statement);
         }
         let law = index(id, self.signature.laws.len())?;
         index(id, self.signature.declarations.len() + 1)?;

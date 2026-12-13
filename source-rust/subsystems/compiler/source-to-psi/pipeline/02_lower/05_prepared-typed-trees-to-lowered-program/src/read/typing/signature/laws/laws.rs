@@ -1304,6 +1304,7 @@ pub(super) mod test_support {
             generic: Vec::new(),
             named_records: Vec::new(),
             declaring: Vec::new(),
+            owner_law_buckets: super::super::OwnerLawBucketIndex::default(),
         }
     }
 }
