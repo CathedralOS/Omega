@@ -118,21 +118,22 @@ fn check(choices: &Graph, operands: &str, source: usize, shift: u32) -> Option<b
                     .is_some_and(|(opcode, _)| opcode == name)
         };
         let mut shifts = class.iter().filter(|form| matches(form, &shift_name));
-        let Some(action) = shifts.next() else {
-            continue;
+        let mut products = class.iter().filter(|form| matches(form, &product));
+        // Either surviving form commits the class to this witnessed pair.
+        // If both vanished we lack independent evidence of a surviving demand.
+        let (action, multiply) = match (shifts.next(), products.next()) {
+            (None, None) => continue,
+            (Some(action), Some(multiply)) => (action, multiply),
+            _ => return Some(false),
         };
         if !reachable[index]
             || found
             || shifts.next().is_some()
+            || products.next().is_some()
             || action.bytes != Some(shift_bytes)
             || action.name != format!("{shift_name}~1")
-        {
-            return Some(false);
-        }
-        let mut products = class.iter().filter(|form| matches(form, &product));
-        if !products.next().is_some_and(|form| {
-            form.bytes == Some(product_bytes) && form.name == format!("{product}~3")
-        }) || products.next().is_some()
+            || multiply.bytes != Some(product_bytes)
+            || multiply.name != format!("{product}~3")
         {
             return Some(false);
         }
@@ -211,6 +212,12 @@ mod tests {
             audit(&key.replace("input~0@0|input", "vector~0@0|input")),
             None
         );
+        for replacement in ["", ";ShlImm(_,8)~1@7,0", ";ShlImm(_,9)~1@7,1"] {
+            assert_eq!(
+                audit(&key.replace(";ShlImm(_,8)~1@7,1", replacement)),
+                Some(false)
+            );
+        }
         let product = "MulImm(_,256)~3@7,1;";
         for replacement in [
             "",
@@ -259,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn deletion_and_plan_renumbering_cannot_hide_a_missing_product() {
+    fn deletion_and_plan_renumbering_cannot_hide_either_missing_form() {
         use super::{Input, ShiftCatalog, Span};
         use crate::aegraph::byte_replay::correspondence::Premises;
         let byte = "Integer(IntegerType{kind:Fixed(Bits(8)),sign:Unsigned})";
@@ -301,6 +308,10 @@ mod tests {
         );
         assert_eq!(
             audit(witness, "keep 10 10 0,0/,0 1 input~0@0|MulImm(_,256)~3@7,0"),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            audit(witness, "keep 10 10 0,0/,0 1 input~0@0|Add(_,_)~1@6,0,0"),
             (1, 0, 0)
         );
     }
