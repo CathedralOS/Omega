@@ -14,8 +14,7 @@ machine require_true(
     reaches none
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -134,4 +133,27 @@ machine test_refinement_narrowing_and_service_ceilings()
     require_true(|erv|::check_refined_ceiling_subset(@empty[..], @wider[..]));
     require_true(|erv|::check_refined_ceiling_subset(@narrowed_ok[..], @wider[..]));
     require_true(!|erv|::check_refined_ceiling_subset(@narrowed_bad[..], @wider[..]));
+}
+
+machine test_masked_handle_open_set()
+    satisfies EvidenceAndRefinementViewsTests::run
+    crashes? Trap
+{
+    let zero: |erv|::MaskedHandleKey = |erv|::MaskedHandleKey { arena_index: 0u32, generation: 0u32, shadow_mask: 0u64 };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keys: [|erv|::MaskedHandleKey; 8] = [zero, zero, zero, zero, zero, zero, zero, zero];
+    let k1: |erv|::MaskedHandleKey = |erv|::MaskedHandleKey { arena_index: 5u32, generation: 1u32, shadow_mask: 5u64 };
+    let k2: |erv|::MaskedHandleKey = |erv|::MaskedHandleKey { arena_index: 5u32, generation: 1u32, shadow_mask: 7u64 };
+    let k3: |erv|::MaskedHandleKey = |erv|::MaskedHandleKey { arena_index: 9u32, generation: 2u32, shadow_mask: 5u64 };
+
+    let r1: |erv|::MaskedInsertResult = |erv|::insert_masked_handle_open(@mutable occupied[..], @mutable keys[..], 8u64, 0u64, k1);
+    require_true(r1.inserted && r1.new_count == 1u64);
+    let r2: |erv|::MaskedInsertResult = |erv|::insert_masked_handle_open(@mutable occupied[..], @mutable keys[..], 8u64, r1.new_count, k1);
+    require_true(!r2.inserted && r2.new_count == 1u64);
+    let r3: |erv|::MaskedInsertResult = |erv|::insert_masked_handle_open(@mutable occupied[..], @mutable keys[..], 8u64, r2.new_count, k2);
+    require_true(r3.inserted && r3.new_count == 2u64);
+    let r4: |erv|::MaskedInsertResult = |erv|::insert_masked_handle_open(@mutable occupied[..], @mutable keys[..], 8u64, r3.new_count, k3);
+    require_true(r4.inserted && r4.new_count == 3u64);
+    let r5: |erv|::MaskedInsertResult = |erv|::insert_masked_handle_open(@mutable occupied[..], @mutable keys[..], 8u64, r4.new_count, k2);
+    require_true(!r5.inserted && r5.new_count == 3u64);
 }
