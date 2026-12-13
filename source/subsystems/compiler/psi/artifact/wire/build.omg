@@ -19,6 +19,7 @@ use proof_and_crash_catalog_test.omg as proof_crash_tests;
 use access_and_calling_catalog_test.omg as access_calling_tests;
 use callable_and_contract_catalog_test.omg as callable_catalog_tests;
 use prelude_and_proof_scope_catalog_test.omg as prelude_tests;
+use module_catalog_test.omg as module_catalog_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -48,4 +49,5 @@ machine build(
     _ = builder.tests.group::<|proof_crash_tests|::ProofAndCrashCatalogTests::run>();
     _ = builder.tests.group::<|access_calling_tests|::AccessAndCallingCatalogTests::run>();
     _ = builder.tests.group::<|callable_catalog_tests|::CallableAndContractCatalogTests::run, |callable_catalog_tests|::with_callable_and_contract_bufs>();
+    _ = builder.tests.group::<|module_catalog_tests|::ModuleCatalogTests::run, |module_catalog_tests|::with_module_catalog_bufs>();
 }

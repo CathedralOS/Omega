@@ -6,7 +6,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/structural_fields.omg;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_tables;
-use {psi_declaration_encoding}/integer_term_leaves.omg as integer_leaves;
+use callable_and_contract_catalog.omg as callable_contract;
 
 public const BYTE_PREDICATE_NONE: u8 = 0u8;
 public const BYTE_PREDICATE_VALID_UTF8: u8 = 1u8;
@@ -347,7 +347,7 @@ machine decode_optional_domain_predicate(
             match subject_result.status == |codec|::CODEC_OK {
                 false -> subject_result.status,
                 true -> {
-                    let proposition_status: u8 = decode_proposition_table(reader, bytes, path_scratch);
+                    let proposition_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
                     match proposition_status == |codec|::CODEC_OK {
                         false -> proposition_status,
                         true -> {
@@ -356,155 +356,6 @@ machine decode_optional_domain_predicate(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// Postorder proposition table following terms/proposition.rs and
-// structural_requirements.omg. Unsupported operand families fail closed.
-machine decode_proposition_table(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    path_scratch: @mutable [|structural_fields|::CanonicalStructuralSegment]
-) -> u8 {
-    let begin_result: |term_tables|::TermTableBeginResult = |term_tables|::term_table_begin(reader, bytes, 1u64);
-    match begin_result.status == |codec|::CODEC_OK {
-        false -> begin_result.status,
-        true -> {
-            mutable stack: |term_tables|::TermTableStack = begin_result.stack;
-            decode_proposition_rows(reader, bytes, path_scratch, @mutable stack, begin_result.stack.row_count)
-        }
-    }
-}
-
-machine decode_proposition_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    path_scratch: @mutable [|structural_fields|::CanonicalStructuralSegment],
-    stack: @mutable |term_tables|::TermTableStack,
-    remaining_rows: u32
-) -> u8
-    terminates by remaining_rows
-{
-    match remaining_rows == 0u32 {
-        true -> |term_tables|::term_table_finish_single_root(stack),
-        false -> {
-            let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let row_status: u8 = match tag_result.status == |codec|::CODEC_OK {
-                false -> tag_result.status,
-                true -> decode_proposition_row(reader, bytes, path_scratch, stack, tag_result.value)
-            };
-            match row_status == |codec|::CODEC_OK {
-                false -> row_status,
-                true -> {
-                    let push_status: u8 = |term_tables|::term_table_push_row(stack);
-                    match push_status == |codec|::CODEC_OK {
-                        false -> push_status,
-                        true -> decode_proposition_rows(reader, bytes, path_scratch, stack, remaining_rows - 1u32)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_proposition_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    path_scratch: @mutable [|structural_fields|::CanonicalStructuralSegment],
-    stack: @mutable |term_tables|::TermTableStack,
-    row_tag: u8
-) -> u8 {
-    transition {
-        row_tag == 1u8 || row_tag == 2u8 -> |codec|::CODEC_OK,
-        row_tag == 3u8 -> |wire|::read_id(reader, bytes).status,
-        row_tag >= 4u8 && row_tag <= 6u8 -> {
-            mutable operand: |integer_leaves|::IntegerLeaf;
-            let left_status: u8 = |integer_leaves|::decode_integer_leaf(reader, bytes, path_scratch, @mutable operand);
-            match left_status == |codec|::CODEC_OK {
-                false -> left_status,
-                true -> |integer_leaves|::decode_integer_leaf(reader, bytes, path_scratch, @mutable operand)
-            }
-        },
-        row_tag == 7u8 || row_tag == 10u8 -> {
-            let member_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-            match member_count.status == |codec|::CODEC_OK {
-                false -> member_count.status,
-                true -> |term_tables|::term_table_take_n(stack, reader, bytes, member_count.value)
-            }
-        },
-        row_tag == 8u8 -> |term_tables|::term_table_take_n(stack, reader, bytes, 2u64),
-        row_tag == 11u8 -> decode_ieee_float_comparison_row(reader, bytes, path_scratch),
-        row_tag == 13u8 -> {
-            let root_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match root_result.status == |codec|::CODEC_OK {
-                false -> root_result.status,
-                true -> {
-                    let path_result: |wire|::ReadU64Result = |structural_fields|::decode_canonical_structural_path(reader, bytes, path_scratch);
-                    match path_result.status == |codec|::CODEC_OK {
-                        false -> path_result.status,
-                        true -> |wire|::read_id(reader, bytes).status
-                    }
-                }
-            }
-        },
-        row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |term_tables|::term_table_take_n(stack, reader, bytes, 1u64),
-        row_tag == 25u8 -> {
-            let carrier_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match carrier_result.status == |codec|::CODEC_OK {
-                false -> carrier_result.status,
-                true -> {
-                    let binder_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    match binder_result.status == |codec|::CODEC_OK {
-                        false -> binder_result.status,
-                        true -> |term_tables|::term_table_take_n(stack, reader, bytes, 1u64)
-                    }
-                }
-            }
-        },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine decode_ieee_float_comparison_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    path_scratch: @mutable [|structural_fields|::CanonicalStructuralSegment]
-) -> u8 {
-    let comparison_kind: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_comparison_kind(reader, bytes);
-    match comparison_kind.status == |codec|::CODEC_OK {
-        false -> comparison_kind.status,
-        true -> {
-            let float_format: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_format(reader, bytes);
-            match float_format.status == |codec|::CODEC_OK {
-                false -> float_format.status,
-                true -> {
-                    let left_status: u8 = decode_nonempty_float_field(reader, bytes, path_scratch);
-                    match left_status == |codec|::CODEC_OK {
-                        false -> left_status,
-                        true -> decode_nonempty_float_field(reader, bytes, path_scratch)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_nonempty_float_field(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    path_scratch: @mutable [|structural_fields|::CanonicalStructuralSegment]
-) -> u8 {
-    let root_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match root_result.status == |codec|::CODEC_OK {
-        false -> root_result.status,
-        true -> {
-            let path_result: |wire|::ReadU64Result = |structural_fields|::decode_canonical_structural_path(reader, bytes, path_scratch);
-            transition {
-                path_result.status != |codec|::CODEC_OK -> path_result.status,
-                path_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                _ -> |codec|::CODEC_OK
             }
         }
     }

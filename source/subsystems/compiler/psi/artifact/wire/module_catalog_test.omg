@@ -1,0 +1,617 @@
+// End-to-end tests for `module_catalog.omg`:
+// 1. Empty full semantic module (byte 0 `PSITERM\0` through exact EOF)
+// 2. Populated full semantic module exercising prefix, prelude, structural
+//    types, structural referents, services + root reach, declaration contracts,
+//    multi-machine bodies + field-13 contracts, and tail assembly disposals
+// 3. Exact EOF trailing-bytes refusal (`SECTION_EOF`, full rollback)
+// 4. Non-canonical `machine_id` order refusal (`SECTION_MACHINES`, full rollback)
+// 5. Mid-stream truncation rollback across prefix, machines, and tail stages
+//    plus capacity overflow in `decode_machines_catalog`
+
+use module_catalog.omg as catalog;
+use semantic_prefix.omg as prefix;
+use callable_and_contract_catalog.omg as callable_contract;
+use {wire}/codec_bytes.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+public data ModuleCatalogTestBuffers {
+    encoded: [u8; 4096];
+    identity_slots: [|prefix|::IdentitySlot; 32];
+    tables: |catalog|::ModuleCatalogTables;
+}
+
+public trait ModuleCatalogTests {
+    machine run(
+        buffers: @mutable ModuleCatalogTestBuffers
+    )
+        crashes? Trap;
+}
+
+public data ModuleCatalogTestFn = machine(buffers: @mutable ModuleCatalogTestBuffers) crashes? Trap;
+
+public machine with_module_catalog_bufs<const Test: ModuleCatalogTestFn>()
+    crashes? Trap
+{
+    mutable buffers: ModuleCatalogTestBuffers;
+    Test(@mutable buffers);
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: bool
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_id(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_bytes(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    raw: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bytes(writer, target, raw) == |codec|::CODEC_OK);
+}
+
+machine put_zero_u32_list(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    remaining_lists: u64
+)
+    terminates by remaining_lists
+    crashes? Trap
+{
+    transition remaining_lists == 0u64 {
+        true -> {},
+        false -> {
+            put_u32(writer, target, 0u32);
+            put_zero_u32_list(writer, target, remaining_lists - 1u64)
+        }
+    }
+}
+
+machine put_empty_prelude(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 1..5: theorem_parameters, theorem_applications, theorem_citations,
+    //       indexed_theorems, mathematical_carriers
+    put_zero_u32_list(writer, target, 5u64);
+    // 6. identity_formations: rows + proof_evidence bytes
+    put_zero_u32_list(writer, target, 2u64);
+    // 7. scalar_qualifications: 8 lists
+    put_zero_u32_list(writer, target, 8u64);
+    // 8. quotients: 3 lists
+    put_zero_u32_list(writer, target, 3u64);
+    // 9. folded_constants: has_target=false, dependencies=[]
+    put_bool(writer, target, false);
+    put_u32(writer, target, 0u32);
+    // 10. scalar_applications: 4 lists + proof_scope
+    put_zero_u32_list(writer, target, 4u64);
+    // proof_scope: declarations, callable_headers, callables
+    put_zero_u32_list(writer, target, 3u64);
+    // has_obligations=false, unscoped_recipe=false
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    // plan (5 lists) + call_summaries + component_count + pending_evaluation_conditions
+    put_zero_u32_list(writer, target, 8u64);
+}
+
+machine put_minimal_machine_contract(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    contract_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, target, contract_id); // 1. id
+    put_bool(writer, target, false); // 2. declaration
+    put_bool(writer, target, false); // 3. selected_application
+    put_zero_u32_list(writer, target, 3u64); // 4..6. parameters, order, structural_parameters
+    put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT); // 7. result
+    put_bool(writer, target, false); // 8. result_lifetimes
+    put_u32(writer, target, 0u32); // 9. entry_claims
+    put_bool(writer, target, false); // 10. declared_service_reach
+    put_bool(writer, target, false); // 11. declared_synchronous_entries
+    put_bool(writer, target, false); // 12. declared_crash_routes
+    put_bool(writer, target, false); // 13. declared_suspension
+    put_bool(writer, target, false); // 14. declared_blocking
+    put_bool(writer, target, false); // 15. declared_must_suspend
+    put_bool(writer, target, false); // 16. declared_must_block
+    put_bool(writer, target, false); // 17. declared_must_crash
+    put_bool(writer, target, false); // 18. published_may_suspend
+    put_bool(writer, target, false); // 19. published_may_block
+    put_bool(writer, target, false); // 20. closed_reach_application
+    put_zero_u32_list(writer, target, 2u64); // 21..22. published_service_ceiling, synchronous_entries
+    put_bool(writer, target, false); // 23. published_writes
+    put_u8(writer, target, |callable_contract|::TERMINATION_NO_GUARANTEE); // 24. termination
+    put_zero_u32_list(writer, target, 11u64); // 25..35. claims, crash_routes, formals, requires, ensures
+}
+
+// Writes the exact Rust-exported `tick` machine body (fields 1-12) with a
+// configurable `machine_id` (first 8 bytes of the 196-byte body).
+machine put_rust_tick_machine_body(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    machine_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, target, machine_id);
+    // Remaining 67 bytes of machine header + BlockRow header (from Rust `tick`)
+    put_bytes(
+        writer,
+        target,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
+    );
+    // IntegerConstant operation (50 bytes)
+    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    // WrappingIntegerAdd operation (49 bytes)
+    put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0");
+    // Return terminator + absent AssemblyExit (22 bytes)
+    put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
+}
+
+machine put_empty_full_module(
+    target: @mutable [u8]
+) -> u64
+    crashes? Trap
+{
+    mutable empty_identities: [|prefix|::IdentitySlot; 1];
+    let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(target, |prefix|::CallableEntry::None, "", @empty_identities[0u64..0u64]);
+    require_true(prefix_write.ok);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = prefix_write.next_pos;
+    // Stage 2: prelude_and_proof_scope
+    put_empty_prelude(@mutable writer, target);
+    // Stage 3: structural_types
+    put_u32(@mutable writer, target, 0u32);
+    // Stage 4: structural_referents
+    put_u32(@mutable writer, target, 0u32);
+    // Stage 5: structural_domains
+    put_u32(@mutable writer, target, 0u32);
+    // Stage 6: post_domain_service_reach (changes, services, concrete_reach, installation_dependencies)
+    put_zero_u32_list(@mutable writer, target, 4u64);
+    // Stage 7: access_and_calling (8 lists)
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    // Stage 8: provider_and_schema (9 lists)
+    put_zero_u32_list(@mutable writer, target, 9u64);
+    // Stage 9: callables (5 lists)
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    // Stage 10: proof_and_crash (15 u32 zeroes)
+    put_zero_u32_list(@mutable writer, target, 15u64);
+    // Stage 11: declaration_contracts
+    put_u32(@mutable writer, target, 0u32);
+    // Stage 12: machines
+    put_u32(@mutable writer, target, 0u32);
+    // Stage 13: layouts (target_layout_applications + native_layouts)
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    // Stage 14: tail_applications (demands, callbacks, interrupts, candidates, tasks, 3 package lists, disposals)
+    put_zero_u32_list(@mutable writer, target, 9u64);
+    writer.offset
+}
+
+data PopulatedModuleOffsets [copy] {
+    first_table_offset: u64;
+    machines_offset: u64;
+    tail_offset: u64;
+    total_length: u64;
+}
+
+machine put_populated_full_module(
+    target: @mutable [u8],
+    first_machine_id: u64,
+    second_machine_id: u64
+) -> PopulatedModuleOffsets
+    crashes? Trap
+{
+    let identity_text: @[u8] = "mainServiceA";
+    mutable live_identities: [|prefix|::IdentitySlot; 2];
+    live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 };
+    live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 };
+    let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(
+        target,
+        |prefix|::CallableEntry::Machine { id: first_machine_id },
+        identity_text,
+        @live_identities[..]
+    );
+    require_true(prefix_write.ok);
+    let first_table_offset: u64 = prefix_write.next_pos;
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = first_table_offset;
+
+    // Stage 2: prelude_and_proof_scope with folded_constants target present
+    put_zero_u32_list(@mutable writer, target, 5u64); // theorem params/apps/cites/indexed + mathematical_carriers
+    put_zero_u32_list(@mutable writer, target, 2u64); // identity_formations rows + evidence
+    put_zero_u32_list(@mutable writer, target, 8u64); // scalar_qualifications
+    put_zero_u32_list(@mutable writer, target, 3u64); // quotients
+    put_bool(@mutable writer, target, true); // folded_constants has_target
+    require_true(|wire|::write_string(@mutable writer, target, "linux_x86_64") == |codec|::CODEC_OK);
+    put_u32(@mutable writer, target, 0u32); // folded_constants dependencies
+    put_zero_u32_list(@mutable writer, target, 7u64); // scalar_apps (4) + proof_scope decl/hdr/call (3)
+    put_bool(@mutable writer, target, false); // has_obligations
+    put_bool(@mutable writer, target, false); // unscoped_recipe
+    put_zero_u32_list(@mutable writer, target, 8u64); // plan (5) + call_summaries + comp_count + pending
+
+    // Stage 3: structural_types (2 valid types from structural_catalog_test.omg, 70 bytes)
+    put_bytes(
+        @mutable writer,
+        target,
+        "\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+    );
+
+    // Stage 4: structural_referents (1 referent)
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 7u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_bool(@mutable writer, target, false);
+    put_bool(@mutable writer, target, false);
+
+    // Stage 5: structural_domains (0)
+    put_u32(@mutable writer, target, 0u32);
+
+    // Stage 6: post_domain_service_reach: 0 changes, 1 service (id=3, ident=2, 0 parents),
+    //          root_service_reach: 1 concrete (id=3), 0 installation_dependencies
+    put_u32(@mutable writer, target, 0u32); // changes
+    put_u32(@mutable writer, target, 1u32); // services
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 2u32);
+    put_u32(@mutable writer, target, 0u32); // parents
+    put_u32(@mutable writer, target, 1u32); // concrete reach
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 0u32); // installation_dependencies
+
+    // Stage 7: access_and_calling (8 empty lists)
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    // Stage 8: provider_and_schema (9 empty lists)
+    put_zero_u32_list(@mutable writer, target, 9u64);
+    // Stage 9: callables (5 empty lists)
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    // Stage 10: proof_and_crash (15 u32 zeroes)
+    put_zero_u32_list(@mutable writer, target, 15u64);
+
+    // Stage 11: declaration_contracts (1 minimal contract id=10)
+    put_u32(@mutable writer, target, 1u32);
+    put_minimal_machine_contract(@mutable writer, target, 10u64);
+
+    // Stage 12: machines (2 machines with Rust-exported `tick` bodies + contracts)
+    let machines_offset: u64 = writer.offset;
+    put_u32(@mutable writer, target, 2u32);
+    put_rust_tick_machine_body(@mutable writer, target, first_machine_id);
+    put_minimal_machine_contract(@mutable writer, target, 100u64);
+    put_rust_tick_machine_body(@mutable writer, target, second_machine_id);
+    put_minimal_machine_contract(@mutable writer, target, 200u64);
+
+    // Stage 13: layouts (0 target, 0 native)
+    put_zero_u32_list(@mutable writer, target, 2u64);
+
+    // Stage 14: tail_applications (0..0 + 1 assembly_linear_disposal)
+    let tail_offset: u64 = writer.offset;
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_u32(@mutable writer, target, 1u32); // assembly_linear_disposals
+    put_id(@mutable writer, target, first_machine_id);
+    put_id(@mutable writer, target, 5u64);
+
+    PopulatedModuleOffsets {
+        first_table_offset: first_table_offset,
+        machines_offset: machines_offset,
+        tail_offset: tail_offset,
+        total_length: writer.offset
+    }
+}
+
+machine verify_zero_counts(
+    counts: |catalog|::ModuleSectionCounts
+)
+    crashes? Trap
+{
+    require_true(!counts.folded_constant_has_target);
+    require_true(counts.mathematical_carrier_count == 0u64);
+    require_true(counts.structural_type_count == 0u64);
+    require_true(counts.structural_referent_count == 0u64);
+    require_true(counts.structural_domain_count == 0u64);
+    require_true(counts.service_count == 0u64);
+    require_true(counts.concrete_reach_count == 0u64);
+    require_true(counts.declaration_contract_count == 0u64);
+    require_true(counts.machine_count == 0u64);
+    require_true(counts.assembly_linear_disposal_count == 0u64);
+}
+
+// ============================================================================
+// Verification suites
+// ============================================================================
+
+machine verify_empty_full_semantic_module(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    crashes? Trap
+{
+    let total_length: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
+    let encoded_capacity: u64 = buffers.encoded.length;
+    require_true(total_length > 21u64 && total_length <= encoded_capacity);
+
+    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @buffers.encoded[0u64..total_length],
+        @mutable buffers.identity_slots[..],
+        @mutable buffers.tables
+    );
+    require_true(decoded.status == |codec|::CODEC_OK);
+    require_true(decoded.failed_section == |catalog|::SECTION_NONE);
+    require_true(decoded.failed_offset == 0u64);
+    require_true(decoded.identity_count == 1u64);
+    require_true(decoded.first_table_offset == 21u64);
+    require_true(decoded.next == total_length);
+    verify_zero_counts(decoded.counts);
+}
+
+machine verify_populated_full_semantic_module(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    crashes? Trap
+{
+    let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
+    let total_length: u64 = offsets.total_length;
+    match total_length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                @buffers.encoded[0u64..total_length],
+                @mutable buffers.identity_slots[..],
+                @mutable buffers.tables
+            );
+            require_true(decoded.status == |codec|::CODEC_OK);
+            require_true(decoded.failed_section == |catalog|::SECTION_NONE);
+            require_true(decoded.identity_count == 3u64);
+            require_true(decoded.first_table_offset == offsets.first_table_offset);
+            require_true(decoded.next == total_length);
+            match decoded.entry {
+                |prefix|::CallableEntry::Machine { id } -> {
+                    require_true(id == 1u64);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_true(decoded.counts.folded_constant_has_target);
+            require_true(decoded.counts.structural_type_count == 2u64);
+            require_true(decoded.counts.structural_referent_count == 1u64);
+            require_true(decoded.counts.service_count == 1u64);
+            require_true(decoded.counts.concrete_reach_count == 1u64);
+            require_true(decoded.counts.declaration_contract_count == 1u64);
+            require_true(decoded.counts.machine_count == 2u64);
+            require_true(decoded.counts.assembly_linear_disposal_count == 1u64);
+
+            // Verify retained machine rows (body + field-13 contract boundaries).
+            require_true(buffers.tables.machines[0u64].body.machine_id == 1u64);
+            require_true(buffers.tables.machines[0u64].body.block_count == 1u64);
+            require_true(buffers.tables.machines[0u64].body.operation_count == 2u64);
+            require_true(buffers.tables.machines[0u64].contract.contract_id == 100u64);
+            require_true(buffers.tables.machines[0u64].end == buffers.tables.machines[1u64].start);
+            require_true(buffers.tables.machines[1u64].body.machine_id == 2u64);
+            require_true(buffers.tables.machines[1u64].contract.contract_id == 200u64);
+            require_true(buffers.tables.declaration_contracts[0u64].contract_id == 10u64);
+        }
+    };
+}
+
+machine verify_trailing_bytes_rejected_at_eof(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    crashes? Trap
+{
+    let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
+    let total_length: u64 = offsets.total_length;
+    match total_length < 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let extended_length: u64 = total_length + 1u64;
+            buffers.encoded[total_length] = 170u8;
+
+            let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                @buffers.encoded[0u64..extended_length],
+                @mutable buffers.identity_slots[..],
+                @mutable buffers.tables
+            );
+            require_true(decoded.status == |codec|::CODEC_ERR_TRAILING_BYTES);
+            require_true(decoded.failed_section == |catalog|::SECTION_EOF);
+            require_true(decoded.failed_offset == total_length);
+            require_true(decoded.next == 0u64);
+            require_true(decoded.identity_count == 0u64);
+            verify_zero_counts(decoded.counts);
+
+            let catalog_only: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+                @buffers.encoded[0u64..extended_length],
+                offsets.first_table_offset,
+                3u64,
+                @mutable buffers.tables
+            );
+            require_true(catalog_only.status == |codec|::CODEC_ERR_TRAILING_BYTES);
+            require_true(catalog_only.failed_section == |catalog|::SECTION_EOF);
+            require_true(catalog_only.next == offsets.first_table_offset);
+            verify_zero_counts(catalog_only.counts);
+        }
+    };
+}
+
+machine verify_non_canonical_machine_id_order_rejected(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    crashes? Trap
+{
+    // Duplicate machine_id (2, 2)
+    let dup_offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 2u64, 2u64);
+    let dup_length: u64 = dup_offsets.total_length;
+    match dup_length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let dup_result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                @buffers.encoded[0u64..dup_length],
+                @mutable buffers.identity_slots[..],
+                @mutable buffers.tables
+            );
+            require_true(dup_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(dup_result.failed_section == |catalog|::SECTION_MACHINES);
+            require_true(dup_result.failed_offset == dup_offsets.machines_offset);
+            require_true(dup_result.next == 0u64);
+            verify_zero_counts(dup_result.counts);
+        }
+    };
+
+    // Decreasing machine_id (5, 3)
+    let dec_offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 5u64, 3u64);
+    let dec_length: u64 = dec_offsets.total_length;
+    match dec_length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+                @buffers.encoded[0u64..dec_length],
+                dec_offsets.first_table_offset,
+                3u64,
+                @mutable buffers.tables
+            );
+            require_true(dec_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(dec_result.failed_section == |catalog|::SECTION_MACHINES);
+            require_true(dec_result.next == dec_offsets.first_table_offset);
+            verify_zero_counts(dec_result.counts);
+        }
+    };
+}
+
+machine verify_truncation_rollback_and_machine_capacity_limit(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    crashes? Trap
+{
+    let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
+    let total_length: u64 = offsets.total_length;
+    let machines_offset: u64 = offsets.machines_offset;
+    let tail_offset: u64 = offsets.tail_offset;
+    match total_length <= 4096u64 && machines_offset <= 4000u64 && tail_offset <= 4000u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let machines_cut: u64 = machines_offset + 10u64;
+            let tail_cut: u64 = tail_offset + 4u64;
+            require_true(machines_cut <= total_length);
+            require_true(tail_cut <= total_length);
+
+            // Truncated inside prefix
+            let prefix_trunc: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                @buffers.encoded[0u64..10u64],
+                @mutable buffers.identity_slots[..],
+                @mutable buffers.tables
+            );
+            require_true(prefix_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            require_true(prefix_trunc.failed_section == |catalog|::SECTION_SEMANTIC_PREFIX);
+            require_true(prefix_trunc.next == 0u64);
+            verify_zero_counts(prefix_trunc.counts);
+
+            // Truncated inside machines section
+            let machine_trunc: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                @buffers.encoded[0u64..machines_cut],
+                @mutable buffers.identity_slots[..],
+                @mutable buffers.tables
+            );
+            require_true(machine_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            require_true(machine_trunc.failed_section == |catalog|::SECTION_MACHINES);
+            require_true(machine_trunc.failed_offset == machines_offset);
+            require_true(machine_trunc.next == 0u64);
+            verify_zero_counts(machine_trunc.counts);
+
+            // Truncated inside tail applications section
+            let tail_trunc: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+                @buffers.encoded[0u64..tail_cut],
+                offsets.first_table_offset,
+                3u64,
+                @mutable buffers.tables
+            );
+            require_true(tail_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            require_true(tail_trunc.failed_section == |catalog|::SECTION_TAIL_APPLICATIONS);
+            require_true(tail_trunc.failed_offset == tail_offset);
+            require_true(tail_trunc.next == offsets.first_table_offset);
+            verify_zero_counts(tail_trunc.counts);
+
+            // Direct `decode_machines_catalog` capacity overflow (only 1 slot for 2 machines)
+            let small_cap: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog(
+                @buffers.encoded[0u64..total_length],
+                machines_offset,
+                @mutable buffers.tables.machines[0u64..1u64]
+            );
+            require_true(small_cap.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+            require_true(small_cap.machine_count == 0u64);
+            require_true(small_cap.next == machines_offset);
+        }
+    };
+}
+
+public machine test_module_catalog_end_to_end(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    verify_empty_full_semantic_module(buffers);
+    verify_populated_full_semantic_module(buffers);
+    verify_trailing_bytes_rejected_at_eof(buffers);
+    verify_non_canonical_machine_id_order_rejected(buffers);
+    verify_truncation_rollback_and_machine_capacity_limit(buffers);
+}
