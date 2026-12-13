@@ -1,0 +1,10 @@
+local-call	refuse	2	0	unknown
+imported-call	refuse	2	1	other
+return-call	refuse	2	0	later
+nested-site	refuse	2	0	const B
+restored-site	refuse	2	0	const A
+path	refuse	2	0	Foo::Missing
+array	refuse	2	0	[1, 2]
+string	refuse	2	0	"bad"
+float	refuse	2	0	1.5
+zero	refuse	1	0	/

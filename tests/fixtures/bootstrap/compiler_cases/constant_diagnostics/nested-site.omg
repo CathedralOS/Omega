@@ -1,0 +1,4 @@
+const A: u8 = B;
+const B: u8 = TABLE[0];
+const TABLE: [u8; 1] = [42];
+machine main() -> u8 { A }

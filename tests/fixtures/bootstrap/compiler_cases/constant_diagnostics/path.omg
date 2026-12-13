@@ -1,0 +1,2 @@
+const A: u8 = Foo::Missing;
+machine main() -> u8 { A }

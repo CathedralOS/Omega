@@ -1,0 +1,4 @@
+use limits.omg;
+const A: u8 = |limits|::NUMBER + TABLE[0];
+const TABLE: [u8; 1] = [2];
+machine main() -> u8 { A }
