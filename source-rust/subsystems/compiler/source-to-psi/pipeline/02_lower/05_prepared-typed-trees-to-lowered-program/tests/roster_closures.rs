@@ -243,6 +243,84 @@ fn mutable_witness_callees_keep_narrow_write_frames() {
 }
 
 #[test]
+fn mutable_witness_helper_commits_to_service_identities_across_rosters() {
+    use source_compiler::test_support::checking::{
+        CompilationRefusal, RouteVerdict, judge_compilation,
+    };
+
+    // The root encounters Storage first. The witness learns about Display
+    // before Storage. Both rows still publish the same two services.
+    let source = "boundary trait Display {}
+         boundary trait Storage {}
+         public data Pair { first: u8; second: u8; }
+         public machine read_metadata() reaches Storage {}
+         trait Fill {
+             machine fill(pair: @mutable Pair) reaches Display + Storage;
+         }
+         public machine update(pair: @mutable Pair) reaches Display + Storage {
+             pair.first = 1u8;
+         }
+         Painter satisfies Fill {
+             machine fill(pair: @mutable Pair) reaches Display + Storage {
+                 update(@mutable $pair);
+             }
+         }
+         machine main() reaches Storage { read_metadata(); }";
+    let program = Program::of(source);
+    let closure = lower(RosterClosureLowering {
+        owner: &program.prepared,
+        roster: roster(&program),
+    })
+    .unwrap();
+    let lowered = closure.complete_with_mutable_stubs();
+    let TerminalCompilation::Prepared(prepared) = lowered.program() else {
+        panic!("expected an implementation witness")
+    };
+    let witness = prepared.witnesses[0].as_ref().unwrap();
+    let root = prepared.closure.as_ref().unwrap();
+    let link = witness.root_witness_callees.first().unwrap();
+    let header = witness.module.machine(link.requirement).unwrap();
+    let concrete = root.module.machine(link.body).unwrap();
+    let names = |module: &terminal_psi::TerminalModule,
+                 services: &[semantic_vocabulary::ServiceId]| {
+        services
+            .iter()
+            .map(|service| {
+                let row = module.service(*service).unwrap();
+                module.identities.text(row.identity).unwrap().to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let header_names = names(&witness.module, &header.published_service_ceiling);
+    let body_names = names(&root.module, &concrete.published_service_ceiling);
+    assert_eq!(body_names.len(), 2);
+    assert_eq!(
+        header_names,
+        body_names.into_iter().rev().collect::<Vec<_>>()
+    );
+    let verdicts = judge_compilation(TerminalCompilation::Prepared(prepared.clone()));
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "equivalent helper reaches were rejected: {verdicts:?}"
+    );
+
+    // Replace only the commitment with one computed for a different service.
+    let different = Program::of(&source.replace("Display", "Printer"));
+    let other = different.machine("update").declaration.as_ref().unwrap();
+    let mut changed = prepared.clone();
+    let link = &mut changed.witnesses[0].as_mut().unwrap().root_witness_callees[0];
+    link.declaration.as_mut().unwrap().contract = other.contract;
+    let verdicts = judge_compilation(TerminalCompilation::Prepared(changed));
+    assert!(verdicts.iter().any(|verdict| matches!(
+        verdict,
+        Err(CompilationRefusal::Elaboration(refusal))
+            if refusal.reason == terminal_check_tables::RefusalReason::ForeignIdentity
+    )));
+}
+
+#[test]
 fn mutable_witness_callee_with_field_contract_passes_despite_reordered_structural_ids() {
     use source_compiler::test_support::checking::{
         CompilationRefusal, RouteVerdict, judge_compilation,
