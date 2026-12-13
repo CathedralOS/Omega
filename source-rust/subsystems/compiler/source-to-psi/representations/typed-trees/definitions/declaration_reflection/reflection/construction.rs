@@ -1448,7 +1448,8 @@ fn schema_application_parameters(
 ) -> Result<Vec<ParameterReferenceDescription>, String> {
     let symbols = typed.symbols.symbols().nodes();
     let mut parameters = Vec::new();
-    let mut seen = Vec::new();
+    let mut seen =
+        crate::source_state::callable_copies::HandleVisitSet::<symbols::Symbol>::default();
     let inputs = crate::source_state::references::type_reference_inputs(typed, reference);
     for input in inputs.types {
         let TypeReferenceNode::Named { symbol, .. } =
@@ -1461,11 +1462,9 @@ fn schema_application_parameters(
         {
             continue;
         }
-        let key = (symbol.arena_index(), symbol.generation());
-        let Err(index) = seen.binary_search(&key) else {
+        if !seen.insert(*symbol) {
             continue;
-        };
-        seen.insert(index, key);
+        }
         let owner = typed.symbols.get(*symbol).parent;
         let mut scope = author;
         while symbols.is_valid(scope) && scope != owner {
@@ -1499,9 +1498,7 @@ fn schema_application_parameters(
         !symbols.is_valid(symbol)
             || ((typed.data_type_parameter_by_symbol(symbol).is_some()
                 || typed.symbols.get(symbol).kind == SymbolKind::Parameter)
-                && seen
-                    .binary_search(&(symbol.arena_index(), symbol.generation()))
-                    .is_err())
+                && !seen.contains(symbol))
     });
     if parameters.is_empty() || missing {
         return Err(

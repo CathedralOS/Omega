@@ -109,7 +109,16 @@ impl<T> Default for HandleVisitSet<T> {
 }
 
 impl<T> HandleVisitSet<T> {
-    fn contains(&self, handle: Handle<T>) -> bool {
+    pub(crate) fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            if let Some(slots) = self.slots.as_deref_mut() {
+                slots.fill(None);
+            }
+        }
+    }
+
+    pub(crate) fn contains(&self, handle: Handle<T>) -> bool {
         let Some(slots) = self.slots.as_deref() else {
             return self.entries.contains(&handle);
         };

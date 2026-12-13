@@ -157,10 +157,7 @@ impl TypedTrees {
                 .ok_or("an applied effect lost its declaration")?
                 .try_visit(self, &mut |_| Ok(()))?;
         }
-        let mut known: Vec<(
-            (u32, u32, crate::type_identity::TypeIdentityId),
-            semantic_vocabulary::ServiceReachId,
-        )> = Vec::new();
+        let mut known = CanonicalServiceTable::default();
         let mut completed: Vec<bool> = Vec::new();
         while let Some(id) = pending.pop_front() {
             let slot = id.0 as usize;
@@ -180,24 +177,7 @@ impl TypedTrees {
                 .ok_or("an applied service lost its normalized identity")?;
             let symbol = scope.declaration.symbol;
             let key = (symbol.arena_index(), symbol.generation(), identity);
-            let canonical = match known.last().map(|&(existing, _)| existing.cmp(&key)) {
-                Some(std::cmp::Ordering::Equal) => known[known.len() - 1].1,
-                None | Some(std::cmp::Ordering::Less) => {
-                    known.push((key, id));
-                    id
-                }
-                Some(std::cmp::Ordering::Greater) => {
-                    match known[..known.len() - 1]
-                        .binary_search_by_key(&key, |&(existing, _)| existing)
-                    {
-                        Ok(index) => known[index].1,
-                        Err(index) => {
-                            known.insert(index, (key, id));
-                            id
-                        }
-                    }
-                }
-            };
+            let canonical = known.get_or_insert(key, id);
             let parents = scope
                 .parent_scopes(self)?
                 .into_iter()
@@ -261,5 +241,111 @@ impl TypedTrees {
             .service_reach_scope(id)?
             .canonical_service_application_identity(self)?;
         self.type_identity_text(identity)
+    }
+}
+
+type CanonicalServiceKey = (u32, u32, crate::type_identity::TypeIdentityId);
+
+const CANONICAL_SERVICE_INLINE_LIMIT: usize = 16;
+
+fn canonical_service_key_hash(service_key: CanonicalServiceKey) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, service_key)
+}
+
+#[derive(Default)]
+struct CanonicalServiceTable {
+    entries: Vec<(CanonicalServiceKey, semantic_vocabulary::ServiceReachId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CanonicalServiceTable {
+    fn find_entry(&self, service_key: CanonicalServiceKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == service_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (canonical_service_key_hash(service_key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == service_key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(service_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (canonical_service_key_hash(service_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get_or_insert(
+        &mut self,
+        service_key: CanonicalServiceKey,
+        service_id: semantic_vocabulary::ServiceReachId,
+    ) -> semantic_vocabulary::ServiceReachId {
+        if let Some(entry_index) = self.find_entry(service_key) {
+            return self.entries[entry_index].1;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((service_key, service_id));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position =
+                    (canonical_service_key_hash(service_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > CANONICAL_SERVICE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        service_id
+    }
+}
+
+#[cfg(test)]
+mod canonical_service_table_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_service_table_rehashes_and_keeps_first_canonical_id() {
+        let identities = crate::type_identity::TypeIdentityTable::default();
+        let mut table = CanonicalServiceTable::default();
+        let ids: Vec<_> = (0u32..36)
+            .map(|step| identities.intern(&format!("service-{step}")))
+            .collect();
+        for step in (0u32..36).rev() {
+            let key = (step, 1, ids[step as usize]);
+            let first_id = semantic_vocabulary::ServiceReachId(step + 1);
+            let duplicate_id = semantic_vocabulary::ServiceReachId(step + 100);
+            assert_eq!(table.get_or_insert(key, first_id), first_id);
+            assert_eq!(table.get_or_insert(key, duplicate_id), first_id);
+        }
+        assert!(table.slots.is_some());
+        for step in 0u32..36 {
+            let key = (step, 1, ids[step as usize]);
+            let first_id = semantic_vocabulary::ServiceReachId(step + 1);
+            assert_eq!(
+                table.get_or_insert(key, semantic_vocabulary::ServiceReachId(999)),
+                first_id
+            );
+        }
     }
 }

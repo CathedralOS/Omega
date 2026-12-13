@@ -478,3 +478,167 @@ public machine upsert_open_copy(
         false -> current_count
     }
 }
+
+// Inline-16-to-open-addressed visited handle set for expression symbol remapping
+// (mirrors `table_copies.rs::remap_symbols_in_inner` using `HandleVisitSet`).
+public const REMAP_VISITED_INLINE_LIMIT: u64 = 16u64;
+public const REMAP_VISITED_MAX_ENTRIES: u64 = 64u64;
+public const REMAP_VISITED_SLOT_COUNT: u64 = 128u64;
+
+public data RemapVisitedSet [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [HandleKey; 64];
+    slots: [u16; 128];
+}
+
+public machine remap_visited_set_empty(
+) -> RemapVisitedSet
+    reaches none
+{
+    zero_value::<RemapVisitedSet>()
+}
+
+machine remap_visited_hash_slot(
+    handle_key: HandleKey
+) -> u64
+    ensures result < REMAP_VISITED_SLOT_COUNT
+    reaches none
+{
+    let idx_mix: u64 = (handle_key.index & 4294967295u64) * 2654435761u64;
+    let gen_mix: u64 = (handle_key.generation & 4294967295u64) * 2246822519u64;
+    let combined: u64 = idx_mix ^ gen_mix;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (REMAP_VISITED_SLOT_COUNT - 1u64)
+}
+
+machine remap_visited_linear_contains(
+    set: @RemapVisitedSet,
+    handle_key: HandleKey,
+    entry_index: u64
+) -> bool
+    requires entry_index <= REMAP_VISITED_MAX_ENTRIES
+    reaches none
+    terminates by REMAP_VISITED_MAX_ENTRIES - entry_index
+{
+    match entry_index < set.entry_count && entry_index < REMAP_VISITED_MAX_ENTRIES {
+        false -> false,
+        true ->
+            match set.entries[entry_index].index == handle_key.index && set.entries[entry_index].generation == handle_key.generation {
+                true -> true,
+                false -> remap_visited_linear_contains(set, handle_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine remap_visited_probe_contains(
+    set: @RemapVisitedSet,
+    handle_key: HandleKey,
+    slot_position: u64,
+    probe_step: u64
+) -> bool
+    requires slot_position < REMAP_VISITED_SLOT_COUNT
+    requires probe_step <= REMAP_VISITED_SLOT_COUNT
+    reaches none
+    terminates by REMAP_VISITED_SLOT_COUNT - probe_step
+{
+    match probe_step < REMAP_VISITED_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < REMAP_VISITED_MAX_ENTRIES && set.entries[entry_index].index == handle_key.index && set.entries[entry_index].generation == handle_key.generation {
+                        true -> true,
+                        false -> remap_visited_probe_contains(set, handle_key, (slot_position + 1u64) & (REMAP_VISITED_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine remap_visited_place_slot(
+    set: @mutable RemapVisitedSet,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < REMAP_VISITED_MAX_ENTRIES
+    requires slot_position < REMAP_VISITED_SLOT_COUNT
+    requires probe_step <= REMAP_VISITED_SLOT_COUNT
+    reaches none
+    terminates by REMAP_VISITED_SLOT_COUNT - probe_step
+{
+    transition probe_step < REMAP_VISITED_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    set.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> remap_visited_place_slot(set, entry_index, (slot_position + 1u64) & (REMAP_VISITED_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine remap_visited_rebuild_slots(
+    set: @mutable RemapVisitedSet,
+    entry_index: u64
+)
+    requires entry_index <= REMAP_VISITED_MAX_ENTRIES
+    reaches none
+    terminates by REMAP_VISITED_MAX_ENTRIES - entry_index
+{
+    transition entry_index < set.entry_count && entry_index < REMAP_VISITED_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = remap_visited_hash_slot(set.entries[entry_index]);
+            remap_visited_place_slot(set, entry_index, slot_position, 0u64);
+            remap_visited_rebuild_slots(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine remap_visited_set_insert(
+    set: @mutable RemapVisitedSet,
+    handle_key: HandleKey
+) -> bool
+    reaches none
+{
+    let present: bool = match set.use_slots {
+        false -> remap_visited_linear_contains(set, handle_key, 0u64),
+        true -> remap_visited_probe_contains(set, handle_key, remap_visited_hash_slot(handle_key), 0u64)
+    };
+    match present {
+        true -> false,
+        false ->
+            match set.entry_count < REMAP_VISITED_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = set.entry_count;
+                    set.entries[entry_index] = handle_key;
+                    set.entry_count = entry_index + 1u64;
+                    match set.use_slots {
+                        true -> {
+                            remap_visited_place_slot(set, entry_index, remap_visited_hash_slot(handle_key), 0u64);
+                        },
+                        false -> {
+                            match set.entry_count > REMAP_VISITED_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    set.use_slots = true;
+                                    remap_visited_rebuild_slots(set, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}
