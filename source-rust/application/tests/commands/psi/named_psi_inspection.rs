@@ -470,6 +470,14 @@ fn published_source_declarations_survive_target_selection() {
         let mut subjects = vec![(rust, "linux_arm64")];
         if let Some(cli) = hosted.as_deref() {
             subjects.extend([(cli, "linux_x86_64"), (cli, "linux_arm64")]);
+            for target in [
+                "macos_arm64",
+                "macos_x86_64",
+                "windows_x86_64",
+                "windows_arm64",
+            ] {
+                subjects.extend([(rust, target), (cli, target)]);
+            }
         }
         for (compiler, target) in subjects {
             let actual = publish(compiler, target);
