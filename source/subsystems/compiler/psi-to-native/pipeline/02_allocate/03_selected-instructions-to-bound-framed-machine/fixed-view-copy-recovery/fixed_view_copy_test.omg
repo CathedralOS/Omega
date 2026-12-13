@@ -413,3 +413,59 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
     let with_dup: [|fvc|::AuthenticatedBoundary; 4] = [c0, a0, b0, a0];
     require_ok(!|fvc|::destinations_are_canonical(@with_dup[..]));
 }
+
+machine fill_closing_homes_loop(
+    table: @mutable |fvc|::BlockClosingHomeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
+            require_ok(|fvc|::block_closing_home_table_upsert(table, block_id, step as u32, step as u16));
+            require_ok(|fvc|::block_closing_home_table_upsert(table, block_id, (step + 100u64) as u32, (step + 10u64) as u16));
+            fill_closing_homes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_closing_homes_loop(
+    table: @|fvc|::BlockClosingHomeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
+            let hit: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_table_get(table, block_id);
+            require_ok(hit.found && hit.allocation_domain == (step + 100u64) as u32 && hit.view_id == (step + 10u64) as u16);
+            verify_closing_homes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_block_closing_home_table_rehash_and_clear()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+{
+    mutable homes: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
+    fill_closing_homes_loop(@mutable homes, 0u64, 30u64);
+    require_ok(homes.use_slots && homes.entry_count == 30u64);
+    verify_closing_homes_loop(@homes, 0u64, 30u64);
+    require_ok(!|fvc|::block_closing_home_table_get(@homes, 9999u32).found);
+    |fvc|::block_closing_home_table_clear(@mutable homes);
+    require_ok(homes.entry_count == 0u64 && !|fvc|::block_closing_home_table_get(@homes, 7u32).found);
+    require_ok(|fvc|::block_closing_home_table_upsert(@mutable homes, 7u32, 42u32, 3u16));
+    let reused: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_table_get(@homes, 7u32);
+    require_ok(reused.found && reused.allocation_domain == 42u32 && reused.view_id == 3u16);
+}
