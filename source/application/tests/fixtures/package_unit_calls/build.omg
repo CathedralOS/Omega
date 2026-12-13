@@ -1,0 +1,7 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "unit_calls" };
+}

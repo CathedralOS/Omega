@@ -1,0 +1,10 @@
+machine sink(
+    x: u32
+) {
+}
+
+// Both calls must survive publication, with no scalar result between them.
+public machine main() {
+    sink(7u32);
+    sink(9u32);
+}
