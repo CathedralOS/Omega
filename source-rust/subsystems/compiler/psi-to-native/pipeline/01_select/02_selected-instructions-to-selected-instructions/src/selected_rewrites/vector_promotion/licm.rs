@@ -2402,6 +2402,107 @@ pub(super) fn hoist_loop_invariants(
     total_changed
 }
 
+#[allow(clippy::too_many_arguments)]
+fn solve_loop_pressure_liveness_worklist(
+    local_count: usize,
+    words_per_block: usize,
+    ordered: &[usize],
+    block_to_local: &[usize],
+    succs: &FlatBlockGraph,
+    has_exit_live: &[bool],
+    used_outside_loop: &[u64],
+    block_params: &[u64],
+    edge_out_uses: &[u64],
+    use_sets: &[u64],
+    def_sets: &[u64],
+    live_in: &mut [u64],
+    live_out: &mut [u64],
+) {
+    if local_count == 0 || words_per_block == 0 {
+        return;
+    }
+    let mut local_succ_offsets = Vec::with_capacity(local_count + 1);
+    let mut local_succ_targets = Vec::with_capacity(local_count.saturating_mul(2));
+    let mut local_pred_counts = vec![0usize; local_count];
+    for &block_index in ordered {
+        local_succ_offsets.push(local_succ_targets.len());
+        for &succ_block in succs.neighbors(block_index) {
+            let succ_local = block_to_local[succ_block];
+            if succ_local != usize::MAX {
+                local_succ_targets.push(succ_local);
+                local_pred_counts[succ_local] += 1;
+            }
+        }
+    }
+    local_succ_offsets.push(local_succ_targets.len());
+
+    let mut local_pred_offsets = Vec::with_capacity(local_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &local_pred_counts {
+        local_pred_offsets.push(running_offset);
+        running_offset += count;
+    }
+    local_pred_offsets.push(running_offset);
+    let mut local_pred_targets = vec![0usize; running_offset];
+    let mut write_cursors = local_pred_offsets[..local_count].to_vec();
+    for local_block in 0..local_count {
+        for &succ_local in &local_succ_targets
+            [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
+        {
+            let cursor = write_cursors[succ_local];
+            local_pred_targets[cursor] = local_block;
+            write_cursors[succ_local] = cursor + 1;
+        }
+    }
+
+    let mut scratch_out = vec![0u64; words_per_block];
+    // Seed 0..local_count so LIFO pops visit reverse order first.
+    let mut worklist: Vec<usize> = (0..local_count).collect();
+    let mut in_worklist = vec![true; local_count];
+    while let Some(local_block) = worklist.pop() {
+        in_worklist[local_block] = false;
+        if has_exit_live[local_block] {
+            scratch_out.copy_from_slice(used_outside_loop);
+        } else {
+            scratch_out.fill(0);
+        }
+        for &succ_local in &local_succ_targets
+            [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
+        {
+            let succ_base = succ_local * words_per_block;
+            for word_index in 0..words_per_block {
+                scratch_out[word_index] |=
+                    live_in[succ_base + word_index] & !block_params[succ_base + word_index];
+            }
+        }
+        let local_base = local_block * words_per_block;
+        for word_index in 0..words_per_block {
+            scratch_out[word_index] |= edge_out_uses[local_base + word_index];
+        }
+        live_out[local_base..local_base + words_per_block].copy_from_slice(&scratch_out);
+
+        let mut live_in_changed = false;
+        for word_index in 0..words_per_block {
+            let next_in = use_sets[local_base + word_index]
+                | (scratch_out[word_index] & !def_sets[local_base + word_index]);
+            if next_in != live_in[local_base + word_index] {
+                live_in[local_base + word_index] = next_in;
+                live_in_changed = true;
+            }
+        }
+        if live_in_changed {
+            for &pred_local in &local_pred_targets
+                [local_pred_offsets[local_block]..local_pred_offsets[local_block + 1]]
+            {
+                if !in_worklist[pred_local] {
+                    in_worklist[pred_local] = true;
+                    worklist.push(pred_local);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3252,106 +3353,5 @@ mod tests {
         // Local 1: out = in[2] | 0b111010 | edge(0b010000) = 0b111010, in = 0b000011 | 0b111010 = 0b111011.
         assert_eq!(live_out, vec![0b111011, 0b111010, 0b111010]);
         assert_eq!(live_in, vec![0b111010, 0b111011, 0b111000]);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn solve_loop_pressure_liveness_worklist(
-    local_count: usize,
-    words_per_block: usize,
-    ordered: &[usize],
-    block_to_local: &[usize],
-    succs: &FlatBlockGraph,
-    has_exit_live: &[bool],
-    used_outside_loop: &[u64],
-    block_params: &[u64],
-    edge_out_uses: &[u64],
-    use_sets: &[u64],
-    def_sets: &[u64],
-    live_in: &mut [u64],
-    live_out: &mut [u64],
-) {
-    if local_count == 0 || words_per_block == 0 {
-        return;
-    }
-    let mut local_succ_offsets = Vec::with_capacity(local_count + 1);
-    let mut local_succ_targets = Vec::with_capacity(local_count.saturating_mul(2));
-    let mut local_pred_counts = vec![0usize; local_count];
-    for &block_index in ordered {
-        local_succ_offsets.push(local_succ_targets.len());
-        for &succ_block in succs.neighbors(block_index) {
-            let succ_local = block_to_local[succ_block];
-            if succ_local != usize::MAX {
-                local_succ_targets.push(succ_local);
-                local_pred_counts[succ_local] += 1;
-            }
-        }
-    }
-    local_succ_offsets.push(local_succ_targets.len());
-
-    let mut local_pred_offsets = Vec::with_capacity(local_count + 1);
-    let mut running_offset = 0usize;
-    for &count in &local_pred_counts {
-        local_pred_offsets.push(running_offset);
-        running_offset += count;
-    }
-    local_pred_offsets.push(running_offset);
-    let mut local_pred_targets = vec![0usize; running_offset];
-    let mut write_cursors = local_pred_offsets[..local_count].to_vec();
-    for local_block in 0..local_count {
-        for &succ_local in &local_succ_targets
-            [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
-        {
-            let cursor = write_cursors[succ_local];
-            local_pred_targets[cursor] = local_block;
-            write_cursors[succ_local] = cursor + 1;
-        }
-    }
-
-    let mut scratch_out = vec![0u64; words_per_block];
-    // Seed 0..local_count so LIFO pops visit reverse order first.
-    let mut worklist: Vec<usize> = (0..local_count).collect();
-    let mut in_worklist = vec![true; local_count];
-    while let Some(local_block) = worklist.pop() {
-        in_worklist[local_block] = false;
-        if has_exit_live[local_block] {
-            scratch_out.copy_from_slice(used_outside_loop);
-        } else {
-            scratch_out.fill(0);
-        }
-        for &succ_local in &local_succ_targets
-            [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
-        {
-            let succ_base = succ_local * words_per_block;
-            for word_index in 0..words_per_block {
-                scratch_out[word_index] |=
-                    live_in[succ_base + word_index] & !block_params[succ_base + word_index];
-            }
-        }
-        let local_base = local_block * words_per_block;
-        for word_index in 0..words_per_block {
-            scratch_out[word_index] |= edge_out_uses[local_base + word_index];
-        }
-        live_out[local_base..local_base + words_per_block].copy_from_slice(&scratch_out);
-
-        let mut live_in_changed = false;
-        for word_index in 0..words_per_block {
-            let next_in = use_sets[local_base + word_index]
-                | (scratch_out[word_index] & !def_sets[local_base + word_index]);
-            if next_in != live_in[local_base + word_index] {
-                live_in[local_base + word_index] = next_in;
-                live_in_changed = true;
-            }
-        }
-        if live_in_changed {
-            for &pred_local in &local_pred_targets
-                [local_pred_offsets[local_block]..local_pred_offsets[local_block + 1]]
-            {
-                if !in_worklist[pred_local] {
-                    in_worklist[pred_local] = true;
-                    worklist.push(pred_local);
-                }
-            }
-        }
     }
 }
