@@ -32,6 +32,7 @@ public data PhaseTiming [copy] {
     input_kind_len: u32;
     output_kind_off: u32;
     output_kind_len: u32;
+    stage_id: u16;
     has_input: bool;
     has_output: bool;
 }
@@ -218,13 +219,13 @@ machine copy_into_label_pool(
     }
 }
 
-machine find_phase_by_stage(
+machine find_phase_by_stage_prefix(
     t: @CompileTimings,
-    stage_id: u16
+    stage_id: u16,
+    limit: u64
 ) -> u64 {
-    let count: u64 = t.phase_count;
-    match count <= TIMINGS_MAX_PHASES {
-        true -> scan(t, stage_id, count, 0u64),
+    match limit <= TIMINGS_MAX_PHASES && limit <= t.phase_count {
+        true -> scan(t, stage_id, limit, 0u64),
         _ -> TIMINGS_MAX_PHASES
     }
 
@@ -240,7 +241,11 @@ machine find_phase_by_stage(
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = t.phases[phase_index];
-                match |ms|::stage_matches_label(stage_id, @t.label_pool[..], p.phase_off as u64, p.phase_len as u64) {
+                let matched: bool = match p.stage_id != |ms|::STAGE_NONE {
+                    true -> p.stage_id == stage_id,
+                    _ -> |ms|::stage_matches_label(stage_id, @t.label_pool[..], p.phase_off as u64, p.phase_len as u64)
+                };
+                match matched {
                     true -> phase_index,
                     _ -> scan(t, stage_id, count, phase_index + 1u64)
                 }
@@ -250,15 +255,22 @@ machine find_phase_by_stage(
     }
 }
 
-machine find_phase_by_slice(
+machine find_phase_by_stage(
+    t: @CompileTimings,
+    stage_id: u16
+) -> u64 {
+    find_phase_by_stage_prefix(t, stage_id, t.phase_count)
+}
+
+machine find_phase_by_slice_prefix(
     t: @CompileTimings,
     label: @[u8],
     l_off: u64,
-    l_len: u64
+    l_len: u64,
+    limit: u64
 ) -> u64 {
-    let count: u64 = t.phase_count;
-    match count <= TIMINGS_MAX_PHASES {
-        true -> scan(t, label, l_off, l_len, count, 0u64),
+    match limit <= TIMINGS_MAX_PHASES && limit <= t.phase_count {
+        true -> scan(t, label, l_off, l_len, limit, 0u64),
         _ -> TIMINGS_MAX_PHASES
     }
 
@@ -284,6 +296,15 @@ machine find_phase_by_slice(
             _ -> TIMINGS_MAX_PHASES
         }
     }
+}
+
+machine find_phase_by_slice(
+    t: @CompileTimings,
+    label: @[u8],
+    l_off: u64,
+    l_len: u64
+) -> u64 {
+    find_phase_by_slice_prefix(t, label, l_off, l_len, t.phase_count)
 }
 
 machine merge_phase_input(
@@ -396,6 +417,7 @@ machine update_existing_phase(
 
 machine insert_new_phase(
     t: @mutable CompileTimings,
+    stage_id: u16,
     phase_off: u32,
     phase_len: u32,
     microseconds: u64,
@@ -415,6 +437,7 @@ machine insert_new_phase(
     match phase_index < TIMINGS_MAX_PHASES {
         true -> {
             t.phases[phase_index] = PhaseTiming {
+                stage_id: stage_id,
                 phase_off: phase_off,
                 phase_len: phase_len,
                 microseconds: microseconds,
@@ -501,7 +524,13 @@ public machine timings_add_stage_measurements(
         true -> {
             let existing: u64 = find_phase_by_stage(t, stage_id);
             match existing < TIMINGS_MAX_PHASES {
-                true ->
+                true -> {
+                    match t.phases[existing].stage_id == |ms|::STAGE_NONE {
+                        true -> {
+                            t.phases[existing].stage_id = stage_id;
+                        },
+                        _ -> {}
+                    };
                     update_existing_phase(
                         t,
                         existing,
@@ -517,34 +546,40 @@ public machine timings_add_stage_measurements(
                         out_kind,
                         out_off,
                         out_len
-                    ),
-                _ -> {
-                    let start: u64 = t.label_len;
-                    let end: u64 = |ms|::stage_write_label(stage_id, @mutable t.label_pool[..], start);
-                    match start <= TIMINGS_LABEL_POOL_CAP && end <= TIMINGS_LABEL_POOL_CAP && end > start {
+                    )
+                },
+                _ ->
+                    match t.phase_count < TIMINGS_MAX_PHASES {
                         true -> {
-                            t.label_len = end;
-                            _ = insert_new_phase(
-                                t,
-                                start as u32,
-                                (end - start) as u32,
-                                microseconds,
-                                measurements,
-                                has_input,
-                                in_units,
-                                in_kind,
-                                in_off,
-                                in_len,
-                                has_output,
-                                out_units,
-                                out_kind,
-                                out_off,
-                                out_len
-                            );
+                            let start: u64 = t.label_len;
+                            let end: u64 = |ms|::stage_write_label(stage_id, @mutable t.label_pool[..], start);
+                            match start <= TIMINGS_LABEL_POOL_CAP && end <= TIMINGS_LABEL_POOL_CAP && end > start {
+                                true -> {
+                                    t.label_len = end;
+                                    _ = insert_new_phase(
+                                        t,
+                                        stage_id,
+                                        start as u32,
+                                        (end - start) as u32,
+                                        microseconds,
+                                        measurements,
+                                        has_input,
+                                        in_units,
+                                        in_kind,
+                                        in_off,
+                                        in_len,
+                                        has_output,
+                                        out_units,
+                                        out_kind,
+                                        out_off,
+                                        out_len
+                                    );
+                                },
+                                _ -> {}
+                            }
                         },
                         _ -> {}
                     }
-                }
             }
         },
         _ -> {}
@@ -590,31 +625,36 @@ public machine timings_add_phase_slice(
                         out_off,
                         out_len
                     ),
-                _ -> {
-                    let off: u64 = copy_into_label_pool(t, label, l_off, l_len);
-                    match off <= TIMINGS_LABEL_POOL_CAP && l_len <= TIMINGS_LABEL_POOL_CAP {
+                _ ->
+                    match t.phase_count < TIMINGS_MAX_PHASES {
                         true -> {
-                            _ = insert_new_phase(
-                                t,
-                                off as u32,
-                                l_len as u32,
-                                microseconds,
-                                measurements,
-                                has_input,
-                                in_units,
-                                in_kind,
-                                in_off,
-                                in_len,
-                                has_output,
-                                out_units,
-                                out_kind,
-                                out_off,
-                                out_len
-                            );
+                            let off: u64 = copy_into_label_pool(t, label, l_off, l_len);
+                            match off <= TIMINGS_LABEL_POOL_CAP && l_len <= TIMINGS_LABEL_POOL_CAP {
+                                true -> {
+                                    _ = insert_new_phase(
+                                        t,
+                                        |ms|::STAGE_NONE,
+                                        off as u32,
+                                        l_len as u32,
+                                        microseconds,
+                                        measurements,
+                                        has_input,
+                                        in_units,
+                                        in_kind,
+                                        in_off,
+                                        in_len,
+                                        has_output,
+                                        out_units,
+                                        out_kind,
+                                        out_off,
+                                        out_len
+                                    );
+                                },
+                                _ -> {}
+                            }
                         },
                         _ -> {}
                     }
-                }
             }
         },
         _ -> {}
@@ -625,42 +665,97 @@ public machine timings_extend(
     dst: @mutable CompileTimings,
     shared: @CompileTimings
 ) {
-    match dst.enabled && shared.phase_count <= TIMINGS_MAX_PHASES {
-        true -> extend_loop(dst, shared, shared.phase_count, 0u64),
+    let initial_count: u64 = dst.phase_count;
+    let shared_count: u64 = shared.phase_count;
+    match dst.enabled && shared_count > 0u64 && shared_count <= TIMINGS_MAX_PHASES && initial_count <= TIMINGS_MAX_PHASES {
+        true -> extend_loop(dst, shared, initial_count, shared_count, 0u64),
         _ -> {}
     }
 
     machine extend_loop(
         dst: @mutable CompileTimings,
         shared: @CompileTimings,
+        initial_count: u64,
         count: u64,
         phase_index: u64
     )
-        requires count <= TIMINGS_MAX_PHASES && phase_index <= count
+        requires initial_count <= TIMINGS_MAX_PHASES && count <= TIMINGS_MAX_PHASES && phase_index <= count
         terminates by count - phase_index
     {
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = shared.phases[phase_index];
-                timings_add_phase_slice(
-                    dst,
-                    @shared.label_pool[..],
-                    p.phase_off as u64,
-                    p.phase_len as u64,
-                    p.microseconds,
-                    p.measurements,
-                    p.has_input,
-                    p.input_units,
-                    @shared.kind_pool[..],
-                    p.input_kind_off as u64,
-                    p.input_kind_len as u64,
-                    p.has_output,
-                    p.output_units,
-                    @shared.kind_pool[..],
-                    p.output_kind_off as u64,
-                    p.output_kind_len as u64
-                );
-                extend_loop(dst, shared, count, phase_index + 1u64)
+                match p.measurements > 0u64 {
+                    true -> {
+                        let existing: u64 = match initial_count == 0u64 {
+                            true -> TIMINGS_MAX_PHASES,
+                            _ ->
+                                match p.stage_id != |ms|::STAGE_NONE {
+                                    true -> find_phase_by_stage_prefix(dst, p.stage_id, initial_count),
+                                    _ -> find_phase_by_slice_prefix(dst, @shared.label_pool[..], p.phase_off as u64, p.phase_len as u64, initial_count)
+                                }
+                        };
+                        match existing < TIMINGS_MAX_PHASES {
+                            true -> {
+                                match p.stage_id != |ms|::STAGE_NONE && dst.phases[existing].stage_id == |ms|::STAGE_NONE {
+                                    true -> {
+                                        dst.phases[existing].stage_id = p.stage_id;
+                                    },
+                                    _ -> {}
+                                };
+                                update_existing_phase(
+                                    dst,
+                                    existing,
+                                    p.microseconds,
+                                    p.measurements,
+                                    p.has_input,
+                                    p.input_units,
+                                    @shared.kind_pool[..],
+                                    p.input_kind_off as u64,
+                                    p.input_kind_len as u64,
+                                    p.has_output,
+                                    p.output_units,
+                                    @shared.kind_pool[..],
+                                    p.output_kind_off as u64,
+                                    p.output_kind_len as u64
+                                );
+                            },
+                            _ ->
+                                match dst.phase_count < TIMINGS_MAX_PHASES {
+                                    true -> {
+                                        let label_len: u64 = p.phase_len as u64;
+                                        let off: u64 = copy_into_label_pool(dst, @shared.label_pool[..], p.phase_off as u64, label_len);
+                                        match off <= TIMINGS_LABEL_POOL_CAP && label_len <= TIMINGS_LABEL_POOL_CAP {
+                                            true -> {
+                                                _ = insert_new_phase(
+                                                    dst,
+                                                    p.stage_id,
+                                                    off as u32,
+                                                    p.phase_len,
+                                                    p.microseconds,
+                                                    p.measurements,
+                                                    p.has_input,
+                                                    p.input_units,
+                                                    @shared.kind_pool[..],
+                                                    p.input_kind_off as u64,
+                                                    p.input_kind_len as u64,
+                                                    p.has_output,
+                                                    p.output_units,
+                                                    @shared.kind_pool[..],
+                                                    p.output_kind_off as u64,
+                                                    p.output_kind_len as u64
+                                                );
+                                            },
+                                            _ -> {}
+                                        }
+                                    },
+                                    _ -> {}
+                                }
+                        };
+                    },
+                    _ -> {}
+                };
+                extend_loop(dst, shared, initial_count, count, phase_index + 1u64)
             },
             _ -> {}
         }
