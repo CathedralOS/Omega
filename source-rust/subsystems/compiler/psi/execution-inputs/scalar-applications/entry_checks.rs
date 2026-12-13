@@ -178,47 +178,19 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
     }
 
     pub fn applications(&self) -> Result<Vec<ScalarApplicationId>, String> {
-        const DENSE_LIMIT: usize = 65_536;
-        let mut applications = Vec::new();
-        let mut dense_seen: Vec<bool> = Vec::new();
-        let mut sparse_seen: Vec<ScalarApplicationId> = Vec::new();
+        let mut unique = super::conditions::UniqueScalarApplications::default();
         for &row in &self.rows {
             self.visit(row, |observation| {
                 if !self.local(observation)
                     && let ScalarRangeObservation::Application(application)
                     | ScalarRangeObservation::EntryResult { application, .. } = observation
                 {
-                    let inserted = if applications.len() < 16
-                        && dense_seen.is_empty()
-                        && sparse_seen.is_empty()
-                    {
-                        !applications.contains(application)
-                    } else {
-                        if dense_seen.is_empty() && sparse_seen.is_empty() {
-                            for &existing in &applications {
-                                super::conditions::mark_seen_application(
-                                    existing,
-                                    DENSE_LIMIT,
-                                    &mut dense_seen,
-                                    &mut sparse_seen,
-                                );
-                            }
-                        }
-                        super::conditions::mark_seen_application(
-                            *application,
-                            DENSE_LIMIT,
-                            &mut dense_seen,
-                            &mut sparse_seen,
-                        )
-                    };
-                    if inserted {
-                        applications.push(*application);
-                    }
+                    unique.push(*application);
                 }
                 Ok(())
             })?;
         }
-        Ok(applications)
+        Ok(unique.into_vec())
     }
 
     pub fn dependency_reason(
