@@ -8,11 +8,11 @@ use {omega_record_storage}/reader.omg as rr;
 use {omega_record_storage}/writer.omg as rw;
 use machine_provenance.omg as mp;
 
-public const PUB_MAX_OWNERS: u64 = 32u64;
-public const PUB_MAX_LOCATIONS: u64 = 32u64;
-public const PUB_MAX_EXPORTS: u64 = 16u64;
-public const PUB_MAX_RELOCS: u64 = 64u64;
-public const PUB_MAX_BYTES: u64 = 4096u64;
+public const PUB_MAX_OWNERS: u64 = 256u64;
+public const PUB_MAX_LOCATIONS: u64 = 256u64;
+public const PUB_MAX_EXPORTS: u64 = 64u64;
+public const PUB_MAX_RELOCS: u64 = 256u64;
+public const PUB_MAX_BYTES: u64 = 16384u64;
 
 public const CUSTODY_PACKAGE: u8 = 0u8;
 public const CUSTODY_TOOLCHAIN: u8 = 1u8;
@@ -63,19 +63,19 @@ public data PublishedEntryMetadata {
     provenance: |mp|::TerminalMachineProvenance;
     has_bound_applications: bool;
     entry_custody_count: u64;
-    entry_custody: [DeclarationOwnerRow; 32];
+    entry_custody: [DeclarationOwnerRow; 256];
     calling_custody_ok: bool;
     calling_custody_err: |mp|::TextSpan;
     calling_custody_count: u64;
-    calling_custody: [DeclarationOwnerRow; 32];
+    calling_custody: [DeclarationOwnerRow; 256];
     calling_location_count: u64;
-    calling_locations: [CallingLocationRow; 32];
+    calling_locations: [CallingLocationRow; 256];
     exported_data_count: u64;
-    exported_data: [ExportedDataObject; 16];
+    exported_data: [ExportedDataObject; 64];
     reloc_count: u64;
-    relocs: [ExportedDataRelocation; 64];
+    relocs: [ExportedDataRelocation; 256];
     pool_len: u64;
-    pool: [u8; 4096];
+    pool: [u8; 16384];
 }
 
 public data CustodyLookup [copy] {
@@ -256,7 +256,7 @@ public machine pub_push_export(
 }
 
 machine cmp_pool_spans(
-    pool: @[u8; 4096],
+    pool: @[u8; 16384],
     a: |mp|::TextSpan,
     b: |mp|::TextSpan
 ) -> i8 {
@@ -270,7 +270,7 @@ machine cmp_pool_spans(
     }
 
     machine cmp_loop(
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         sa: u64,
         la: u64,
         sb: u64,
@@ -307,7 +307,7 @@ machine cmp_pool_spans(
 }
 
 machine cmp_export_key(
-    pool: @[u8; 4096],
+    pool: @[u8; 16384],
     a: ExportedDataObject,
     b: ExportedDataObject
 ) -> i8 {
@@ -594,7 +594,7 @@ public machine pub_canonicalize(
 }
 
 machine find_owner_row(
-    rows: @[DeclarationOwnerRow; 32],
+    rows: @[DeclarationOwnerRow; 256],
     count: u64,
     declaration: u32
 ) -> CustodyLookup
@@ -693,7 +693,7 @@ machine find_owner_row(
     }
 
     machine lb(
-        rows: @[DeclarationOwnerRow; 32],
+        rows: @[DeclarationOwnerRow; 256],
         declaration: u32,
         low_index: u64,
         remaining_span: u64
@@ -713,7 +713,10 @@ machine find_owner_row(
                             true -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                lb(rows, declaration, next_low, next_span)
+                                match next_low <= PUB_MAX_OWNERS && next_span <= PUB_MAX_OWNERS - next_low {
+                                    true -> lb(rows, declaration, next_low, next_span),
+                                    _ -> low_index
+                                }
                             },
                             _ -> lb(rows, declaration, low_index, half_span)
                         }
@@ -849,7 +852,10 @@ public machine pub_calling_relationship_location(
                             true -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                lb(m, declaration, next_low, next_span)
+                                match next_low <= PUB_MAX_LOCATIONS && next_span <= PUB_MAX_LOCATIONS - next_low {
+                                    true -> lb(m, declaration, next_low, next_span),
+                                    _ -> low_index
+                                }
                             },
                             _ -> lb(m, declaration, low_index, half_span)
                         }
@@ -889,7 +895,7 @@ public machine pub_validate_declarations(
     }
 
     machine owners_match_slice(
-        rows: @[DeclarationOwnerRow; 32],
+        rows: @[DeclarationOwnerRow; 256],
         expected: @[u32],
         row_index: u64
     ) -> bool
@@ -1004,7 +1010,7 @@ public machine pub_validate_declarations(
     }
 
     machine eight_zero_bytes(
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         base: u64,
         byte_index: u64
     ) -> bool
@@ -1150,7 +1156,7 @@ machine write_declarations(
     }
 
     machine write_pool_str(
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         ts: |mp|::TextSpan,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
@@ -1164,7 +1170,7 @@ machine write_declarations(
     }
 
     machine write_pool_bytes(
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         ts: |mp|::TextSpan,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
@@ -1212,9 +1218,9 @@ machine write_declarations(
     }
 
     machine write_owner_vec(
-        rows: @[DeclarationOwnerRow; 32],
+        rows: @[DeclarationOwnerRow; 256],
         count: u64,
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> |rlim|::RecordStatus {
@@ -1231,9 +1237,9 @@ machine write_declarations(
     }
 
     machine write_rows(
-        rows: @[DeclarationOwnerRow; 32],
+        rows: @[DeclarationOwnerRow; 256],
         count: u64,
-        pool: @[u8; 4096],
+        pool: @[u8; 16384],
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8],
         row_index: u64
