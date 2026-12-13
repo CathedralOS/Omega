@@ -1364,7 +1364,7 @@ public data PsiHostRunResult [copy] {
     entry_ram_slot: u64;
     outcome: u8; // PSI_OUTCOME_RETURNED / PAUSED / FAULTED
     host_err: u8; // CHK_HOST_OK (0) or CHK_HOST_* / CHK_MEM_*
-    exited_via_host: bool;
+    process_exit: bool;
 }
 
 public data PsiBatchTsv {
@@ -2689,7 +2689,7 @@ public machine psi_run_module_with_host(
                 host_calls: 0,
                 host_err: ram_rc,
                 entry_ram_slot: 0,
-                exited_via_host: false
+                process_exit: false
             },
         _ -> boot_and_run(m, cfg, ram_slot, st, mem, env)
     }
@@ -2713,7 +2713,7 @@ public machine psi_run_module_with_host(
                     host_calls: 0,
                     host_err: CHK_HOST_OK,
                     entry_ram_slot: ram_slot,
-                    exited_via_host: false
+                    process_exit: false
                 }
         }
     }
@@ -2755,7 +2755,7 @@ public machine psi_resume_native_provider_with_host(
                 host_calls: previous.host_calls,
                 host_err: status,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
@@ -2812,7 +2812,7 @@ public machine psi_resume_after_line(
                 host_calls: previous.host_calls,
                 host_err: CHK_HOST_DENIED,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
@@ -2852,7 +2852,7 @@ public machine psi_resume_after_byte(
                 host_calls: previous.host_calls,
                 host_err: CHK_HOST_DENIED,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
@@ -2883,7 +2883,7 @@ public machine psi_resume_after_output(
                 host_calls: previous.host_calls,
                 host_err: CHK_HOST_DENIED,
                 entry_ram_slot: previous.entry_ram_slot,
-                exited_via_host: false
+                process_exit: false
             }
     }
 }
@@ -2913,7 +2913,7 @@ machine run_host_steps(
                         host_calls: host_calls,
                         host_err: CHK_HOST_OK,
                         entry_ram_slot: ram_slot,
-                        exited_via_host: false
+                        process_exit: false
                     },
                 _ -> run_host_steps(m, ram_slot, host_calls, remaining_steps - 1, st, mem, env)
             }
@@ -2949,7 +2949,7 @@ machine run_host_steps(
                         host_calls: next_hc,
                         host_err: rc,
                         entry_ram_slot: ram_slot,
-                        exited_via_host: false
+                        process_exit: false
                     },
                 exited ->
                     PsiHostRunResult {
@@ -2959,7 +2959,7 @@ machine run_host_steps(
                         host_calls: next_hc,
                         host_err: CHK_HOST_OK,
                         entry_ram_slot: ram_slot,
-                        exited_via_host: true
+                        process_exit: true
                     },
                 _ -> {
                     match s.frame < |pw_cod|::PSI_MAX_FRAMES && s.oidx < |pw_cod|::PSI_MAX_OPS {
@@ -2994,7 +2994,7 @@ machine run_host_steps(
                                 host_calls: next_hc,
                                 host_err: CHK_HOST_OK,
                                 entry_ram_slot: ram_slot,
-                                exited_via_host: false
+                                process_exit: false
                             },
                         _ -> run_host_steps(m, ram_slot, next_hc, remaining_steps - 1, st, mem, env)
                     }
@@ -3009,7 +3009,7 @@ machine run_host_steps(
                 host_calls: host_calls,
                 host_err: CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE,
                 entry_ram_slot: ram_slot,
-                exited_via_host: false
+                process_exit: false
             },
         _ ->
             PsiHostRunResult {
@@ -3019,7 +3019,7 @@ machine run_host_steps(
                 host_calls: host_calls,
                 host_err: CHK_HOST_OK,
                 entry_ram_slot: ram_slot,
-                exited_via_host: false
+                process_exit: s.process_exit
             }
     }
 }

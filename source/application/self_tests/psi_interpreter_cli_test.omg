@@ -30,6 +30,8 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use cli/command_spec.omg as cspec;
+use cli/single_run_outputs.omg as outputs;
+use cli/standalone_core.omg as core_cli;
 use app_test_fixtures.omg as fix;
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
@@ -1124,4 +1126,54 @@ machine m27_g10_pipeline_debug_cli(
     terminates?
 {
     |fix|::require_true(test_pipeline_debug_cli(argv));
+}
+
+machine single_run_termination()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable res: |phost|::PsiHostRunResult = |phost|::PsiHostRunResult {
+        exit_code: 0,
+        host_calls: 0,
+        steps_used: 1,
+        entry_ram_slot: 0,
+        outcome: |pw_cod|::PSI_OUTCOME_RETURNED,
+        host_err: 0,
+        process_exit: false
+    };
+    expect(res, false, true, "psi\treturn\n");
+    res.process_exit = true;
+    expect(res, false, true, "psi\texit\t0\n");
+    res.exit_code = 2147483647;
+    expect(res, false, true, "psi\texit\t2147483647\n");
+    res.exit_code = 2147483648;
+    expect(res, false, true, "psi\texit\t-2147483648\n");
+    res.exit_code = 18446744073709551615u64;
+    expect(res, false, true, "psi\texit\t-1\n");
+    res.process_exit = false;
+    res.outcome = |pw_cod|::PSI_OUTCOME_FAULTED;
+    expect(res, true, true, "psi\tcrash\tTrap\n");
+    res.host_err = |phost|::CHK_HOST_LIMIT;
+    expect(res, true, false, "psi\tfailed\thost service rejected or failed\n");
+    res.host_err = 0;
+    res.outcome = |pw_cod|::PSI_OUTCOME_PAUSED;
+    expect(res, false, false, "psi\tincomplete\tpsi work budget exhausted\n");
+    mutable short: [u8; 4];
+    let missing: |outputs|::Termination = |outputs|::termination(res, false, @mutable short[..]);
+    |fix|::require_true(!missing.complete && missing.len == 0);
+
+    machine expect(
+        value: |phost|::PsiHostRunResult,
+        trap: bool,
+        complete: bool,
+        expected: @[u8]
+    )
+        crashes? Trap
+        terminates?
+    {
+        mutable line: [u8; 128];
+        let recorded: |outputs|::Termination = |outputs|::termination(value, trap, @mutable line[..]);
+        |fix|::require_true(recorded.complete == complete && |core_cli|::span_eq(@line[..], 0, recorded.len, expected));
+    }
 }

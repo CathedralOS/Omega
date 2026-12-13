@@ -227,8 +227,8 @@ machine process_exit_preserves_prior_output(
     require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, module));
     require_true(module.op_imm[2] == (|psi|::IO_CONSOLE_WRITE | 65536u64));
     require_true(module.op_native_provider_import[2] == 0 && module.op_build_request[2] == 0 && module.op_source_boundary[2] == 0);
-    require_true(run_host_io_check(module, state, |phost|::HOST_CAP_STDOUT, 65));
-    require_true(run_host_io_check(module, state, 0, 65));
+    require_true(run_host_io_check(module, state, |phost|::HOST_CAP_STDOUT, 65, true));
+    require_true(run_host_io_check(module, state, 0, 65, true));
 
     // Only the matching exit can cut off an I/O continuation.
     |pw_cod|::reset_psi_module(module);
@@ -700,7 +700,8 @@ machine run_host_io_check(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,
     cap_mask: u64,
-    expect_byte: u8
+    expect_byte: u8,
+    expect_exit: bool
 ) -> bool {
     mutable mem: |pmem|::PsiMemArena;
     mutable env: |phost|::PsiHostEnv;
@@ -718,8 +719,9 @@ machine run_host_io_check(
             let ready: bool = suspended.outcome == |pw_cod|::PSI_OUTCOME_PAUSED && |phost|::output_pending(@env) && env.stdout_len == 1 && env.stdout_buf[0] == expect_byte;
             let resumed: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, suspended, st, @mutable mem, @mutable env);
             let replay: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, suspended, st, @mutable mem, @mutable env);
-            captured && ready && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && resumed.outcome == res.outcome && resumed.steps_used == res.steps_used
-                && resumed.host_calls == res.host_calls && !|phost|::output_pending(@env) && replay.host_err == |phost|::CHK_HOST_DENIED
+            captured && ready && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && res.process_exit == expect_exit && resumed.process_exit == expect_exit
+                && resumed.outcome == res.outcome && resumed.steps_used == res.steps_used && resumed.host_calls == res.host_calls && !|phost|::output_pending(@env)
+                && replay.host_err == |phost|::CHK_HOST_DENIED
         },
         _ ->
             res.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res.host_err == |phost|::CHK_HOST_DENIED && suspended.outcome == res.outcome && suspended.host_err == res.host_err
@@ -1024,8 +1026,8 @@ machine g1_io_call_and_checked_asm(
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ti, term_inst: ti }, 0);
     m.entry_machine_id = 1;
     let ok_app: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
-    let pos_host: bool = ok_app && run_host_io_check(m, st, |phost|::HOST_CAP_STDOUT, 65);
-    let neg_cap: bool = ok_app && run_host_io_check(m, st, 0, 65);
+    let pos_host: bool = ok_app && run_host_io_check(m, st, |phost|::HOST_CAP_STDOUT, 65, false);
+    let neg_cap: bool = ok_app && run_host_io_check(m, st, 0, 65, false);
 
     // Negative twin: out-of-catalog OP_ASM_INST (arg0 == 0) must be refused.
     reset_clean(prog, ir, cs, m, 2, |psi|::TY_U64);

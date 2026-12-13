@@ -138,8 +138,7 @@ machine begin_staged(
                     _ -> copy_prefix(stage, path, split, i + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_label(
@@ -158,8 +157,7 @@ machine begin_staged(
                     _ -> copy_label(stage, split, i + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine write_digits(
@@ -179,8 +177,7 @@ machine begin_staged(
                     _ -> write_digits(stage, split, i - 1, number >> 4)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine is_already_exists(
@@ -207,7 +204,7 @@ machine begin_staged(
     {
         write_digits(stage, split, 16, attempt);
         let name_end: u64 = split + 30;
-        let opened: |fs|::OpenResult = blocks? create_candidate(@stage.name[0..name_end]);
+        let opened: |fs|::OpenResult = blocks? create_new(@stage.name[0..name_end]);
         let retry: bool = is_already_exists(@opened) && attempt < 18446744073709551615u64;
         transition opened {
             |fs|::OpenResult::Ok { file } -> {
@@ -220,27 +217,6 @@ machine begin_staged(
                     _ -> false
                 }
         }
-    }
-    machine create_candidate(
-        temp: @[u8]
-    ) -> |fs|::OpenResult
-        blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
-        let invalid: |fs|::OpenResult = |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput };
-        transition |bytes|::no_nul(temp) {
-            true -> blocks? create_checked(temp),
-            _ -> invalid
-        }
-    }
-    machine create_checked(
-        temp: @[u8]
-    ) -> |fs|::OpenResult
-        requires |bytes|::no_nul(temp)
-        blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
-        blocks? |fs|::Filesystem::create_new(temp as + |paths|::Path)
     }
 }
 
@@ -258,6 +234,30 @@ machine fallback_create(
             true
         },
         _ -> false
+    }
+}
+
+// Validate the exact slice before adding the filesystem path qualification.
+public machine create_new(
+    path: @[u8]
+) -> |fs|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    let invalid: |fs|::OpenResult = |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput };
+    transition |bytes|::no_nul(path) {
+        true -> blocks? create_checked(path),
+        _ -> invalid
+    }
+
+    machine create_checked(
+        path: @[u8]
+    ) -> |fs|::OpenResult
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        blocks? |fs|::Filesystem::create_new(path as + |paths|::Path)
     }
 }
 
@@ -415,8 +415,7 @@ public machine write_bytes(
     {
         transition i < chunk {
             true -> copy_one(dst, src, off, chunk, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine copy_one(

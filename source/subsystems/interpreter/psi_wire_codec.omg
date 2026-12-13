@@ -3420,6 +3420,7 @@ public const PSI_STEP_BUILD_REQUEST: u8 = 11;
 public const PSI_STEP_NATIVE_PROVIDER: u8 = 12;
 
 public data PsiHostStep [copy] {
+    process_exit: bool; // Explicit process completion, including exit zero.
     status: u8; // 0=continue, 1..5=PSI_OUTCOME_*, 10=host call, 11=Build request
     exit_code: u64;
     frame: u64;

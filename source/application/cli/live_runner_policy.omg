@@ -32,6 +32,7 @@ use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 use cli/build_checks.omg as bchk;
 use cli/executable_output.omg;
+use cli/single_run_outputs.omg as outputs;
 use cli/stream_code.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/diagnostics.omg as diag;
@@ -1650,24 +1651,25 @@ public machine os_exec_psi_module_with_host(
     terminates?
 {
     let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
-    let is_batch: bool = plan.batch_inputs_len > 0 || plan.batch_outputs_len > 0;
+    let is_batch: bool = plan.batch_inputs_len > 0;
     transition {
         pm.has_native_provider_calls && (is_batch || (plan.target != |cli|::TGT_NONE && plan.target != |cli|::TGT_LINUX_X86_64) || !|native_provider|::can_run_native_calls(pm)) -> {
             |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter for this calling shape");
             1
         },
         is_batch -> blocks? run_batch_leaf(path, av, plan, cfg, pm),
-        _ -> blocks? run_single_leaf(path, plan, cfg, pm)
+        _ -> blocks? run_single_leaf(path, av, plan, cfg, pm)
     }
 
     machine run_single_leaf(
         path: @[u8],
+        av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
         pm: @|pw_cod|::PsiModule
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -1676,7 +1678,7 @@ public machine os_exec_psi_module_with_host(
         mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
         |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
-        env.stream_output = true;
+        env.stream_output = plan.batch_outputs_len == 0;
         env.stream_input = true;
         let started: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
         let res: |phost|::PsiHostRunResult = blocks? |native_provider|::resume_host_calls(pm, started, @mutable exec_st, @mutable mem, @mutable env);
@@ -1696,34 +1698,63 @@ public machine os_exec_psi_module_with_host(
             },
             _ -> {}
         };
-        transition res.outcome {
-            |psi_wire|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
-            |psi_wire|::PSI_OUTCOME_UNAVAILABLE -> {
-                |stderr_svc|::ErrorConsole::write_line("Psi: UNAVAILABLE (UnsupportedCapability(NativeCodeLayout))");
-                200
-            },
-            2 -> {
-                |lr_hlp|::report_err_simple("run", path, "psi work budget exhausted");
-                1
-            },
-            _ -> {
-                let is_trap: bool = res.host_err == 0 && is_psi_trap(pm, @exec_st);
-                transition {
-                    res.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
-                        |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter");
-                        1
-                    },
-                    res.host_err != 0 -> {
-                        |lr_hlp|::report_err_simple("run", path, "psi host service call rejected or failed");
-                        1
-                    },
-                    is_trap -> {
-                        |stderr_svc|::ErrorConsole::write_line("Psi crash: Trap");
-                        203
-                    },
+        let trap: bool = res.outcome == |psi_wire|::PSI_OUTCOME_FAULTED && res.host_err == 0 && is_psi_trap(pm, @exec_st);
+        let start: u64 = plan.batch_outputs_start as u64;
+        let size: u64 = plan.batch_outputs_len as u64;
+        transition {
+            size > 0 && start <= 2048 && size <= 2048 - start -> {
+                let dir: @[u8] = @av.buf[start..start + size];
+                match blocks? |outputs|::write(dir, res, trap, @env) {
+                    |outputs|::Publication::Recorded { complete } ->
+                        match complete {
+                            true -> 0,
+                            _ -> 1
+                        },
                     _ -> {
-                        |lr_hlp|::report_err_simple("run", path, "psi interpreter faulted");
+                        |lr_hlp|::report_err_simple("run --outputs", dir, "cannot create a new output directory or record the execution");
                         1
+                    }
+                }
+            },
+            size > 0 -> 1,
+            _ -> report_single(path, res, trap)
+        }
+        machine report_single(
+            path: @[u8],
+            res: |phost|::PsiHostRunResult,
+            trap: bool
+        ) -> i32
+            reaches |process_authority|::StandardError
+            terminates?
+        {
+            transition res.outcome {
+                |psi_wire|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
+                |psi_wire|::PSI_OUTCOME_UNAVAILABLE -> {
+                    |stderr_svc|::ErrorConsole::write_line("Psi: UNAVAILABLE (UnsupportedCapability(NativeCodeLayout))");
+                    200
+                },
+                2 -> {
+                    |lr_hlp|::report_err_simple("run", path, "psi work budget exhausted");
+                    1
+                },
+                _ -> {
+                    transition {
+                        res.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
+                            |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter");
+                            1
+                        },
+                        res.host_err != 0 -> {
+                            |lr_hlp|::report_err_simple("run", path, "psi host service call rejected or failed");
+                            1
+                        },
+                        trap -> {
+                            |stderr_svc|::ErrorConsole::write_line("Psi crash: Trap");
+                            203
+                        },
+                        _ -> {
+                            |lr_hlp|::report_err_simple("run", path, "psi interpreter faulted");
+                            1
+                        }
                     }
                 }
             }
