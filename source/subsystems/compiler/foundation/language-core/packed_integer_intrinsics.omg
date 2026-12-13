@@ -1,0 +1,2188 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/packed_integer.rs`.
+// Checked packed-integer SIMD instruction catalog (312 primitives) with 2-level O(1) dispatch.
+
+use language-core/bundled_files.omg;
+use language-core/sealed_intrinsics.omg;
+
+public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = 312u64;
+
+// Ordinals in exact `PackedIntegerPrimitive::ALL` order (0..=311).
+public const PACKED_WRAPPING_ADD_I16X8: u16 = 0u16;
+public const PACKED_WRAPPING_SUB_I16X8: u16 = 1u16;
+public const PACKED_UNPACK_LOW_WORDS: u16 = 2u16;
+public const PACKED_UNPACK_HIGH_WORDS: u16 = 3u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS: u16 = 4u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS: u16 = 5u16;
+public const PACKED_UNPACK_LOW_QUADWORDS: u16 = 6u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS: u16 = 7u16;
+public const PACKED_SHIFT_RIGHT_I16X8: u16 = 8u16;
+public const PACKED_WIDEN_U8X8_TO_I16X8: u16 = 9u16;
+public const PACKED_NARROW_I16X8_TO_U8X8_SATURATING: u16 = 10u16;
+public const PACKED_WIDEN_U8X4_TO_I16X8: u16 = 11u16;
+public const PACKED_NARROW_I16X8_TO_U8X4_SATURATING: u16 = 12u16;
+public const PACKED_LOAD_I16X4_ZERO_EXTEND: u16 = 13u16;
+public const PACKED_WRAPPING_ADD_U8X16: u16 = 14u16;
+public const PACKED_MIN_I16X8: u16 = 15u16;
+public const PACKED_CMP_GT_I16X8: u16 = 16u16;
+public const PACKED_BIT_AND_I16X8: u16 = 17u16;
+public const PACKED_BIT_AND_NOT_I16X8: u16 = 18u16;
+public const PACKED_ABS_I16X8: u16 = 19u16;
+public const PACKED_WRAPPING_ADD_U32X4: u16 = 20u16;
+public const PACKED_UDOT_U8X16_TO_U32X4: u16 = 21u16;
+public const PACKED_BIT_XOR_U64X2: u16 = 22u16;
+public const PACKED_CLMUL_STEP_U64X2: u16 = 23u16;
+public const PACKED_ADD_F32X4: u16 = 24u16;
+public const PACKED_SUB_F32X4: u16 = 25u16;
+public const PACKED_MUL_F32X4: u16 = 26u16;
+public const PACKED_FMA_F32X4: u16 = 27u16;
+public const PACKED_ABS_DIFF_I16X8: u16 = 28u16;
+public const PACKED_WRAPPING_MUL_I16X8: u16 = 29u16;
+public const PACKED_SHUFFLE_BYTES_U8X16: u16 = 30u16;
+public const PACKED_BIT_OR_U8X16: u16 = 31u16;
+public const PACKED_WRAPPING_ADD_I32X4: u16 = 32u16;
+public const PACKED_WRAPPING_MUL_I32X4: u16 = 33u16;
+public const PACKED_SHIFT_RIGHT_I32X4: u16 = 34u16;
+public const PACKED_WIDEN_I16X4_TO_I32X4: u16 = 35u16;
+public const PACKED_NARROW_I32X4_TO_I16X4_SATURATING: u16 = 36u16;
+public const PACKED_WRAPPING_SUB_I32X4: u16 = 37u16;
+public const PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING: u16 = 38u16;
+public const PACKED_DEINTERLEAVE3_U8X16: u16 = 39u16;
+public const PACKED_INTERLEAVE3_U8X16: u16 = 40u16;
+public const PACKED_CONCAT_U8X8: u16 = 41u16;
+public const PACKED_DEINTERLEAVE4_U8X16: u16 = 42u16;
+public const PACKED_INTERLEAVE4_U8X16: u16 = 43u16;
+public const PACKED_INTERLEAVE4_U8X8: u16 = 44u16;
+public const PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING: u16 = 45u16;
+public const PACKED_WIDEN_DUP_U8X4_TO_I16X8: u16 = 46u16;
+public const PACKED_ROUNDING_SHIFT_RIGHT_I32X4: u16 = 47u16;
+public const PACKED_WIDEN_LOW_I16X8_TO_I32X4: u16 = 48u16;
+public const PACKED_WIDEN_HIGH_I16X8_TO_I32X4: u16 = 49u16;
+public const PACKED_CMP_EQ_U8X16: u16 = 50u16;
+public const PACKED_CMP_GT_I8X16: u16 = 51u16;
+public const PACKED_BIT_AND_U8X16: u16 = 52u16;
+public const PACKED_MOVEMASK_U8X16: u16 = 53u16;
+public const PACKED_MOVEMASK_U32X4: u16 = 54u16;
+public const PACKED_MOVEMASK_U64X2: u16 = 55u16;
+public const PACKED_SHIFT_LEFT_U32X4: u16 = 56u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_U32X4: u16 = 57u16;
+public const PACKED_BIT_AND_U32X4: u16 = 58u16;
+public const PACKED_BIT_AND_NOT_U32X4: u16 = 59u16;
+public const PACKED_BIT_XOR_U32X4: u16 = 60u16;
+public const PACKED_BIT_OR_U32X4: u16 = 61u16;
+public const PACKED_LOAD_LE_U32X4: u16 = 62u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS_U32X4: u16 = 63u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS_U32X4: u16 = 64u16;
+public const PACKED_UNPACK_LOW_QUADWORDS_U32X4: u16 = 65u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS_U32X4: u16 = 66u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS_I32X4: u16 = 67u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS_I32X4: u16 = 68u16;
+public const PACKED_UNPACK_LOW_QUADWORDS_I32X4: u16 = 69u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS_I32X4: u16 = 70u16;
+public const PACKED_ADD_F32X8: u16 = 71u16;
+public const PACKED_ADD_F32X16: u16 = 72u16;
+public const PACKED_SUB_F32X8: u16 = 73u16;
+public const PACKED_MUL_F32X8: u16 = 74u16;
+public const PACKED_MUL_F32X16: u16 = 75u16;
+public const PACKED_FMA_F32X8: u16 = 76u16;
+public const PACKED_FMA_F32X16: u16 = 77u16;
+public const PACKED_SPLAT_F32X8: u16 = 78u16;
+public const PACKED_HSUM_F32X8: u16 = 79u16;
+public const PACKED_WRAPPING_SUB_U8X16: u16 = 80u16;
+public const PACKED_MIN_U8X16: u16 = 81u16;
+public const PACKED_MAX_U8X16: u16 = 82u16;
+public const PACKED_CMP_EQ_U32X4: u16 = 83u16;
+public const PACKED_CMP_GT_I32X4: u16 = 84u16;
+public const PACKED_DIV_F32X4: u16 = 85u16;
+public const PACKED_ADD_F64X2: u16 = 86u16;
+public const PACKED_SUB_F64X2: u16 = 87u16;
+public const PACKED_MUL_F64X2: u16 = 88u16;
+public const PACKED_DIV_F64X2: u16 = 89u16;
+public const PACKED_MUL_HIGH_I16X8: u16 = 90u16;
+public const PACKED_MUL_HIGH_ROUND_SCALE_I16X8: u16 = 91u16;
+public const PACKED_WRAPPING_ADD_U64X2: u16 = 92u16;
+public const PACKED_WRAPPING_SUB_U64X2: u16 = 93u16;
+public const PACKED_MAX_I16X8: u16 = 94u16;
+public const PACKED_CMP_EQ_I16X8: u16 = 95u16;
+public const PACKED_WRAPPING_SUB_U32X4: u16 = 96u16;
+public const PACKED_SATURATING_ADD_U8X16: u16 = 97u16;
+public const PACKED_SATURATING_SUB_U8X16: u16 = 98u16;
+public const PACKED_SATURATING_ADD_I8X16: u16 = 99u16;
+public const PACKED_SATURATING_SUB_I8X16: u16 = 100u16;
+public const PACKED_SATURATING_ADD_I16X8: u16 = 101u16;
+public const PACKED_SATURATING_SUB_I16X8: u16 = 102u16;
+public const PACKED_SATURATING_ADD_U16X8: u16 = 103u16;
+public const PACKED_SATURATING_SUB_U16X8: u16 = 104u16;
+public const PACKED_MIN_I8X16: u16 = 105u16;
+public const PACKED_MAX_I8X16: u16 = 106u16;
+public const PACKED_MIN_U16X8: u16 = 107u16;
+public const PACKED_MAX_U16X8: u16 = 108u16;
+public const PACKED_MIN_I32X4: u16 = 109u16;
+public const PACKED_MAX_I32X4: u16 = 110u16;
+public const PACKED_MIN_U32X4: u16 = 111u16;
+public const PACKED_MAX_U32X4: u16 = 112u16;
+public const PACKED_AVG_U8X16: u16 = 113u16;
+public const PACKED_AVG_U8X8: u16 = 114u16;
+public const PACKED_AVG_U16X8: u16 = 115u16;
+public const PACKED_MUL_HIGH_U16X8: u16 = 116u16;
+public const PACKED_MUL_ADD_WORDS_TO_I32X4: u16 = 117u16;
+public const PACKED_CMP_EQ_U64X2: u16 = 118u16;
+public const PACKED_CMP_GT_I64X2: u16 = 119u16;
+public const PACKED_SQRT_F32X4: u16 = 120u16;
+public const PACKED_SQRT_F64X2: u16 = 121u16;
+public const PACKED_SHIFT_LEFT_I16X8: u16 = 122u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_I16X8: u16 = 123u16;
+public const PACKED_SHIFT_LEFT_U64X2: u16 = 124u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_U64X2: u16 = 125u16;
+public const PACKED_CMP_EQ_F32X4: u16 = 126u16;
+public const PACKED_CMP_LT_F32X4: u16 = 127u16;
+public const PACKED_CMP_LE_F32X4: u16 = 128u16;
+public const PACKED_CMP_EQ_F64X2: u16 = 129u16;
+public const PACKED_CMP_LT_F64X2: u16 = 130u16;
+public const PACKED_CMP_LE_F64X2: u16 = 131u16;
+public const PACKED_FMA_F64X2: u16 = 132u16;
+public const PACKED_ABS_I8X16: u16 = 133u16;
+public const PACKED_ABS_I32X4: u16 = 134u16;
+public const PACKED_SHIFT_LEFT_BYTES_U8X16: u16 = 135u16;
+public const PACKED_SHIFT_RIGHT_BYTES_U8X16: u16 = 136u16;
+public const PACKED_CONVERT_I32X4_TO_F32X4: u16 = 137u16;
+public const PACKED_CONVERT_F16X4_TO_F32X4: u16 = 138u16;
+public const PACKED_CONVERT_F16X8_TO_F32X8: u16 = 139u16;
+public const PACKED_CONVERT_F32X4_TO_F16X4: u16 = 140u16;
+public const PACKED_CONVERT_F32X8_TO_F16X8: u16 = 141u16;
+public const PACKED_CONVERT_F32X4_TO_I32X4_SATURATING: u16 = 142u16;
+public const PACKED_ALIGN_RIGHT_BYTES_U8X16: u16 = 143u16;
+public const PACKED_SHUFFLE_U32X4: u16 = 144u16;
+public const PACKED_MIN_F32X4: u16 = 145u16;
+public const PACKED_MAX_F32X4: u16 = 146u16;
+public const PACKED_MIN_F64X2: u16 = 147u16;
+public const PACKED_MAX_F64X2: u16 = 148u16;
+public const PACKED_TABLE_LOOKUP2_U8X16: u16 = 149u16;
+public const PACKED_NEG_F32X4: u16 = 150u16;
+public const PACKED_BIT_SELECT_F32X4: u16 = 151u16;
+public const PACKED_BIT_AND_I32X4: u16 = 152u16;
+public const PACKED_BIT_AND_NOT_I32X4: u16 = 153u16;
+public const PACKED_BIT_OR_I32X4: u16 = 154u16;
+public const PACKED_BIT_XOR_I32X4: u16 = 155u16;
+public const PACKED_BIT_OR_I16X8: u16 = 156u16;
+public const PACKED_BIT_XOR_I16X8: u16 = 157u16;
+public const PACKED_BIT_AND_U16X8: u16 = 158u16;
+public const PACKED_BIT_AND_NOT_U16X8: u16 = 159u16;
+public const PACKED_BIT_OR_U16X8: u16 = 160u16;
+public const PACKED_BIT_XOR_U16X8: u16 = 161u16;
+public const PACKED_BIT_AND_I8X16: u16 = 162u16;
+public const PACKED_BIT_AND_NOT_I8X16: u16 = 163u16;
+public const PACKED_BIT_OR_I8X16: u16 = 164u16;
+public const PACKED_BIT_XOR_I8X16: u16 = 165u16;
+public const PACKED_BIT_AND_NOT_U8X16: u16 = 166u16;
+public const PACKED_SHIFT_LEFT_I32X4: u16 = 167u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_I32X4: u16 = 168u16;
+public const PACKED_SHUFFLE_F32X4: u16 = 169u16;
+public const PACKED_MUL_ADD_I16X8: u16 = 170u16;
+public const PACKED_MUL_SUB_I16X8: u16 = 171u16;
+public const PACKED_WIDEN_ADD_U8X8_TO_I16X8: u16 = 172u16;
+public const PACKED_WIDEN_ADD_LOW_U8X16_TO_I16X8: u16 = 173u16;
+public const PACKED_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u16 = 174u16;
+public const PACKED_WIDEN_MUL_U8X8_TO_U16X8: u16 = 175u16;
+public const PACKED_WIDEN_MUL_ADD_U8X8_TO_U16X8: u16 = 176u16;
+public const PACKED_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING: u16 = 177u16;
+public const PACKED_WRAPPING_ADD_I16X16: u16 = 178u16;
+public const PACKED_WRAPPING_SUB_I16X16: u16 = 179u16;
+public const PACKED_MUL_ADD_WORDS_I16X16_TO_I32X8: u16 = 180u16;
+public const PACKED_WRAPPING_ADD_I32X8: u16 = 181u16;
+public const PACKED_WRAPPING_SUB_I32X8: u16 = 182u16;
+public const PACKED_WRAPPING_MUL_I32X8: u16 = 183u16;
+public const PACKED_PACK_I32X8_PAIR_TO_I16X16_SATURATING: u16 = 184u16;
+public const PACKED_NARROW_PAIR_I16X16_TO_U8X32_SATURATING: u16 = 185u16;
+public const PACKED_SHIFT_RIGHT_I16X16: u16 = 186u16;
+public const PACKED_SHIFT_RIGHT_I32X8: u16 = 187u16;
+public const PACKED_WIDEN_U8X16_TO_I16X16: u16 = 188u16;
+public const PACKED_WIDEN_I16X8_TO_I32X8: u16 = 189u16;
+public const PACKED_WRAPPING_ADD_U8X32: u16 = 190u16;
+public const PACKED_WRAPPING_SUB_U8X32: u16 = 191u16;
+public const PACKED_BIT_XOR_U8X32: u16 = 192u16;
+public const PACKED_BIT_AND_U8X32: u16 = 193u16;
+public const PACKED_BIT_OR_U8X32: u16 = 194u16;
+public const PACKED_MIN_U8X32: u16 = 195u16;
+public const PACKED_SHUFFLE_BYTES_U8X32: u16 = 196u16;
+public const PACKED_MAX_U8X32: u16 = 197u16;
+public const PACKED_EQUAL_U8X32: u16 = 198u16;
+public const PACKED_UNPACK_LOW_WORDS_IN_LANES_I16X16: u16 = 199u16;
+public const PACKED_UNPACK_HIGH_WORDS_IN_LANES_I16X16: u16 = 200u16;
+public const PACKED_PACK_I32X8_PAIR_IN_LANES_TO_I16X16_SATURATING: u16 = 201u16;
+public const PACKED_UDOT_ADD_U8X16_TO_U32X4: u16 = 202u16;
+public const PACKED_SDOT_ADD_I8X16_TO_I32X4: u16 = 203u16;
+public const PACKED_SDOT_ADD_I8X32_TO_I32X8: u16 = 204u16;
+public const PACKED_USDOT_ADD_U8_I8X16_TO_I32X4: u16 = 205u16;
+public const PACKED_USDOT_ADD_U8_I8X32_TO_I32X8: u16 = 206u16;
+public const PACKED_USDOT_ADD_U8_I8X64_TO_I32X16: u16 = 207u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS_IN_LANES_I16X16: u16 = 208u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS_IN_LANES_I16X16: u16 = 209u16;
+public const PACKED_UNPACK_LOW_QUADWORDS_IN_LANES_I16X16: u16 = 210u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS_IN_LANES_I16X16: u16 = 211u16;
+public const PACKED_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32_SATURATING: u16 = 212u16;
+public const PACKED_BROADCAST_PAIR_I16X4_TO_I16X16: u16 = 213u16;
+public const PACKED_CONCAT_PAIR_U8X16_TO_U8X32: u16 = 214u16;
+public const PACKED_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16: u16 = 215u16;
+public const PACKED_WIDEN_HIGH_IN_LANES_U8X32_TO_I16X16: u16 = 216u16;
+public const PACKED_LOW_HALF_U8X32: u16 = 217u16;
+public const PACKED_HIGH_HALF_U8X32: u16 = 218u16;
+public const PACKED_LOW_HALF_I16X16: u16 = 219u16;
+public const PACKED_HIGH_HALF_I16X16: u16 = 220u16;
+public const PACKED_LOW_HALF_I32X8: u16 = 221u16;
+public const PACKED_HIGH_HALF_I32X8: u16 = 222u16;
+public const PACKED_CMP_GE_U16X8: u16 = 223u16;
+public const PACKED_CMP_GT_U16X8: u16 = 224u16;
+public const PACKED_SUB_HALVING_U16X8: u16 = 225u16;
+public const PACKED_SHIFT_LANES_I16X8: u16 = 226u16;
+public const PACKED_SHIFT_LANES_U16X8: u16 = 227u16;
+public const PACKED_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING: u16 = 228u16;
+public const PACKED_REDUCE_ADD_U8X16: u16 = 229u16;
+public const PACKED_REDUCE_MIN_U8X16: u16 = 230u16;
+public const PACKED_REDUCE_MAX_U8X16: u16 = 231u16;
+public const PACKED_REDUCE_ADD_I16X8: u16 = 232u16;
+public const PACKED_REDUCE_MIN_I16X8: u16 = 233u16;
+public const PACKED_REDUCE_MAX_I16X8: u16 = 234u16;
+public const PACKED_REDUCE_MIN_U16X8: u16 = 235u16;
+public const PACKED_REDUCE_MAX_U16X8: u16 = 236u16;
+public const PACKED_REDUCE_ADD_I32X4: u16 = 237u16;
+public const PACKED_REDUCE_MIN_I32X4: u16 = 238u16;
+public const PACKED_REDUCE_MAX_I32X4: u16 = 239u16;
+public const PACKED_REDUCE_MIN_U32X4: u16 = 240u16;
+public const PACKED_REDUCE_MAX_U32X4: u16 = 241u16;
+public const PACKED_LOAD_LE_I16X8: u16 = 242u16;
+public const PACKED_STORE_LE_I16X8: u16 = 243u16;
+public const PACKED_LOAD_LE_U16X8: u16 = 244u16;
+public const PACKED_STORE_LE_U16X8: u16 = 245u16;
+public const PACKED_LOAD_LE_I32X4: u16 = 246u16;
+public const PACKED_STORE_LE_I32X4: u16 = 247u16;
+public const PACKED_STORE_LE_U32X4: u16 = 248u16;
+public const PACKED_CAST_U16X8_TO_I16X8: u16 = 249u16;
+public const PACKED_CAST_I16X8_TO_U16X8: u16 = 250u16;
+public const PACKED_CAST_U32X4_TO_I32X4: u16 = 251u16;
+public const PACKED_CAST_I32X4_TO_U32X4: u16 = 252u16;
+public const PACKED_ABS_F32X4: u16 = 253u16;
+public const PACKED_ABS_F64X2: u16 = 254u16;
+public const PACKED_NEG_F64X2: u16 = 255u16;
+public const PACKED_HSUM_F32X4: u16 = 256u16;
+public const PACKED_HMIN_F32X4: u16 = 257u16;
+public const PACKED_HMAX_F32X4: u16 = 258u16;
+public const PACKED_HSUM_F64X2: u16 = 259u16;
+public const PACKED_HMIN_F64X2: u16 = 260u16;
+public const PACKED_HMAX_F64X2: u16 = 261u16;
+public const PACKED_LOAD_LE_F32X4: u16 = 262u16;
+public const PACKED_STORE_LE_F32X4: u16 = 263u16;
+public const PACKED_LOAD_LE_F64X2: u16 = 264u16;
+public const PACKED_STORE_LE_F64X2: u16 = 265u16;
+public const PACKED_WRAPPING_MUL_I16X16: u16 = 266u16;
+public const PACKED_MUL_HIGH_ROUND_SCALE_I16X16: u16 = 267u16;
+public const PACKED_UNPACK_LOW_DWORDS_IN_LANES_I32X8: u16 = 268u16;
+public const PACKED_UNPACK_HIGH_DWORDS_IN_LANES_I32X8: u16 = 269u16;
+public const PACKED_WIDEN_U8X8_TO_I32X8: u16 = 270u16;
+public const PACKED_UNPACK_LOW_BYTES_IN_LANES_U8X32: u16 = 271u16;
+public const PACKED_UNPACK_HIGH_BYTES_IN_LANES_U8X32: u16 = 272u16;
+public const PACKED_UNPACK_LOW_WORDS_IN_LANES_U8X32: u16 = 273u16;
+public const PACKED_UNPACK_HIGH_WORDS_IN_LANES_U8X32: u16 = 274u16;
+public const PACKED_MIN_I32X8: u16 = 275u16;
+public const PACKED_MAX_I32X8: u16 = 276u16;
+public const PACKED_BIT_AND_I32X8: u16 = 277u16;
+public const PACKED_BIT_OR_I32X8: u16 = 278u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_I32X8: u16 = 279u16;
+public const PACKED_PERMUTE_VAR_I32X8: u16 = 280u16;
+public const PACKED_BITCAST_I32X8_TO_U8X32: u16 = 281u16;
+public const PACKED_MIN_I16X16: u16 = 282u16;
+public const PACKED_MAX_I16X16: u16 = 283u16;
+public const PACKED_BIT_OR_I16X16: u16 = 284u16;
+public const PACKED_SHIFT_LEFT_I16X16: u16 = 285u16;
+public const PACKED_BITCAST_I16X16_TO_U8X32: u16 = 286u16;
+public const PACKED_MIN_F32X8: u16 = 287u16;
+public const PACKED_MAX_F32X8: u16 = 288u16;
+public const PACKED_CONVERT_F32X8_TO_I32X8_SATURATING: u16 = 289u16;
+public const PACKED_CONVERT_I32X8_TO_F32X8: u16 = 290u16;
+public const PACKED_CMP_GT_I16X16: u16 = 291u16;
+public const PACKED_BIT_AND_I16X16: u16 = 292u16;
+public const PACKED_BIT_AND_NOT_I16X16: u16 = 293u16;
+public const PACKED_ABS_DIFF_I16X16: u16 = 294u16;
+public const PACKED_CONCAT_PAIR_I16X8_TO_I16X16: u16 = 295u16;
+public const PACKED_MUL_HIGH_I16X16: u16 = 296u16;
+public const PACKED_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8: u16 = 297u16;
+public const PACKED_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16: u16 = 298u16;
+public const PACKED_ALIGN_RIGHT_BYTES_U8X32: u16 = 299u16;
+public const PACKED_PERMUTE2X128_I16X16: u16 = 300u16;
+public const PACKED_LOAD_LE_I32X8: u16 = 301u16;
+public const PACKED_CAST_U64X2_TO_U8X16: u16 = 302u16;
+public const PACKED_CAST_U8X16_TO_U64X2: u16 = 303u16;
+public const PACKED_UNPACK_LOW_BYTES_U8X16: u16 = 304u16;
+public const PACKED_UNPACK_HIGH_BYTES_U8X16: u16 = 305u16;
+public const PACKED_UNPACK_LOW_WORDS_U8X16: u16 = 306u16;
+public const PACKED_UNPACK_HIGH_WORDS_U8X16: u16 = 307u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS_U8X16: u16 = 308u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS_U8X16: u16 = 309u16;
+public const PACKED_UNPACK_LOW_QUADWORDS_U8X16: u16 = 310u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS_U8X16: u16 = 311u16;
+
+public data PackedIntegerResult [copy] {
+    found: bool;
+    primitive: u16;
+}
+
+public data InterleavedLanesResult [copy] {
+    found: bool;
+    lanes: [u8; 8];
+}
+
+public data PackedSealedClassification [copy] {
+    found: bool;
+    intrinsic: |sealed_intrinsics|::SealedIntrinsic;
+    primitive: u16;
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition left_bytes.length != right_bytes.length {
+        true -> false,
+        _ -> compare_from(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_from(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
+        reaches none
+        terminates by left_bytes.length - byte_index
+    {
+        transition {
+            byte_index >= left_bytes.length -> true,
+            left_bytes[byte_index] != right_bytes[byte_index] -> false,
+            _ -> compare_from(left_bytes, right_bytes, byte_index + 1u64)
+        }
+    }
+}
+
+machine found_primitive(
+    primitive: u16
+) -> PackedIntegerResult
+    reaches none
+{
+    PackedIntegerResult { found: true, primitive: primitive }
+}
+
+machine missing_primitive(
+) -> PackedIntegerResult
+    reaches none
+{
+    PackedIntegerResult { found: false, primitive: 0u16 }
+}
+
+public machine packed_integer_is_valid(
+    primitive: u16
+) -> bool
+    reaches none
+{
+    (primitive as u64) < PACKED_INTEGER_PRIMITIVE_COUNT
+}
+
+public machine packed_integer_from_ordinal(
+    ordinal: u64
+) -> PackedIntegerResult
+    reaches none
+{
+    transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
+        true -> found_primitive(ordinal as u16),
+        _ -> missing_primitive()
+    }
+}
+
+machine packed_integer_mnemonic_block_0(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        0u16 -> "vpaddw",
+        1u16 -> "vpsubw",
+        2u16 -> "vpunpcklwd",
+        3u16 -> "vpunpckhwd",
+        4u16 -> "vpunpckldq",
+        5u16 -> "vpunpckhdq",
+        6u16 -> "vpunpcklqdq",
+        7u16 -> "vpunpckhqdq",
+        8u16 -> "vpsraw",
+        9u16 -> "vpmovzxbw",
+        10u16 -> "vpackuswb",
+        11u16 -> "vpmovzxbw_low4",
+        12u16 -> "vpackuswb_low4",
+        13u16 -> "vmovq",
+        14u16 -> "vpaddb",
+        15u16 -> "vpminsw",
+        16u16 -> "vpcmpgtw",
+        17u16 -> "vpand",
+        18u16 -> "vpandn",
+        19u16 -> "vpabsw",
+        20u16 -> "vpaddd",
+        21u16 -> "vudot",
+        22u16 -> "vpxor",
+        23u16 -> "vclmul_step",
+        24u16 -> "vaddps",
+        25u16 -> "vsubps",
+        26u16 -> "vmulps",
+        27u16 -> "vfmaddps",
+        28u16 -> "vpabsdiffw",
+        29u16 -> "vpmullw",
+        30u16 -> "vpshufb",
+        31u16 -> "vpor",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_1(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        32u16 -> "vpaddd_i32",
+        33u16 -> "vpmulld",
+        34u16 -> "vpsrad",
+        35u16 -> "vpmovsxwd_low4",
+        36u16 -> "vpackssdw_low4",
+        37u16 -> "vpsubd_i32",
+        38u16 -> "vpackssdw_i16x8",
+        39u16 -> "vdeinterleave3_u8x16",
+        40u16 -> "vinterleave3_u8x16",
+        41u16 -> "vconcat_u8x8",
+        42u16 -> "vdeinterleave4_u8x16",
+        43u16 -> "vinterleave4_u8x16",
+        44u16 -> "vinterleave4_u8x8",
+        45u16 -> "vpackuswb_u8x16",
+        46u16 -> "vwiden_dup_u8x4_i16x8",
+        47u16 -> "vsrshrd",
+        48u16 -> "vwiden_low_i16x8",
+        49u16 -> "vwiden_high_i16x8",
+        50u16 -> "vpcmpeqb",
+        51u16 -> "vpcmpgtb",
+        52u16 -> "vpand_u8x16",
+        53u16 -> "vpmovmskb",
+        54u16 -> "vmovmskps",
+        55u16 -> "vmovmskpd",
+        56u16 -> "vpslld",
+        57u16 -> "vpsrld",
+        58u16 -> "vpand_u32x4",
+        59u16 -> "vpandn_u32x4",
+        60u16 -> "vpxor_u32x4",
+        61u16 -> "vpor_u32x4",
+        62u16 -> "vload_le_u32x4",
+        63u16 -> "vpunpckldq_u32x4",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_2(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        64u16 -> "vpunpckhdq_u32x4",
+        65u16 -> "vpunpcklqdq_u32x4",
+        66u16 -> "vpunpckhqdq_u32x4",
+        67u16 -> "vpunpckldq_i32x4",
+        68u16 -> "vpunpckhdq_i32x4",
+        69u16 -> "vpunpcklqdq_i32x4",
+        70u16 -> "vpunpckhqdq_i32x4",
+        71u16 -> "add_f32x8",
+        72u16 -> "add_f32x16",
+        73u16 -> "sub_f32x8",
+        74u16 -> "mul_f32x8",
+        75u16 -> "mul_f32x16",
+        76u16 -> "fma_f32x8",
+        77u16 -> "fma_f32x16",
+        78u16 -> "splat_f32x8",
+        79u16 -> "hsum_f32x8",
+        80u16 -> "vpsubb",
+        81u16 -> "vpminub",
+        82u16 -> "vpmaxub",
+        83u16 -> "vpcmpeqd",
+        84u16 -> "vpcmpgtd",
+        85u16 -> "vdivps",
+        86u16 -> "vaddpd",
+        87u16 -> "vsubpd",
+        88u16 -> "vmulpd",
+        89u16 -> "vdivpd",
+        90u16 -> "vpmulhw",
+        91u16 -> "vpmulhrsw",
+        92u16 -> "vpaddq",
+        93u16 -> "vpsubq",
+        94u16 -> "vpmaxsw",
+        95u16 -> "vpcmpeqw",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_3(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        96u16 -> "vpsubd",
+        97u16 -> "vpaddusb",
+        98u16 -> "vpsubusb",
+        99u16 -> "vpaddsb",
+        100u16 -> "vpsubsb",
+        101u16 -> "vpaddsw",
+        102u16 -> "vpsubsw",
+        103u16 -> "vpaddusw",
+        104u16 -> "vpsubusw",
+        105u16 -> "vpminsb",
+        106u16 -> "vpmaxsb",
+        107u16 -> "vpminuw",
+        108u16 -> "vpmaxuw",
+        109u16 -> "vpminsd",
+        110u16 -> "vpmaxsd",
+        111u16 -> "vpminud",
+        112u16 -> "vpmaxud",
+        113u16 -> "vpavgb",
+        114u16 -> "vpavgb_u8x8",
+        115u16 -> "vpavgw",
+        116u16 -> "vpmulhuw",
+        117u16 -> "vpmaddwd",
+        118u16 -> "vpcmpeqq",
+        119u16 -> "vpcmpgtq",
+        120u16 -> "vsqrtps",
+        121u16 -> "vsqrtpd",
+        122u16 -> "vpsllw",
+        123u16 -> "vpsrlw",
+        124u16 -> "vpsllq",
+        125u16 -> "vpsrlq",
+        126u16 -> "vcmpeqps",
+        127u16 -> "vcmpltps",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_4(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        128u16 -> "vcmpleps",
+        129u16 -> "vcmpeqpd",
+        130u16 -> "vcmpltpd",
+        131u16 -> "vcmplepd",
+        132u16 -> "vfmaddpd",
+        133u16 -> "vpabsb",
+        134u16 -> "vpabsd",
+        135u16 -> "vpslldq",
+        136u16 -> "vpsrldq",
+        137u16 -> "vcvtdq2ps",
+        138u16 -> "vcvtph2ps",
+        139u16 -> "vcvtph2ps_f16x8",
+        140u16 -> "vcvtps2ph",
+        141u16 -> "vcvtps2ph_f32x8",
+        142u16 -> "vcvttps2dq",
+        143u16 -> "vpalignr",
+        144u16 -> "vpshufd",
+        145u16 -> "vminps",
+        146u16 -> "vmaxps",
+        147u16 -> "vminpd",
+        148u16 -> "vmaxpd",
+        149u16 -> "vtbl2_u8x16",
+        150u16 -> "vnegps",
+        151u16 -> "vbslps",
+        152u16 -> "vpand_i32x4",
+        153u16 -> "vpandn_i32x4",
+        154u16 -> "vpor_i32x4",
+        155u16 -> "vpxor_i32x4",
+        156u16 -> "vpor_i16x8",
+        157u16 -> "vpxor_i16x8",
+        158u16 -> "vpand_u16x8",
+        159u16 -> "vpandn_u16x8",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_5(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        160u16 -> "vpor_u16x8",
+        161u16 -> "vpxor_u16x8",
+        162u16 -> "vpand_i8x16",
+        163u16 -> "vpandn_i8x16",
+        164u16 -> "vpor_i8x16",
+        165u16 -> "vpxor_i8x16",
+        166u16 -> "vpandn_u8x16",
+        167u16 -> "vpslld_i32x4",
+        168u16 -> "vpsrld_i32x4",
+        169u16 -> "vpshufd_f32x4",
+        170u16 -> "vpmuladdw",
+        171u16 -> "vpmulsubw",
+        172u16 -> "vuaddl_u8x8",
+        173u16 -> "vuaddl_low_u8x16",
+        174u16 -> "vuaddl_high_u8x16",
+        175u16 -> "vumull_u8x8",
+        176u16 -> "vumlal_u8x8",
+        177u16 -> "vuqrshrn_u16x8",
+        178u16 -> "vpaddw_i16x16",
+        179u16 -> "vpsubw_i16x16",
+        180u16 -> "vpmaddwd_i16x16",
+        181u16 -> "vpaddd_i32x8",
+        182u16 -> "vpsubd_i32x8",
+        183u16 -> "vpmulld_i32x8",
+        184u16 -> "vpackssdw_i32x8",
+        185u16 -> "vpackuswb_i16x16",
+        186u16 -> "vpsraw_i16x16",
+        187u16 -> "vpsrad_i32x8",
+        188u16 -> "vpmovzxbw_u8x16",
+        189u16 -> "vpmovsxwd_i16x8",
+        190u16 -> "vpaddb_u8x32",
+        191u16 -> "vpsubb_u8x32",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_6(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        192u16 -> "vpxor_u8x32",
+        193u16 -> "vpand_u8x32",
+        194u16 -> "vpor_u8x32",
+        195u16 -> "vpminub_u8x32",
+        196u16 -> "vpshufb_u8x32",
+        197u16 -> "vpmaxub_u8x32",
+        198u16 -> "vpcmpeqb_u8x32",
+        199u16 -> "vpunpcklwd_i16x16",
+        200u16 -> "vpunpckhwd_i16x16",
+        201u16 -> "vpackssdw_in_lanes_i32x8",
+        202u16 -> "vudot_add",
+        203u16 -> "vsdot_add",
+        204u16 -> "vsdot_add_i8x32",
+        205u16 -> "vusdot_add",
+        206u16 -> "vusdot_add_u8_i8_x32",
+        207u16 -> "vusdot_add_u8_i8_x64",
+        208u16 -> "vpunpckldq_i16x16",
+        209u16 -> "vpunpckhdq_i16x16",
+        210u16 -> "vpunpcklqdq_i16x16",
+        211u16 -> "vpunpckhqdq_i16x16",
+        212u16 -> "vpackuswb_in_lanes_i16x16",
+        213u16 -> "vpbroadcastq_pair_i16x16",
+        214u16 -> "vinserti128_u8x32",
+        215u16 -> "vpunpcklbw_zero_u8x32",
+        216u16 -> "vpunpckhbw_zero_u8x32",
+        217u16 -> "vextracti128_low_u8x32",
+        218u16 -> "vextracti128_high_u8x32",
+        219u16 -> "vextracti128_low_i16x16",
+        220u16 -> "vextracti128_high_i16x16",
+        221u16 -> "vextracti128_low_i32x8",
+        222u16 -> "vextracti128_high_i32x8",
+        223u16 -> "vpcmpgeuw",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_7(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        224u16 -> "vpcmpgtuw",
+        225u16 -> "vuhsubw",
+        226u16 -> "vsshlw",
+        227u16 -> "vushlw",
+        228u16 -> "vsqrshrun_i16x8",
+        229u16 -> "vaddv_u8x16",
+        230u16 -> "vuminv_u8x16",
+        231u16 -> "vumaxv_u8x16",
+        232u16 -> "vaddv_i16x8",
+        233u16 -> "vsminv_i16x8",
+        234u16 -> "vsmaxv_i16x8",
+        235u16 -> "vuminv_u16x8",
+        236u16 -> "vumaxv_u16x8",
+        237u16 -> "vaddv_i32x4",
+        238u16 -> "vsminv_i32x4",
+        239u16 -> "vsmaxv_i32x4",
+        240u16 -> "vuminv_u32x4",
+        241u16 -> "vumaxv_u32x4",
+        242u16 -> "vload_le_i16x8",
+        243u16 -> "vstore_le_i16x8",
+        244u16 -> "vload_le_u16x8",
+        245u16 -> "vstore_le_u16x8",
+        246u16 -> "vload_le_i32x4",
+        247u16 -> "vstore_le_i32x4",
+        248u16 -> "vstore_le_u32x4",
+        249u16 -> "vcast_u16x8_to_i16x8",
+        250u16 -> "vcast_i16x8_to_u16x8",
+        251u16 -> "vcast_u32x4_to_i32x4",
+        252u16 -> "vcast_i32x4_to_u32x4",
+        253u16 -> "vabsps",
+        254u16 -> "vabspd",
+        255u16 -> "vnegpd",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_8(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        256u16 -> "hsum_f32x4",
+        257u16 -> "hmin_f32x4",
+        258u16 -> "hmax_f32x4",
+        259u16 -> "hsum_f64x2",
+        260u16 -> "hmin_f64x2",
+        261u16 -> "hmax_f64x2",
+        262u16 -> "vload_le_f32x4",
+        263u16 -> "vstore_le_f32x4",
+        264u16 -> "vload_le_f64x2",
+        265u16 -> "vstore_le_f64x2",
+        266u16 -> "vpmullw_i16x16",
+        267u16 -> "vpmulhrsw_i16x16",
+        268u16 -> "vpunpckldq_i32x8",
+        269u16 -> "vpunpckhdq_i32x8",
+        270u16 -> "vpmovzxbd_u8x8",
+        271u16 -> "vpunpcklbw_u8x32",
+        272u16 -> "vpunpckhbw_u8x32",
+        273u16 -> "vpunpcklwd_u8x32",
+        274u16 -> "vpunpckhwd_u8x32",
+        275u16 -> "vpminsd_i32x8",
+        276u16 -> "vpmaxsd_i32x8",
+        277u16 -> "vpand_i32x8",
+        278u16 -> "vpor_i32x8",
+        279u16 -> "vpsrld_i32x8",
+        280u16 -> "vpermd_i32x8",
+        281u16 -> "bitcast_i32x8_to_u8x32",
+        282u16 -> "vpminsw_i16x16",
+        283u16 -> "vpmaxsw_i16x16",
+        284u16 -> "vpor_i16x16",
+        285u16 -> "vpsllw_i16x16",
+        286u16 -> "bitcast_i16x16_to_u8x32",
+        287u16 -> "min_f32x8",
+        _ -> ""
+    }
+}
+
+machine packed_integer_mnemonic_block_9(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive {
+        288u16 -> "max_f32x8",
+        289u16 -> "vcvttps2dq_f32x8",
+        290u16 -> "vcvtdq2ps_i32x8",
+        291u16 -> "vpcmpgtw_i16x16",
+        292u16 -> "vpand_i16x16",
+        293u16 -> "vpandn_i16x16",
+        294u16 -> "abs_diff_i16x16",
+        295u16 -> "vinserti128_i16x16",
+        296u16 -> "vpmulhw_i16x16",
+        297u16 -> "vpmaddubsw",
+        298u16 -> "vpmaddubsw_i16x16",
+        299u16 -> "vpalignr_u8x32",
+        300u16 -> "vperm2i128_i16x16",
+        301u16 -> "vload_le_i32x8",
+        302u16 -> "vcast_u64x2_to_u8x16",
+        303u16 -> "vcast_u8x16_to_u64x2",
+        304u16 -> "vpunpcklbw_u8x16",
+        305u16 -> "vpunpckhbw_u8x16",
+        306u16 -> "vpunpcklwd_u8x16",
+        307u16 -> "vpunpckhwd_u8x16",
+        308u16 -> "vpunpckldq_u8x16",
+        309u16 -> "vpunpckhdq_u8x16",
+        310u16 -> "vpunpcklqdq_u8x16",
+        311u16 -> "vpunpckhqdq_u8x16",
+        _ -> ""
+    }
+}
+
+public machine packed_integer_mnemonic(
+    primitive: u16
+) -> @[u8]
+    reaches none
+{
+    match primitive >> 5u16 {
+        0u16 -> packed_integer_mnemonic_block_0(primitive),
+        1u16 -> packed_integer_mnemonic_block_1(primitive),
+        2u16 -> packed_integer_mnemonic_block_2(primitive),
+        3u16 -> packed_integer_mnemonic_block_3(primitive),
+        4u16 -> packed_integer_mnemonic_block_4(primitive),
+        5u16 -> packed_integer_mnemonic_block_5(primitive),
+        6u16 -> packed_integer_mnemonic_block_6(primitive),
+        7u16 -> packed_integer_mnemonic_block_7(primitive),
+        8u16 -> packed_integer_mnemonic_block_8(primitive),
+        9u16 -> packed_integer_mnemonic_block_9(primitive),
+        _ -> ""
+    }
+}
+
+machine lookup_packed_len_4(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpor") -> found_primitive(PACKED_BIT_OR_U8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_5(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vmovq") -> found_primitive(PACKED_LOAD_I16X4_ZERO_EXTEND),
+        bytes_equal(mnemonic, "vpand") -> found_primitive(PACKED_BIT_AND_I16X8),
+        bytes_equal(mnemonic, "vudot") -> found_primitive(PACKED_UDOT_U8X16_TO_U32X4),
+        bytes_equal(mnemonic, "vpxor") -> found_primitive(PACKED_BIT_XOR_U64X2),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_6_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpaddw") -> found_primitive(PACKED_WRAPPING_ADD_I16X8),
+        bytes_equal(mnemonic, "vpsubw") -> found_primitive(PACKED_WRAPPING_SUB_I16X8),
+        bytes_equal(mnemonic, "vpsraw") -> found_primitive(PACKED_SHIFT_RIGHT_I16X8),
+        bytes_equal(mnemonic, "vpaddb") -> found_primitive(PACKED_WRAPPING_ADD_U8X16),
+        bytes_equal(mnemonic, "vpandn") -> found_primitive(PACKED_BIT_AND_NOT_I16X8),
+        bytes_equal(mnemonic, "vpabsw") -> found_primitive(PACKED_ABS_I16X8),
+        bytes_equal(mnemonic, "vpaddd") -> found_primitive(PACKED_WRAPPING_ADD_U32X4),
+        bytes_equal(mnemonic, "vaddps") -> found_primitive(PACKED_ADD_F32X4),
+        bytes_equal(mnemonic, "vsubps") -> found_primitive(PACKED_SUB_F32X4),
+        bytes_equal(mnemonic, "vmulps") -> found_primitive(PACKED_MUL_F32X4),
+        bytes_equal(mnemonic, "vpsrad") -> found_primitive(PACKED_SHIFT_RIGHT_I32X4),
+        bytes_equal(mnemonic, "vpslld") -> found_primitive(PACKED_SHIFT_LEFT_U32X4),
+        bytes_equal(mnemonic, "vpsrld") -> found_primitive(PACKED_SHIFT_RIGHT_LOGICAL_U32X4),
+        bytes_equal(mnemonic, "vpsubb") -> found_primitive(PACKED_WRAPPING_SUB_U8X16),
+        bytes_equal(mnemonic, "vdivps") -> found_primitive(PACKED_DIV_F32X4),
+        bytes_equal(mnemonic, "vaddpd") -> found_primitive(PACKED_ADD_F64X2),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_6_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vsubpd") -> found_primitive(PACKED_SUB_F64X2),
+        bytes_equal(mnemonic, "vmulpd") -> found_primitive(PACKED_MUL_F64X2),
+        bytes_equal(mnemonic, "vdivpd") -> found_primitive(PACKED_DIV_F64X2),
+        bytes_equal(mnemonic, "vpaddq") -> found_primitive(PACKED_WRAPPING_ADD_U64X2),
+        bytes_equal(mnemonic, "vpsubq") -> found_primitive(PACKED_WRAPPING_SUB_U64X2),
+        bytes_equal(mnemonic, "vpsubd") -> found_primitive(PACKED_WRAPPING_SUB_U32X4),
+        bytes_equal(mnemonic, "vpavgb") -> found_primitive(PACKED_AVG_U8X16),
+        bytes_equal(mnemonic, "vpavgw") -> found_primitive(PACKED_AVG_U16X8),
+        bytes_equal(mnemonic, "vpsllw") -> found_primitive(PACKED_SHIFT_LEFT_I16X8),
+        bytes_equal(mnemonic, "vpsrlw") -> found_primitive(PACKED_SHIFT_RIGHT_LOGICAL_I16X8),
+        bytes_equal(mnemonic, "vpsllq") -> found_primitive(PACKED_SHIFT_LEFT_U64X2),
+        bytes_equal(mnemonic, "vpsrlq") -> found_primitive(PACKED_SHIFT_RIGHT_LOGICAL_U64X2),
+        bytes_equal(mnemonic, "vpabsb") -> found_primitive(PACKED_ABS_I8X16),
+        bytes_equal(mnemonic, "vpabsd") -> found_primitive(PACKED_ABS_I32X4),
+        bytes_equal(mnemonic, "vminps") -> found_primitive(PACKED_MIN_F32X4),
+        bytes_equal(mnemonic, "vmaxps") -> found_primitive(PACKED_MAX_F32X4),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_6_part_2(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vminpd") -> found_primitive(PACKED_MIN_F64X2),
+        bytes_equal(mnemonic, "vmaxpd") -> found_primitive(PACKED_MAX_F64X2),
+        bytes_equal(mnemonic, "vnegps") -> found_primitive(PACKED_NEG_F32X4),
+        bytes_equal(mnemonic, "vbslps") -> found_primitive(PACKED_BIT_SELECT_F32X4),
+        bytes_equal(mnemonic, "vsshlw") -> found_primitive(PACKED_SHIFT_LANES_I16X8),
+        bytes_equal(mnemonic, "vushlw") -> found_primitive(PACKED_SHIFT_LANES_U16X8),
+        bytes_equal(mnemonic, "vabsps") -> found_primitive(PACKED_ABS_F32X4),
+        bytes_equal(mnemonic, "vabspd") -> found_primitive(PACKED_ABS_F64X2),
+        bytes_equal(mnemonic, "vnegpd") -> found_primitive(PACKED_NEG_F64X2),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_6(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_6_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_6_part_1(mnemonic);
+    let part_2: PackedIntegerResult = lookup_packed_len_6_part_2(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        part_2.found -> part_2,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_7_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpminsw") -> found_primitive(PACKED_MIN_I16X8),
+        bytes_equal(mnemonic, "vpmullw") -> found_primitive(PACKED_WRAPPING_MUL_I16X8),
+        bytes_equal(mnemonic, "vpshufb") -> found_primitive(PACKED_SHUFFLE_BYTES_U8X16),
+        bytes_equal(mnemonic, "vpmulld") -> found_primitive(PACKED_WRAPPING_MUL_I32X4),
+        bytes_equal(mnemonic, "vsrshrd") -> found_primitive(PACKED_ROUNDING_SHIFT_RIGHT_I32X4),
+        bytes_equal(mnemonic, "vpminub") -> found_primitive(PACKED_MIN_U8X16),
+        bytes_equal(mnemonic, "vpmaxub") -> found_primitive(PACKED_MAX_U8X16),
+        bytes_equal(mnemonic, "vpmulhw") -> found_primitive(PACKED_MUL_HIGH_I16X8),
+        bytes_equal(mnemonic, "vpmaxsw") -> found_primitive(PACKED_MAX_I16X8),
+        bytes_equal(mnemonic, "vpaddsb") -> found_primitive(PACKED_SATURATING_ADD_I8X16),
+        bytes_equal(mnemonic, "vpsubsb") -> found_primitive(PACKED_SATURATING_SUB_I8X16),
+        bytes_equal(mnemonic, "vpaddsw") -> found_primitive(PACKED_SATURATING_ADD_I16X8),
+        bytes_equal(mnemonic, "vpsubsw") -> found_primitive(PACKED_SATURATING_SUB_I16X8),
+        bytes_equal(mnemonic, "vpminsb") -> found_primitive(PACKED_MIN_I8X16),
+        bytes_equal(mnemonic, "vpmaxsb") -> found_primitive(PACKED_MAX_I8X16),
+        bytes_equal(mnemonic, "vpminuw") -> found_primitive(PACKED_MIN_U16X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_7_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpmaxuw") -> found_primitive(PACKED_MAX_U16X8),
+        bytes_equal(mnemonic, "vpminsd") -> found_primitive(PACKED_MIN_I32X4),
+        bytes_equal(mnemonic, "vpmaxsd") -> found_primitive(PACKED_MAX_I32X4),
+        bytes_equal(mnemonic, "vpminud") -> found_primitive(PACKED_MIN_U32X4),
+        bytes_equal(mnemonic, "vpmaxud") -> found_primitive(PACKED_MAX_U32X4),
+        bytes_equal(mnemonic, "vsqrtps") -> found_primitive(PACKED_SQRT_F32X4),
+        bytes_equal(mnemonic, "vsqrtpd") -> found_primitive(PACKED_SQRT_F64X2),
+        bytes_equal(mnemonic, "vpslldq") -> found_primitive(PACKED_SHIFT_LEFT_BYTES_U8X16),
+        bytes_equal(mnemonic, "vpsrldq") -> found_primitive(PACKED_SHIFT_RIGHT_BYTES_U8X16),
+        bytes_equal(mnemonic, "vpshufd") -> found_primitive(PACKED_SHUFFLE_U32X4),
+        bytes_equal(mnemonic, "vuhsubw") -> found_primitive(PACKED_SUB_HALVING_U16X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_7(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_7_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_7_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_8_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpcmpgtw") -> found_primitive(PACKED_CMP_GT_I16X8),
+        bytes_equal(mnemonic, "vfmaddps") -> found_primitive(PACKED_FMA_F32X4),
+        bytes_equal(mnemonic, "vpcmpeqb") -> found_primitive(PACKED_CMP_EQ_U8X16),
+        bytes_equal(mnemonic, "vpcmpgtb") -> found_primitive(PACKED_CMP_GT_I8X16),
+        bytes_equal(mnemonic, "vpcmpeqd") -> found_primitive(PACKED_CMP_EQ_U32X4),
+        bytes_equal(mnemonic, "vpcmpgtd") -> found_primitive(PACKED_CMP_GT_I32X4),
+        bytes_equal(mnemonic, "vpcmpeqw") -> found_primitive(PACKED_CMP_EQ_I16X8),
+        bytes_equal(mnemonic, "vpaddusb") -> found_primitive(PACKED_SATURATING_ADD_U8X16),
+        bytes_equal(mnemonic, "vpsubusb") -> found_primitive(PACKED_SATURATING_SUB_U8X16),
+        bytes_equal(mnemonic, "vpaddusw") -> found_primitive(PACKED_SATURATING_ADD_U16X8),
+        bytes_equal(mnemonic, "vpsubusw") -> found_primitive(PACKED_SATURATING_SUB_U16X8),
+        bytes_equal(mnemonic, "vpmulhuw") -> found_primitive(PACKED_MUL_HIGH_U16X8),
+        bytes_equal(mnemonic, "vpmaddwd") -> found_primitive(PACKED_MUL_ADD_WORDS_TO_I32X4),
+        bytes_equal(mnemonic, "vpcmpeqq") -> found_primitive(PACKED_CMP_EQ_U64X2),
+        bytes_equal(mnemonic, "vpcmpgtq") -> found_primitive(PACKED_CMP_GT_I64X2),
+        bytes_equal(mnemonic, "vcmpeqps") -> found_primitive(PACKED_CMP_EQ_F32X4),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_8_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vcmpltps") -> found_primitive(PACKED_CMP_LT_F32X4),
+        bytes_equal(mnemonic, "vcmpleps") -> found_primitive(PACKED_CMP_LE_F32X4),
+        bytes_equal(mnemonic, "vcmpeqpd") -> found_primitive(PACKED_CMP_EQ_F64X2),
+        bytes_equal(mnemonic, "vcmpltpd") -> found_primitive(PACKED_CMP_LT_F64X2),
+        bytes_equal(mnemonic, "vcmplepd") -> found_primitive(PACKED_CMP_LE_F64X2),
+        bytes_equal(mnemonic, "vfmaddpd") -> found_primitive(PACKED_FMA_F64X2),
+        bytes_equal(mnemonic, "vpalignr") -> found_primitive(PACKED_ALIGN_RIGHT_BYTES_U8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_8(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_8_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_8_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_9_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpmovzxbw") -> found_primitive(PACKED_WIDEN_U8X8_TO_I16X8),
+        bytes_equal(mnemonic, "vpackuswb") -> found_primitive(PACKED_NARROW_I16X8_TO_U8X8_SATURATING),
+        bytes_equal(mnemonic, "vpmovmskb") -> found_primitive(PACKED_MOVEMASK_U8X16),
+        bytes_equal(mnemonic, "vmovmskps") -> found_primitive(PACKED_MOVEMASK_U32X4),
+        bytes_equal(mnemonic, "vmovmskpd") -> found_primitive(PACKED_MOVEMASK_U64X2),
+        bytes_equal(mnemonic, "add_f32x8") -> found_primitive(PACKED_ADD_F32X8),
+        bytes_equal(mnemonic, "sub_f32x8") -> found_primitive(PACKED_SUB_F32X8),
+        bytes_equal(mnemonic, "mul_f32x8") -> found_primitive(PACKED_MUL_F32X8),
+        bytes_equal(mnemonic, "fma_f32x8") -> found_primitive(PACKED_FMA_F32X8),
+        bytes_equal(mnemonic, "vpmulhrsw") -> found_primitive(PACKED_MUL_HIGH_ROUND_SCALE_I16X8),
+        bytes_equal(mnemonic, "vcvtdq2ps") -> found_primitive(PACKED_CONVERT_I32X4_TO_F32X4),
+        bytes_equal(mnemonic, "vcvtph2ps") -> found_primitive(PACKED_CONVERT_F16X4_TO_F32X4),
+        bytes_equal(mnemonic, "vcvtps2ph") -> found_primitive(PACKED_CONVERT_F32X4_TO_F16X4),
+        bytes_equal(mnemonic, "vpmuladdw") -> found_primitive(PACKED_MUL_ADD_I16X8),
+        bytes_equal(mnemonic, "vpmulsubw") -> found_primitive(PACKED_MUL_SUB_I16X8),
+        bytes_equal(mnemonic, "vudot_add") -> found_primitive(PACKED_UDOT_ADD_U8X16_TO_U32X4),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_9_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vsdot_add") -> found_primitive(PACKED_SDOT_ADD_I8X16_TO_I32X4),
+        bytes_equal(mnemonic, "vpcmpgeuw") -> found_primitive(PACKED_CMP_GE_U16X8),
+        bytes_equal(mnemonic, "vpcmpgtuw") -> found_primitive(PACKED_CMP_GT_U16X8),
+        bytes_equal(mnemonic, "min_f32x8") -> found_primitive(PACKED_MIN_F32X8),
+        bytes_equal(mnemonic, "max_f32x8") -> found_primitive(PACKED_MAX_F32X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_9(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_9_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_9_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_10_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpunpcklwd") -> found_primitive(PACKED_UNPACK_LOW_WORDS),
+        bytes_equal(mnemonic, "vpunpckhwd") -> found_primitive(PACKED_UNPACK_HIGH_WORDS),
+        bytes_equal(mnemonic, "vpunpckldq") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS),
+        bytes_equal(mnemonic, "vpunpckhdq") -> found_primitive(PACKED_UNPACK_HIGH_DOUBLEWORDS),
+        bytes_equal(mnemonic, "vpabsdiffw") -> found_primitive(PACKED_ABS_DIFF_I16X8),
+        bytes_equal(mnemonic, "vpaddd_i32") -> found_primitive(PACKED_WRAPPING_ADD_I32X4),
+        bytes_equal(mnemonic, "vpsubd_i32") -> found_primitive(PACKED_WRAPPING_SUB_I32X4),
+        bytes_equal(mnemonic, "vpor_u32x4") -> found_primitive(PACKED_BIT_OR_U32X4),
+        bytes_equal(mnemonic, "add_f32x16") -> found_primitive(PACKED_ADD_F32X16),
+        bytes_equal(mnemonic, "mul_f32x16") -> found_primitive(PACKED_MUL_F32X16),
+        bytes_equal(mnemonic, "fma_f32x16") -> found_primitive(PACKED_FMA_F32X16),
+        bytes_equal(mnemonic, "hsum_f32x8") -> found_primitive(PACKED_HSUM_F32X8),
+        bytes_equal(mnemonic, "vcvttps2dq") -> found_primitive(PACKED_CONVERT_F32X4_TO_I32X4_SATURATING),
+        bytes_equal(mnemonic, "vpor_i32x4") -> found_primitive(PACKED_BIT_OR_I32X4),
+        bytes_equal(mnemonic, "vpor_i16x8") -> found_primitive(PACKED_BIT_OR_I16X8),
+        bytes_equal(mnemonic, "vpor_u16x8") -> found_primitive(PACKED_BIT_OR_U16X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_10_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpor_i8x16") -> found_primitive(PACKED_BIT_OR_I8X16),
+        bytes_equal(mnemonic, "vpor_u8x32") -> found_primitive(PACKED_BIT_OR_U8X32),
+        bytes_equal(mnemonic, "vusdot_add") -> found_primitive(PACKED_USDOT_ADD_U8_I8X16_TO_I32X4),
+        bytes_equal(mnemonic, "hsum_f32x4") -> found_primitive(PACKED_HSUM_F32X4),
+        bytes_equal(mnemonic, "hmin_f32x4") -> found_primitive(PACKED_HMIN_F32X4),
+        bytes_equal(mnemonic, "hmax_f32x4") -> found_primitive(PACKED_HMAX_F32X4),
+        bytes_equal(mnemonic, "hsum_f64x2") -> found_primitive(PACKED_HSUM_F64X2),
+        bytes_equal(mnemonic, "hmin_f64x2") -> found_primitive(PACKED_HMIN_F64X2),
+        bytes_equal(mnemonic, "hmax_f64x2") -> found_primitive(PACKED_HMAX_F64X2),
+        bytes_equal(mnemonic, "vpor_i32x8") -> found_primitive(PACKED_BIT_OR_I32X8),
+        bytes_equal(mnemonic, "vpmaddubsw") -> found_primitive(PACKED_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_10(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_10_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_10_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_11_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpunpcklqdq") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS),
+        bytes_equal(mnemonic, "vpunpckhqdq") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS),
+        bytes_equal(mnemonic, "vclmul_step") -> found_primitive(PACKED_CLMUL_STEP_U64X2),
+        bytes_equal(mnemonic, "vpand_u8x16") -> found_primitive(PACKED_BIT_AND_U8X16),
+        bytes_equal(mnemonic, "vpand_u32x4") -> found_primitive(PACKED_BIT_AND_U32X4),
+        bytes_equal(mnemonic, "vpxor_u32x4") -> found_primitive(PACKED_BIT_XOR_U32X4),
+        bytes_equal(mnemonic, "splat_f32x8") -> found_primitive(PACKED_SPLAT_F32X8),
+        bytes_equal(mnemonic, "vpavgb_u8x8") -> found_primitive(PACKED_AVG_U8X8),
+        bytes_equal(mnemonic, "vtbl2_u8x16") -> found_primitive(PACKED_TABLE_LOOKUP2_U8X16),
+        bytes_equal(mnemonic, "vpand_i32x4") -> found_primitive(PACKED_BIT_AND_I32X4),
+        bytes_equal(mnemonic, "vpxor_i32x4") -> found_primitive(PACKED_BIT_XOR_I32X4),
+        bytes_equal(mnemonic, "vpxor_i16x8") -> found_primitive(PACKED_BIT_XOR_I16X8),
+        bytes_equal(mnemonic, "vpand_u16x8") -> found_primitive(PACKED_BIT_AND_U16X8),
+        bytes_equal(mnemonic, "vpxor_u16x8") -> found_primitive(PACKED_BIT_XOR_U16X8),
+        bytes_equal(mnemonic, "vpand_i8x16") -> found_primitive(PACKED_BIT_AND_I8X16),
+        bytes_equal(mnemonic, "vpxor_i8x16") -> found_primitive(PACKED_BIT_XOR_I8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_11_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vuaddl_u8x8") -> found_primitive(PACKED_WIDEN_ADD_U8X8_TO_I16X8),
+        bytes_equal(mnemonic, "vumull_u8x8") -> found_primitive(PACKED_WIDEN_MUL_U8X8_TO_U16X8),
+        bytes_equal(mnemonic, "vumlal_u8x8") -> found_primitive(PACKED_WIDEN_MUL_ADD_U8X8_TO_U16X8),
+        bytes_equal(mnemonic, "vpxor_u8x32") -> found_primitive(PACKED_BIT_XOR_U8X32),
+        bytes_equal(mnemonic, "vpand_u8x32") -> found_primitive(PACKED_BIT_AND_U8X32),
+        bytes_equal(mnemonic, "vaddv_u8x16") -> found_primitive(PACKED_REDUCE_ADD_U8X16),
+        bytes_equal(mnemonic, "vaddv_i16x8") -> found_primitive(PACKED_REDUCE_ADD_I16X8),
+        bytes_equal(mnemonic, "vaddv_i32x4") -> found_primitive(PACKED_REDUCE_ADD_I32X4),
+        bytes_equal(mnemonic, "vpand_i32x8") -> found_primitive(PACKED_BIT_AND_I32X8),
+        bytes_equal(mnemonic, "vpor_i16x16") -> found_primitive(PACKED_BIT_OR_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_11(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_11_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_11_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_12_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vconcat_u8x8") -> found_primitive(PACKED_CONCAT_U8X8),
+        bytes_equal(mnemonic, "vpandn_u32x4") -> found_primitive(PACKED_BIT_AND_NOT_U32X4),
+        bytes_equal(mnemonic, "vpandn_i32x4") -> found_primitive(PACKED_BIT_AND_NOT_I32X4),
+        bytes_equal(mnemonic, "vpandn_u16x8") -> found_primitive(PACKED_BIT_AND_NOT_U16X8),
+        bytes_equal(mnemonic, "vpandn_i8x16") -> found_primitive(PACKED_BIT_AND_NOT_I8X16),
+        bytes_equal(mnemonic, "vpandn_u8x16") -> found_primitive(PACKED_BIT_AND_NOT_U8X16),
+        bytes_equal(mnemonic, "vpslld_i32x4") -> found_primitive(PACKED_SHIFT_LEFT_I32X4),
+        bytes_equal(mnemonic, "vpsrld_i32x4") -> found_primitive(PACKED_SHIFT_RIGHT_LOGICAL_I32X4),
+        bytes_equal(mnemonic, "vpaddd_i32x8") -> found_primitive(PACKED_WRAPPING_ADD_I32X8),
+        bytes_equal(mnemonic, "vpsubd_i32x8") -> found_primitive(PACKED_WRAPPING_SUB_I32X8),
+        bytes_equal(mnemonic, "vpsrad_i32x8") -> found_primitive(PACKED_SHIFT_RIGHT_I32X8),
+        bytes_equal(mnemonic, "vpaddb_u8x32") -> found_primitive(PACKED_WRAPPING_ADD_U8X32),
+        bytes_equal(mnemonic, "vpsubb_u8x32") -> found_primitive(PACKED_WRAPPING_SUB_U8X32),
+        bytes_equal(mnemonic, "vuminv_u8x16") -> found_primitive(PACKED_REDUCE_MIN_U8X16),
+        bytes_equal(mnemonic, "vumaxv_u8x16") -> found_primitive(PACKED_REDUCE_MAX_U8X16),
+        bytes_equal(mnemonic, "vsminv_i16x8") -> found_primitive(PACKED_REDUCE_MIN_I16X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_12_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vsmaxv_i16x8") -> found_primitive(PACKED_REDUCE_MAX_I16X8),
+        bytes_equal(mnemonic, "vuminv_u16x8") -> found_primitive(PACKED_REDUCE_MIN_U16X8),
+        bytes_equal(mnemonic, "vumaxv_u16x8") -> found_primitive(PACKED_REDUCE_MAX_U16X8),
+        bytes_equal(mnemonic, "vsminv_i32x4") -> found_primitive(PACKED_REDUCE_MIN_I32X4),
+        bytes_equal(mnemonic, "vsmaxv_i32x4") -> found_primitive(PACKED_REDUCE_MAX_I32X4),
+        bytes_equal(mnemonic, "vuminv_u32x4") -> found_primitive(PACKED_REDUCE_MIN_U32X4),
+        bytes_equal(mnemonic, "vumaxv_u32x4") -> found_primitive(PACKED_REDUCE_MAX_U32X4),
+        bytes_equal(mnemonic, "vpsrld_i32x8") -> found_primitive(PACKED_SHIFT_RIGHT_LOGICAL_I32X8),
+        bytes_equal(mnemonic, "vpermd_i32x8") -> found_primitive(PACKED_PERMUTE_VAR_I32X8),
+        bytes_equal(mnemonic, "vpand_i16x16") -> found_primitive(PACKED_BIT_AND_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_12(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_12_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_12_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_13(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpshufd_f32x4") -> found_primitive(PACKED_SHUFFLE_F32X4),
+        bytes_equal(mnemonic, "vpaddw_i16x16") -> found_primitive(PACKED_WRAPPING_ADD_I16X16),
+        bytes_equal(mnemonic, "vpsubw_i16x16") -> found_primitive(PACKED_WRAPPING_SUB_I16X16),
+        bytes_equal(mnemonic, "vpmulld_i32x8") -> found_primitive(PACKED_WRAPPING_MUL_I32X8),
+        bytes_equal(mnemonic, "vpsraw_i16x16") -> found_primitive(PACKED_SHIFT_RIGHT_I16X16),
+        bytes_equal(mnemonic, "vpminub_u8x32") -> found_primitive(PACKED_MIN_U8X32),
+        bytes_equal(mnemonic, "vpshufb_u8x32") -> found_primitive(PACKED_SHUFFLE_BYTES_U8X32),
+        bytes_equal(mnemonic, "vpmaxub_u8x32") -> found_primitive(PACKED_MAX_U8X32),
+        bytes_equal(mnemonic, "vpminsd_i32x8") -> found_primitive(PACKED_MIN_I32X8),
+        bytes_equal(mnemonic, "vpmaxsd_i32x8") -> found_primitive(PACKED_MAX_I32X8),
+        bytes_equal(mnemonic, "vpsllw_i16x16") -> found_primitive(PACKED_SHIFT_LEFT_I16X16),
+        bytes_equal(mnemonic, "vpandn_i16x16") -> found_primitive(PACKED_BIT_AND_NOT_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_14_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpmovzxbw_low4") -> found_primitive(PACKED_WIDEN_U8X4_TO_I16X8),
+        bytes_equal(mnemonic, "vpackuswb_low4") -> found_primitive(PACKED_NARROW_I16X8_TO_U8X4_SATURATING),
+        bytes_equal(mnemonic, "vpmovsxwd_low4") -> found_primitive(PACKED_WIDEN_I16X4_TO_I32X4),
+        bytes_equal(mnemonic, "vpackssdw_low4") -> found_primitive(PACKED_NARROW_I32X4_TO_I16X4_SATURATING),
+        bytes_equal(mnemonic, "vload_le_u32x4") -> found_primitive(PACKED_LOAD_LE_U32X4),
+        bytes_equal(mnemonic, "vuqrshrn_u16x8") -> found_primitive(PACKED_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING),
+        bytes_equal(mnemonic, "vpcmpeqb_u8x32") -> found_primitive(PACKED_EQUAL_U8X32),
+        bytes_equal(mnemonic, "vload_le_i16x8") -> found_primitive(PACKED_LOAD_LE_I16X8),
+        bytes_equal(mnemonic, "vload_le_u16x8") -> found_primitive(PACKED_LOAD_LE_U16X8),
+        bytes_equal(mnemonic, "vload_le_i32x4") -> found_primitive(PACKED_LOAD_LE_I32X4),
+        bytes_equal(mnemonic, "vload_le_f32x4") -> found_primitive(PACKED_LOAD_LE_F32X4),
+        bytes_equal(mnemonic, "vload_le_f64x2") -> found_primitive(PACKED_LOAD_LE_F64X2),
+        bytes_equal(mnemonic, "vpmullw_i16x16") -> found_primitive(PACKED_WRAPPING_MUL_I16X16),
+        bytes_equal(mnemonic, "vpmovzxbd_u8x8") -> found_primitive(PACKED_WIDEN_U8X8_TO_I32X8),
+        bytes_equal(mnemonic, "vpminsw_i16x16") -> found_primitive(PACKED_MIN_I16X16),
+        bytes_equal(mnemonic, "vpmaxsw_i16x16") -> found_primitive(PACKED_MAX_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_14_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpmulhw_i16x16") -> found_primitive(PACKED_MUL_HIGH_I16X16),
+        bytes_equal(mnemonic, "vpalignr_u8x32") -> found_primitive(PACKED_ALIGN_RIGHT_BYTES_U8X32),
+        bytes_equal(mnemonic, "vload_le_i32x8") -> found_primitive(PACKED_LOAD_LE_I32X8),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_14(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_14_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_14_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_15_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpackssdw_i16x8") -> found_primitive(PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING),
+        bytes_equal(mnemonic, "vpackuswb_u8x16") -> found_primitive(PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING),
+        bytes_equal(mnemonic, "vcvtph2ps_f16x8") -> found_primitive(PACKED_CONVERT_F16X8_TO_F32X8),
+        bytes_equal(mnemonic, "vcvtps2ph_f32x8") -> found_primitive(PACKED_CONVERT_F32X8_TO_F16X8),
+        bytes_equal(mnemonic, "vpmaddwd_i16x16") -> found_primitive(PACKED_MUL_ADD_WORDS_I16X16_TO_I32X8),
+        bytes_equal(mnemonic, "vpackssdw_i32x8") -> found_primitive(PACKED_PACK_I32X8_PAIR_TO_I16X16_SATURATING),
+        bytes_equal(mnemonic, "vpmovzxbw_u8x16") -> found_primitive(PACKED_WIDEN_U8X16_TO_I16X16),
+        bytes_equal(mnemonic, "vpmovsxwd_i16x8") -> found_primitive(PACKED_WIDEN_I16X8_TO_I32X8),
+        bytes_equal(mnemonic, "vsdot_add_i8x32") -> found_primitive(PACKED_SDOT_ADD_I8X32_TO_I32X8),
+        bytes_equal(mnemonic, "vsqrshrun_i16x8") -> found_primitive(PACKED_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING),
+        bytes_equal(mnemonic, "vstore_le_i16x8") -> found_primitive(PACKED_STORE_LE_I16X8),
+        bytes_equal(mnemonic, "vstore_le_u16x8") -> found_primitive(PACKED_STORE_LE_U16X8),
+        bytes_equal(mnemonic, "vstore_le_i32x4") -> found_primitive(PACKED_STORE_LE_I32X4),
+        bytes_equal(mnemonic, "vstore_le_u32x4") -> found_primitive(PACKED_STORE_LE_U32X4),
+        bytes_equal(mnemonic, "vstore_le_f32x4") -> found_primitive(PACKED_STORE_LE_F32X4),
+        bytes_equal(mnemonic, "vstore_le_f64x2") -> found_primitive(PACKED_STORE_LE_F64X2),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_15_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vcvtdq2ps_i32x8") -> found_primitive(PACKED_CONVERT_I32X8_TO_F32X8),
+        bytes_equal(mnemonic, "vpcmpgtw_i16x16") -> found_primitive(PACKED_CMP_GT_I16X16),
+        bytes_equal(mnemonic, "abs_diff_i16x16") -> found_primitive(PACKED_ABS_DIFF_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_15(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_15_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_15_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_16_part_0(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vwiden_low_i16x8") -> found_primitive(PACKED_WIDEN_LOW_I16X8_TO_I32X4),
+        bytes_equal(mnemonic, "vpunpckldq_u32x4") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS_U32X4),
+        bytes_equal(mnemonic, "vpunpckhdq_u32x4") -> found_primitive(PACKED_UNPACK_HIGH_DOUBLEWORDS_U32X4),
+        bytes_equal(mnemonic, "vpunpckldq_i32x4") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS_I32X4),
+        bytes_equal(mnemonic, "vpunpckhdq_i32x4") -> found_primitive(PACKED_UNPACK_HIGH_DOUBLEWORDS_I32X4),
+        bytes_equal(mnemonic, "vuaddl_low_u8x16") -> found_primitive(PACKED_WIDEN_ADD_LOW_U8X16_TO_I16X8),
+        bytes_equal(mnemonic, "vpackuswb_i16x16") -> found_primitive(PACKED_NARROW_PAIR_I16X16_TO_U8X32_SATURATING),
+        bytes_equal(mnemonic, "vpmulhrsw_i16x16") -> found_primitive(PACKED_MUL_HIGH_ROUND_SCALE_I16X16),
+        bytes_equal(mnemonic, "vpunpckldq_i32x8") -> found_primitive(PACKED_UNPACK_LOW_DWORDS_IN_LANES_I32X8),
+        bytes_equal(mnemonic, "vpunpckhdq_i32x8") -> found_primitive(PACKED_UNPACK_HIGH_DWORDS_IN_LANES_I32X8),
+        bytes_equal(mnemonic, "vpunpcklbw_u8x32") -> found_primitive(PACKED_UNPACK_LOW_BYTES_IN_LANES_U8X32),
+        bytes_equal(mnemonic, "vpunpckhbw_u8x32") -> found_primitive(PACKED_UNPACK_HIGH_BYTES_IN_LANES_U8X32),
+        bytes_equal(mnemonic, "vpunpcklwd_u8x32") -> found_primitive(PACKED_UNPACK_LOW_WORDS_IN_LANES_U8X32),
+        bytes_equal(mnemonic, "vpunpckhwd_u8x32") -> found_primitive(PACKED_UNPACK_HIGH_WORDS_IN_LANES_U8X32),
+        bytes_equal(mnemonic, "vcvttps2dq_f32x8") -> found_primitive(PACKED_CONVERT_F32X8_TO_I32X8_SATURATING),
+        bytes_equal(mnemonic, "vpunpcklbw_u8x16") -> found_primitive(PACKED_UNPACK_LOW_BYTES_U8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_16_part_1(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpunpckhbw_u8x16") -> found_primitive(PACKED_UNPACK_HIGH_BYTES_U8X16),
+        bytes_equal(mnemonic, "vpunpcklwd_u8x16") -> found_primitive(PACKED_UNPACK_LOW_WORDS_U8X16),
+        bytes_equal(mnemonic, "vpunpckhwd_u8x16") -> found_primitive(PACKED_UNPACK_HIGH_WORDS_U8X16),
+        bytes_equal(mnemonic, "vpunpckldq_u8x16") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS_U8X16),
+        bytes_equal(mnemonic, "vpunpckhdq_u8x16") -> found_primitive(PACKED_UNPACK_HIGH_DOUBLEWORDS_U8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_16(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    let part_0: PackedIntegerResult = lookup_packed_len_16_part_0(mnemonic);
+    let part_1: PackedIntegerResult = lookup_packed_len_16_part_1(mnemonic);
+    transition {
+        part_0.found -> part_0,
+        part_1.found -> part_1,
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_17(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vinterleave4_u8x8") -> found_primitive(PACKED_INTERLEAVE4_U8X8),
+        bytes_equal(mnemonic, "vwiden_high_i16x8") -> found_primitive(PACKED_WIDEN_HIGH_I16X8_TO_I32X4),
+        bytes_equal(mnemonic, "vpunpcklqdq_u32x4") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS_U32X4),
+        bytes_equal(mnemonic, "vpunpckhqdq_u32x4") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS_U32X4),
+        bytes_equal(mnemonic, "vpunpcklqdq_i32x4") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS_I32X4),
+        bytes_equal(mnemonic, "vpunpckhqdq_i32x4") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS_I32X4),
+        bytes_equal(mnemonic, "vuaddl_high_u8x16") -> found_primitive(PACKED_WIDEN_ADD_HIGH_U8X16_TO_I16X8),
+        bytes_equal(mnemonic, "vpunpcklwd_i16x16") -> found_primitive(PACKED_UNPACK_LOW_WORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vpunpckhwd_i16x16") -> found_primitive(PACKED_UNPACK_HIGH_WORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vpunpckldq_i16x16") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vpunpckhdq_i16x16") -> found_primitive(PACKED_UNPACK_HIGH_DOUBLEWORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vinserti128_u8x32") -> found_primitive(PACKED_CONCAT_PAIR_U8X16_TO_U8X32),
+        bytes_equal(mnemonic, "vpmaddubsw_i16x16") -> found_primitive(PACKED_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16),
+        bytes_equal(mnemonic, "vperm2i128_i16x16") -> found_primitive(PACKED_PERMUTE2X128_I16X16),
+        bytes_equal(mnemonic, "vpunpcklqdq_u8x16") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS_U8X16),
+        bytes_equal(mnemonic, "vpunpckhqdq_u8x16") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS_U8X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_18(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vinterleave3_u8x16") -> found_primitive(PACKED_INTERLEAVE3_U8X16),
+        bytes_equal(mnemonic, "vinterleave4_u8x16") -> found_primitive(PACKED_INTERLEAVE4_U8X16),
+        bytes_equal(mnemonic, "vpunpcklqdq_i16x16") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vpunpckhqdq_i16x16") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS_IN_LANES_I16X16),
+        bytes_equal(mnemonic, "vinserti128_i16x16") -> found_primitive(PACKED_CONCAT_PAIR_I16X8_TO_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_20(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vdeinterleave3_u8x16") -> found_primitive(PACKED_DEINTERLEAVE3_U8X16),
+        bytes_equal(mnemonic, "vdeinterleave4_u8x16") -> found_primitive(PACKED_DEINTERLEAVE4_U8X16),
+        bytes_equal(mnemonic, "vusdot_add_u8_i8_x32") -> found_primitive(PACKED_USDOT_ADD_U8_I8X32_TO_I32X8),
+        bytes_equal(mnemonic, "vusdot_add_u8_i8_x64") -> found_primitive(PACKED_USDOT_ADD_U8_I8X64_TO_I32X16),
+        bytes_equal(mnemonic, "vcast_u16x8_to_i16x8") -> found_primitive(PACKED_CAST_U16X8_TO_I16X8),
+        bytes_equal(mnemonic, "vcast_i16x8_to_u16x8") -> found_primitive(PACKED_CAST_I16X8_TO_U16X8),
+        bytes_equal(mnemonic, "vcast_u32x4_to_i32x4") -> found_primitive(PACKED_CAST_U32X4_TO_I32X4),
+        bytes_equal(mnemonic, "vcast_i32x4_to_u32x4") -> found_primitive(PACKED_CAST_I32X4_TO_U32X4),
+        bytes_equal(mnemonic, "vcast_u64x2_to_u8x16") -> found_primitive(PACKED_CAST_U64X2_TO_U8X16),
+        bytes_equal(mnemonic, "vcast_u8x16_to_u64x2") -> found_primitive(PACKED_CAST_U8X16_TO_U64X2),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_21(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vwiden_dup_u8x4_i16x8") -> found_primitive(PACKED_WIDEN_DUP_U8X4_TO_I16X8),
+        bytes_equal(mnemonic, "vpunpcklbw_zero_u8x32") -> found_primitive(PACKED_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16),
+        bytes_equal(mnemonic, "vpunpckhbw_zero_u8x32") -> found_primitive(PACKED_WIDEN_HIGH_IN_LANES_U8X32_TO_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_22(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vextracti128_low_u8x32") -> found_primitive(PACKED_LOW_HALF_U8X32),
+        bytes_equal(mnemonic, "vextracti128_low_i32x8") -> found_primitive(PACKED_LOW_HALF_I32X8),
+        bytes_equal(mnemonic, "bitcast_i32x8_to_u8x32") -> found_primitive(PACKED_BITCAST_I32X8_TO_U8X32),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_23(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vextracti128_high_u8x32") -> found_primitive(PACKED_HIGH_HALF_U8X32),
+        bytes_equal(mnemonic, "vextracti128_low_i16x16") -> found_primitive(PACKED_LOW_HALF_I16X16),
+        bytes_equal(mnemonic, "vextracti128_high_i32x8") -> found_primitive(PACKED_HIGH_HALF_I32X8),
+        bytes_equal(mnemonic, "bitcast_i16x16_to_u8x32") -> found_primitive(PACKED_BITCAST_I16X16_TO_U8X32),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_24(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpackssdw_in_lanes_i32x8") -> found_primitive(PACKED_PACK_I32X8_PAIR_IN_LANES_TO_I16X16_SATURATING),
+        bytes_equal(mnemonic, "vpbroadcastq_pair_i16x16") -> found_primitive(PACKED_BROADCAST_PAIR_I16X4_TO_I16X16),
+        bytes_equal(mnemonic, "vextracti128_high_i16x16") -> found_primitive(PACKED_HIGH_HALF_I16X16),
+        _ -> missing_primitive()
+    }
+}
+
+machine lookup_packed_len_25(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "vpackuswb_in_lanes_i16x16") -> found_primitive(PACKED_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32_SATURATING),
+        _ -> missing_primitive()
+    }
+}
+
+public machine packed_integer_from_mnemonic(
+    mnemonic: @[u8]
+) -> PackedIntegerResult
+    reaches none
+{
+    match mnemonic.length {
+        4u64 -> lookup_packed_len_4(mnemonic),
+        5u64 -> lookup_packed_len_5(mnemonic),
+        6u64 -> lookup_packed_len_6(mnemonic),
+        7u64 -> lookup_packed_len_7(mnemonic),
+        8u64 -> lookup_packed_len_8(mnemonic),
+        9u64 -> lookup_packed_len_9(mnemonic),
+        10u64 -> lookup_packed_len_10(mnemonic),
+        11u64 -> lookup_packed_len_11(mnemonic),
+        12u64 -> lookup_packed_len_12(mnemonic),
+        13u64 -> lookup_packed_len_13(mnemonic),
+        14u64 -> lookup_packed_len_14(mnemonic),
+        15u64 -> lookup_packed_len_15(mnemonic),
+        16u64 -> lookup_packed_len_16(mnemonic),
+        17u64 -> lookup_packed_len_17(mnemonic),
+        18u64 -> lookup_packed_len_18(mnemonic),
+        20u64 -> lookup_packed_len_20(mnemonic),
+        21u64 -> lookup_packed_len_21(mnemonic),
+        22u64 -> lookup_packed_len_22(mnemonic),
+        23u64 -> lookup_packed_len_23(mnemonic),
+        24u64 -> lookup_packed_len_24(mnemonic),
+        25u64 -> lookup_packed_len_25(mnemonic),
+        _ -> missing_primitive()
+    }
+}
+
+machine packed_integer_inputs_block_0(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        0u16 -> 2u64,
+        1u16 -> 2u64,
+        2u16 -> 2u64,
+        3u16 -> 2u64,
+        4u16 -> 2u64,
+        5u16 -> 2u64,
+        6u16 -> 2u64,
+        7u16 -> 2u64,
+        8u16 -> 1u64,
+        9u16 -> 1u64,
+        10u16 -> 1u64,
+        11u16 -> 1u64,
+        12u16 -> 1u64,
+        13u16 -> 1u64,
+        14u16 -> 2u64,
+        15u16 -> 2u64,
+        16u16 -> 2u64,
+        17u16 -> 2u64,
+        18u16 -> 2u64,
+        19u16 -> 1u64,
+        20u16 -> 2u64,
+        21u16 -> 2u64,
+        22u16 -> 2u64,
+        23u16 -> 2u64,
+        24u16 -> 2u64,
+        25u16 -> 2u64,
+        26u16 -> 2u64,
+        27u16 -> 3u64,
+        28u16 -> 2u64,
+        29u16 -> 2u64,
+        30u16 -> 2u64,
+        31u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_1(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        32u16 -> 2u64,
+        33u16 -> 2u64,
+        34u16 -> 1u64,
+        35u16 -> 1u64,
+        36u16 -> 1u64,
+        37u16 -> 2u64,
+        38u16 -> 2u64,
+        39u16 -> 1u64,
+        40u16 -> 1u64,
+        41u16 -> 2u64,
+        42u16 -> 1u64,
+        43u16 -> 1u64,
+        44u16 -> 1u64,
+        45u16 -> 2u64,
+        46u16 -> 1u64,
+        47u16 -> 1u64,
+        48u16 -> 1u64,
+        49u16 -> 1u64,
+        50u16 -> 2u64,
+        51u16 -> 2u64,
+        52u16 -> 2u64,
+        53u16 -> 1u64,
+        54u16 -> 1u64,
+        55u16 -> 1u64,
+        56u16 -> 1u64,
+        57u16 -> 1u64,
+        58u16 -> 2u64,
+        59u16 -> 2u64,
+        60u16 -> 2u64,
+        61u16 -> 2u64,
+        62u16 -> 1u64,
+        63u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_2(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        64u16 -> 2u64,
+        65u16 -> 2u64,
+        66u16 -> 2u64,
+        67u16 -> 2u64,
+        68u16 -> 2u64,
+        69u16 -> 2u64,
+        70u16 -> 2u64,
+        71u16 -> 2u64,
+        72u16 -> 2u64,
+        73u16 -> 2u64,
+        74u16 -> 2u64,
+        75u16 -> 2u64,
+        76u16 -> 3u64,
+        77u16 -> 3u64,
+        78u16 -> 1u64,
+        79u16 -> 1u64,
+        80u16 -> 2u64,
+        81u16 -> 2u64,
+        82u16 -> 2u64,
+        83u16 -> 2u64,
+        84u16 -> 2u64,
+        85u16 -> 2u64,
+        86u16 -> 2u64,
+        87u16 -> 2u64,
+        88u16 -> 2u64,
+        89u16 -> 2u64,
+        90u16 -> 2u64,
+        91u16 -> 2u64,
+        92u16 -> 2u64,
+        93u16 -> 2u64,
+        94u16 -> 2u64,
+        95u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_3(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        96u16 -> 2u64,
+        97u16 -> 2u64,
+        98u16 -> 2u64,
+        99u16 -> 2u64,
+        100u16 -> 2u64,
+        101u16 -> 2u64,
+        102u16 -> 2u64,
+        103u16 -> 2u64,
+        104u16 -> 2u64,
+        105u16 -> 2u64,
+        106u16 -> 2u64,
+        107u16 -> 2u64,
+        108u16 -> 2u64,
+        109u16 -> 2u64,
+        110u16 -> 2u64,
+        111u16 -> 2u64,
+        112u16 -> 2u64,
+        113u16 -> 2u64,
+        114u16 -> 2u64,
+        115u16 -> 2u64,
+        116u16 -> 2u64,
+        117u16 -> 2u64,
+        118u16 -> 2u64,
+        119u16 -> 2u64,
+        120u16 -> 1u64,
+        121u16 -> 1u64,
+        122u16 -> 1u64,
+        123u16 -> 1u64,
+        124u16 -> 1u64,
+        125u16 -> 1u64,
+        126u16 -> 2u64,
+        127u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_4(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        128u16 -> 2u64,
+        129u16 -> 2u64,
+        130u16 -> 2u64,
+        131u16 -> 2u64,
+        132u16 -> 3u64,
+        133u16 -> 1u64,
+        134u16 -> 1u64,
+        135u16 -> 1u64,
+        136u16 -> 1u64,
+        137u16 -> 1u64,
+        138u16 -> 1u64,
+        139u16 -> 1u64,
+        140u16 -> 1u64,
+        141u16 -> 1u64,
+        142u16 -> 1u64,
+        143u16 -> 2u64,
+        144u16 -> 1u64,
+        145u16 -> 2u64,
+        146u16 -> 2u64,
+        147u16 -> 2u64,
+        148u16 -> 2u64,
+        149u16 -> 3u64,
+        150u16 -> 1u64,
+        151u16 -> 3u64,
+        152u16 -> 2u64,
+        153u16 -> 2u64,
+        154u16 -> 2u64,
+        155u16 -> 2u64,
+        156u16 -> 2u64,
+        157u16 -> 2u64,
+        158u16 -> 2u64,
+        159u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_5(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        160u16 -> 2u64,
+        161u16 -> 2u64,
+        162u16 -> 2u64,
+        163u16 -> 2u64,
+        164u16 -> 2u64,
+        165u16 -> 2u64,
+        166u16 -> 2u64,
+        167u16 -> 1u64,
+        168u16 -> 1u64,
+        169u16 -> 1u64,
+        170u16 -> 3u64,
+        171u16 -> 3u64,
+        172u16 -> 2u64,
+        173u16 -> 2u64,
+        174u16 -> 2u64,
+        175u16 -> 2u64,
+        176u16 -> 3u64,
+        177u16 -> 1u64,
+        178u16 -> 2u64,
+        179u16 -> 2u64,
+        180u16 -> 2u64,
+        181u16 -> 2u64,
+        182u16 -> 2u64,
+        183u16 -> 2u64,
+        184u16 -> 2u64,
+        185u16 -> 2u64,
+        186u16 -> 1u64,
+        187u16 -> 1u64,
+        188u16 -> 1u64,
+        189u16 -> 1u64,
+        190u16 -> 2u64,
+        191u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_6(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        192u16 -> 2u64,
+        193u16 -> 2u64,
+        194u16 -> 2u64,
+        195u16 -> 2u64,
+        196u16 -> 2u64,
+        197u16 -> 2u64,
+        198u16 -> 2u64,
+        199u16 -> 2u64,
+        200u16 -> 2u64,
+        201u16 -> 2u64,
+        202u16 -> 3u64,
+        203u16 -> 3u64,
+        204u16 -> 3u64,
+        205u16 -> 3u64,
+        206u16 -> 3u64,
+        207u16 -> 3u64,
+        208u16 -> 2u64,
+        209u16 -> 2u64,
+        210u16 -> 2u64,
+        211u16 -> 2u64,
+        212u16 -> 2u64,
+        213u16 -> 2u64,
+        214u16 -> 2u64,
+        215u16 -> 1u64,
+        216u16 -> 1u64,
+        217u16 -> 1u64,
+        218u16 -> 1u64,
+        219u16 -> 1u64,
+        220u16 -> 1u64,
+        221u16 -> 1u64,
+        222u16 -> 1u64,
+        223u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_7(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        224u16 -> 2u64,
+        225u16 -> 2u64,
+        226u16 -> 2u64,
+        227u16 -> 2u64,
+        228u16 -> 1u64,
+        229u16 -> 1u64,
+        230u16 -> 1u64,
+        231u16 -> 1u64,
+        232u16 -> 1u64,
+        233u16 -> 1u64,
+        234u16 -> 1u64,
+        235u16 -> 1u64,
+        236u16 -> 1u64,
+        237u16 -> 1u64,
+        238u16 -> 1u64,
+        239u16 -> 1u64,
+        240u16 -> 1u64,
+        241u16 -> 1u64,
+        242u16 -> 1u64,
+        243u16 -> 1u64,
+        244u16 -> 1u64,
+        245u16 -> 1u64,
+        246u16 -> 1u64,
+        247u16 -> 1u64,
+        248u16 -> 1u64,
+        249u16 -> 1u64,
+        250u16 -> 1u64,
+        251u16 -> 1u64,
+        252u16 -> 1u64,
+        253u16 -> 1u64,
+        254u16 -> 1u64,
+        255u16 -> 1u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_8(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        256u16 -> 1u64,
+        257u16 -> 1u64,
+        258u16 -> 1u64,
+        259u16 -> 1u64,
+        260u16 -> 1u64,
+        261u16 -> 1u64,
+        262u16 -> 1u64,
+        263u16 -> 1u64,
+        264u16 -> 1u64,
+        265u16 -> 1u64,
+        266u16 -> 2u64,
+        267u16 -> 2u64,
+        268u16 -> 2u64,
+        269u16 -> 2u64,
+        270u16 -> 1u64,
+        271u16 -> 2u64,
+        272u16 -> 2u64,
+        273u16 -> 2u64,
+        274u16 -> 2u64,
+        275u16 -> 2u64,
+        276u16 -> 2u64,
+        277u16 -> 2u64,
+        278u16 -> 2u64,
+        279u16 -> 1u64,
+        280u16 -> 2u64,
+        281u16 -> 1u64,
+        282u16 -> 2u64,
+        283u16 -> 2u64,
+        284u16 -> 2u64,
+        285u16 -> 1u64,
+        286u16 -> 1u64,
+        287u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine packed_integer_inputs_block_9(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        288u16 -> 2u64,
+        289u16 -> 1u64,
+        290u16 -> 1u64,
+        291u16 -> 2u64,
+        292u16 -> 2u64,
+        293u16 -> 2u64,
+        294u16 -> 2u64,
+        295u16 -> 2u64,
+        296u16 -> 2u64,
+        297u16 -> 2u64,
+        298u16 -> 2u64,
+        299u16 -> 2u64,
+        300u16 -> 2u64,
+        301u16 -> 1u64,
+        302u16 -> 1u64,
+        303u16 -> 1u64,
+        304u16 -> 2u64,
+        305u16 -> 2u64,
+        306u16 -> 2u64,
+        307u16 -> 2u64,
+        308u16 -> 2u64,
+        309u16 -> 2u64,
+        310u16 -> 2u64,
+        311u16 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+public machine packed_integer_inputs(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive >> 5u16 {
+        0u16 -> packed_integer_inputs_block_0(primitive),
+        1u16 -> packed_integer_inputs_block_1(primitive),
+        2u16 -> packed_integer_inputs_block_2(primitive),
+        3u16 -> packed_integer_inputs_block_3(primitive),
+        4u16 -> packed_integer_inputs_block_4(primitive),
+        5u16 -> packed_integer_inputs_block_5(primitive),
+        6u16 -> packed_integer_inputs_block_6(primitive),
+        7u16 -> packed_integer_inputs_block_7(primitive),
+        8u16 -> packed_integer_inputs_block_8(primitive),
+        9u16 -> packed_integer_inputs_block_9(primitive),
+        _ -> 0u64
+    }
+}
+
+public machine packed_integer_immediates(
+    primitive: u16
+) -> u64
+    reaches none
+{
+    match primitive {
+        8u16 -> 1u64,
+        34u16 -> 1u64,
+        47u16 -> 1u64,
+        56u16 -> 1u64,
+        57u16 -> 1u64,
+        122u16 -> 1u64,
+        123u16 -> 1u64,
+        124u16 -> 1u64,
+        125u16 -> 1u64,
+        135u16 -> 1u64,
+        136u16 -> 1u64,
+        143u16 -> 1u64,
+        144u16 -> 1u64,
+        167u16 -> 1u64,
+        168u16 -> 1u64,
+        169u16 -> 1u64,
+        177u16 -> 1u64,
+        186u16 -> 1u64,
+        187u16 -> 1u64,
+        228u16 -> 1u64,
+        279u16 -> 1u64,
+        285u16 -> 1u64,
+        299u16 -> 1u64,
+        300u16 -> 1u64,
+        _ -> 0u64
+    }
+}
+
+public machine packed_integer_interleaved_lanes(
+    primitive: u16
+) -> InterleavedLanesResult
+    reaches none
+{
+    match primitive {
+        2u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8]
+            },
+        3u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [4u8, 12u8, 5u8, 13u8, 6u8, 14u8, 7u8, 15u8]
+            },
+        4u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [0u8, 1u8, 8u8, 9u8, 2u8, 3u8, 10u8, 11u8]
+            },
+        5u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [4u8, 5u8, 12u8, 13u8, 6u8, 7u8, 14u8, 15u8]
+            },
+        6u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [0u8, 1u8, 2u8, 3u8, 8u8, 9u8, 10u8, 11u8]
+            },
+        7u16 -> InterleavedLanesResult {
+                found: true,
+                lanes: [4u8, 5u8, 6u8, 7u8, 12u8, 13u8, 14u8, 15u8]
+            },
+        _ -> InterleavedLanesResult {
+                found: false,
+                lanes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+            }
+    }
+}
+
+public machine packed_integer_contract_file(
+) -> @[u8]
+    reaches none
+{
+    "hardware/assembly_packed_integer.omg"
+}
+
+public machine packed_integer_contract_bundled_file(
+) -> u8
+    reaches none
+{
+    |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER
+}
+
+public machine packed_integer_classify_bundled(
+    bundled_file: u8,
+    declaration: @[u8]
+) -> PackedSealedClassification
+    reaches none
+{
+    transition bundled_file == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER {
+        true -> {
+            let lookup: PackedIntegerResult = packed_integer_from_mnemonic(declaration);
+            transition lookup.found {
+                true ->
+                    PackedSealedClassification {
+                        found: true,
+                        intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(
+                            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+                            |sealed_intrinsics|::CP_PACKED_INTEGER,
+                            0u8
+                        ),
+                        primitive: lookup.primitive
+                    },
+                _ -> PackedSealedClassification {
+                        found: false,
+                        intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8),
+                        primitive: 0u16
+                    }
+            }
+        },
+        _ -> PackedSealedClassification {
+                found: false,
+                intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8),
+                primitive: 0u16
+            }
+    }
+}
