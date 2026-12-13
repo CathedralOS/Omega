@@ -687,6 +687,10 @@ impl ValueOrder {
     pub const LESS_OR_EQUAL: Self = Self(3);
     pub const ANY: Self = Self(7);
 
+    pub const fn raw_bits(self) -> u8 {
+        self.0
+    }
+
     pub const fn reversed(self) -> Self {
         Self(((self.0 & 1) << 2) | (self.0 & 2) | ((self.0 & 4) >> 2))
     }
@@ -769,6 +773,8 @@ pub struct SealedIndexOrder {
 pub struct ProvedValueRanges {
     machines: Arc<[MachineFacts]>,
     index_orders: Arc<[SealedIndexOrder]>,
+    /// Opt-in additive native fact-transport side-table (`None` allocates 0 heap bytes).
+    fact_transport: Option<Arc<crate::fact_transport::NativeFactTransportTable>>,
 }
 
 impl ProvedValueRanges {
@@ -777,10 +783,15 @@ impl ProvedValueRanges {
     }
 
     pub fn from_entries(entries: Vec<(MachineId, MachineValueRanges)>) -> Self {
-        Self::collect(entries.into_iter().map(|(id, ranges)| MachineFacts {
-            id,
-            ranges,
-            orders: Box::default(),
+        Self::collect(entries.into_iter().map(|(id, mut ranges)| {
+            if ranges.parameters.len() > 1 {
+                ranges.parameters.sort_unstable_by_key(|(value, _)| *value);
+            }
+            MachineFacts {
+                id,
+                ranges,
+                orders: Box::default(),
+            }
         }))
     }
 
@@ -846,7 +857,175 @@ impl ProvedValueRanges {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.machines.is_empty() && self.index_orders.is_empty()
+        self.machines.is_empty()
+            && self.index_orders.is_empty()
+            && self
+                .fact_transport
+                .as_deref()
+                .is_none_or(crate::fact_transport::NativeFactTransportTable::is_empty)
+    }
+
+    pub fn fact_transport(&self) -> Option<&crate::fact_transport::NativeFactTransportTable> {
+        self.fact_transport.as_deref()
+    }
+
+    pub fn set_fact_transport(
+        &mut self,
+        table: Option<Arc<crate::fact_transport::NativeFactTransportTable>>,
+    ) {
+        self.fact_transport = table;
+    }
+
+    pub fn with_fact_transport(
+        mut self,
+        table: Option<Arc<crate::fact_transport::NativeFactTransportTable>>,
+    ) -> Self {
+        self.fact_transport = table;
+        self
+    }
+
+    pub fn entry_range_provenance(
+        &self,
+        machine: MachineId,
+        value: ValueId,
+    ) -> &[crate::fact_transport::EntryContractRangeProvenance] {
+        self.fact_transport
+            .as_deref()
+            .map_or(&[], |table| table.entry_range_provenance(machine, value))
+    }
+
+    pub fn entry_order_provenance(
+        &self,
+        machine: MachineId,
+        left: ValueId,
+        right: ValueId,
+    ) -> &[crate::fact_transport::EntryContractOrderProvenance] {
+        self.fact_transport.as_deref().map_or(&[], |table| {
+            table.entry_order_provenance(machine, left, right)
+        })
+    }
+
+    pub fn sealed_site_facts(
+        &self,
+        machine: MachineId,
+    ) -> &[crate::fact_transport::SealedSiteFact] {
+        self.fact_transport
+            .as_deref()
+            .map_or(&[], |table| table.sealed_site_facts(machine))
+    }
+
+    pub fn carrier_origins(
+        &self,
+        machine: MachineId,
+        carrier: crate::fact_transport::PhysicalCarrier,
+    ) -> Option<crate::fact_transport::PhysicalCarrierOrigins<'_>> {
+        self.fact_transport
+            .as_deref()
+            .and_then(|table| table.carrier_origins(machine, carrier))
+    }
+
+    pub fn boundary_ledgers(&self) -> &[semantic_vocabulary::fact_transport::FactBoundaryLedger] {
+        self.fact_transport
+            .as_deref()
+            .map_or(&[], |table| table.boundary_ledgers())
+    }
+
+    pub fn verify_transport_integrity(
+        &self,
+    ) -> Result<(), crate::fact_transport::FactTransportIntegrityError> {
+        if let Some(duplicate_machine_pair) = self
+            .machines
+            .windows(2)
+            .find(|pair| pair[0].id == pair[1].id)
+        {
+            return Err(
+                crate::fact_transport::FactTransportIntegrityError::DuplicateMachineFacts {
+                    machine: duplicate_machine_pair[0].id,
+                },
+            );
+        }
+        for machine_facts in self.machines.iter() {
+            if let Some(duplicate_parameter_pair) = machine_facts
+                .ranges
+                .parameters
+                .windows(2)
+                .find(|pair| pair[0].0 == pair[1].0)
+            {
+                return Err(
+                    crate::fact_transport::FactTransportIntegrityError::DuplicateParameterRange {
+                        machine: machine_facts.id,
+                        value: duplicate_parameter_pair[0].0,
+                    },
+                );
+            }
+            for &(value, range) in &machine_facts.ranges.parameters {
+                if range.min > range.max {
+                    return Err(
+                        crate::fact_transport::FactTransportIntegrityError::InvalidParameterRange {
+                            machine: machine_facts.id,
+                            value,
+                            range,
+                        },
+                    );
+                }
+            }
+            if let Some(return_range) = machine_facts.ranges.return_range
+                && return_range.min > return_range.max
+            {
+                return Err(
+                    crate::fact_transport::FactTransportIntegrityError::InvalidReturnRange {
+                        machine: machine_facts.id,
+                        range: return_range,
+                    },
+                );
+            }
+        }
+        for order in self.index_orders.iter() {
+            if order.accepted_fact == [0u8; 32] || order.index == order.length {
+                return Err(
+                    crate::fact_transport::FactTransportIntegrityError::InvalidSealedIndexOrder {
+                        machine: order.machine,
+                        operation: order.operation,
+                        obligation: order.obligation,
+                    },
+                );
+            }
+        }
+        match self.fact_transport.as_deref() {
+            Some(table) => table.verify_canonical_identities(),
+            None => Ok(()),
+        }
+    }
+
+    pub fn account_transport_boundary(
+        &self,
+        downstream: &Self,
+        boundary: semantic_vocabulary::fact_transport::StageBoundary,
+    ) -> semantic_vocabulary::fact_transport::FactBoundaryLedger {
+        crate::fact_transport::account_proved_value_ranges_boundary(self, downstream, boundary)
+    }
+
+    pub fn verify_transport_boundary(
+        &self,
+        downstream: &Self,
+        boundary: semantic_vocabulary::fact_transport::StageBoundary,
+    ) -> Result<
+        semantic_vocabulary::fact_transport::FactBoundaryAccountingReport,
+        Vec<semantic_vocabulary::fact_transport::FactTransportValidationError>,
+    > {
+        crate::fact_transport::verify_proved_value_ranges_boundary(self, downstream, boundary)
+    }
+
+    pub(crate) fn machine_facts_iter(
+        &self,
+    ) -> impl Iterator<Item = (MachineId, &MachineValueRanges, &[ParameterOrder])> {
+        self.machines
+            .iter()
+            .map(|facts| (facts.id, &facts.ranges, facts.orders.as_ref()))
+    }
+
+    pub(crate) fn all_sealed_index_orders(&self) -> &[SealedIndexOrder] {
+        &self.index_orders
     }
 }
 

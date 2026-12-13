@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod completion_claims;
+pub mod fact_transport;
 pub mod provenance;
 pub mod provider_calls;
 pub mod value_ranges;

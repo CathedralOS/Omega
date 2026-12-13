@@ -457,6 +457,255 @@ pub fn verify_body_fact_transport(
     Ok(report)
 }
 
+/// Independently verify cross-stage `ProvedValueRanges` and semantic fact-transport
+/// accounting across the root emitted object and every retained private function body.
+/// Fails closed with `ReplayUnavailable` if the root or any private body lacks retained originals.
+pub fn verify_archive_fact_transport_accounting(
+    artifact: &ObjectArtifact,
+    archive: &RetainedStageInputs,
+) -> Result<(), diagnostics::Diagnostic> {
+    let root = archive.root().ok_or_else(missing_originals)?;
+    archive.check_bodies(artifact, root, verify_object_fact_transport_accounting)
+}
+
+/// Independently verify cross-stage `ProvedValueRanges` and semantic fact-transport
+/// accounting for one component object and any private function bodies it carries.
+pub fn verify_component_fact_transport_accounting(
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+    archive: &RetainedStageInputs,
+) -> Result<(), diagnostics::Diagnostic> {
+    archive.check_bodies(artifact, originals, verify_object_fact_transport_accounting)
+}
+
+/// Independently verify cross-stage `ProvedValueRanges` and semantic fact-transport
+/// accounting for one emitted object against its bound retained stage originals:
+/// - Native 00/02 (`AbstractOperationPlan`) -> Native 04 working (`TargetOperationPlan`)
+/// - Native 04 working (`TargetOperationPlan`) -> Native 04/05 (`LegalizedOperationPlan`)
+/// - Native 04/05 (`LegalizedOperationPlan`) -> distinct live intermediate selected plans
+///   (if present) -> Native 05/06/07 allocated selected plan (`SelectedInstructionPlan`)
+/// - Native 07 allocated selected plan -> distinct current or register-homed selected plans
+pub fn verify_object_fact_transport_accounting(
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+) -> Result<(), diagnostics::Diagnostic> {
+    originals.check_object(artifact)?;
+    let replay = artifact.fragment_replay().ok_or_else(missing_originals)?;
+    let original_target = retained_target(replay, &originals.target_operations, "fact-transport")?;
+    let current_frame = replay.fragment_source().frame_application_for_audit();
+    if originals.allocation.publication() != &current_frame.program().context.publication {
+        return Err(diagnostics::Diagnostic::error(
+            "fact-transport audit: retained allocation belongs to another object",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+    }
+
+    let current_target = original_target.target_for_correspondence();
+    let abstract_operations = &current_target.optimized().plan().proved_value_ranges;
+    let target_working = &current_target
+        .working_program_for_validation()
+        .proved_value_ranges;
+    let execution_plan = &current_target.execution_plan().plan().proved_value_ranges;
+
+    let current_allocation = originals.allocation.current();
+    let allocated_selected_plan = &originals.allocation.program().selected;
+    let homed_selected_plan = &originals.allocation.program().homes.selected;
+
+    let history = current_allocation.history();
+    let lowering_output = history
+        .selected_lowering_output
+        .as_ref()
+        .and_then(|handle| handle.upgrade())
+        .filter(|plan| !std::sync::Arc::ptr_eq(plan, allocated_selected_plan));
+    let pre_allocation_output = history
+        .pre_allocation_output
+        .as_ref()
+        .and_then(|handle| handle.upgrade())
+        .filter(|plan| {
+            !std::sync::Arc::ptr_eq(plan, allocated_selected_plan)
+                && lowering_output
+                    .as_ref()
+                    .is_none_or(|lowered| !std::sync::Arc::ptr_eq(plan, lowered))
+        });
+
+    let current_selected_plan = current_allocation.selected_plan();
+    let current_selected = (!std::ptr::eq(current_selected_plan, allocated_selected_plan.as_ref()))
+        .then(|| current_selected_plan.contracts.proved_value_ranges());
+    let homed_selected = (!std::sync::Arc::ptr_eq(allocated_selected_plan, homed_selected_plan))
+        .then(|| homed_selected_plan.contracts.proved_value_ranges());
+
+    verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+        abstract_operations,
+        target_working,
+        execution_plan,
+        selected_lowering: lowering_output
+            .as_ref()
+            .map(|plan| plan.contracts.proved_value_ranges()),
+        pre_allocation: pre_allocation_output
+            .as_ref()
+            .map(|plan| plan.contracts.proved_value_ranges()),
+        allocated_selected: allocated_selected_plan.contracts.proved_value_ranges(),
+        current_selected,
+        homed_selected,
+    })
+}
+
+struct CrossStageProvedValueRanges<'plans> {
+    abstract_operations: &'plans operation_evidence::value_ranges::ProvedValueRanges,
+    target_working: &'plans operation_evidence::value_ranges::ProvedValueRanges,
+    execution_plan: &'plans operation_evidence::value_ranges::ProvedValueRanges,
+    selected_lowering: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+    pre_allocation: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+    allocated_selected: &'plans operation_evidence::value_ranges::ProvedValueRanges,
+    current_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+    homed_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+}
+
+fn verify_cross_stage_proved_value_ranges(
+    ranges: CrossStageProvedValueRanges<'_>,
+) -> Result<(), diagnostics::Diagnostic> {
+    use semantic_vocabulary::fact_transport::{FactOriginStage, StageBoundary};
+
+    verify_range_transport_boundary(
+        ranges.abstract_operations,
+        ranges.target_working,
+        StageBoundary::new(
+            FactOriginStage::NativeAdmit00,
+            FactOriginStage::NativeTargetLower04,
+        ),
+    )?;
+    verify_range_transport_boundary(
+        ranges.target_working,
+        ranges.execution_plan,
+        StageBoundary::new(
+            FactOriginStage::NativeTargetLower04,
+            FactOriginStage::NativeSelect05,
+        ),
+    )?;
+
+    match (ranges.selected_lowering, ranges.pre_allocation) {
+        (Some(lowering_ranges), Some(pre_allocation_ranges)) => {
+            verify_range_transport_boundary(
+                ranges.execution_plan,
+                lowering_ranges,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeSelect05,
+                ),
+            )?;
+            verify_range_transport_boundary(
+                lowering_ranges,
+                pre_allocation_ranges,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeOptimize06,
+                ),
+            )?;
+            verify_range_transport_boundary(
+                pre_allocation_ranges,
+                ranges.allocated_selected,
+                StageBoundary::new(
+                    FactOriginStage::NativeOptimize06,
+                    FactOriginStage::NativeAllocate07,
+                ),
+            )?;
+        }
+        (Some(lowering_ranges), None) => {
+            verify_range_transport_boundary(
+                ranges.execution_plan,
+                lowering_ranges,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeSelect05,
+                ),
+            )?;
+            verify_range_transport_boundary(
+                lowering_ranges,
+                ranges.allocated_selected,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeAllocate07,
+                ),
+            )?;
+        }
+        (None, Some(pre_allocation_ranges)) => {
+            verify_range_transport_boundary(
+                ranges.execution_plan,
+                pre_allocation_ranges,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeOptimize06,
+                ),
+            )?;
+            verify_range_transport_boundary(
+                pre_allocation_ranges,
+                ranges.allocated_selected,
+                StageBoundary::new(
+                    FactOriginStage::NativeOptimize06,
+                    FactOriginStage::NativeAllocate07,
+                ),
+            )?;
+        }
+        (None, None) => {
+            verify_range_transport_boundary(
+                ranges.execution_plan,
+                ranges.allocated_selected,
+                StageBoundary::new(
+                    FactOriginStage::NativeSelect05,
+                    FactOriginStage::NativeAllocate07,
+                ),
+            )?;
+        }
+    }
+
+    if let Some(current_selected_ranges) = ranges.current_selected {
+        verify_range_transport_boundary(
+            ranges.allocated_selected,
+            current_selected_ranges,
+            StageBoundary::new(
+                FactOriginStage::NativeAllocate07,
+                FactOriginStage::NativeAllocate07,
+            ),
+        )?;
+    }
+
+    if let Some(homed_selected_ranges) = ranges.homed_selected {
+        verify_range_transport_boundary(
+            ranges.allocated_selected,
+            homed_selected_ranges,
+            StageBoundary::new(
+                FactOriginStage::NativeAllocate07,
+                FactOriginStage::NativeEmit11,
+            ),
+        )?;
+    }
+
+    Ok(())
+}
+
+fn verify_range_transport_boundary(
+    upstream: &operation_evidence::value_ranges::ProvedValueRanges,
+    downstream: &operation_evidence::value_ranges::ProvedValueRanges,
+    boundary: semantic_vocabulary::fact_transport::StageBoundary,
+) -> Result<(), diagnostics::Diagnostic> {
+    upstream
+        .verify_transport_boundary(downstream, boundary)
+        .map(|_| ())
+        .map_err(|errors| {
+            let rendered_errors = errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            diagnostics::Diagnostic::error(format!(
+                "semantic fact transport accounting failed across {} -> {}: {rendered_errors}",
+                boundary.from_stage.canonical_name(),
+                boundary.to_stage.canonical_name(),
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
+        })
+}
+
 /// Prove each access reference stage 04 formed against the backing the retained
 /// selected program allocates for its source.
 fn verify_access_geometry(
@@ -755,5 +1004,225 @@ pub mod physical {
         RootMismatch,
         /// A validator refused this stage output or its retained original.
         Stage { stage: &'static str, detail: String },
+    }
+}
+
+#[cfg(test)]
+mod fact_transport_accounting_tests {
+    use super::*;
+    use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
+    use semantic_vocabulary::{MachineId, ValueId};
+
+    fn sample_proved_ranges(max_parameter: i128) -> ProvedValueRanges {
+        let machine = MachineId::new(1).expect("machine id");
+        let value = ValueId::new(7).expect("value id");
+        ProvedValueRanges::from_entries(vec![(
+            machine,
+            MachineValueRanges {
+                parameters: vec![(
+                    value,
+                    ValueRange::new(0, max_parameter).expect("valid parameter range"),
+                )],
+                return_range: Some(ValueRange::new(0, 64).expect("valid return range")),
+            },
+        )])
+    }
+
+    #[test]
+    fn cross_stage_accounting_passes_when_ranges_are_preserved_across_all_boundaries() {
+        let preserved = sample_proved_ranges(32);
+        verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+            abstract_operations: &preserved,
+            target_working: &preserved,
+            execution_plan: &preserved,
+            selected_lowering: Some(&preserved),
+            pre_allocation: Some(&preserved),
+            allocated_selected: &preserved,
+            current_selected: Some(&preserved),
+            homed_selected: Some(&preserved),
+        })
+        .expect("preserved cross-stage ranges must pass");
+
+        verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+            abstract_operations: &preserved,
+            target_working: &preserved,
+            execution_plan: &preserved,
+            selected_lowering: None,
+            pre_allocation: None,
+            allocated_selected: &preserved,
+            current_selected: None,
+            homed_selected: None,
+        })
+        .expect("preserved cross-stage ranges without intermediate history handles must pass");
+    }
+
+    #[test]
+    fn cross_stage_accounting_rejects_drop_between_native_02_04_and_native_05_07() {
+        let upstream = sample_proved_ranges(32);
+        let empty = ProvedValueRanges::empty();
+
+        // Dropping ranges between Native 00/02 (abstract) and Native 04 working fails closed.
+        let drop_at_target_working =
+            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+                abstract_operations: &upstream,
+                target_working: &empty,
+                execution_plan: &empty,
+                selected_lowering: None,
+                pre_allocation: None,
+                allocated_selected: &empty,
+                current_selected: None,
+                homed_selected: None,
+            })
+            .expect_err("drop from Native 00/02 to Native 04 working must fail closed");
+        assert!(
+            drop_at_target_working
+                .to_string()
+                .contains("native_admit_00 -> native_target_lower_04"),
+            "unexpected diagnostic: {drop_at_target_working}"
+        );
+        assert!(
+            drop_at_target_working
+                .to_string()
+                .contains("UnexplainedFactLoss"),
+            "unexpected diagnostic: {drop_at_target_working}"
+        );
+
+        // Dropping ranges between Native 04 working and Native 04/05 execution plan fails closed.
+        let drop_at_execution_plan =
+            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+                abstract_operations: &upstream,
+                target_working: &upstream,
+                execution_plan: &empty,
+                selected_lowering: None,
+                pre_allocation: None,
+                allocated_selected: &empty,
+                current_selected: None,
+                homed_selected: None,
+            })
+            .expect_err(
+                "drop from Native 04 working to Native 04/05 execution plan must fail closed",
+            );
+        assert!(
+            drop_at_execution_plan
+                .to_string()
+                .contains("native_target_lower_04 -> native_select_05"),
+            "unexpected diagnostic: {drop_at_execution_plan}"
+        );
+        assert!(
+            drop_at_execution_plan
+                .to_string()
+                .contains("UnexplainedFactLoss"),
+            "unexpected diagnostic: {drop_at_execution_plan}"
+        );
+
+        // Dropping ranges between Native 04/05 execution plan and Native 05/06/07 allocated plan
+        // fails closed even when allocated/current/homed plans are identical (closes D1).
+        let drop_at_allocated_selected =
+            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+                abstract_operations: &upstream,
+                target_working: &upstream,
+                execution_plan: &upstream,
+                selected_lowering: None,
+                pre_allocation: None,
+                allocated_selected: &empty,
+                current_selected: Some(&empty),
+                homed_selected: Some(&empty),
+            })
+            .expect_err("drop from Native 04/05 to Native 05/06/07 must fail closed");
+        assert!(
+            drop_at_allocated_selected
+                .to_string()
+                .contains("native_select_05 -> native_allocate_07"),
+            "unexpected diagnostic: {drop_at_allocated_selected}"
+        );
+        assert!(
+            drop_at_allocated_selected
+                .to_string()
+                .contains("UnexplainedFactLoss"),
+            "unexpected diagnostic: {drop_at_allocated_selected}"
+        );
+
+        // Dropping ranges across distinct intermediate selected/pre-allocation/homed stages fails closed.
+        let drop_at_pre_allocation =
+            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+                abstract_operations: &upstream,
+                target_working: &upstream,
+                execution_plan: &upstream,
+                selected_lowering: Some(&upstream),
+                pre_allocation: Some(&empty),
+                allocated_selected: &empty,
+                current_selected: None,
+                homed_selected: None,
+            })
+            .expect_err("drop into pre-allocation selected plan must fail closed");
+        assert!(
+            drop_at_pre_allocation
+                .to_string()
+                .contains("native_select_05 -> native_optimize_06"),
+            "unexpected diagnostic: {drop_at_pre_allocation}"
+        );
+
+        let drop_at_homed = verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+            abstract_operations: &upstream,
+            target_working: &upstream,
+            execution_plan: &upstream,
+            selected_lowering: None,
+            pre_allocation: None,
+            allocated_selected: &upstream,
+            current_selected: None,
+            homed_selected: Some(&empty),
+        })
+        .expect_err("drop into register-homed selected plan must fail closed");
+        assert!(
+            drop_at_homed
+                .to_string()
+                .contains("native_allocate_07 -> native_emit_11"),
+            "unexpected diagnostic: {drop_at_homed}"
+        );
+    }
+
+    #[test]
+    fn cross_stage_accounting_rejects_range_mutation_across_boundaries() {
+        let upstream = sample_proved_ranges(32);
+        let widened = sample_proved_ranges(128);
+
+        let mutation_error = verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+            abstract_operations: &upstream,
+            target_working: &upstream,
+            execution_plan: &upstream,
+            selected_lowering: None,
+            pre_allocation: None,
+            allocated_selected: &widened,
+            current_selected: None,
+            homed_selected: None,
+        })
+        .expect_err("mutated downstream ProvedValueRanges must fail closed");
+        assert!(
+            mutation_error
+                .to_string()
+                .contains("SilentEvidenceSubstitution"),
+            "unexpected diagnostic: {mutation_error}"
+        );
+        assert_eq!(
+            mutation_error.refusal_kind,
+            Some(diagnostics::RefusalKind::from(
+                diagnostics::NativeRefusalKind::StageValidationFailed
+            ))
+        );
+    }
+
+    #[test]
+    fn missing_originals_helper_reports_replay_unavailable() {
+        let diagnostic = missing_originals();
+        assert!(
+            diagnostic.to_string().contains("ReplayUnavailable"),
+            "expected ReplayUnavailable diagnostic, got: {diagnostic}"
+        );
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::from(
+                diagnostics::NativeRefusalKind::PublishedObjectInvalid
+            ))
+        );
     }
 }

@@ -155,4 +155,15 @@ pub use storage::target_carrier_layout::TargetCarrierLayout;
 /// type and qualify its variants, for example `ContentPlaceSegment::Case`.
 pub type ContentPlaceSegment = StructuralPlaceSegment<false>;
 
+pub mod fact_transport;
+pub use fact_transport::{
+    AccountingDenominators, AccountingTelemetry, BoundaryDisposition, CompilerImplementation,
+    DischargeReason, FACT_ACCOUNTING_REPORT_VERSION, FactBoundaryAccountingReport,
+    FactBoundaryLedger, FactConsumerUse, FactFamily, FactOriginStage, FactReportParseError,
+    FactSubjectIdentity, FactTransformStep, FactTransportValidationError, FactValidityScope,
+    InvalidationReason, MultiSubjectSet, SliceSpan, StageBoundary, SupportingEvidenceKind,
+    TrackedSemanticFact, TranslationBasis, UNASSIGNED_CARRIER_ID, UNASSIGNED_SITE_ID,
+    summarize_boundary_ledger, validate_boundary_ledger,
+};
+
 pub(crate) use ::wire::codec_bytes;

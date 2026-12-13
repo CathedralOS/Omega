@@ -12,6 +12,9 @@ pub enum StageValidator {
     /// Compare fixed-frame machine output with its original allocation,
     /// encoding and baseline layout inputs.
     FixedFrameCorrespondence,
+    /// Verify that established semantic facts are accounted for without silent
+    /// loss or tampering across retained native stage boundaries.
+    FactTransportAccounting,
 }
 
 impl StageValidator {
@@ -19,12 +22,14 @@ impl StageValidator {
     pub const ROSTER: &'static [Self] = &[
         Self::TargetOperationCorrespondence,
         Self::FixedFrameCorrespondence,
+        Self::FactTransportAccounting,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::TargetOperationCorrespondence => "TargetOperationCorrespondence",
             Self::FixedFrameCorrespondence => "FixedFrameCorrespondence",
+            Self::FactTransportAccounting => "FactTransportAccounting",
         }
     }
 
@@ -33,6 +38,7 @@ impl StageValidator {
         match self {
             Self::TargetOperationCorrespondence => "target operations",
             Self::FixedFrameCorrespondence => "fixed-frame machine code",
+            Self::FactTransportAccounting => "semantic fact transport",
         }
     }
 
@@ -61,6 +67,9 @@ impl StageValidator {
             Self::FixedFrameCorrespondence => {
                 verify::verify_retained_fixed_frame(object, retained_inputs)?
             }
+            Self::FactTransportAccounting => {
+                verify::verify_archive_fact_transport_accounting(object, retained_inputs)?
+            }
         }
         for product in runtime
             .into_iter()
@@ -81,6 +90,13 @@ impl StageValidator {
                 }
                 Self::FixedFrameCorrespondence => {
                     verify::verify_body_fixed_frame(component.body(), originals)?
+                }
+                Self::FactTransportAccounting => {
+                    verify::verify_component_fact_transport_accounting(
+                        component.body(),
+                        originals,
+                        retained_inputs,
+                    )?
                 }
             }
         }
@@ -276,5 +292,152 @@ impl std::fmt::Display for StageValidationRow {
                 write!(formatter, "inapplicable: {reason}")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn emit_saved_linux_fixture_with_retained_inputs() -> (FinishedNativeImage, RetainedStageInputs)
+    {
+        let bytes = include_bytes!(
+            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = Arc::new(
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes)
+                .expect("decode saved scalar contract route fixture"),
+        );
+        let trust = psi_authorization::HostProducerTrust::accept("stage validator accounting test");
+        let authorized =
+            psi_authorization::authorize_terminal_artifact(Arc::clone(&artifact), Some(&trust))
+                .expect("authorize saved fixture");
+        let profile = target::TargetProfile::LinuxX64;
+        let optimizations = Default::default();
+        let program = crate::prepare_saved_program(
+            authorized,
+            crate::SavedProgramTarget {
+                profile,
+                installation: crate::TargetProviderInstallation::new(
+                    artifact.manifest().identity(),
+                    profile,
+                    Default::default(),
+                ),
+                requested_boundaries: Vec::new(),
+                application: Default::default(),
+                optimizations: &optimizations,
+                behavior_exclusions: &[],
+                x86_features: target::X86FeatureSet::EMPTY,
+                x86_scalar_fma_provider: None,
+            },
+        )
+        .expect("prepare saved program");
+        let mut timings = artifacts::compile_timings::CompileTimings::default();
+        let clock = crate::driver::observations::NativeTimings::for_request(&mut timings);
+        program
+            .finish(&[], &mut Vec::new(), true, |terminal, request| {
+                crate::driver::compile(&terminal, request, &clock)
+            })
+            .expect("compile saved program with retained stage inputs")
+    }
+
+    #[test]
+    fn roster_registers_fact_transport_accounting_at_index_two() {
+        assert_eq!(StageValidator::ROSTER.len(), 3);
+        assert_eq!(
+            StageValidator::ROSTER[2],
+            StageValidator::FactTransportAccounting
+        );
+        assert_eq!(
+            StageValidator::FactTransportAccounting.name(),
+            "FactTransportAccounting"
+        );
+        assert_eq!(
+            StageValidator::FactTransportAccounting.stage(),
+            "semantic fact transport"
+        );
+        assert_eq!(
+            StageValidator::from_exact_name("FactTransportAccounting"),
+            Some(StageValidator::FactTransportAccounting)
+        );
+    }
+
+    #[test]
+    fn request_resolution_and_stages_not_produced_handle_fact_transport_accounting() {
+        let named = StageValidatorRequest::from_exact_names(
+            ["FactTransportAccounting", "FactTransportAccounting"],
+            false,
+        )
+        .expect("exact name should resolve");
+        assert!(!named.is_empty());
+        assert!(!named.enumerates_every());
+
+        let unavailable = named
+            .stages_not_produced(&["linux_x86_64"], |_| "stops before native lowering")
+            .expect_err("named validator on non-native output must fail as Unavailable");
+        assert!(matches!(unavailable, NativeValidationError::Unavailable(_)));
+
+        let every = StageValidatorRequest::from_exact_names([], true).expect("every request");
+        let rows = every
+            .stages_not_produced(&["linux_x86_64"], |_| "stops before native lowering")
+            .expect("every-validator should report inapplicable rows");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].validator, StageValidator::FactTransportAccounting);
+        assert_eq!(
+            rows[2].result,
+            StageValidationResult::Inapplicable("stops before native lowering")
+        );
+    }
+
+    #[test]
+    fn fact_transport_accounting_passes_bound_image_and_refuses_missing_or_mismatched_originals() {
+        let (first_image, first_retained) = emit_saved_linux_fixture_with_retained_inputs();
+        let (second_image, second_retained) = emit_saved_linux_fixture_with_retained_inputs();
+
+        // Real bound image passes cross-stage FactTransportAccounting.
+        assert!(
+            StageValidator::FactTransportAccounting
+                .check(&first_image, &first_retained)
+                .expect("bound image must pass cross-stage FactTransportAccounting")
+        );
+
+        // Missing root retained originals fail closed with ReplayUnavailable (closes D2).
+        let empty_retained = RetainedStageInputs::default();
+        let missing_error = StageValidator::FactTransportAccounting
+            .check(&first_image, &empty_retained)
+            .expect_err("missing retained originals must fail closed");
+        assert!(
+            missing_error.to_string().contains("ReplayUnavailable"),
+            "unexpected missing-originals diagnostic: {missing_error}"
+        );
+        assert_eq!(
+            missing_error.refusal_kind,
+            Some(diagnostics::RefusalKind::from(
+                diagnostics::NativeRefusalKind::PublishedObjectInvalid
+            ))
+        );
+
+        // Retained originals from a different object fail closed on object binding (closes D2).
+        let mismatch_error = StageValidator::FactTransportAccounting
+            .check(&first_image, &second_retained)
+            .expect_err("retained originals from another object must fail closed");
+        assert!(
+            mismatch_error.to_string().contains("another object"),
+            "unexpected object-mismatch diagnostic: {mismatch_error}"
+        );
+        assert_eq!(
+            mismatch_error.refusal_kind,
+            Some(diagnostics::RefusalKind::from(
+                diagnostics::NativeRefusalKind::PublishedObjectInvalid
+            ))
+        );
+
+        // Ensure second image also passes with its own originals.
+        assert!(
+            StageValidator::FactTransportAccounting
+                .check(&second_image, &second_retained)
+                .expect("second bound image must pass with its own retained originals")
+        );
     }
 }
