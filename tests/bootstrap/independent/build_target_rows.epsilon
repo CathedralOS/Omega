@@ -1,0 +1,50 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+machine Main::unit(@mutable self, index: i32, path: i32, start: i32, end: i32) {
+    self.compiler.parser.sources.units[index].path.start = path;
+    self.compiler.parser.sources.units[index].path.end = path + 5;
+    self.compiler.parser.sources.units[index].start = start;
+    self.compiler.parser.sources.units[index].end = end;
+}
+
+machine Main::check(@mutable self, source: @[u8], alpha: i32) {
+    self.compiler.parser.sources.package_count = 1;
+    self.compiler.parser.sources.packages[0].name.end = 3;
+    self.compiler.parser.sources.unit_count = 3;
+    self.unit(0, 3, 22, 52);
+    self.unit(1, 8, 52, 82);
+    self.unit(2, 13, 82, source.len);
+    self.compiler.parser.sources.units[2].path.end = 22;
+    let requested: OmegaRelativeSpan = self.compiler.parser.sources.units[0].path;
+    requested.start = 37;
+    requested.end = 48;
+    let result: i32 = self.compiler.check_ground_application(source, 2, 0, requested, 1);
+    assert result == alpha;
+    assert self.compiler.bound_entry_matches(source, 0, 0, requested) == alpha;
+    assert self.compiler.bound_entry_matches(source, 0, 1, requested) == 0;
+    assert self.compiler.bound_entry_matches(source, 2, 1, requested) == 1;
+    assert self.compiler.bound_entry_matches(source, 2, 0, requested) == 0;
+    assert self.compiler.bound_entry_matches(source, 4, 1, requested) == 0;
+    assert self.compiler.bound_entry_matches(source, 13, 1, requested) == 0;
+    assert self.compiler.bound_entry_matches(source, -1, 1, requested) == 0;
+    requested.end = requested.end - 1;
+    assert self.compiler.bound_entry_matches(source, 2, 1, requested) == 0;
+}
+
+machine Main::main(@mutable self) {
+    // Both files declare entry_start. Linux selects b, Alpha selects a.
+    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);}", 1);
+    // Reusing the compiler must not supply a previous Alpha binding.
+    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);}", 0);
+    self.console.exit_process(42);
+}

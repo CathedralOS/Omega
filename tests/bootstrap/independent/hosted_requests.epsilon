@@ -70,6 +70,7 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         self.compiler.build.test_group_count = 0;
         self.compiler.build.first_test_formation = -1;
         self.compiler.build.calls_active[first] = 0;
+        self.compiler.reset_build_entries();
         self.compiler.reset_build_optimizations();
         transition self.compiler.check_service_declarations(source) {
             1 -> run(first)
@@ -77,7 +78,33 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         }
     }
     machine run(first: i32) {
-        transition self.compiler.run_build_body(source, row.supplier, first, 1) { 1 -> publish(first) _ -> self.console.exit_process(15) }
+        transition self.compiler.run_build_body(source, row.supplier, first, 1) { 1 -> entries(first, 0) _ -> self.console.exit_process(15) }
+    }
+    // The ordinary CLI binds the captured entry on all six hosted targets.
+    // Neither the Alpha target nor any supplier may inherit those bindings.
+    machine entries(first: i32, target: i32) {
+        transition target < 13 {
+            true -> check_entry(first, target)
+            _ -> publish(first)
+        }
+    }
+    machine check_entry(first: i32, target: i32) {
+        transition (application == 1) && (target >= 1) && (target <= 6) {
+            true -> hosted(first, target)
+            _ -> unbound(first, target)
+        }
+    }
+    machine hosted(first: i32, target: i32) {
+        transition self.compiler.bound_entry_matches(source, target, self.entry_unit, self.entry_name) {
+            1 -> entries(first, target + 1)
+            _ -> self.console.exit_process(19)
+        }
+    }
+    machine unbound(first: i32, target: i32) {
+        transition self.compiler.build.bound_entries[target].end == 0 {
+            true -> entries(first, target + 1)
+            _ -> self.console.exit_process(20)
+        }
     }
     machine publish(first: i32) {
         self.observe_word(row.supplier);
