@@ -347,6 +347,102 @@ pub(in crate::storage::synchronization) fn resource_is_async_backed(
     })
 }
 
+/// Packed bitset with open-addressed sparse overflow for enabled signal IDs.
+/// IDs `< 64` live inline with zero heap allocation; IDs `< 65_536` use dense
+/// packed `u64` words; higher sparse IDs use an open-addressed table.
+#[derive(Clone, Default)]
+struct EnabledSignals {
+    low_mask: u64,
+    extra_words: Vec<u64>,
+    sparse_slots: Vec<Option<SignalId>>,
+    sparse_count: usize,
+}
+
+impl EnabledSignals {
+    const DENSE_LIMIT: u32 = 65_536;
+
+    fn from_slice(signals: &[SignalId]) -> Self {
+        let mut set = Self::default();
+        for &signal in signals {
+            set.insert(signal);
+        }
+        set
+    }
+
+    fn hash_signal(signal: SignalId) -> usize {
+        (signal.0.wrapping_mul(0x9E37_79B1)) as usize
+    }
+
+    fn contains(&self, signal: SignalId) -> bool {
+        let raw = signal.0;
+        if raw < 64 {
+            return (self.low_mask & (1u64 << raw)) != 0;
+        }
+        if raw < Self::DENSE_LIMIT {
+            let word_index = ((raw >> 6) - 1) as usize;
+            return self
+                .extra_words
+                .get(word_index)
+                .is_some_and(|&word| (word & (1u64 << (raw & 63))) != 0);
+        }
+        if self.sparse_slots.is_empty() {
+            return false;
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::hash_signal(signal) & mask;
+        loop {
+            match self.sparse_slots[slot_index] {
+                None => return false,
+                Some(stored) if stored == signal => return true,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+
+    fn insert(&mut self, signal: SignalId) {
+        let raw = signal.0;
+        if raw < 64 {
+            self.low_mask |= 1u64 << raw;
+            return;
+        }
+        if raw < Self::DENSE_LIMIT {
+            let word_index = ((raw >> 6) - 1) as usize;
+            if word_index >= self.extra_words.len() {
+                self.extra_words.resize(word_index + 1, 0);
+            }
+            self.extra_words[word_index] |= 1u64 << (raw & 63);
+            return;
+        }
+        if self.sparse_slots.is_empty() {
+            self.sparse_slots.resize(16, None);
+        } else if (self.sparse_count + 1) * 10 >= self.sparse_slots.len() * 7 {
+            let next_capacity = self.sparse_slots.len() * 2;
+            let old_slots = std::mem::replace(&mut self.sparse_slots, vec![None; next_capacity]);
+            let mask = next_capacity - 1;
+            for existing in old_slots.into_iter().flatten() {
+                let mut slot_index = Self::hash_signal(existing) & mask;
+                while self.sparse_slots[slot_index].is_some() {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                self.sparse_slots[slot_index] = Some(existing);
+            }
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::hash_signal(signal) & mask;
+        loop {
+            match self.sparse_slots[slot_index] {
+                None => {
+                    self.sparse_slots[slot_index] = Some(signal);
+                    self.sparse_count += 1;
+                    return;
+                }
+                Some(stored) if stored == signal => return,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
+
 /// Check 4: Monotone fixed-point progress checking over cooperating
 /// participants, signals, finite capacity pools, and timeout alternatives.
 pub(in crate::storage::synchronization) fn check_protocol_composition(
@@ -354,11 +450,7 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
     pools: &[CapacityPool],
     participants: &[ParticipantProtocol],
 ) -> Option<PrivateWaitFailure> {
-    let mut enabled: Vec<SignalId> = initial_signals.to_vec();
-    if enabled.len() > 1 && enabled.windows(2).any(|pair| pair[0] >= pair[1]) {
-        enabled.sort_unstable();
-        enabled.dedup();
-    }
+    let mut enabled = EnabledSignals::from_slice(initial_signals);
 
     // Worker pools already arrive in ID order. Only arbitrary compositions
     // need a private copy to sort or combine conflicting declarations.
@@ -384,7 +476,7 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
     // if every contested pool is exhausted. Keep this set apart from signals
     // observed only on the successful schedule.
     let guaranteed = if pools.is_empty() {
-        Vec::new()
+        EnabledSignals::default()
     } else {
         let mut guaranteed = enabled.clone();
         advance_protocols(participants, positions, &mut guaranteed, &[], &mut []);
@@ -477,7 +569,7 @@ fn classify_stuck(
 fn advance_protocols(
     participants: &[ParticipantProtocol],
     positions: &mut [usize],
-    enabled: &mut Vec<SignalId>,
+    enabled: &mut EnabledSignals,
     pools: &[CapacityPool],
     available: &mut [usize],
 ) -> bool {
@@ -489,11 +581,7 @@ fn advance_protocols(
             while let Some(step) = participant.steps.get(*position) {
                 match step {
                     ProtocolStep::EnableSignal(signal) => {
-                        if enabled.last().is_none_or(|last| last < signal) {
-                            enabled.push(*signal);
-                        } else if let Err(index) = enabled.binary_search(signal) {
-                            enabled.insert(index, *signal);
-                        }
+                        enabled.insert(*signal);
                     }
                     ProtocolStep::ReleaseCapacity { pool, permits } => {
                         if let Some(index) = pool_index(pools, *pool) {
@@ -510,7 +598,7 @@ fn advance_protocols(
                         }
                     }
                     ProtocolStep::WaitSignal { signal, .. } => {
-                        if enabled.binary_search(signal).is_err() {
+                        if !enabled.contains(*signal) {
                             break;
                         }
                     }
@@ -519,9 +607,7 @@ fn advance_protocols(
                         timeout_pool,
                         ..
                     } => {
-                        let any_signal = signals
-                            .iter()
-                            .any(|signal| enabled.binary_search(signal).is_ok());
+                        let any_signal = signals.iter().any(|signal| enabled.contains(*signal));
                         let timeout_runnable = timeout_pool.is_some_and(|pool| {
                             pool_index(pools, pool).is_some_and(|index| available[index] > 0)
                         });
@@ -607,7 +693,7 @@ fn check_pool_order(
 /// A pool whose requests fit even with those holds cannot block, so remove
 /// its wait sites and repeat. This also handles nested requests and timeouts.
 fn check_capacity_interleaving_sorted(
-    initial: &[SignalId],
+    initial: &EnabledSignals,
     pools: &[CapacityPool],
     participants: &[ParticipantProtocol],
     proved: &mut [usize],
@@ -685,7 +771,7 @@ impl PossiblePublications {
 }
 
 fn check_pool(
-    initial: &[SignalId],
+    initial: &EnabledSignals,
     participants: &[ParticipantProtocol],
     pool: PoolId,
     capacity: usize,
@@ -714,7 +800,7 @@ fn check_pool(
                     timeout_pool: Some(id),
                     machine,
                     operation,
-                } if *id == pool && !signals.iter().any(|s| initial.binary_search(s).is_ok()) => {
+                } if *id == pool && !signals.iter().any(|s| initial.contains(*s)) => {
                     (1, *machine, *operation)
                 }
                 ReleaseCapacity { pool: id, permits } if *id == pool => {
@@ -748,13 +834,13 @@ fn check_pool(
                         AcquireCapacity {
                             pool: id, permits, ..
                         } => *permits != 0 && !settled(*id),
-                        WaitSignal { signal, .. } => initial.binary_search(signal).is_err(),
+                        WaitSignal { signal, .. } => !initial.contains(*signal),
                         WaitAlternative {
                             signals,
                             timeout_pool,
                             ..
                         } => {
-                            !signals.iter().any(|s| initial.binary_search(s).is_ok())
+                            !signals.iter().any(|s| initial.contains(*s))
                                 && !timeout_pool.is_some_and(&settled)
                         }
                         OpaqueUnknown { .. } => true,
@@ -1516,5 +1602,41 @@ mod tests {
         });
         assert!(check_capacity_interleaving(&pools, &released).is_some());
         assert!(check_capacity_interleaving(&sufficient, &released).is_none());
+    }
+
+    #[test]
+    fn enabled_signals_handles_low_dense_and_sparse_tiers() {
+        let mut set = EnabledSignals::default();
+        let samples = [
+            SignalId(0),
+            SignalId(63),
+            SignalId(64),
+            SignalId(512),
+            SignalId(65_535),
+            SignalId(65_536),
+            SignalId(1_000_000),
+            SignalId(u32::MAX),
+        ];
+        for (step, &signal) in samples.iter().enumerate() {
+            assert!(!set.contains(signal));
+            set.insert(signal);
+            assert!(set.contains(signal));
+            // Insert 20 more sparse IDs around the growth threshold.
+            if step == samples.len() - 1 {
+                for extra in 0..24u32 {
+                    set.insert(SignalId(70_000 + extra * 17));
+                }
+            }
+        }
+        for &signal in &samples {
+            assert!(set.contains(signal));
+        }
+        for extra in 0..24u32 {
+            assert!(set.contains(SignalId(70_000 + extra * 17)));
+            assert!(!set.contains(SignalId(70_001 + extra * 17)));
+        }
+        assert!(!set.contains(SignalId(1)));
+        assert!(!set.contains(SignalId(65)));
+        assert!(!set.contains(SignalId(65_537)));
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 /// A fixed-path lock subject relative to one structural parameter of a machine.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LockSubject {
     pub parameter: usize,
     pub path: Vec<StructuralPathSegment>,
@@ -104,7 +104,7 @@ impl ConflictCheck for LockResource {
 }
 
 /// Resolved lock identity within a machine body or concurrent composition.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockResource {
     Formal(LockSubject),
     /// Before provider installation a returned reference has a symbolic subject.
