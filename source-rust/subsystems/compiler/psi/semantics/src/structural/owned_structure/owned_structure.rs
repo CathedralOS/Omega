@@ -174,60 +174,84 @@ pub fn claim_catalogue(
     root: StructuralTypeId,
     maximum: usize,
 ) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
-    if !complete_claims::contains_claim(root, possible)? {
-        return Ok(Vec::new());
+    // Suspend one cursor per ancestor. Only completed leaves own a copy of
+    // the path, even for wide records and arrays with many elements.
+    enum Children<Fields> {
+        Fields(Fields),
+        Array {
+            element: StructuralTypeId,
+            indices: std::ops::Range<u64>,
+        },
     }
-    let mut pending = vec![(root, Vec::new())];
+
+    let mut parents = Vec::new();
+    let mut path = Vec::new();
     let mut paths = Vec::new();
-    while let Some((current, path)) = pending.pop() {
-        if !complete_claims::contains_claim(current, possible)? {
-            continue;
-        }
-        let row = possible
-            .declaration(current)
-            .ok_or("claim catalogue type is absent")?;
+    let mut current = root;
+    'visit: loop {
+        let (row, contains_child_claim) = possible.claim_at(possible.claim_slot(current)?)?;
         if row.owns_linear_claim || unknown_owned_claims(row) {
             if paths.len() == maximum {
                 return Err("claim catalogue omits or repeats an intrinsic leaf");
             }
-            paths.push(path);
-            continue;
-        }
-        if let StructuralTypeShape::FixedArray { element, length } = row.shape {
-            let length = length
-                .literal()
-                .ok_or("claim catalogue array extent is not closed")?;
-            if usize::try_from(length)
-                .ok()
-                .is_none_or(|length| length > maximum.saturating_sub(paths.len()))
-            {
-                return Err("claim catalogue has fewer rows than its claimed array elements");
-            }
-            for index in 0..length {
-                let mut child = path.clone();
-                child.push(StructuralPathSegment::FixedIndex(index));
-                pending.push((element, child));
-            }
-            continue;
-        }
-        for (case, field) in row.shape.fields_with_case() {
-            if field.relevance.is_erased() {
-                continue;
-            }
-            if let Some(child) = field.field_type.as_structural() {
-                let mut selected = path.clone();
-                if let Some(case) = case {
-                    selected.push(StructuralPathSegment::Case(case.id));
+            paths.push(path.clone());
+        } else if contains_child_claim {
+            let children = match row.shape {
+                StructuralTypeShape::FixedArray { element, length } => {
+                    let length = length
+                        .literal()
+                        .ok_or("claim catalogue array extent is not closed")?;
+                    if usize::try_from(length)
+                        .ok()
+                        .is_none_or(|length| length > maximum - paths.len())
+                    {
+                        return Err(
+                            "claim catalogue has fewer rows than its claimed array elements",
+                        );
+                    }
+                    Children::Array {
+                        element,
+                        indices: 0..length,
+                    }
                 }
-                selected.push(StructuralPathSegment::Field(field.identity));
-                pending.push((child, selected));
+                _ => Children::Fields(row.shape.fields_with_case()),
+            };
+            parents.push((path.len(), children));
+        }
+
+        while let Some((depth, children)) = parents.last_mut() {
+            path.truncate(*depth);
+            match children {
+                Children::Array { element, indices } => {
+                    if let Some(index) = indices.next() {
+                        path.push(StructuralPathSegment::FixedIndex(index));
+                        current = *element;
+                        continue 'visit;
+                    }
+                }
+                Children::Fields(fields) => {
+                    for (case, field) in fields.by_ref() {
+                        if field.relevance.is_erased() {
+                            continue;
+                        }
+                        let Some(child) = field.field_type.as_structural() else {
+                            continue;
+                        };
+                        if let Some(case) = case {
+                            path.push(StructuralPathSegment::Case(case.id));
+                        }
+                        path.push(StructuralPathSegment::Field(field.identity));
+                        current = child;
+                        continue 'visit;
+                    }
+                }
             }
+            parents.pop();
         }
+        break;
     }
-    if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
-        if !paths.is_sorted() {
-            paths.sort_unstable();
-        }
+    if !paths.is_sorted_by(|left, right| left < right) {
+        paths.sort_unstable();
         if paths.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("claim catalogue omits or repeats an intrinsic leaf");
         }
@@ -753,6 +777,15 @@ mod zero_claim_tests {
         let types = ClaimTypes::new(&declarations).unwrap();
         assert!(complete_claims::contains_claim(declarations[0].id, &types).unwrap());
 
+        let paths = claim_catalogue(&types, declarations[0].id, 1).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].len(), depth as usize - 1);
+        assert!(
+            paths[0]
+                .iter()
+                .all(|step| *step == StructuralPathSegment::FixedIndex(0))
+        );
+
         *declarations.last_mut().unwrap() = array(depth, 1);
         assert_eq!(
             ClaimRoster::prepare(&declarations).unwrap_err(),
@@ -873,11 +906,19 @@ mod zero_claim_tests {
         ];
         let inactive_types = ClaimTypes::new(&inactive).unwrap();
         assert!(!zero_establishes_linear_claim(&inactive_types, array_id).unwrap());
-        assert!(
-            !claim_catalogue(&inactive_types, array_id, usize::MAX)
-                .unwrap()
-                .is_empty()
-        );
+        let paths = claim_catalogue(&inactive_types, array_id, 4).unwrap();
+        assert_eq!(paths.len(), 4);
+        for (index, path) in paths.iter().enumerate() {
+            assert_eq!(
+                path.as_slice(),
+                [
+                    StructuralPathSegment::FixedIndex(index as u64),
+                    StructuralPathSegment::Case(held.id),
+                    StructuralPathSegment::Field(TerminalIdentityIndex(12)),
+                ]
+            );
+        }
+        assert!(claim_catalogue(&inactive_types, array_id, 3).is_err());
 
         // Negative twin: putting `Held` first makes zero-initialization try to
         // establish its linear leaf, which must return true (refused).
