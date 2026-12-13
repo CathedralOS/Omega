@@ -1,4 +1,6 @@
 use super::*;
+use crate::storage::synchronization::sync_model::MaskedCfgEdge;
+use std::ops::Range;
 
 pub(super) fn match_record_field(
     fields: &[(Vec<StructuralPathSegment>, LockTargets)],
@@ -826,8 +828,8 @@ pub(super) fn must_execute_without_crash(
     entry_idx: usize,
     reachable: &[bool],
     block_may_crash: &[bool],
-    conditions: &[Option<bool>],
-    block_indices: &Facts<BlockId, usize>,
+    successor_ranges: &[Range<usize>],
+    successors: &[MaskedCfgEdge],
 ) -> Vec<bool> {
     let n = machine.blocks.len();
     let mut must = vec![false; n];
@@ -836,15 +838,9 @@ pub(super) fn must_execute_without_crash(
     }
     must[entry_idx] = true;
 
-    // Precompute flat CSR successor ranges and bypass-exit flags once across all
-    // targets, avoiding repeated `feasible_bindings(...).nth(...)` and `BTreeMap`
-    // lookups inside the per-target DFS.
     let mut bypass_exit = vec![false; n];
-    let mut succ_offsets = Vec::with_capacity(n + 1);
-    let mut succ_targets = Vec::new();
-    succ_offsets.push(0);
-    for (u, block) in machine.blocks.iter().enumerate() {
-        let is_exit = block_may_crash[u]
+    for (index, block) in machine.blocks.iter().enumerate() {
+        bypass_exit[index] = block_may_crash[index]
             || matches!(
                 &block.terminator,
                 Terminator::ReturnUnit { .. }
@@ -854,22 +850,6 @@ pub(super) fn must_execute_without_crash(
                     | Terminator::ExternalCompletion { .. }
                     | Terminator::InvokeNoNormal { .. }
             );
-        bypass_exit[u] = is_exit;
-        if !is_exit
-            && matches!(
-                &block.terminator,
-                Terminator::Jump { .. }
-                    | Terminator::Conditional { .. }
-                    | Terminator::StructuralCase { .. }
-            )
-        {
-            for edge in crate::control_graph::feasible_bindings(block, conditions[u]) {
-                if let Some(&next) = block_indices.get(&edge.target) {
-                    succ_targets.push(next);
-                }
-            }
-        }
-        succ_offsets.push(succ_targets.len());
     }
     if bypass_exit[entry_idx] {
         return must;
@@ -888,18 +868,20 @@ pub(super) fn must_execute_without_crash(
         color.fill(0);
         stack.clear();
         color[entry_idx] = 1;
-        stack.push((entry_idx, succ_offsets[entry_idx]));
+        stack.push((entry_idx, successor_ranges[entry_idx].start));
         let mut bypassed = false;
-        while let Some((u, edge_cursor)) = stack.last_mut() {
-            let u = *u;
-            let end = succ_offsets[u + 1];
+        while let Some((source, edge_cursor)) = stack.last_mut() {
+            let end = successor_ranges[*source].end;
             if *edge_cursor >= end {
-                color[u] = 2;
+                color[*source] = 2;
                 stack.pop();
                 continue;
             }
-            let next = succ_targets[*edge_cursor];
+            let edge = &successors[*edge_cursor];
             *edge_cursor += 1;
+            let Some(next) = edge.target() else {
+                continue;
+            };
             if next == target_idx {
                 continue;
             }
@@ -915,7 +897,7 @@ pub(super) fn must_execute_without_crash(
             }
             if color[next] == 0 {
                 color[next] = 1;
-                stack.push((next, succ_offsets[next]));
+                stack.push((next, successor_ranges[next].start));
             }
         }
         must[target_idx] = !bypassed;
@@ -923,41 +905,80 @@ pub(super) fn must_execute_without_crash(
     must
 }
 
-/// Computes a reverse-postorder (RPO) traversal of CFG blocks reachable from
-/// `entry_idx`, ensuring that any block `A` that dominates `B` appears before `B`
-/// when flattening `block_events` into `formal_protocol_events`.
-pub(super) fn rpo_reachable_blocks(
-    machine: &TerminalMachine,
-    entry_idx: usize,
-    conditions: &[Option<bool>],
-    block_indices: &Facts<BlockId, usize>,
-) -> Vec<usize> {
-    let n = machine.blocks.len();
-    let mut visited = vec![false; n];
-    let mut postorder = Vec::with_capacity(n);
-    // Iterative DFS with `(block_idx, expanded)` frames to avoid stack overflow on large CFGs.
-    let mut stack = vec![(entry_idx, false)];
-    while let Some((u, expanded)) = stack.pop() {
-        if expanded {
-            postorder.push(u);
-            continue;
-        }
-        if visited[u] {
-            continue;
-        }
-        visited[u] = true;
-        stack.push((u, true));
-        for edge in crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u]).rev()
-        {
-            if let Some(&next) = block_indices.get(&edge.target)
-                && !visited[next]
-            {
-                stack.push((next, false));
+pub(super) struct ReachableCfg {
+    pub order: Vec<usize>,
+    pub successor_ranges: Vec<Range<usize>>,
+    pub successors: Vec<MaskedCfgEdge>,
+}
+
+/// Record each feasible arm once, including missing targets so the indices
+/// match the transfer pass. A frame resumes at the next arm after its child
+/// finishes. Only the active path occupies the stack, even for parallel edges.
+pub(super) fn rpo_reachable_blocks<Targets: Iterator<Item = Option<usize>>>(
+    block_count: usize,
+    entry: usize,
+    mut targets: impl FnMut(usize) -> Targets,
+) -> ReachableCfg {
+    let mut successor_ranges = vec![0..0; block_count];
+    let mut successors = Vec::with_capacity(block_count.saturating_sub(1));
+    let mut visited = vec![false; block_count];
+    let mut order = Vec::with_capacity(block_count);
+    let mut stack = Vec::with_capacity(block_count);
+    let mut block = entry;
+    'discover: loop {
+        visited[block] = true;
+        let start = successors.len();
+        successors.extend(targets(block).map(MaskedCfgEdge::new));
+        successor_ranges[block] = start..successors.len();
+        stack.push((block, start));
+
+        while let Some((source, cursor)) = stack.last_mut() {
+            while *cursor < successor_ranges[*source].end {
+                let edge = &successors[*cursor];
+                *cursor += 1;
+                if let Some(next) = edge.target()
+                    && !visited[next]
+                {
+                    block = next;
+                    continue 'discover;
+                }
             }
+            order.push(*source);
+            stack.pop();
         }
+        break;
     }
-    postorder.reverse();
-    postorder
+    order.reverse();
+    ReachableCfg {
+        order,
+        successor_ranges,
+        successors,
+    }
+}
+
+#[test]
+fn rpo_keeps_parallel_arms_and_resumes_after_cross_edges() {
+    let mut parallel = [Some(0); 33];
+    parallel[0] = Some(2);
+    let leaves: &[Option<usize>] = &[];
+    let graph = [leaves, &parallel, leaves];
+    let cfg = rpo_reachable_blocks(graph.len(), 1, |source| graph[source].iter().copied());
+    assert_eq!(cfg.order, [1, 0, 2]);
+    assert_eq!(cfg.successors.len(), parallel.len());
+
+    // The first child reaches a pending sibling, then loops to the root.
+    let graph = [
+        &[Some(1), None, Some(2)][..],
+        &[Some(2), Some(0)],
+        leaves,
+        leaves,
+    ];
+    let cfg = rpo_reachable_blocks(graph.len(), 0, |source| graph[source].iter().copied());
+    assert_eq!(cfg.order, [0, 1, 2]);
+    assert_eq!(cfg.successor_ranges[0], 0..3);
+    assert_eq!(cfg.successors[1].target(), None);
+    assert_eq!(cfg.successors[2].target(), Some(2));
+    assert_eq!(cfg.successor_ranges[3], 0..0);
 }
 
 #[cfg(test)]
