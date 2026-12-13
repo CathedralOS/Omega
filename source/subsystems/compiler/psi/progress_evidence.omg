@@ -49,8 +49,7 @@ public machine bind_providers(
                 };
                 save_bindings(prov, saved, i - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -243,8 +242,7 @@ machine save_row(
         true -> {
             insts[base + i] = step(ir, i);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match i <= ir.call_arg_count && i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length {
         true -> {
@@ -255,8 +253,7 @@ machine save_row(
                 elem: ir.call_arg_expected_elem[i]
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match {
         i > ir.block_count -> true,
@@ -528,8 +525,7 @@ public machine bind_order(
                 witness.edges[src] = graph.edge_adj[src];
                 remember(graph, witness, src - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -693,8 +689,7 @@ public machine extend_assembly(
         true -> {
             bind_order(@prog.deadlock, @mutable saved.order);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     accepted
 }
@@ -705,11 +700,13 @@ public machine extend_assembly(
 // erased rows and bodies supplied directly to a ready-plan emitter.
 // A known effect still needs an executable category before target lowering.
 public machine target_rows(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine
 ) -> bool {
-    ordinary(ir, ir.inst_count)
+    ordinary(prog, ir, ir.inst_count)
 
     machine ordinary(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         i: u64
     ) -> bool
@@ -718,9 +715,49 @@ public machine target_rows(
         transition {
             i == 0 -> true,
             i >= |psi|::MAX_INSTS -> false,
-            ir.insts[i].op >= |psi|::OP_LOCK_ACQUIRE && ir.insts[i].op <= |psi|::OP_LOCK_TRY -> false,
-            !|sync_report|::executable_tag(|sync_report|::source_effect(ir.insts[i].op, ir.insts[i].imm)) -> false,
-            _ -> ordinary(ir, i - 1)
+            executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, i - 1),
+            _ -> false
+        }
+    }
+    machine executable(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        inst: |psi|::Inst
+    ) -> bool {
+        match {
+            inst.op >= |psi|::OP_LOCK_ACQUIRE && inst.op <= |psi|::OP_LOCK_TRY -> false,
+            inst.op == |psi|::OP_CALL_INDIRECT -> local_call(prog, ir, inst),
+            _ -> |sync_report|::executable_tag(|sync_report|::source_effect(inst.op, inst.imm))
+        }
+    }
+}
+
+// Machine selection checks refinement against the callable alias. A
+// local descriptor can use that contract only when the call names the
+// very same alias and argument window. Never use it as progress evidence
+// for a product that needs a replay of the actual call graph.
+machine local_call(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    call: |psi|::Inst
+) -> bool {
+    let value: u64 = call.arg0;
+    let alias_id: u64 = call.imm >> 8;
+    let count: u64 = call.imm & 255;
+    let first: u64 = call.arg1;
+    transition {
+        prog.private_progress_checked || prog.has_atomic_types -> false,
+        value == 0 || value > ir.val_count || value >= |psi|::MAX_VALS -> false,
+        alias_id == 0 || alias_id > prog.decl_count || alias_id >= |ptab|::MAX_DECLS -> false,
+        first == 0 || first >= |psi|::MAX_CALL_ARGS || ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false,
+        _ -> {
+            let flags: u8 = prog.callables.flags[alias_id];
+            let required: u8 = |ptab|::CALLF_IS_CALLABLE | |ptab|::CALLF_TERMINATES;
+            let open: u8 = |ptab|::CALLF_OPEN_REACHES | |ptab|::CALLF_OPEN_CRASHES;
+            let effects: u8 = prog.effects.decl_op_flags[alias_id];
+            |psi|::callable_decl_id(ir.vals[value].type_id) == alias_id && prog.decls[alias_id].kind == |ptab|::DECL_CALLABLE_ALIAS && (flags & (required | open)) == required
+                && (effects & (|ptab|::EFF_SUSPENDS | |ptab|::EFF_BLOCKS)) == 0 && prog.effects.decl_reaches[alias_id] == 0 && prog.decls[alias_id].param_count == count
+                && first + count <= ir.call_arg_count + 1
         }
     }
 }
@@ -730,5 +767,5 @@ public machine target_publishable(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> bool {
-    target_rows(ir) && publishable(prog, ir, cs)
+    target_rows(prog, ir) && publishable(prog, ir, cs)
 }

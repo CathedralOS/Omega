@@ -155,7 +155,7 @@ public machine lower_wasm_function(
             wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
             false
         },
-        !|evidence|::target_rows(ir) -> {
+        !|evidence|::target_rows(prog, ir) -> {
             wprog.ok = false;
             wprog.err_code = |tp|::NATIVE_ERR_UNCHECKED;
             false
