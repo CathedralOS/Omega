@@ -1604,3 +1604,27 @@ machine index_constant_operand_types(
     require_true(count > 0 && count < |lex|::TOK_LAST && !|integers|::read_literal(domain_cast, tokens, 1, count + 1).recognized);
     |lex|::reset_tokens(tokens);
 }
+
+machine index_source_parse_inputs(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Use the same file entry point as the hosted source parse command.
+    let valid: @[u8] = "const X = 1u8;\npublic machine f() { }\n";
+    require_true(|index|::scan_file(valid, ts, prog) && prog.decl_count == 2);
+    require_true(prog.decls[1].kind == |arena|::DECL_CONST && (prog.decls[1].flags & |arena|::FLAG_PUBLIC) == 0 && prog.decls[1].const_val == 1);
+    require_true(prog.decls[2].kind == |arena|::DECL_MACHINE && (prog.decls[2].flags & |arena|::FLAG_PUBLIC) != 0);
+
+    // A bare integer cannot supply the missing declaration type.
+    require_true(!|index|::scan_file("const X = 1;\npublic machine f() { }\n", ts, prog) && prog.err_pos == 10);
+    require_true(!|index|::scan_file("const X = 1", ts, prog));
+    require_true(!|index|::scan_file("const X = 1u8", ts, prog));
+    require_true(!|index|::scan_file("\"abc", ts, prog) && prog.err_pos == 0);
+    require_true(!|index|::scan_file("#", ts, prog) && prog.err_pos == 0);
+    require_true(!|index|::scan_file("machine f() {", ts, prog) && prog.err_pos == 12);
+    require_true(|index|::scan_file(valid, ts, prog) && prog.decl_count == 2 && ts.count == 0);
+}
