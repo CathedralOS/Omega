@@ -71,6 +71,54 @@ public machine test_intrinsic_claim_and_zero_init_sum()
     assert_true(|cri|::zero_establishes_linear(g_active, 3u64, 2u64));
 }
 
+public machine test_zero_claim_repeated_children()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    // Every record has two fields of the same type. Only the final slot
+    // differs between the linear and claim-free graphs.
+    let chain: [|cri|::TypeNode; 8] = [
+        pair(1u64),
+        pair(2u64),
+        pair(3u64),
+        pair(4u64),
+        pair(5u64),
+        pair(6u64),
+        pair(7u64),
+        |cri|::TypeNode {
+            owns_linear_claim: false,
+            unknown_owned: true,
+            is_sum: false,
+            c0: 8u64,
+            c1: 8u64
+        }
+    ];
+    assert_true(|cri|::zero_establishes_linear(chain, 8u64, 0u64));
+    let empty: [|cri|::TypeNode; 8] = [
+        chain[0],
+        chain[1],
+        chain[2],
+        chain[3],
+        chain[4],
+        chain[5],
+        chain[6],
+        |cri|::empty_node()
+    ];
+    assert_true(!|cri|::zero_establishes_linear(empty, 8u64, 0u64));
+
+    machine pair(
+        child: u64
+    ) -> |cri|::TypeNode {
+        |cri|::TypeNode {
+            owns_linear_claim: false,
+            unknown_owned: false,
+            is_sum: false,
+            c0: child,
+            c1: child
+        }
+    }
+}
+
 public machine test_shared_empty_siblings()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap

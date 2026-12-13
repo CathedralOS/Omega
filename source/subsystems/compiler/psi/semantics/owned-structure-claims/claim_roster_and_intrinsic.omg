@@ -5,6 +5,8 @@
 // Shape tags:
 // 0 = Record, 1 = Sum, 2 = Mixed, 3 = TargetSum, 4 = Opaque, 5 = BorrowingOpaque,
 // 6 = MutableBorrowedByteView, 7 = TypeParameter, 8 = FixedArray, 9 = Reference, 10 = Other
+use {omega}/language/core/numeric/integer.omg;
+
 public machine unknown_owned_claims(
     shape_kind: u64,
     multiplicity: u64
@@ -56,9 +58,20 @@ data ClaimFrame [copy] {
     next_child: u64;
 }
 
+machine child_slot_bit(
+    child: u64,
+    count: u64
+) -> u64
+    requires count <= 8u64
+{
+    match child < count {
+        true -> 1u64 << child,
+        false -> 0u64
+    }
+}
+
 machine walk_claims(
     nodes: @[TypeNode],
-    zero_init: bool,
     path: @mutable [ClaimFrame],
     depth: u64,
     active: u64,
@@ -85,10 +98,9 @@ machine walk_claims(
                     let next: u64 = remaining - 1u64;
                     let first: bool = frame.next_child == 0u64;
                     transition {
-                        terminal && zero_init -> RosterOutcome { ok: true, has_claim: true },
-                        terminal || frame.next_child >= 2u64 || (zero_init && node.is_sum && !first) -> {
+                        terminal || frame.next_child >= 2u64 -> {
                             let bit: u64 = 1u64 << frame.slot;
-                            walk_claims(nodes, zero_init, path, top, active ^ bit, done | bit, found || terminal, next)
+                            walk_claims(nodes, path, top, active ^ bit, done | bit, found || terminal, next)
                         },
                         _ -> {
                             let child: u64 = match first {
@@ -100,18 +112,14 @@ machine walk_claims(
                                 false -> 2u64
                             };
                             path[top] = ClaimFrame { slot: frame.slot, next_child: resume };
-                            let child_bit: u64 = match child < nodes.length {
-                                true -> 1u64 << child,
-                                false -> 0u64
-                            };
+                            let child_bit: u64 = child_slot_bit(child, nodes.length);
                             transition {
-                                !zero_init && (active & child_bit) != 0u64 -> invalid,
-                                child_bit == 0u64 || ((active | done) & child_bit) != 0u64 ->
-                                    walk_claims(nodes, zero_init, path, depth, active, done, found, next),
+                                (active & child_bit) != 0u64 -> invalid,
+                                child_bit == 0u64 || (done & child_bit) != 0u64 -> walk_claims(nodes, path, depth, active, done, found, next),
                                 depth == path.length -> invalid,
                                 _ -> {
                                     path[depth] = ClaimFrame { slot: child, next_child: 0u64 };
-                                    walk_claims(nodes, zero_init, path, depth + 1u64, active | child_bit, done, found, next)
+                                    walk_claims(nodes, path, depth + 1u64, active | child_bit, done, found, next)
                                 }
                             }
                         }
@@ -122,39 +130,66 @@ machine walk_claims(
     }
 }
 
-machine claim_reachability(
-    nodes: @[TypeNode],
-    root: u64,
-    zero_init: bool
-) -> RosterOutcome
-    requires nodes.length <= 8u64 && root < nodes.length
-{
-    mutable path: [ClaimFrame; 8];
-    path[0] = ClaimFrame { slot: root, next_child: 0u64 };
-    // Each node enters once, examines at most two edges and exits once.
-    walk_claims(nodes, zero_init, @mutable path[..], 1u64, 1u64 << root, 0u64, false, 3u64 * nodes.length)
-}
-
 public machine type_contains_claim(
     nodes: [TypeNode; 8],
     count: u64,
     root: u64
 ) -> RosterOutcome
-    requires count <= 8u64
-    requires root < count
+    requires count <= 8u64 && root < count
 {
-    claim_reachability(@nodes[..count], root, false)
+    mutable path: [ClaimFrame; 8];
+    path[0] = ClaimFrame { slot: root, next_child: 0u64 };
+    // Each node enters once, examines at most two edges and exits once.
+    walk_claims(@nodes[..count], @mutable path[..], 1u64, 1u64 << root, 0u64, false, 3u64 * count)
 }
 
-// Zero-initializing a sum activates only its first case.
+// Zero initialization only needs reachability. Mark each slot when queued
+// so repeated fields share one pending bit and back edges cannot requeue it.
+machine zero_claim_walk(
+    nodes: @[TypeNode],
+    pending: u64,
+    seen: u64,
+    remaining: u64
+) -> bool
+    requires nodes.length <= 8u64
+    terminates by remaining
+{
+    transition {
+        pending == 0u64 -> false,
+        remaining == 0u64 -> true,
+        _ -> {
+            let slot: u64 = |integer|::trailing_zeros_u64(pending);
+            transition slot < nodes.length {
+                false -> true,
+                true -> {
+                    let node: TypeNode = nodes[slot];
+                    transition node.owns_linear_claim || node.unknown_owned {
+                        true -> true,
+                        false -> {
+                            let first: u64 = child_slot_bit(node.c0, nodes.length);
+                            let second: u64 = match node.is_sum {
+                                true -> 0u64,
+                                false -> child_slot_bit(node.c1, nodes.length)
+                            };
+                            let children: u64 = first | second;
+                            let fresh: u64 = children & (children ^ seen);
+                            let rest: u64 = pending & (pending - 1u64);
+                            zero_claim_walk(nodes, rest | fresh, seen | fresh, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine zero_establishes_linear(
     nodes: [TypeNode; 8],
     count: u64,
     root: u64
 ) -> bool
-    requires count <= 8u64
-    requires root < count
+    requires count <= 8u64 && root < count
 {
-    let outcome: RosterOutcome = claim_reachability(@nodes[..count], root, true);
-    !outcome.ok || outcome.has_claim
+    let start: u64 = 1u64 << root;
+    zero_claim_walk(@nodes[..count], start, start, count)
 }
