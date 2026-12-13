@@ -370,14 +370,14 @@ public machine validate_attached_publication(
         terminates by count - i
     {
         transition {
-            i == count -> used,
+            i >= count || used >= 256 -> used,
             !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1, used),
             _ -> {
                 let id: u32 = match entry {
                     true -> tables.program_entry_contracts[i].schema_declaration,
                     _ -> tables.calling_policy_requests[i].declaration_identity
                 };
-                let next: u64 = match insert(ids, used, id) {
+                let next: u64 = match insert(ids, used, id, 0) {
                     true -> used + 1,
                     _ -> used
                 };
@@ -386,29 +386,28 @@ public machine validate_attached_publication(
         }
     }
 
+    // The prefix is strictly increasing. Once a key displaces a larger
+    // one, the displaced key precedes every remaining key.
     machine insert(
         ids: @mutable [u32; 256],
         used: u64,
-        id: u32
+        id: u32,
+        at: u64
     ) -> bool
-        requires used < 256
-        terminates by used
+        requires at <= used, used < 256
+        terminates by used - at
     {
         transition {
-            used == 0 || ids[used - 1] < id -> {
-                ids[used] = id;
+            at == used -> {
+                ids[at] = id;
                 true
             },
-            ids[used - 1] == id -> false,
+            ids[at] == id -> false,
+            ids[at] < id -> insert(ids, used, id, at + 1),
             _ -> {
-                let last: u32 = ids[used - 1];
-                transition insert(ids, used - 1, id) {
-                    true -> {
-                        ids[used] = last;
-                        true
-                    },
-                    _ -> false
-                }
+                let displaced: u32 = ids[at];
+                ids[at] = id;
+                insert(ids, used, displaced, at + 1)
             }
         }
     }
