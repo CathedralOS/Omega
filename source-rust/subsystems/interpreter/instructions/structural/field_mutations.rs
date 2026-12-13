@@ -42,6 +42,47 @@ fn validate_move_field_projections(
     Ok(())
 }
 
+fn repaired_field_owner(
+    owner: &TerminalStructuralValue,
+    relative: &[StructuralPathSegment],
+    whole: &[StructuralDomainId],
+    projected: &[StructuralPathQualification],
+) -> Option<TerminalStructuralValue> {
+    if !StructuralPathQualification::is_selection_restorable(
+        &owner.qualifications,
+        &owner.projected_qualifications,
+        relative,
+    ) {
+        return None;
+    }
+
+    // Stage the new descriptor without cloning paths that the store replaces.
+    let (qualifications, projected_qualifications) = if relative.is_empty() {
+        (whole.to_vec(), projected.to_vec())
+    } else {
+        let retained = owner
+            .projected_qualifications
+            .iter()
+            .filter(|row| !row.path.starts_with(relative));
+        let mut rows = Vec::with_capacity(retained.clone().count() + whole.len() + projected.len());
+        rows.extend(retained.cloned());
+        StructuralPathQualification::append_under(whole, projected, relative, &mut rows);
+        if !rows.is_sorted() {
+            rows.sort_unstable();
+        }
+        rows.dedup();
+        // A restorable descendant has no whole-owner memberships.
+        (Vec::new(), rows)
+    };
+    Some(TerminalStructuralValue {
+        opaque_identity: owner.opaque_identity,
+        structural_type: owner.structural_type,
+        path: owner.path.clone(),
+        qualifications,
+        projected_qualifications,
+    })
+}
+
 impl TerminalExecution<'_> {
     pub(crate) fn execute_structural_scalar_field_store(
         &mut self,
@@ -820,39 +861,14 @@ impl TerminalExecution<'_> {
                 let Some(relative) = hole.path.strip_prefix(owner.path.as_slice()) else {
                     continue;
                 };
-                if StructuralPathQualification::select_restorable(
-                    &owner.qualifications,
-                    &owner.projected_qualifications,
-                    relative,
-                )
-                .is_none()
-                {
+                let Some(repaired) =
+                    repaired_field_owner(owner, relative, qualifications, projected_qualifications)
+                else {
                     return Err(TerminalInterpretError::StructuralStorePreparation {
                         stage: "preserve enclosing memberships",
                         detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}"),
                     });
-                }
-                let mut repaired = owner.clone();
-                if relative.is_empty() {
-                    repaired.qualifications = qualifications.to_vec();
-                    repaired.projected_qualifications = projected_qualifications.to_vec();
-                } else {
-                    repaired
-                        .projected_qualifications
-                        .retain(|row| !row.path.starts_with(relative));
-                    StructuralPathQualification::append_under(
-                        qualifications,
-                        projected_qualifications,
-                        relative,
-                        &mut repaired.projected_qualifications,
-                    );
-                    if repaired.projected_qualifications.len() > 1 {
-                        if !repaired.projected_qualifications.is_sorted() {
-                            repaired.projected_qualifications.sort_unstable();
-                        }
-                        repaired.projected_qualifications.dedup();
-                    }
-                }
+                };
                 memberships.push((frame_index, *place, repaired));
             }
         }
@@ -1164,6 +1180,64 @@ mod tests {
             path: vec![StructuralPathSegment::FixedIndex(index)],
             domain: StructuralDomainId::new(1).unwrap(),
         }
+    }
+
+    #[test]
+    fn field_store_only_replaces_memberships_under_the_hole() {
+        use StructuralPathSegment::FixedIndex;
+        let owner = TerminalStructuralValue {
+            opaque_identity: 10,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            path: vec![FixedIndex(7)],
+            qualifications: Vec::new(),
+            projected_qualifications: vec![projection(1), projection(2), projection(3)],
+        };
+        let domain = StructuralDomainId::new(2).unwrap();
+        let repaired = repaired_field_owner(
+            &owner,
+            &[FixedIndex(2)],
+            &[domain],
+            &[projection(5), projection(5)],
+        )
+        .unwrap();
+        let mut replaced = projection(2);
+        replaced.domain = domain;
+        let mut child = projection(5);
+        child.path.insert(0, FixedIndex(2));
+        assert_eq!(
+            repaired.projected_qualifications,
+            [projection(1), replaced, child, projection(3)]
+        );
+        assert_eq!(owner.projected_qualifications[1], projection(2));
+
+        let exact = repaired_field_owner(&owner, &[], &[domain], &[projection(4)]).unwrap();
+        assert_eq!(exact.qualifications, [domain]);
+        assert_eq!(exact.projected_qualifications, [projection(4)]);
+        assert_eq!(exact.path, owner.path);
+        assert_eq!(exact.opaque_identity, owner.opaque_identity);
+        assert_eq!(exact.structural_type, owner.structural_type);
+        assert!(repaired_field_owner(&exact, &[FixedIndex(2)], &[], &[]).is_none());
+        assert!(repaired_field_owner(&exact, &[], &[], &[]).is_some());
+    }
+
+    #[test]
+    fn field_store_rejects_an_all_elements_ancestor_but_allows_the_element() {
+        use StructuralPathSegment::{AllElements, FixedIndex};
+        let mut membership = projection(1);
+        membership.path[0] = AllElements;
+        let rows = [membership];
+        assert!(StructuralPathQualification::is_selection_restorable(
+            &[],
+            &rows,
+            &[FixedIndex(2)]
+        ));
+        let nested = [FixedIndex(2), FixedIndex(3)];
+        assert!(!StructuralPathQualification::is_selection_restorable(
+            &[],
+            &rows,
+            &nested
+        ));
+        assert!(StructuralPathQualification::select_restorable(&[], &rows, &nested).is_none());
     }
 
     #[test]

@@ -212,20 +212,29 @@ impl StructuralPathQualification {
             .then_some(&declared[selected.len()..])
     }
 
+    /// Replacing a descendant cannot restore a membership on a strict ancestor.
+    pub fn is_selection_restorable(
+        whole: &[StructuralDomainId],
+        projected: &[Self],
+        path: &[StructuralPathSegment],
+    ) -> bool {
+        if path.is_empty() {
+            return true;
+        }
+        whole.is_empty()
+            && !projected.iter().any(|row| {
+                row.path.len() < path.len()
+                    && Self::selected_suffix(&row.path, &path[..row.path.len()]).is_some()
+            })
+    }
+
     pub fn select_restorable(
         whole: &[StructuralDomainId],
         projected: &[Self],
         path: &[StructuralPathSegment],
     ) -> Option<(Vec<StructuralDomainId>, Vec<Self>)> {
-        if (!path.is_empty() && !whole.is_empty())
-            || projected.iter().any(|row| {
-                row.path.len() < path.len()
-                    && Self::selected_suffix(&row.path, &path[..row.path.len()]).is_some()
-            })
-        {
-            return None;
-        }
-        Some(Self::select(whole, projected, path))
+        Self::is_selection_restorable(whole, projected, path)
+            .then(|| Self::select(whole, projected, path))
     }
 
     pub fn append_under(

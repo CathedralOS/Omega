@@ -41,34 +41,6 @@ public data MembershipRepairResult [copy] {
     skipped_aggregate_scan: bool;
 }
 
-machine pick_owner(
-    cond: bool,
-    a: EnclosingOwner,
-    b: EnclosingOwner
-) -> EnclosingOwner {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_owner_8(
-    arr: [EnclosingOwner; 8],
-    idx: u64,
-    val: EnclosingOwner
-) -> [EnclosingOwner; 8] {
-    [
-        pick_owner(idx == 0u64, val, arr[0u64]),
-        pick_owner(idx == 1u64, val, arr[1u64]),
-        pick_owner(idx == 2u64, val, arr[2u64]),
-        pick_owner(idx == 3u64, val, arr[3u64]),
-        pick_owner(idx == 4u64, val, arr[4u64]),
-        pick_owner(idx == 5u64, val, arr[5u64]),
-        pick_owner(idx == 6u64, val, arr[6u64]),
-        pick_owner(idx == 7u64, val, arr[7u64])
-    ]
-}
-
 // Mirrors `execute_structural_scalar_field_store`: owned parameters project
 // through `WriteOnlyBorrow`, while mutable/write-only keep their access.
 public machine scalar_store_projection_access(
@@ -148,102 +120,62 @@ public machine repair_enclosing_memberships(
     new_whole_mask: u64,
     new_proj_mask: u64
 ) -> MembershipRepairResult {
-    transition (is_aggregate_view) {
-        true -> MembershipRepairResult {
-                status: MUT_OK,
-                owners: owners,
-                repaired_count: 0u64,
-                skipped_aggregate_scan: true
-            },
-        false -> repair_owners_loop(owners, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, 0u64)
+    mutable repair: MembershipRepairResult = MembershipRepairResult {
+        status: MUT_OK,
+        owners: owners,
+        repaired_count: 0u64,
+        skipped_aggregate_scan: is_aggregate_view
+    };
+    transition is_aggregate_view {
+        true -> repair,
+        false -> {
+            repair_owners_loop(@mutable repair, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask);
+            repair
+        }
     }
 }
 
 machine repair_owners_loop(
-    owners: [EnclosingOwner; 8],
-    idx: u64,
+    repair: @mutable MembershipRepairResult,
+    index: u64,
     count: u64,
     hole_identity: u64,
     new_whole_mask: u64,
-    new_proj_mask: u64,
-    repaired: u64
-) -> MembershipRepairResult
-    requires idx <= MAX_OWNERS
-    requires repaired <= MAX_OWNERS
-    terminates by MAX_OWNERS - idx
+    new_proj_mask: u64
+)
+    requires index <= MAX_OWNERS
+    requires repair.repaired_count <= index
+    terminates by MAX_OWNERS - index
 {
-    transition (idx >= count || idx >= MAX_OWNERS) {
-        true -> MembershipRepairResult {
-                status: MUT_OK,
-                owners: owners,
-                repaired_count: repaired,
-                skipped_aggregate_scan: false
-            },
-        false -> {
-            let o: EnclosingOwner = owners[idx];
-            transition (!o.present || o.opaque_identity != hole_identity || !o.is_prefix_of_hole) {
-                true -> repair_owners_loop(owners, idx + 1u64, count, hole_identity, new_whole_mask, new_proj_mask, repaired),
-                false -> {
-                    transition (!o.restorable) {
-                        true ->
-                            MembershipRepairResult {
-                                status: MUT_MEMBERSHIP_MISMATCH,
-                                owners: owners,
-                                repaired_count: repaired,
-                                skipped_aggregate_scan: false
-                            },
+    transition index < count && index < MAX_OWNERS {
+        false -> {},
+        true -> {
+            let matches_hole: bool = repair.owners[index].present && repair.owners[index].opaque_identity == hole_identity && repair.owners[index].is_prefix_of_hole;
+            transition matches_hole {
+                false -> repair_owners_loop(repair, index + 1u64, count, hole_identity, new_whole_mask, new_proj_mask),
+                true -> {
+                    transition repair.owners[index].restorable {
                         false -> {
-                            let updated: EnclosingOwner = update_owner_masks(o, new_whole_mask, new_proj_mask);
-                            let next_owners: [EnclosingOwner; 8] = set_owner_8(owners, idx, updated);
-                            let next_rep: u64 = sat_inc_owners(repaired);
-                            repair_owners_loop(next_owners, idx + 1u64, count, hole_identity, new_whole_mask, new_proj_mask, next_rep)
+                            repair.status = MUT_MEMBERSHIP_MISMATCH;
+                        },
+                        true -> {
+                            let exact: bool = repair.owners[index].is_exact_hole;
+                            let whole: u64 = match exact {
+                                true -> new_whole_mask,
+                                false -> repair.owners[index].whole_qual_mask
+                            };
+                            let projected: u64 = match exact {
+                                true -> new_proj_mask,
+                                false -> repair.owners[index].proj_qual_mask | new_whole_mask | new_proj_mask
+                            };
+                            repair.owners[index].whole_qual_mask = whole;
+                            repair.owners[index].proj_qual_mask = projected;
+                            repair.repaired_count = repair.repaired_count + 1u64;
+                            repair_owners_loop(repair, index + 1u64, count, hole_identity, new_whole_mask, new_proj_mask)
                         }
                     }
                 }
             }
         }
-    }
-}
-
-machine sat_inc_owners(
-    n: u64
-) -> u64
-    requires n <= MAX_OWNERS
-    ensures result <= MAX_OWNERS
-{
-    transition (n < MAX_OWNERS) {
-        true -> {
-            n + 1u64
-        },
-        false -> MAX_OWNERS
-    }
-}
-
-machine update_owner_masks(
-    o: EnclosingOwner,
-    new_whole_mask: u64,
-    new_proj_mask: u64
-) -> EnclosingOwner {
-    transition (o.is_exact_hole) {
-        true ->
-            EnclosingOwner {
-                present: o.present,
-                opaque_identity: o.opaque_identity,
-                is_prefix_of_hole: o.is_prefix_of_hole,
-                is_exact_hole: o.is_exact_hole,
-                restorable: o.restorable,
-                whole_qual_mask: new_whole_mask,
-                proj_qual_mask: new_proj_mask
-            },
-        false ->
-            EnclosingOwner {
-                present: o.present,
-                opaque_identity: o.opaque_identity,
-                is_prefix_of_hole: o.is_prefix_of_hole,
-                is_exact_hole: o.is_exact_hole,
-                restorable: o.restorable,
-                whole_qual_mask: o.whole_qual_mask,
-                proj_qual_mask: o.proj_qual_mask | new_whole_mask | new_proj_mask
-            }
     }
 }
