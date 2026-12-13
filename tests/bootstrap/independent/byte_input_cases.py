@@ -53,6 +53,28 @@ public machine main()->u8 crashes? Trap {
     source = program(42)
     renamed = source.replace(b'ByteRead', b'Result').replace(b'::Byte', b'::Item').replace(b'case Byte(', b'case Item(')
     yield trial('byte-input-renamed', renamed.replace(b'value', b'number'), 42)
+    # The matched payload owns its declared range even under a local alias.
+    # Vary the consumer independently of the decoder and the sum declaration.
+    consumer = b'byte(word:i32)->u8 requires word >= 0 && word <= 255'
+    assert source.count(consumer) == 1
+    for name, bound, expected in [
+        ('floor', b'word >= 0', 42),
+        ('ceiling', b'word <= 255', 42),
+        ('wider', b'word >= -1 && word <= 256', 42),
+        ('stricter-floor', b'word >= 1', (2, b'byte(value)')),
+        ('stricter-ceiling', b'word <= 254', (2, b'byte(value)')),
+        ('negative-ceiling', b'word <= -1', (2, b'byte(value)')),
+    ]:
+        changed = source.replace(consumer, b'byte(word:i32)->u8 requires ' + bound)
+        yield trial('byte-input-consumer-' + name, changed, expected)
+    yield trial('byte-input-binding-alias', source.replace(
+        b'Byte {value} -> byte(value)', b'Byte {value as item} -> byte(item)'), 42)
+
+    # The ceiling comes from the resolved field, including non-byte ranges.
+    yield trial('byte-input-seven-bit', source.replace(b'<= 255', b'<= 127'), 42)
+    wider = declaration.replace(b'<= 255', b'<= 511')
+    yield trial('byte-input-nine-bit', source.replace(declaration, wider), (2, b'byte(value)'))
+
     for name, old, new, marker in [
         ('guard-lower', b'word >= 0 && word <= 255 {true', b'word <= 255 {true', b'byte(word)'),
         ('guard-upper', b'word >= 0 && word <= 255 {true', b'word >= 0 {true', b'byte(word)'),
