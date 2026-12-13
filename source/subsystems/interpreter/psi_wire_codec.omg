@@ -2418,6 +2418,123 @@ public machine pack_f64_rne(
     }
 }
 
+public machine pack_f32_rne(
+    sign: u64,
+    e_in: i64,
+    hi_in: u64,
+    lo_in: u64,
+    sticky_in: bool
+) -> u64 {
+    // Normalize so bit 63 of hi == 1 (or return signed 0 if hi == 0 && lo == 0).
+    let s31: u64 = shl_w(sign & 1, 31);
+    transition hi_in == 0 && lo_in == 0 {
+        true -> s31,
+        _ -> norm(s31, e_in, hi_in, lo_in, sticky_in, 0)
+    }
+    machine norm(
+        s31: u64,
+        e: i64,
+        hi: u64,
+        lo: u64,
+        st: bool,
+        steps: u64
+    ) -> u64
+        requires steps <= 128
+        terminates by 128 - steps
+    {
+        transition (hi & 9223372036854775808u64) == 0 && steps < 128 && e > - 100000 {
+            true -> norm(s31, e - 1, shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), st, steps + 1),
+            _ -> finish(s31, e, hi, lo, st)
+        }
+    }
+    machine finish(
+        s31: u64,
+        e: i64,
+        hi: u64,
+        lo: u64,
+        st: bool
+    ) -> u64 {
+        transition {
+            e > 127 -> (s31 | F32_PINF),
+            e >= -126 -> do_norm(s31, e, hi, lo, st),
+            e >= -150 -> do_sub(s31, e, hi, lo, st),
+            _ -> s31
+        }
+    }
+    machine do_norm(
+        s31: u64,
+        e: i64,
+        hi: u64,
+        lo: u64,
+        st: bool
+    ) -> u64
+        requires e >= -126, e <= 127
+    {
+        let m0: u64 = hi >> 40;
+        let g: u64 = (hi >> 39) & 1;
+        let rs: bool = ((hi & 549755813887u64) != 0) || (lo != 0) || st;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
+            true -> 1,
+            _ -> 0
+        };
+        let m1: u64 = add_w(m0, inc);
+        let ovf: bool = m1 >= 16777216u64;
+        let mf: u64 = match ovf {
+            true -> m1 >> 1,
+            _ -> m1
+        };
+        let ef: i64 = match ovf {
+            true -> e + 1,
+            _ -> e
+        };
+        transition ef > 127 {
+            true -> (s31 | F32_PINF),
+            _ -> (s31 | shl_w((ef + 127) as u64, 23) | (mf & 8388607u64))
+        }
+    }
+    machine do_sub(
+        s31: u64,
+        e: i64,
+        hi: u64,
+        lo: u64,
+        st: bool
+    ) -> u64
+        requires e >= -150, e < -126
+    {
+        let sh: u64 = (-86 - e) as u64;
+        transition sh < 64 {
+            true -> sub_s(s31, sh, hi, lo, st),
+            _ -> {
+                let rb: u64 = match hi > 9223372036854775808u64 || (hi == 9223372036854775808u64 && (lo != 0 || st)) {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                s31 | rb
+            }
+        }
+    }
+    machine sub_s(
+        s31: u64,
+        sh: u64,
+        hi: u64,
+        lo: u64,
+        st: bool
+    ) -> u64
+        requires sh >= 41, sh < 64
+    {
+        let m0: u64 = hi >> sh;
+        let gsh: u64 = sh - 1;
+        let g: u64 = (hi >> gsh) & 1;
+        let lmask: u64 = sub_w(shl_w(1u64, gsh), 1);
+        let rs: bool = ((hi & lmask) != 0) || (lo != 0) || st;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) {
+            true -> 1,
+            _ -> 0
+        };
+        s31 | add_w(m0, inc)
+    }
+}
+
 public machine ieee_f32_to_f64(
     a_in: u64
 ) -> u64 {

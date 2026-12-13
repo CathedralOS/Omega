@@ -1325,11 +1325,7 @@ public machine host_f32_fma(
     $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> {
-            let a64: u64 = |psi_wire|::ieee_f32_to_f64(a_bits as u64);
-            let b64: u64 = |psi_wire|::ieee_f32_to_f64(b_bits as u64);
-            let c64: u64 = |psi_wire|::ieee_f32_to_f64(c_bits as u64);
-            let r64: u64 = |psi_wire|::ieee_f64_fma(a64, b64, c64);
-            let r32: u64 = |psi_wire|::ieee_f64_to_f32(r64) & 4294967295u64;
+            let r32: u64 = |psi_wire|::ieee_f32_fma(a_bits as u64, b_bits as u64, c_bits as u64) & 4294967295u64;
             $out_bits = r32 as u32;
             CHK_HOST_OK
         },
