@@ -1172,12 +1172,12 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: x.clone(),
                     target: r.clone(),
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
-                },
+                }),
             },
         };
         let d = verify_bounded_proof_evidence(
@@ -1218,12 +1218,12 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: x.clone(),
                     target: r.clone(),
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
-                },
+                }),
             },
         };
         let d_hi = verify_bounded_proof_evidence(
@@ -1280,12 +1280,12 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: x,
                     target: target_or,
                     definition_axioms: vec![],
                     literal_axioms: vec![],
-                },
+                }),
             },
         };
         let d2 = verify_bounded_proof_evidence(

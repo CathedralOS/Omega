@@ -1167,12 +1167,12 @@ mod tier_tests {
                     conclusion: prem.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: crate::IntegerAffineWitness {
+                witness: Box::new(crate::IntegerAffineWitness {
                     root: a.clone(),
                     target: mul_target.clone(),
                     definition_axioms: vec![],
                     literal_axioms: vec![],
-                },
+                }),
             },
         };
         let (denoted, receipt) = verify_bounded_proof_evidence_with_receipt(
@@ -1210,12 +1210,12 @@ mod tier_tests {
                     conclusion: prem.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: crate::IntegerAffineWitness {
+                witness: Box::new(crate::IntegerAffineWitness {
                     root: a,
                     target: mul_target,
                     definition_axioms: vec![],
                     literal_axioms: vec![],
-                },
+                }),
             },
         };
         assert!(

@@ -946,12 +946,12 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
             conclusion,
             rule: ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: root.clone(),
                     target: target.clone(),
                     literal_axioms,
                     definition_axioms,
-                },
+                }),
             },
         };
 
@@ -1008,12 +1008,12 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
             root_bound: std::sync::Arc::new(
                 proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
             ),
-            witness: IntegerAffineWitness {
+            witness: Box::new(IntegerAffineWitness {
                 root,
                 target,
                 definition_axioms: vec![1],
                 literal_axioms: vec![Some(0)],
-            },
+            }),
         },
     };
     assert_eq!(
@@ -1059,11 +1059,11 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         conclusion,
         rule: ProofRule::IntegerCastBound {
             root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-            witness: IntegerCastChainWitness {
+            witness: Box::new(IntegerCastChainWitness {
                 root: root.clone(),
                 target: target.clone(),
                 definition_axioms,
-            },
+            }),
         },
     };
 
@@ -1373,7 +1373,7 @@ fn correlated_division_fixture() -> (
     let proof = ProofNode {
         conclusion: goal,
         rule: ProofRule::IntegerCorrelatedForbiddenRoots {
-            witness: IntegerCorrelatedForbiddenRootWitness {
+            witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
                 dividend: CorrelatedAffineBranchWitness {
                     root: root.clone(),
                     target: dividend,
@@ -1388,7 +1388,7 @@ fn correlated_division_fixture() -> (
                 lower_bound_axiom: 3,
                 upper_bound_axiom: 4,
                 conclusion: Proposition::Conjunction(requirements.clone()),
-            },
+            }),
         },
     };
     let context = integer_context(integer_type, &[100, 101, 102, 103]);

@@ -409,7 +409,7 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         ProofRule::IntegerOrderDiscreteness { relation: child() },
         ProofRule::IntegerMathOrderTranslation {
             relation: child(),
-            addend: semantic_vocabulary::IntegerMathTerm::embed(scalar.clone()).unwrap(),
+            addend: Box::new(semantic_vocabulary::IntegerMathTerm::embed(scalar.clone()).unwrap()),
         },
         ProofRule::IntegerOrderAntisymmetry {
             forward: child(),
@@ -443,12 +443,12 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         },
         ProofRule::IntegerAffineBound {
             root_bound: child(),
-            witness: IntegerAffineWitness {
+            witness: Box::new(IntegerAffineWitness {
                 root: scalar.clone(),
                 target: scalar.clone(),
                 definition_axioms: vec![1, 3],
                 literal_axioms: vec![None, Some(2)],
-            },
+            }),
         },
         ProofRule::IntegerExactAddDefinitionBound {
             left_bound: child(),
@@ -462,21 +462,21 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         },
         ProofRule::IntegerCastBound {
             root_bound: child(),
-            witness: IntegerCastChainWitness {
+            witness: Box::new(IntegerCastChainWitness {
                 root: scalar.clone(),
                 target: scalar.clone(),
                 definition_axioms: vec![2, 6],
-            },
+            }),
         },
         ProofRule::IntegerCorrelatedForbiddenRoots {
-            witness: IntegerCorrelatedForbiddenRootWitness {
+            witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
                 dividend: branch(),
                 divisor: branch(),
                 definition_axiom_count: 12,
                 lower_bound_axiom: 8,
                 upper_bound_axiom: 9,
                 conclusion: Proposition::Falsehood,
-            },
+            }),
         },
         ProofRule::IntegerPowerOfTwoOrder { order: child() },
         ProofRule::IeeeFloatOrderChain(vec![child(), child()]),

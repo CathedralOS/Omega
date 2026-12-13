@@ -12,8 +12,8 @@
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_proof_evidence, check_proof_evidence, check_integer_affine_bound_conversion,
-    check_integer_affine_witness, decide_primitive, map_integer_affine_bound,
+    accept_proof_evidence, check_integer_affine_bound_conversion, check_integer_affine_witness,
+    check_proof_evidence, decide_primitive, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
@@ -103,7 +103,7 @@ fn bounded(
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: witness(integer),
+            witness: Box::new(witness(integer)),
         },
     }
 }
@@ -275,7 +275,8 @@ fn whole_proof_evidence_are_accepted_exactly_where_the_divisor_premise_is_provab
             for &d in &edges {
                 let facts = pinned(integer, a, d);
                 let accepts = |proof: &ProofNode| {
-                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, proof).is_ok()
+                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, proof)
+                        .is_ok()
                 };
                 for positive in [true, false] {
                     if !positive && sign == IntegerSign::Unsigned {
@@ -396,10 +397,12 @@ fn a_missing_weaker_or_misdirected_divisor_premise_is_refused() {
             conclusion: upper(integer, 7),
             rule: ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(root_bound),
-                witness: witness(integer),
+                witness: Box::new(witness(integer)),
             },
         };
-        assert!(check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
+        assert!(
+            check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err()
+        );
     }
 }
 

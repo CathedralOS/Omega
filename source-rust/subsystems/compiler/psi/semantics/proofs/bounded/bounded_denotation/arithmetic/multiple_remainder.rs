@@ -1974,12 +1974,12 @@ mod tests {
                     conclusion: disj.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: rem_p.clone(),
                     target: rem_p.clone(),
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
-                },
+                }),
             },
         };
         let d = verify_bounded_proof_evidence(
@@ -2021,12 +2021,12 @@ mod tests {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
                 }),
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: rem_p_2.clone(),
                     target: rem_p_2,
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
-                },
+                }),
             },
         };
         assert!(

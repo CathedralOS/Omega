@@ -1,6 +1,6 @@
 use crate::{
     IntegerAffineBoundConversionError, IntegerAffineWitness, PrimitiveJudgment, ProofNode,
-    ProofRule, affine_witness, check_proof_evidence, check_integer_affine_witness,
+    ProofRule, affine_witness, check_integer_affine_witness, check_proof_evidence,
     integer_affine_wrapping_evidence, map_integer_affine_bound, proof_node, value_context,
 };
 use semantic_vocabulary::{
@@ -102,7 +102,7 @@ fn proof_evidence(
         conclusion: goal,
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(root_bound),
-            witness,
+            witness: Box::new(witness),
         },
     }
 }
@@ -141,7 +141,8 @@ fn relative_additive_translation_certifies_signed_and_unsigned_progress() {
                 };
                 assert_eq!(goal, expected);
                 let proof = proof_evidence(witness, &guards, goal);
-                check_proof_evidence(&context, &proof.conclusion, &guards, &axioms, &proof).unwrap();
+                check_proof_evidence(&context, &proof.conclusion, &guards, &axioms, &proof)
+                    .unwrap();
                 if wrapping {
                     assert!(
                         check_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)

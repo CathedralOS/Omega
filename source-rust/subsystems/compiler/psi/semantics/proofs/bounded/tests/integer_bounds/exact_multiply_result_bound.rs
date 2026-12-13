@@ -14,9 +14,9 @@
 //! Every test goes through `verify_obligation` on the proof evidence route.
 
 use proof_admission::{
-    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceError, EvidenceRoute, IntegerAffineWitness,
-    MathematicalCoreDecision, Obligation, ObligationClass, PrimitiveJudgment, ProofNode, ProofRule,
-    ProofSystemMarker, verify_obligation,
+    AcceptedFactRoute, EvidenceError, EvidenceRoute, IntegerAffineWitness,
+    MathematicalCoreDecision, Obligation, ObligationClass, PrimitiveJudgment,
+    ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ObligationId,
@@ -152,12 +152,12 @@ fn product_term_bound(
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: IntegerAffineWitness {
+            witness: Box::new(IntegerAffineWitness {
                 root: value(integer, LEFT),
                 target: multiply(integer, LEFT, RIGHT),
                 definition_axioms: Vec::new(),
                 literal_axioms: Vec::new(),
-            },
+            }),
         },
     }
 }

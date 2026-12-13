@@ -163,7 +163,7 @@ pub(crate) mod nodes {
         },
         IntegerMathOrderTranslation {
             relation: std::sync::Arc<ProofNode>,
-            addend: IntegerMathTerm,
+            addend: Box<IntegerMathTerm>,
         },
         IntegerMultiplyOrder {
             nonnegative: std::sync::Arc<ProofNode>,
@@ -201,7 +201,7 @@ pub(crate) mod nodes {
         },
         IntegerAffineBound {
             root_bound: std::sync::Arc<ProofNode>,
-            witness: IntegerAffineWitness,
+            witness: Box<IntegerAffineWitness>,
         },
         IntegerExactAddDefinitionBound {
             left_bound: std::sync::Arc<ProofNode>,
@@ -215,10 +215,10 @@ pub(crate) mod nodes {
         },
         IntegerCastBound {
             root_bound: std::sync::Arc<ProofNode>,
-            witness: IntegerCastChainWitness,
+            witness: Box<IntegerCastChainWitness>,
         },
         IntegerCorrelatedForbiddenRoots {
-            witness: IntegerCorrelatedForbiddenRootWitness,
+            witness: Box<IntegerCorrelatedForbiddenRootWitness>,
         },
         /// `c <= k |- 2^c <= 2^k` for a nonnegative literal `c`: a
         /// parameter width's range endpoints are powers of two of the
@@ -278,7 +278,7 @@ pub(crate) mod witnesses {
 mod node_ops;
 
 pub use admission::{
-    AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, EvidenceRoute, ProofSystemMarker,
+    AdmissionEvidence, AdmissionKind, EvidenceRoute, ProofEvidenceEnvelope, ProofSystemMarker,
 };
 pub use nodes::{PrimitiveJudgment, ProofNode, ProofRule};
 use semantic_vocabulary::{EvidenceIdentity, Proposition};

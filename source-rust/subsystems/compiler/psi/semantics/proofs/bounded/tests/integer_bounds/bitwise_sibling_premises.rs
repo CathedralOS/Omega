@@ -77,12 +77,12 @@ fn proof_evidence(
         conclusion,
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(root_bound),
-            witness: IntegerAffineWitness {
+            witness: Box::new(IntegerAffineWitness {
                 root: value(X),
                 target: value(Z),
                 definition_axioms: vec![1],
                 literal_axioms: vec![landing],
-            },
+            }),
         },
     }
 }
