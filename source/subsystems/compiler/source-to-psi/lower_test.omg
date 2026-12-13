@@ -2131,6 +2131,37 @@ machine lower_nested_block_tails(
     require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
 }
 
+machine lower_scalar_match_bindings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let pair: @[u8] = "machine f(flag: bool) -> u8 { let a: u8 = match flag { true -> 11, _ -> 13 }; mutable b: u8 = match flag { true -> a, _ -> 17 }; b = a; b }";
+    require_true(accepts_last_machine(pair, ts, prog, mono, ir));
+    // One parameter and two locals, including the places written by the arms.
+    require_true(ir.place_count == 3 && ir.places[2].mutable_flag == 0 && ir.places[3].mutable_flag == 1);
+    require_true(|chk|::check_machine(prog, ir, @mutable checker));
+
+    let guard: @[u8] = "machine f(flag: bool) -> bool { let chosen: bool = match { flag -> false, _ -> true }; chosen }";
+    require_true(accepts_last_machine(guard, ts, prog, mono, ir) && ir.place_count == 2);
+    require_true(|chk|::check_machine(prog, ir, @mutable checker));
+
+    let nested: @[u8] = "machine f(b: bool, c: bool) -> u64 { let r: u64 = match b { true -> match c { true -> 5, _ -> 7 }, _ -> 11 }; r }";
+    require_true(accepts_last_machine(nested, ts, prog, mono, ir));
+    require_true(|chk|::check_machine(prog, ir, @mutable checker));
+
+    let leaked: @[u8] = "machine f(flag: bool) -> u8 { let a: u8 = match flag { true -> a, _ -> 13 }; a }";
+    require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
+    let immutable: @[u8] = "machine f(flag: bool) -> u8 { let a: u8 = match flag { true -> 11, _ -> 13 }; a = 1; a }";
+    require_true(!accepts_last_machine(immutable, ts, prog, mono, ir));
+}
+
 machine lower_direct_nested_arms(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
