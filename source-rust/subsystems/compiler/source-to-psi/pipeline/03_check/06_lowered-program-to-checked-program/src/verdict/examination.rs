@@ -381,9 +381,9 @@ pub(super) fn conclude(
     let mut unproved = Vec::new();
     let mut unestablished = affine_unestablished;
     let mut conflicts = Vec::new();
+    let requirements = crate::effects::ceilings::MachineIdLookup::new(&elaboration.requirements);
     for (machine, result) in discharged.machines.iter() {
-        if applied == AppliedContracts::OwnCheckForms && elaboration.requirements.contains(&machine)
-        {
+        if applied == AppliedContracts::OwnCheckForms && requirements.contains(machine) {
             continue;
         }
         let tables = terminal_check_tables::row(

@@ -27,8 +27,9 @@ pub fn prove_callable_refinement(
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
     let discharged = crate::discharge(&mut witness, activity)?;
+    let requirements = crate::effects::ceilings::MachineIdLookup::new(&witness.requirements);
     for (machine, result) in discharged.machines.iter() {
-        if witness.requirements.contains(&machine) {
+        if requirements.contains(machine) {
             continue;
         }
         // Every concrete body is owed, including all exits, loan judgments,

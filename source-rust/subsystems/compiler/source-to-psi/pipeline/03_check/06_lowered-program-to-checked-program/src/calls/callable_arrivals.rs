@@ -55,9 +55,10 @@ fn check_witness(
         Ok(discharged) => discharged,
         Err(refused) => return Err(crate::verdict::Roster::of(elaboration).locate(refused)),
     };
+    let requirements = crate::effects::ceilings::MachineIdLookup::new(&elaboration.requirements);
     let mut unproved = Vec::new();
     for (machine, result) in discharged.machines.iter() {
-        if elaboration.requirements.contains(&machine) {
+        if requirements.contains(machine) {
             continue;
         }
         let tables = terminal_check_tables::row(
