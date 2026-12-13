@@ -1613,6 +1613,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "image_pe",
             "native_image",
             "native_image_elf",
+            "backend_wasm",
         ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
@@ -1806,6 +1807,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe",
         "image_pe",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/wasm",
+        "backend_wasm",
     ),
     (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",

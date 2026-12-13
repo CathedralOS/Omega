@@ -1,0 +1,607 @@
+// Focused positive and negative unit tests for Wasm validation Slice 1
+// consolidation (`validate_wasm.omg` backed by `{backend_wasm}` LEB128/UTF-8,
+// canonical section ordering, and Component Model structural validation + deep
+// embedded CoreModule checking).
+
+use {compiler_foundation}/arena_slab.omg as slab;
+use representations/target_program.omg as tp;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/component_wit.omg as cwit;
+use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/validate_wasm.omg as wasm_val;
+
+public data WasmValidatorConsolidationBufs {
+    wprog: |tp|::WasmProgramTable;
+    comp_b: [u8; 4096];
+    scr_b: [u8; 2048];
+    wit_b: [u8; 1024];
+}
+
+public trait WasmValidatorConsolidationTests {
+    machine run(
+        bufs: @mutable WasmValidatorConsolidationBufs
+    )
+        crashes? Trap;
+}
+
+public data WasmValidatorConsolidationTestFn = machine(bufs: @mutable WasmValidatorConsolidationBufs) crashes? Trap;
+
+public machine with_wasm_validator_consolidation_bufs<const Test: WasmValidatorConsolidationTestFn>()
+    crashes? Trap
+{
+    mutable bufs: WasmValidatorConsolidationBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Valid 64-byte Core Wasm module:
+//   Header (8B) + Type(1): ()->i32 + Func(3): [0] + Mem(5): min=1
+//   + Export(7): ["main"->func 0, "memory"->mem 0]
+//   + DataCount(12): 1 (canonically before Code!)
+//   + Code(10): [i32.const 42; end]
+//   + Data(11): active mem 0 offset 0 "OK"
+machine make_valid_core_module(
+) -> [u8; 64] {
+    [
+        // Header (8B)
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        // Type section 1 (7B): cnt=1, func () -> i32
+        0x01u8,
+        0x05u8,
+        0x01u8,
+        0x60u8,
+        0x00u8,
+        0x01u8,
+        0x7Fu8,
+        // Func section 3 (4B): cnt=1, type 0
+        0x03u8,
+        0x02u8,
+        0x01u8,
+        0x00u8,
+        // Memory section 5 (5B): cnt=1, flags=0, min=1
+        0x05u8,
+        0x03u8,
+        0x01u8,
+        0x00u8,
+        0x01u8,
+        // Export section 7 (19B): cnt=2, "main"->func 0, "memory"->mem 0
+        0x07u8,
+        0x11u8,
+        0x02u8,
+        0x04u8,
+        0x6Du8,
+        0x61u8,
+        0x69u8,
+        0x6Eu8,
+        0x00u8,
+        0x00u8,
+        0x06u8,
+        0x6Du8,
+        0x65u8,
+        0x6Du8,
+        0x6Fu8,
+        0x72u8,
+        0x79u8,
+        0x02u8,
+        0x00u8,
+        // DataCount section 12 (3B): cnt=1 (before Code section 10)
+        0x0Cu8,
+        0x01u8,
+        0x01u8,
+        // Code section 10 (8B): cnt=1, body size=4, 0 locals, i32.const 42, end
+        0x0Au8,
+        0x06u8,
+        0x01u8,
+        0x04u8,
+        0x00u8,
+        0x41u8,
+        0x2Au8,
+        0x0Bu8,
+        // Data section 11 (10B): cnt=1, active mem 0, i32.const 0; end, "OK"
+        0x0Bu8,
+        0x08u8,
+        0x01u8,
+        0x00u8,
+        0x41u8,
+        0x00u8,
+        0x0Bu8,
+        0x02u8,
+        0x4Fu8,
+        0x4Bu8
+    ]
+}
+
+// Valid 25-byte Core Wasm module framing whose function body has `i32.add` stack underflow.
+machine make_bad_code_core_module(
+) -> [u8; 25] {
+    [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x04u8,
+        0x01u8,
+        0x60u8,
+        0x00u8,
+        0x00u8,
+        0x03u8,
+        0x02u8,
+        0x01u8,
+        0x00u8,
+        0x0Au8,
+        0x05u8,
+        0x01u8,
+        0x03u8,
+        0x00u8,
+        0x6Au8,
+        0x0Bu8
+    ]
+}
+
+// Positive + negative twins for core Wasm validation backed by `{backend_wasm}`
+// LEB128/UTF-8 decoding and canonical section ordering.
+machine core_wasm_positive_and_negative_twins(
+    _bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    let valid_core: [u8; 64] = make_valid_core_module();
+    let ok_res: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@valid_core[..], 0u64, 64u64, false, true);
+    require_true(ok_res.ok && ok_res.err_code == |wasm_val|::VERR_NONE);
+    require_true(ok_res.type_count == 1u32 && ok_res.import_count == 0u32 && ok_res.defined_func_count == 1u32);
+    require_true(ok_res.export_count == 2u32 && ok_res.mem_count == 1u32 && ok_res.core_module_count == 1u32);
+
+    let ok_target: |wasm_val|::WasmValidateResult = |wasm_val|::validate_wasm_image_for_target(|tp|::TARGET_WASM32_FREESTANDING, @valid_core[..], 64u64);
+    require_true(ok_target.ok && ok_target.err_code == |wasm_val|::VERR_NONE);
+
+    // Negative twin A: Code(10) before DataCount(12) -> VERR_SECTION_ORDER
+    let bad_order: [u8; 27] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x04u8,
+        0x01u8,
+        0x60u8,
+        0x00u8,
+        0x00u8,
+        0x03u8,
+        0x02u8,
+        0x01u8,
+        0x00u8,
+        0x0Au8,
+        0x04u8,
+        0x01u8,
+        0x02u8,
+        0x00u8,
+        0x0Bu8,
+        0x0Cu8,
+        0x01u8,
+        0x00u8
+    ];
+    let r_order: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_order[..], 0u64, 27u64, false, true);
+    require_true(!r_order.ok && r_order.err_code == |wasm_val|::VERR_SECTION_ORDER);
+
+    // Negative twin B: invalid UTF-8 export name (0xFF) -> VERR_BAD_EXPORT
+    let bad_utf8: [u8; 31] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x04u8,
+        0x01u8,
+        0x60u8,
+        0x00u8,
+        0x00u8,
+        0x03u8,
+        0x02u8,
+        0x01u8,
+        0x00u8,
+        0x07u8,
+        0x05u8,
+        0x01u8,
+        0x01u8,
+        0xFFu8,
+        0x00u8,
+        0x00u8,
+        0x0Au8,
+        0x04u8,
+        0x01u8,
+        0x02u8,
+        0x00u8,
+        0x0Bu8
+    ];
+    let r_utf8: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_utf8[..], 0u64, 31u64, false, true);
+    require_true(!r_utf8.ok && r_utf8.err_code == |wasm_val|::VERR_BAD_EXPORT);
+
+    // Negative twin C: overlong ULEB32 inside Type section count -> VERR_LEB
+    let bad_leb: [u8; 16] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x06u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x00u8
+    ];
+    let r_leb: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_leb[..], 0u64, 16u64, false, true);
+    require_true(!r_leb.ok && r_leb.err_code == |wasm_val|::VERR_LEB);
+
+    // Negative twin D: truncated core section payload -> VERR_EOF
+    let bad_eof: [u8; 12] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x0Au8,
+        0x01u8,
+        0x60u8
+    ];
+    let r_eof: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_eof[..], 0u64, 12u64, false, true);
+    require_true(!r_eof.ok && r_eof.err_code == |wasm_val|::VERR_EOF);
+
+    // Negative twin E: code section stack underflow (`i32.add`) -> VERR_BAD_CODE
+    let bad_code: [u8; 25] = make_bad_code_core_module();
+    let r_code: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_code[..], 0u64, 25u64, false, true);
+    require_true(!r_code.ok && r_code.err_code == |wasm_val|::VERR_BAD_CODE);
+
+    // Negative twin F: bad core magic -> VERR_MAGIC
+    let bad_magic: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let r_magic: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_magic[..], 0u64, 8u64, false, false);
+    require_true(!r_magic.ok && r_magic.err_code == |wasm_val|::VERR_MAGIC);
+}
+
+// Positive + negative twins for Component Model validation backed by
+// `{backend_wasm}/component_validator.omg` + deep embedded CoreModule validation.
+machine component_wasm_positive_and_negative_twins(
+    bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    let valid_core: [u8; 64] = make_valid_core_module();
+
+    // Positive twin: valid component wrapping `valid_core` with CoreInstance, Alias,
+    // ComponentType, Canonical Lift, and Component Export.
+    mutable comp_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    let comp_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
+    let sec1_hdr: [u8; 2] = [0x01u8, 0x40u8];
+    let comp_tail: [u8; 45] = [
+        // Sec 2 CoreInstance (6B): cnt=1, Instantiate(mod=0, args=0)
+        0x02u8,
+        0x04u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        // Sec 6 Alias (12B): cnt=1, CoreSort::Func, CoreExport(inst=0, "main")
+        0x06u8,
+        0x0Au8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x04u8,
+        0x6Du8,
+        0x61u8,
+        0x69u8,
+        0x6Eu8,
+        // Sec 7 ComponentType (7B): cnt=1, FuncType([] -> s32)
+        0x07u8,
+        0x05u8,
+        0x01u8,
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x7Au8,
+        // Sec 8 Canonical (8B): cnt=1, Lift(core_func=0, opts=0, type=0)
+        0x08u8,
+        0x06u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        // Sec 11 Export (12B): cnt=1, Kebab("main"), CompFunc(0), opt_type=None
+        0x0Bu8,
+        0x0Au8,
+        0x01u8,
+        0x00u8,
+        0x04u8,
+        0x6Du8,
+        0x61u8,
+        0x69u8,
+        0x6Eu8,
+        0x01u8,
+        0x00u8,
+        0x00u8
+    ];
+    let built_pos: bool = |slab|::out_view_append_slice(@mutable comp_v, @mutable bufs.comp_b[..], @comp_hdr[..], 8u64) && |slab|::out_view_append_slice(
+        @mutable comp_v,
+        @mutable bufs.comp_b[..],
+        @sec1_hdr[..],
+        2u64
+    ) && |slab|::out_view_append_slice(@mutable comp_v, @mutable bufs.comp_b[..], @valid_core[..], 64u64) && |slab|::out_view_append_slice(
+        @mutable comp_v,
+        @mutable bufs.comp_b[..],
+        @comp_tail[..],
+        45u64
+    );
+    require_true(built_pos && comp_v.len == 119u64);
+
+    let r_pos: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], comp_v.len);
+    require_true(r_pos.ok && r_pos.err_code == |wasm_val|::VERR_NONE);
+    require_true(r_pos.core_module_count == 1u32 && r_pos.type_count == 1u32 && r_pos.import_count == 0u32);
+    require_true(r_pos.defined_func_count == 1u32 && r_pos.export_count == 2u32 && r_pos.mem_count == 1u32);
+
+    let r_pos_tgt: |wasm_val|::WasmValidateResult = |wasm_val|::validate_wasm_image_for_target(|tp|::TARGET_WASM32_WASI_P2, @bufs.comp_b[..], comp_v.len);
+    require_true(r_pos_tgt.ok && r_pos_tgt.core_module_count == 1u32);
+
+    // Negative twin A: bad header (core magic) and short header -> VERR_MAGIC
+    let core_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let r_bad_hdr: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@core_hdr[..], 8u64);
+    require_true(!r_bad_hdr.ok && r_bad_hdr.err_code == |wasm_val|::VERR_MAGIC);
+    let r_short_hdr: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@comp_hdr[..], 4u64);
+    require_true(!r_short_hdr.ok && r_short_hdr.err_code == |wasm_val|::VERR_MAGIC);
+
+    // Negative twin B: component with 0 CoreModule sections -> VERR_BAD_COMPONENT
+    let r_no_mod: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@comp_hdr[..], 8u64);
+    require_true(!r_no_mod.ok && r_no_mod.err_code == |wasm_val|::VERR_BAD_COMPONENT);
+
+    // Negative twin C: invalid component section ID 13 -> VERR_BAD_COMPONENT
+    let bad_sec: [u8; 11] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x0Du8,
+        0x01u8,
+        0x00u8
+    ];
+    let r_bad_sec: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_sec[..], 11u64);
+    require_true(!r_bad_sec.ok && r_bad_sec.err_code == |wasm_val|::VERR_BAD_COMPONENT);
+
+    // Negative twin D: invalid CoreInstance tag 99 -> VERR_BAD_COMPONENT
+    let bad_ci: [u8; 13] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x02u8,
+        0x03u8,
+        0x01u8,
+        0x63u8,
+        0x00u8
+    ];
+    let r_bad_ci: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_ci[..], 13u64);
+    require_true(!r_bad_ci.ok && r_bad_ci.err_code == |wasm_val|::VERR_BAD_COMPONENT);
+
+    // Negative twin E: truncated component section payload -> VERR_EOF
+    let trunc_comp: [u8; 12] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0x61u8
+    ];
+    let r_trunc: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@trunc_comp[..], 12u64);
+    require_true(!r_trunc.ok && r_trunc.err_code == |wasm_val|::VERR_EOF);
+
+    // Negative twin F: overlong LEB128 section length -> VERR_LEB
+    let bad_comp_leb: [u8; 15] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x01u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x00u8
+    ];
+    let r_comp_leb: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_comp_leb[..], 15u64);
+    require_true(!r_comp_leb.ok && r_comp_leb.err_code == |wasm_val|::VERR_LEB);
+
+    // Negative twin G: embedded CoreModule has valid section framing (passes structural scan)
+    // but fails deep CoreModule code stack checking (`i32.add` underflow -> VERR_BAD_CODE).
+    let bad_code: [u8; 25] = make_bad_code_core_module();
+    mutable bad_deep_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    let sec1_bad_code: [u8; 2] = [0x01u8, 0x19u8];
+    let built_bad_deep: bool = |slab|::out_view_append_slice(@mutable bad_deep_v, @mutable bufs.comp_b[..], @comp_hdr[..], 8u64) && |slab|::out_view_append_slice(
+        @mutable bad_deep_v,
+        @mutable bufs.comp_b[..],
+        @sec1_bad_code[..],
+        2u64
+    ) && |slab|::out_view_append_slice(@mutable bad_deep_v, @mutable bufs.comp_b[..], @bad_code[..], 25u64);
+    require_true(built_bad_deep && bad_deep_v.len == 35u64);
+    let r_bad_deep: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], bad_deep_v.len);
+    require_true(!r_bad_deep.ok && r_bad_deep.err_code == |wasm_val|::VERR_BAD_CODE);
+
+    // Negative twin H: embedded CoreModule with corrupted core magic -> VERR_MAGIC
+    let bad_emb_magic: [u8; 18] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x01u8,
+        0x08u8,
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    let r_bad_emb_magic: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_emb_magic[..], 18u64);
+    require_true(!r_bad_emb_magic.ok && r_bad_emb_magic.err_code == |wasm_val|::VERR_MAGIC);
+
+    // Negative twin I: section payload size mismatch (trailing unconsumed byte in CoreInstance)
+    // -> VERR_BAD_COMPONENT
+    mutable bad_sz_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    let bad_ci_extra: [u8; 7] = [0x02u8, 0x05u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0xFFu8];
+    let built_bad_sz: bool = |slab|::out_view_append_slice(@mutable bad_sz_v, @mutable bufs.comp_b[..], @comp_hdr[..], 8u64) && |slab|::out_view_append_slice(
+        @mutable bad_sz_v,
+        @mutable bufs.comp_b[..],
+        @sec1_hdr[..],
+        2u64
+    ) && |slab|::out_view_append_slice(@mutable bad_sz_v, @mutable bufs.comp_b[..], @valid_core[..], 64u64) && |slab|::out_view_append_slice(
+        @mutable bad_sz_v,
+        @mutable bufs.comp_b[..],
+        @bad_ci_extra[..],
+        7u64
+    );
+    require_true(built_bad_sz && bad_sz_v.len == 81u64);
+    let r_bad_sz: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], bad_sz_v.len);
+    require_true(!r_bad_sz.ok && r_bad_sz.err_code == |wasm_val|::VERR_BAD_COMPONENT);
+}
+
+// Positive twins exercising `component_wit.omg::encode_wasi_p2_component` for both
+// CLI App (`wasi:cli/run@0.2.0`) and Library shapes against consolidated `validate_component_wasm_binary`.
+machine component_wit_app_and_library_positive_twins(
+    bufs: @mutable WasmValidatorConsolidationBufs
+)
+    satisfies WasmValidatorConsolidationTests::run
+    crashes? Trap
+{
+    let valid_core: [u8; 64] = make_valid_core_module();
+
+    // 1. WASI P2 CLI App (`wasi:cli/run@0.2.0` wrapper)
+    bufs.wprog.target_id = |tp|::TARGET_WASM32_WASI_P2;
+    bufs.wprog.addr_bytes = 4u8;
+    bufs.wprog.artifact_kind = |tp|::WASM_KIND_APP;
+    bufs.wprog.import_count = 0u32;
+    bufs.wprog.type_count = 1u32;
+    bufs.wprog.func_count = 1u32;
+    bufs.wprog.export_count = 1u32;
+    bufs.wprog.cabi_realloc_idx = 0xFFFFFFFFu32;
+    bufs.wprog.types[0].param_count = 0u8;
+    bufs.wprog.types[0].result_count = 1u8;
+    bufs.wprog.types[0].results[0] = |tp|::WASM_VAL_I32;
+    bufs.wprog.funcs[0].type_idx = 0u32;
+    bufs.wprog.name_pool[0] = 0x6Du8; // 'm'
+    bufs.wprog.name_pool[1] = 0x61u8; // 'a'
+    bufs.wprog.name_pool[2] = 0x69u8; // 'i'
+    bufs.wprog.name_pool[3] = 0x6Eu8; // 'n'
+    bufs.wprog.name_pool_len = 4u32;
+    bufs.wprog.exports[0] = |tp|::WasmExportEntry {
+        kind: |tp|::WASM_EXP_FUNC,
+        index: 0u32,
+        name_off: 0u32,
+        name_len: 4u16,
+        wit_kind: 1u8,
+        decl_id: 1u32
+    };
+
+    mutable app_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    mutable wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    let ok_app_emit: bool = |cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable app_v,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable wit_v,
+        @mutable bufs.wit_b[..]
+    );
+    require_true(ok_app_emit && app_v.len > 64u64 && wit_v.len > 20u64);
+    let r_app: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], app_v.len);
+    require_true(r_app.ok && r_app.err_code == |wasm_val|::VERR_NONE && r_app.core_module_count == 1u32);
+    require_true(r_app.defined_func_count == 1u32 && r_app.export_count == 2u32 && r_app.mem_count == 1u32);
+
+    // 2. WASI P2 Library (WIT exported func + Canonical Lift with StringUtf8 + Memory(0))
+    bufs.wprog.artifact_kind = |tp|::WASM_KIND_LIBRARY;
+    mutable lib_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 4096u64, 0u64, 0u32);
+    mutable lib_wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 1024u64, 0u64, 0u32);
+    let ok_lib_emit: bool = |cwit|::encode_wasi_p2_component(
+        @bufs.wprog,
+        @valid_core[..],
+        64u64,
+        @mutable lib_v,
+        @mutable bufs.comp_b[..],
+        @mutable bufs.scr_b[..],
+        @mutable lib_wit_v,
+        @mutable bufs.wit_b[..]
+    );
+    require_true(ok_lib_emit && lib_v.len > 64u64 && lib_wit_v.len > 20u64);
+    let r_lib: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bufs.comp_b[..], lib_v.len);
+    require_true(r_lib.ok && r_lib.err_code == |wasm_val|::VERR_NONE && r_lib.core_module_count == 1u32);
+    require_true(r_lib.defined_func_count == 1u32 && r_lib.export_count == 2u32 && r_lib.mem_count == 1u32);
+}
