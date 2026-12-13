@@ -283,6 +283,18 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
 
+    # Alpha uses signed division. Exercise literal encoding on both sides
+    # of bit 63, including the two words that used to alias 254 and 255.
+    for name, packet, outcome, expected in fixture_rows(directory / "word_immediates"):
+        assert outcome == "exit"
+        tapes = []
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert result.returncode == 0 and not result.stderr, (name, compiler)
+            assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+            tapes.append(result.stdout)
+        assert tapes[0] == tapes[1], name
+
     # A named reference can still be projected and forwarded after binding.
     source = b"""
 data Cell { x: u8; }

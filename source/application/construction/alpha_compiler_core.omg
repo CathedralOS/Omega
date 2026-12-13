@@ -331,26 +331,22 @@ machine emit_u8_ok(
     st.out_len = p + 1;
 }
 
+// Last complete eight-byte word in the output tape.
+const LAST_WORD: u64 = 393208;
+const LIMB_BASE: u64 = 4294967296;
+
 public machine emit_u64(
     st: @mutable CompilerState,
     v: u64
 ) {
-    let v0: u64 = v;
-    emit_u8(st, (v0 % 256) as u8);
-    let v1: u64 = v0 / 256;
-    emit_u8(st, (v1 % 256) as u8);
-    let v2: u64 = v1 / 256;
-    emit_u8(st, (v2 % 256) as u8);
-    let v3: u64 = v2 / 256;
-    emit_u8(st, (v3 % 256) as u8);
-    let v4: u64 = v3 / 256;
-    emit_u8(st, (v4 % 256) as u8);
-    let v5: u64 = v4 / 256;
-    emit_u8(st, (v5 % 256) as u8);
-    let v6: u64 = v5 / 256;
-    emit_u8(st, (v6 % 256) as u8);
-    let v7: u64 = v6 / 256;
-    emit_u8(st, (v7 % 256) as u8);
+    let at: u64 = st.out_len;
+    transition at <= LAST_WORD {
+        true -> {
+            patch_u64_ok(st, at, v);
+            st.out_len = at + 8;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
 }
 
 public machine patch_u64(
@@ -358,10 +354,18 @@ public machine patch_u64(
     at: u64,
     v: u64
 ) {
-    transition at <= 393208 {
+    transition at <= LAST_WORD {
         true -> patch_u64_ok(st, at, v),
         _ -> set_err(st, ERR_CAPACITY)
     }
+}
+
+// Alpha's remainder can be negative. Adding the base to the remainder
+// keeps the intermediate below 2^33 before the final reduction.
+machine normalized_limb(
+    value: u64
+) -> u64 {
+    (value % LIMB_BASE + LIMB_BASE) % LIMB_BASE
 }
 
 machine patch_u64_ok(
@@ -369,24 +373,22 @@ machine patch_u64_ok(
     at: u64,
     v: u64
 )
-    requires at <= 393208
+    requires at <= LAST_WORD
 {
-    let v0: u64 = v;
-    st.out[at] = (v0 % 256) as u8;
-    let v1: u64 = v0 / 256;
-    st.out[at + 1] = (v1 % 256) as u8;
-    let v2: u64 = v1 / 256;
-    st.out[at + 2] = (v2 % 256) as u8;
-    let v3: u64 = v2 / 256;
-    st.out[at + 3] = (v3 % 256) as u8;
-    let v4: u64 = v3 / 256;
-    st.out[at + 4] = (v4 % 256) as u8;
-    let v5: u64 = v4 / 256;
-    st.out[at + 5] = (v5 % 256) as u8;
-    let v6: u64 = v5 / 256;
-    st.out[at + 6] = (v6 % 256) as u8;
-    let v7: u64 = v6 / 256;
-    st.out[at + 7] = (v7 % 256) as u8;
+    // Alpha divides signed words toward zero. Normalize the low remainder
+    // first so the division is exact even when bit 63 is set. Normalizing
+    // the quotient then gives the same two limbs on Alpha and native hosts.
+    let low: u64 = normalized_limb(v);
+    let aligned: u64 = ((v as + |numeric_policy|::Wrapping) - low) as - |numeric_policy|::Wrapping;
+    let high: u64 = normalized_limb(aligned / LIMB_BASE);
+    st.out[at] = (low % 256) as u8;
+    st.out[at + 1] = (low / 256 % 256) as u8;
+    st.out[at + 2] = (low / 65536 % 256) as u8;
+    st.out[at + 3] = (low / 16777216 % 256) as u8;
+    st.out[at + 4] = (high % 256) as u8;
+    st.out[at + 5] = (high / 256 % 256) as u8;
+    st.out[at + 6] = (high / 65536 % 256) as u8;
+    st.out[at + 7] = (high / 16777216 % 256) as u8;
 }
 
 public machine patch_here(
