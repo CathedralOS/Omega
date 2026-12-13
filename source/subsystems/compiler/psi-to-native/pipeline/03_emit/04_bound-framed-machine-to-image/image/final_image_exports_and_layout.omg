@@ -87,7 +87,8 @@ public machine validate_shared_library_exports(
 {
     match exports.length == 0u64 {
         true -> EXPORT_ERR_EMPTY_ROSTER,
-        false -> check_entries(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals, 0u64)
+        false ->
+            check_entries(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals, 0u64, false, 0u16, true, false, 0u64, 0u64, true)
     }
 
     machine slice_contains_zero(
@@ -128,6 +129,38 @@ public machine validate_shared_library_exports(
         }
     }
 
+    // Returns 0u8 if left == right, 1u8 if left < right, 2u8 if left > right.
+    machine compare_slices(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= left_bytes.length && byte_index <= right_bytes.length
+        reaches none
+        terminates by left_bytes.length - byte_index
+    {
+        transition byte_index < left_bytes.length && byte_index < right_bytes.length {
+            false ->
+                match left_bytes.length < right_bytes.length {
+                    true -> 1u8,
+                    false ->
+                        match left_bytes.length > right_bytes.length {
+                            true -> 2u8,
+                            false -> 0u8
+                        }
+                },
+            true ->
+                match left_bytes[byte_index] < right_bytes[byte_index] {
+                    true -> 1u8,
+                    false ->
+                        match left_bytes[byte_index] > right_bytes[byte_index] {
+                            true -> 2u8,
+                            false -> compare_slices(left_bytes, right_bytes, byte_index + 1u64)
+                        }
+                }
+        }
+    }
+
     machine symbol_span_valid(
         symbol_row: |sdb|::DigestSymbolRow,
         text_length: u64,
@@ -145,42 +178,54 @@ public machine validate_shared_library_exports(
         }
     }
 
-    machine check_prior_duplicates(
+    machine has_prior_duplicate_ordinal(
         export_rows: @[SharedLibraryExportRow],
-        pool: @[u8],
         current_index: u64,
-        prior_index: u64
-    ) -> u64
+        prior_index: u64,
+        target_ordinal: u16
+    ) -> bool
         requires current_index < export_rows.length
         requires prior_index <= current_index
         reaches none
         terminates by current_index - prior_index
     {
         transition prior_index < current_index {
-            false -> EXPORT_VALID,
+            false -> false,
             true -> {
-                let current_row: SharedLibraryExportRow = export_rows[current_index];
                 let prior_row: SharedLibraryExportRow = export_rows[prior_index];
-                let ordinal_clash: bool = current_row.has_ordinal && prior_row.has_ordinal && current_row.ordinal == prior_row.ordinal;
-                match ordinal_clash {
-                    true -> EXPORT_ERR_DUPLICATE_ORDINAL,
-                    false -> {
-                        let both_named: bool = current_row.name_length > 0u64 && prior_row.name_length == current_row.name_length && current_row.name_length <= pool.length
-                            && current_row.name_start <= pool.length - current_row.name_length && prior_row.name_start <= pool.length - prior_row.name_length;
-                        let name_clash: bool = match both_named {
-                            true ->
-                                slices_equal(
-                                    @pool[prior_row.name_start..prior_row.name_start + prior_row.name_length],
-                                    @pool[current_row.name_start..current_row.name_start + current_row.name_length],
-                                    0u64
-                                ),
-                            false -> false
-                        };
-                        match name_clash {
-                            true -> EXPORT_ERR_DUPLICATE_NAME,
-                            false -> check_prior_duplicates(export_rows, pool, current_index, prior_index + 1u64)
-                        }
-                    }
+                match prior_row.has_ordinal && prior_row.ordinal == target_ordinal {
+                    true -> true,
+                    false -> has_prior_duplicate_ordinal(export_rows, current_index, prior_index + 1u64, target_ordinal)
+                }
+            }
+        }
+    }
+
+    machine has_prior_duplicate_name(
+        export_rows: @[SharedLibraryExportRow],
+        pool: @[u8],
+        current_index: u64,
+        prior_index: u64,
+        name_start: u64,
+        name_length: u64
+    ) -> bool
+        requires current_index < export_rows.length
+        requires prior_index <= current_index
+        requires name_length <= pool.length && name_start <= pool.length - name_length
+        reaches none
+        terminates by current_index - prior_index
+    {
+        transition prior_index < current_index {
+            false -> false,
+            true -> {
+                let prior_row: SharedLibraryExportRow = export_rows[prior_index];
+                let same_name: bool = match prior_row.name_length == name_length && prior_row.name_start <= pool.length - name_length {
+                    true -> slices_equal(@pool[prior_row.name_start..prior_row.name_start + name_length], @pool[name_start..name_start + name_length], 0u64),
+                    false -> false
+                };
+                match same_name {
+                    true -> true,
+                    false -> has_prior_duplicate_name(export_rows, pool, current_index, prior_index + 1u64, name_start, name_length)
                 }
             }
         }
@@ -193,9 +238,17 @@ public machine validate_shared_library_exports(
         export_rows: @[SharedLibraryExportRow],
         pool: @[u8],
         ordinals_allowed: bool,
-        export_index: u64
+        export_index: u64,
+        has_previous_ordinal: bool,
+        previous_ordinal: u16,
+        ordinals_strict: bool,
+        has_previous_name: bool,
+        previous_name_start: u64,
+        previous_name_length: u64,
+        names_strict: bool
     ) -> u64
         requires export_index <= export_rows.length
+        requires !has_previous_name || (previous_name_length <= pool.length && previous_name_start <= pool.length - previous_name_length)
         reaches none
         terminates by export_rows.length - export_index
     {
@@ -236,11 +289,122 @@ public machine validate_shared_library_exports(
                                 match symbol_span_valid(symbol_rows[slot_index], text_length, data_length) {
                                     false -> EXPORT_ERR_INVALID_SYMBOL_SPAN,
                                     true -> {
-                                        let dup_status: u64 = check_prior_duplicates(export_rows, pool, export_index, 0u64);
-                                        match dup_status == EXPORT_VALID {
-                                            false -> dup_status,
+                                        let ordinal_duplicate: bool = match row.has_ordinal && has_previous_ordinal {
+                                            false -> false,
                                             true ->
-                                                check_entries(symbol_rows, text_length, data_length, export_rows, pool, ordinals_allowed, export_index + 1u64)
+                                                match ordinals_strict {
+                                                    true ->
+                                                        match row.ordinal > previous_ordinal {
+                                                            true -> false,
+                                                            false ->
+                                                                match row.ordinal == previous_ordinal {
+                                                                    true -> true,
+                                                                    false -> has_prior_duplicate_ordinal(export_rows, export_index, 0u64, row.ordinal)
+                                                                }
+                                                        },
+                                                    false -> has_prior_duplicate_ordinal(export_rows, export_index, 0u64, row.ordinal)
+                                                }
+                                        };
+                                        match ordinal_duplicate {
+                                            true -> EXPORT_ERR_DUPLICATE_ORDINAL,
+                                            false -> {
+                                                let next_has_ordinal: bool = has_previous_ordinal || row.has_ordinal;
+                                                let next_ordinal: u16 = match row.has_ordinal {
+                                                    true -> row.ordinal,
+                                                    false -> previous_ordinal
+                                                };
+                                                let next_ordinals_strict: bool = match row.has_ordinal && has_previous_ordinal {
+                                                    true -> ordinals_strict && row.ordinal > previous_ordinal,
+                                                    false -> ordinals_strict
+                                                };
+                                                match row.name_length > 0u64 && row.name_length <= pool.length && row.name_start <= pool.length - row.name_length {
+                                                    false ->
+                                                        check_entries(
+                                                            symbol_rows,
+                                                            text_length,
+                                                            data_length,
+                                                            export_rows,
+                                                            pool,
+                                                            ordinals_allowed,
+                                                            export_index + 1u64,
+                                                            next_has_ordinal,
+                                                            next_ordinal,
+                                                            next_ordinals_strict,
+                                                            has_previous_name,
+                                                            previous_name_start,
+                                                            previous_name_length,
+                                                            names_strict
+                                                        ),
+                                                    true -> {
+                                                        let name_order: u8 = match has_previous_name && names_strict {
+                                                            true ->
+                                                                compare_slices(
+                                                                    @pool[previous_name_start..previous_name_start + previous_name_length],
+                                                                    @pool[row.name_start..row.name_start + row.name_length],
+                                                                    0u64
+                                                                ),
+                                                            false -> 2u8
+                                                        };
+                                                        let name_duplicate: bool = match has_previous_name {
+                                                            false -> false,
+                                                            true ->
+                                                                match names_strict {
+                                                                    true ->
+                                                                        match name_order == 1u8 {
+                                                                            true -> false,
+                                                                            false ->
+                                                                                match name_order == 0u8 {
+                                                                                    true -> true,
+                                                                                    false ->
+                                                                                        has_prior_duplicate_name(
+                                                                                            export_rows,
+                                                                                            pool,
+                                                                                            export_index,
+                                                                                            0u64,
+                                                                                            row.name_start,
+                                                                                            row.name_length
+                                                                                        )
+                                                                                }
+                                                                        },
+                                                                    false ->
+                                                                        has_prior_duplicate_name(
+                                                                            export_rows,
+                                                                            pool,
+                                                                            export_index,
+                                                                            0u64,
+                                                                            row.name_start,
+                                                                            row.name_length
+                                                                        )
+                                                                }
+                                                        };
+                                                        match name_duplicate {
+                                                            true -> EXPORT_ERR_DUPLICATE_NAME,
+                                                            false -> {
+                                                                let next_names_strict: bool = match has_previous_name {
+                                                                    true -> names_strict && name_order == 1u8,
+                                                                    false -> names_strict
+                                                                };
+                                                                check_entries(
+                                                                    symbol_rows,
+                                                                    text_length,
+                                                                    data_length,
+                                                                    export_rows,
+                                                                    pool,
+                                                                    ordinals_allowed,
+                                                                    export_index + 1u64,
+                                                                    next_has_ordinal,
+                                                                    next_ordinal,
+                                                                    next_ordinals_strict,
+                                                                    true,
+                                                                    row.name_start,
+                                                                    row.name_length,
+                                                                    next_names_strict
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -280,8 +444,7 @@ public machine state_footprint_evidence_digest(
         terminates by regs.length - register_index
     {
         transition register_index < regs.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 |de|::dde_byte(enc, regs[register_index].register_class);
                 |de|::dde_byte(enc, regs[register_index].register_index);
@@ -300,8 +463,7 @@ public machine state_footprint_evidence_digest(
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)
@@ -341,8 +503,7 @@ public machine state_effects_evidence_digest(
         terminates by regs.length - register_index
     {
         transition register_index < regs.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 |de|::dde_byte(enc, regs[register_index].register_class);
                 |de|::dde_byte(enc, regs[register_index].register_index);
@@ -361,8 +522,7 @@ public machine state_effects_evidence_digest(
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)
