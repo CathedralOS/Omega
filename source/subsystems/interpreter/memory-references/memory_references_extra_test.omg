@@ -351,20 +351,6 @@ machine test_capture_lookups_carrier_access_and_contracts()
     );
     assert_condition(agg_view_ok.ok && agg_view_ok.effective_byte_offset == 20u64);
 
-    let resident_arr_ok: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(
-        true,
-        true,
-        4u64,
-        16u64,
-        16u64,
-        2u64,
-        8u64,
-        8u64,
-        false
-    );
-    assert_condition(resident_arr_ok.ok && resident_arr_ok.effective_byte_offset == 6u64);
-    assert_condition(!|capture|::validate_resident_array_region(true, true, 10u64, 16u64, 16u64, 2u64, 8u64, 8u64, false).ok);
-
     let required_only: [|capture|::PathQualificationRow; 8] = [
         row_first,
         empty_row,
@@ -549,6 +535,59 @@ machine test_capture_lookups_carrier_access_and_contracts()
         true
     );
     assert_condition(!release_denied.ok && release_denied.error_code == |capture|::CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH);
+}
+
+machine test_resident_array_cell_matches_only_the_selected_loan()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap
+{
+    let empty: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
+    let parent: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_REFERENT,
+        value: 0u64,
+        range_end: 0u64
+    };
+    let index: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+        kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
+        value: 4u64,
+        range_end: 0u64
+    };
+    let backing: |capture|::ResidentPlace = |capture|::ResidentPlace {
+        opaque_identity: 7u64,
+        path: [parent, empty, empty, empty],
+        path_length: 1u64
+    };
+    let cell: |capture|::ResidentPlace = |capture|::ResidentPlace {
+        opaque_identity: 7u64,
+        path: [parent, index, empty, empty],
+        path_length: 2u64
+    };
+    mutable loan: |capture|::ResidentPlace = cell;
+    loan.path[2u64] = index;
+    let matches: bool = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    assert_condition(matches);
+    assert_condition(!|capture|::resident_array_cell_matches(@backing, 3u64, @cell, @loan));
+    assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @backing, @backing));
+    mutable other: |capture|::ResidentPlace = backing;
+    other.path[0u64] = empty;
+    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
+    other = backing;
+    other.opaque_identity = 8u64;
+    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
+    other = backing;
+    other.path_length = 4u64;
+    assert_condition(!|capture|::resident_array_cell_matches(@other, 4u64, @cell, @loan));
+    loan.opaque_identity = 8u64;
+    assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan));
+    loan = cell;
+    loan.path[1u64].value = 5u64;
+    let sibling: bool = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    assert_condition(!sibling);
+    let rejected: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(true, sibling, 4u64, 16u64, 16u64, 2u64, 8u64, 8u64, false);
+    assert_condition(!rejected.ok && rejected.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
+    let region: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(true, matches, 4u64, 16u64, 16u64, 2u64, 8u64, 8u64, false);
+    assert_condition(region.ok && region.effective_byte_offset == 6u64);
+    assert_condition(!|capture|::validate_resident_array_region(true, true, 10u64, 16u64, 16u64, 2u64, 8u64, 8u64, false).ok);
 }
 
 machine test_projection_byte_owner_presentation_and_boundaries()
