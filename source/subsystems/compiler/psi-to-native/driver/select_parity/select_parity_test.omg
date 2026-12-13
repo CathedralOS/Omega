@@ -629,3 +629,139 @@ machine t6_bitop_width_exhaustive_rewrite_and_ifconv_exact_guard(
 
     require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2 && ok_c1 && ok_c2 && ok_c3 && ok_c4);
 }
+
+// Test 7: Soundness gates for `range_strength_reduce`, `aegraph_ir_helpers`, and `aegraph_dp`:
+// narrow signed `div -> shr` exact width, same-block typed constant lookup,
+// exhaustive `call_args` use counting, `mul -> shl` width/policy preservation,
+// and narrow integer constant folding modulo element width.
+machine t7_rsr_and_aegraph_soundness(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    ae: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+
+    // --- Part A1: narrow signed `i32` (`requires x >= 0`) `x / 8` -> `OP_SHR(TY_U32)`, `x % 8` -> `OP_BIT_AND(TY_I32)` ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I32;
+    let px_a1: u64 = add_param(ir, |psi|::TY_I32, 0u8);
+    let vx_a1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I32, px_a1, 0, 0, 0u8);
+    let c0_a1: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I32, 0, 0, 0, |psi|::INST_ERASED);
+    let ge0_a1: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0_a1, vx_a1, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: ge0_a1, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c8_div: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I32, 0, 0, 8, 0u8);
+    let c8_div_i: u64 = ir.inst_count;
+    let q_a1: u64 = emit_val_inst(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I32, vx_a1, c8_div, 0, 0u8);
+    let div_a1_i: u64 = ir.inst_count;
+    let c8_mod: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I32, 0, 0, 8, 0u8);
+    let c8_mod_i: u64 = ir.inst_count;
+    let r_a1: u64 = emit_val_inst(ir, |psi|::OP_MOD_TRAP, |psi|::TY_I32, vx_a1, c8_mod, 0, 0u8);
+    let mod_a1_i: u64 = ir.inst_count;
+    let sum_a1: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_I32, q_a1, r_a1, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I32, dst: 0, arg0: sum_a1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    let hdr_a1: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    mutable ranges_a1: |vr|::MachineValueRanges;
+    _ = |adm|::admit_value_ranges(hdr_a1, ir, cs, @mutable ranges_a1);
+    let sr_a1: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr_a1, ir, @ranges_a1, false);
+    let ok_a1: bool = sr_a1.div_rem_reduced == 2u32 && div_a1_i < |psi|::MAX_INSTS && ir.insts[div_a1_i].op == |psi|::OP_SHR && ir.insts[div_a1_i].type_id == |psi|::TY_U32
+        && c8_div_i < |psi|::MAX_INSTS && ir.insts[c8_div_i].type_id == |psi|::TY_U64 && ir.insts[c8_div_i].imm == 3 && mod_a1_i < |psi|::MAX_INSTS
+        && ir.insts[mod_a1_i].op == |psi|::OP_BIT_AND && ir.insts[mod_a1_i].type_id == |psi|::TY_I32 && c8_mod_i < |psi|::MAX_INSTS && ir.insts[c8_mod_i].type_id == |psi|::TY_I32
+        && ir.insts[c8_mod_i].imm == 7;
+
+    // --- Part A2 (negative): sibling branch `b2` const `3` MUST NOT be reused by `b3` `x / 8` ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_I64;
+    let px_a2: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let pc_a2: u64 = add_param(ir, |psi|::TY_BOOL, 0u8);
+    let vx_a2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px_a2, 0, 0, 0u8);
+    let vc_a2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_BOOL, pc_a2, 0, 0, 0u8);
+    let c0_a2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, |psi|::INST_ERASED);
+    let ge0_a2: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0_a2, vx_a2, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: ge0_a2, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let br_a2: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: vc_a2, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
+    // b2 (insts 7..8): defines const 3 (TY_U64) and returns it
+    let c3_sib: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 3, 0u8);
+    let b2_l: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: c3_sib, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    // b3 (insts 9..12): defines shared const 8 (used by both div and add) so in-place rewrite is blocked; must NOT borrow `c3_sib` from sibling b2!
+    let c8_sh: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let q_a2: u64 = emit_val_inst(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, vx_a2, c8_sh, 0, 0u8);
+    let div_a2_i: u64 = ir.inst_count;
+    let use2_a2: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_I64, q_a2, c8_sh, 0, 0u8);
+    let b3_l: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: use2_a2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: br_a2 };
+    ir.blocks[2] = |psi|::Block { first_inst: 7, inst_count: 2, term_inst: b2_l };
+    ir.blocks[3] = |psi|::Block { first_inst: 9, inst_count: 4, term_inst: b3_l };
+
+    mutable ranges_a2: |vr|::MachineValueRanges;
+    _ = |adm|::admit_value_ranges(hdr_a1, ir, cs, @mutable ranges_a2);
+    let sr_a2: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr_a1, ir, @ranges_a2, false);
+    let ok_a2: bool = sr_a2.div_rem_reduced == 0u32 && div_a2_i < |psi|::MAX_INSTS && ir.insts[div_a2_i].op == |psi|::OP_DIV_TRAP;
+
+    // --- Part B: `aegraph_ir_helpers` call_args use counting, mul->shl policy preservation, and narrow width guard ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px_b: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pu8_b: u64 = add_param(ir, |psi|::TY_U8, 0u8);
+    let vx_b: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px_b, 0, 0, 0u8);
+    let vu8_b: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U8, pu8_b, 0, 0, 0u8);
+    // B1 (negative): `c8_call` is shared with `OP_CALL` via `ir.call_args[0]`; MUST NOT overwrite `c8_call`!
+    let c8_call: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8, 0u8);
+    let c8_call_i: u64 = ir.inst_count;
+    let mul_call: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, vx_b, c8_call, |psi|::ARITH_WRAP, 0u8);
+    let mul_call_i: u64 = ir.inst_count;
+    ir.call_args[0] = c8_call;
+    ir.call_arg_count = 1;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_NONE, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0u8);
+    // B2 (positive): single-use `c16_wrap` in `OP_MUL_TRAP(ARITH_WRAP)` -> `OP_SHL(imm: ARITH_WRAP)`
+    let c16_wrap: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16, 0u8);
+    let c16_wrap_i: u64 = ir.inst_count;
+    let mul_wrap: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, vx_b, c16_wrap, |psi|::ARITH_WRAP, 0u8);
+    let mul_wrap_i: u64 = ir.inst_count;
+    // B3 (negative): `u8 *% 256` (`k == 8 >= int_bit_width(TY_U8)`) MUST NOT rewrite to `OP_SHL`!
+    let c256_u8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 256, 0u8);
+    let mul_u8_ov: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U8, vu8_b, c256_u8, |psi|::ARITH_WRAP, 0u8);
+    let mul_u8_ov_i: u64 = ir.inst_count;
+    // C1..C3 (positive): narrow constant folding modulo element width
+    let c200_u8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 200, 0u8);
+    let c100_u8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 100, 0u8);
+    let add_u8: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U8, c200_u8, c100_u8, 0, 0u8);
+    let add_u8_i: u64 = ir.inst_count;
+    let c100_i8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I8, 0, 0, 100, 0u8);
+    let c50_i8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I8, 0, 0, 50, 0u8);
+    let add_i8: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_I8, c100_i8, c50_i8, 0, 0u8);
+    let add_i8_i: u64 = ir.inst_count;
+    let c20_u8a: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 20, 0u8);
+    let c20_u8b: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 20, 0u8);
+    let mul_u8: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U8, c20_u8a, c20_u8b, |psi|::ARITH_WRAP, 0u8);
+    let mul_u8_i: u64 = ir.inst_count;
+    let _u1: u64 = mul_call;
+    let _u2: u64 = mul_u8_ov;
+    let _u3: u64 = add_u8;
+    let _u4: u64 = add_i8;
+    let _u5: u64 = mul_u8;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: mul_wrap, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable empty_ranges_b: |vr|::MachineValueRanges;
+    let _dp_res: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr_a1, ir, @empty_ranges_b, ae, false);
+    let ok_b1: bool = mul_call_i < |psi|::MAX_INSTS && ir.insts[mul_call_i].op == |psi|::OP_MUL_TRAP && c8_call_i < |psi|::MAX_INSTS && ir.insts[c8_call_i].imm == 8;
+    let ok_b2: bool = mul_wrap_i < |psi|::MAX_INSTS && ir.insts[mul_wrap_i].op == |psi|::OP_SHL && ir.insts[mul_wrap_i].imm == |psi|::ARITH_WRAP
+        && c16_wrap_i < |psi|::MAX_INSTS && ir.insts[c16_wrap_i].imm == 4;
+    let ok_b3: bool = mul_u8_ov_i < |psi|::MAX_INSTS && ir.insts[mul_u8_ov_i].op == |psi|::OP_MUL_TRAP;
+    let ok_c1: bool = add_u8_i < |psi|::MAX_INSTS && ir.insts[add_u8_i].op == |psi|::OP_CONST_INT && ir.insts[add_u8_i].imm == 44u64;
+    let ok_c2: bool = add_i8_i < |psi|::MAX_INSTS && ir.insts[add_i8_i].op == |psi|::OP_CONST_INT && ir.insts[add_i8_i].imm == 18446744073709551510u64;
+    let ok_c3: bool = mul_u8_i < |psi|::MAX_INSTS && ir.insts[mul_u8_i].op == |psi|::OP_CONST_INT && ir.insts[mul_u8_i].imm == 144u64;
+
+    require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2 && ok_b3 && ok_c1 && ok_c2 && ok_c3);
+}

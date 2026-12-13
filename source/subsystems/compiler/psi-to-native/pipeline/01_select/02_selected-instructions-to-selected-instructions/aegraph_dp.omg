@@ -1101,7 +1101,7 @@ machine ae_opt_block_core(
         _ -> 128u64
     };
     _ = sethi_ullman_solve_roots(g, caps, @roots_buf[0u64..rn]);
-    let acc1: AeDpResult = apply_extracted(ir, g, start_i, end_excl, acc);
+    let acc1: AeDpResult = apply_extracted(ir, g, start_i, start_i, end_excl, acc);
     reorder_block_su(ir, g, start_i, end_excl, acc1)
 
     // Collect 1-based root e-classes for multi-root DAG/forest extraction:
@@ -1418,6 +1418,10 @@ machine ae_opt_block_core(
             true ->
                 match kind == |tp|::AE_CONST {
                     true -> {
+                        let c_bits: u64 = match ins.arg0 != 0 {
+                            true -> 0u64 -% ins.imm,
+                            _ -> ins.imm
+                        };
                         let ec: u16 = ae_new_eclass(g, dv, di);
                         _ = ae_add_node(
                             g,
@@ -1428,13 +1432,13 @@ machine ae_opt_block_core(
                                 lhs: 0u16,
                                 rhs: 0u16,
                                 aux: 0u16,
-                                imm: ins.imm,
+                                imm: c_bits,
                                 orig_val: dv,
                                 orig_inst: di
                             }
                         );
-                        match ins.imm <= 9223372036854775807u64 {
-                            true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(ins.imm as i64)),
+                        match c_bits <= 9223372036854775807u64 {
+                            true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(c_bits as i64)),
                             _ -> {}
                         };
                     },
@@ -1511,7 +1515,7 @@ machine ae_opt_block_core(
                                     true -> ins.arg1 as u16,
                                     _ -> 0u16
                                 };
-                                saturate_scalar(caps, g, ec, kind, flags, lec, rec, lv, rv, di);
+                                saturate_scalar(caps, g, ec, kind, flags, ins.type_id, lec, rec, lv, rv, di);
                             }
                         }
                 },
@@ -1598,12 +1602,38 @@ machine ae_opt_block_core(
         ae_ec_tighten_range(g, ec, derived);
     }
 
+    machine fold_int_width(
+        raw: u64,
+        ty: u16
+    ) -> u64 {
+        let w: u64 = |psi|::int_bit_width(ty);
+        let sig: bool = |psi|::is_signed_type(ty);
+        transition w >= 1u64 && w < 64u64 {
+            true -> {
+                let mask: u64 = (1u64 << w) - 1u64;
+                let low: u64 = raw & mask;
+                match sig {
+                    true -> {
+                        let sign_bit: u64 = 1u64 << (w - 1u64);
+                        match (low & sign_bit) != 0u64 {
+                            true -> low | (18446744073709551615u64 ^ mask),
+                            _ -> low
+                        }
+                    },
+                    _ -> low
+                }
+            },
+            _ -> raw
+        }
+    }
+
     machine saturate_scalar(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         ec: u16,
         kind: u8,
         flags: u8,
+        ty: u16,
         lec: u16,
         rec: u16,
         lv: u16,
@@ -1622,6 +1652,8 @@ machine ae_opt_block_core(
             true -> g.nodes[rc_n as u64].imm,
             _ -> 0
         };
+        let w: u64 = |psi|::int_bit_width(ty);
+        let can_fold_c: bool = has_lc && has_rc && w >= 1u64 && w <= 64u64;
         let same_child: bool = lec > 0u16 && lec == rec;
         let is_x64: bool = caps.arch == |tp|::ARCH_X86_64;
         let is_arm64: bool = caps.arch == |tp|::ARCH_AARCH64;
@@ -1637,9 +1669,9 @@ machine ae_opt_block_core(
         match kind {
             3u8 -> {
                 // AE_ADD: constant folding, x+0, 0+x, madd, shifted-add/ALU, x86-64 lea folding
-                match has_lc && has_rc {
+                match can_fold_c {
                     true -> {
-                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val +% rc_val, 0u16, di);
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, fold_int_width(lc_val +% rc_val, ty), 0u16, di);
                     },
                     _ -> {}
                 };
@@ -1668,9 +1700,9 @@ machine ae_opt_block_core(
             },
             4u8 -> {
                 // AE_SUB: constant folding, x-0, x-x, msub, shifted-sub, lea
-                match has_lc && has_rc {
+                match can_fold_c {
                     true -> {
-                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val -% rc_val, 0u16, di);
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, fold_int_width(lc_val -% rc_val, ty), 0u16, di);
                     },
                     _ -> {}
                 };
@@ -1701,9 +1733,9 @@ machine ae_opt_block_core(
             },
             5u8 -> {
                 // AE_MUL: constant folding, x*0, x*1, pow2 -> shl, small const -> shifted-add/sub
-                match has_lc && has_rc {
+                match can_fold_c {
                     true -> {
-                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val *% rc_val, 0u16, di);
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, fold_int_width(lc_val *% rc_val, ty), 0u16, di);
                     },
                     _ -> {}
                 };
@@ -1726,10 +1758,10 @@ machine ae_opt_block_core(
                     _ -> {}
                 };
                 match has_rc && rc_val > 1 {
-                    true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, lv, di),
+                    true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, w, lv, di),
                     _ ->
                         match has_lc && lc_val > 1 {
-                            true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, rv, di),
+                            true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, w, rv, di),
                             _ -> {}
                         }
                 };
@@ -2105,12 +2137,13 @@ machine ae_opt_block_core(
         x_ec: u16,
         cval: u64,
         flags: u8,
+        w: u64,
         xv: u16,
         di: u16
     ) {
         let k: u64 = |aeir|::pow2_log2_ae(cval);
         transition {
-            k >= 1 && k < 64 -> {
+            k >= 1 && k < w && k < 64 -> {
                 let sh_c: u16 = ae_new_const_ec(g, k);
                 _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_SHL, op_flags: flags, lhs: x_ec, rhs: sh_c, aux: 0u16, imm: k, orig_val: xv, orig_inst: di });
             },
@@ -2766,6 +2799,7 @@ machine ae_opt_block_core(
     machine apply_extracted(
         ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
+        blk_start: u64,
         i: u64,
         end_excl: u64,
         acc: AeDpResult
@@ -2778,10 +2812,10 @@ machine ae_opt_block_core(
                 let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
                 let ins: |psi|::Inst = ir.insts[i];
                 let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
-                    true -> apply_one(ir, g, i, ins, acc),
+                    true -> apply_one(ir, g, blk_start, i, ins, acc),
                     _ -> acc
                 };
-                apply_extracted(ir, g, i + 1, end_excl, next_acc)
+                apply_extracted(ir, g, blk_start, i + 1, end_excl, next_acc)
             },
             _ -> acc
         }
@@ -2790,6 +2824,7 @@ machine ae_opt_block_core(
     machine apply_one(
         ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
+        blk_start: u64,
         i: u64,
         ins: |psi|::Inst,
         acc: AeDpResult
@@ -2798,7 +2833,7 @@ machine ae_opt_block_core(
     {
         let ec: u64 = g.val_to_ec[ins.dst] as u64;
         transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
-            true -> chk_best(ir, g, i, ins, ec, acc),
+            true -> chk_best(ir, g, blk_start, i, ins, ec, acc),
             _ -> acc
         }
     }
@@ -2806,6 +2841,7 @@ machine ae_opt_block_core(
     machine chk_best(
         ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
+        blk_start: u64,
         i: u64,
         ins: |psi|::Inst,
         ec: u64,
@@ -2815,7 +2851,7 @@ machine ae_opt_block_core(
     {
         let bn: u64 = g.eclasses[ec].best_node as u64;
         transition bn > 0 && bn <= g.node_count && bn < |tp|::AE_MAX_NODES {
-            true -> materialize_best(ir, g, i, ins, g.nodes[bn], acc),
+            true -> materialize_best(ir, g, blk_start, i, ins, g.nodes[bn], acc),
             _ -> acc
         }
     }
@@ -2829,6 +2865,7 @@ machine ae_opt_block_core(
     machine materialize_best(
         ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
+        blk_start: u64,
         i: u64,
         ins: |psi|::Inst,
         best: AeNode,
@@ -2838,13 +2875,14 @@ machine ae_opt_block_core(
     {
         transition best.kind >= |aec|::AE_VEC_ZERO {
             true -> materialize_vec_best(ir, g, i, ins, best, acc),
-            _ -> materialize_scalar_best(ir, g, i, ins, best, acc)
+            _ -> materialize_scalar_best(ir, g, blk_start, i, ins, best, acc)
         }
     }
 
     machine materialize_scalar_best(
         ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
+        blk_start: u64,
         i: u64,
         ins: |psi|::Inst,
         best: AeNode,
@@ -2904,7 +2942,7 @@ machine ae_opt_block_core(
                 }
             },
             best.kind == |tp|::AE_SHL && ins.op == |psi|::OP_MUL_TRAP && best.imm >= 1 && best.imm < 64 && best.orig_val > 0u16 ->
-                rewrite_mul_to_shl(ir, i, ins, best.orig_val as u64, best.imm, acc),
+                rewrite_mul_to_shl(ir, blk_start, i, ins, best.orig_val as u64, best.imm, acc),
             best.kind == |tp|::AE_MADD || best.kind == |tp|::AE_MSUB ->
                 AeDpResult {
                     rewrites: nr,
@@ -3111,6 +3149,7 @@ machine ae_opt_block_core(
 
     machine rewrite_mul_to_shl(
         ir: @mutable |psi|::TerminalMachine,
+        blk_start: u64,
         i: u64,
         ins: |psi|::Inst,
         x_val: u64,
@@ -3119,7 +3158,7 @@ machine ae_opt_block_core(
     ) -> AeDpResult
         requires i < |psi|::MAX_INSTS
     {
-        transition |aeir|::ae_rewrite_mul_to_shl(ir, i, ins, x_val, k) {
+        transition |aeir|::ae_rewrite_mul_to_shl(ir, blk_start, i, ins, x_val, k) {
             true ->
                 AeDpResult {
                     rewrites: |aeir|::inc_u32(acc.rewrites),
