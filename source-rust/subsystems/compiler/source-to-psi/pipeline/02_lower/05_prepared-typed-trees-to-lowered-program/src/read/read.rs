@@ -440,7 +440,7 @@ pub(crate) struct Program<'t> {
     pub applications: Vec<MachineId>,
     /// Instantiated `(machine, type_args, first_caller)` tuples; bounds recursion
     /// while reusing bodies for equal tuples.
-    applied: Vec<(MachineId, Vec<ValueType>, Option<MachineId>)>,
+    applied: AppliedMachineTable,
     /// Source types fixed by the current static partition branch, materialized
     /// under this reader's own record numbering.
     pub alternative: Option<TypeAlternative>,
@@ -884,7 +884,7 @@ impl<'t> Program<'t> {
             open_extents: Vec::new(),
             open_equation_inputs: None,
             applications: Vec::new(),
-            applied: Vec::new(),
+            applied: AppliedMachineTable::default(),
             alternative: None,
             static_truths: Vec::new(),
             rigid_carriers: Vec::new(),
@@ -1260,6 +1260,149 @@ impl<K: Eq + std::hash::Hash, V> FlatIndexMap<K, V> {
                 }
             }
         }
+    }
+}
+
+const APPLIED_MACHINE_INLINE_THRESHOLD: usize = 16;
+
+struct AppliedMachineEntry {
+    machine: MachineId,
+    symbol: Option<SymbolHandle>,
+    arguments: Vec<ValueType>,
+    caller: Option<MachineId>,
+}
+
+/// Instantiated `(machine, type_args, first_caller)` table with O(1) dense
+/// `MachineId` lookup and an inline-16-to-open-addressed template-symbol index.
+#[derive(Default)]
+pub(in crate::read) struct AppliedMachineTable {
+    entries: Vec<AppliedMachineEntry>,
+    by_machine: Vec<Option<usize>>,
+    symbol_slots: Vec<Option<usize>>,
+}
+
+impl AppliedMachineTable {
+    fn symbol_hash(symbol: SymbolHandle) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(symbol) as usize
+    }
+
+    fn place_symbol_slot(slots: &mut [Option<usize>], symbol: SymbolHandle, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = Self::symbol_hash(symbol) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_symbol_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            if let Some(symbol) = entry.symbol {
+                Self::place_symbol_slot(&mut slots, symbol, entry_index);
+            }
+        }
+        self.symbol_slots = slots;
+    }
+
+    pub(in crate::read) fn insert(
+        &mut self,
+        machine: MachineId,
+        symbol: Option<SymbolHandle>,
+        arguments: Vec<ValueType>,
+        caller: Option<MachineId>,
+    ) {
+        let entry_index = self.entries.len();
+        self.entries.push(AppliedMachineEntry {
+            machine,
+            symbol,
+            arguments,
+            caller,
+        });
+        if let Some(machine_index) = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|raw| usize::try_from(raw).ok())
+        {
+            if machine_index >= self.by_machine.len() {
+                self.by_machine.resize(machine_index + 1, None);
+            }
+            self.by_machine[machine_index] = Some(entry_index);
+        }
+        let entry_count = self.entries.len();
+        if entry_count <= APPLIED_MACHINE_INLINE_THRESHOLD {
+            return;
+        }
+        if self.symbol_slots.is_empty() {
+            let capacity = entry_count
+                .saturating_mul(2)
+                .max(APPLIED_MACHINE_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_symbol_slots(capacity);
+            return;
+        }
+        if entry_count.saturating_mul(4) >= self.symbol_slots.len().saturating_mul(3) {
+            let capacity = self.symbol_slots.len().saturating_mul(2);
+            self.rebuild_symbol_slots(capacity);
+            return;
+        }
+        if let Some(symbol) = symbol {
+            Self::place_symbol_slot(&mut self.symbol_slots, symbol, entry_index);
+        }
+    }
+
+    fn entry_index_for_machine(&self, machine: MachineId) -> Option<usize> {
+        let machine_index = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|raw| usize::try_from(raw).ok())?;
+        self.by_machine.get(machine_index).copied().flatten()
+    }
+
+    pub(in crate::read) fn contains_machine(&self, machine: MachineId) -> bool {
+        self.entry_index_for_machine(machine).is_some()
+    }
+
+    pub(in crate::read) fn caller_of(&self, machine: MachineId) -> Option<Option<MachineId>> {
+        self.entry_index_for_machine(machine)
+            .map(|entry_index| self.entries[entry_index].caller)
+    }
+
+    pub(in crate::read) fn is_root_application(&self, machine: MachineId) -> bool {
+        matches!(self.caller_of(machine), Some(None))
+    }
+
+    pub(in crate::read) fn find_for_symbol(
+        &self,
+        symbol: SymbolHandle,
+        mut matches_arguments: impl FnMut(&[ValueType]) -> bool,
+    ) -> Option<MachineId> {
+        if self.symbol_slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|entry| entry.symbol == Some(symbol) && matches_arguments(&entry.arguments))
+                .map(|entry| entry.machine);
+        }
+        let mask = self.symbol_slots.len() - 1;
+        let mut slot_position = Self::symbol_hash(symbol) & mask;
+        loop {
+            let entry_index = self.symbol_slots[slot_position]?;
+            let entry = &self.entries[entry_index];
+            if entry.symbol == Some(symbol) && matches_arguments(&entry.arguments) {
+                return Some(entry.machine);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::read) fn is_using_open_symbol_slots(&self) -> bool {
+        !self.symbol_slots.is_empty()
     }
 }
 

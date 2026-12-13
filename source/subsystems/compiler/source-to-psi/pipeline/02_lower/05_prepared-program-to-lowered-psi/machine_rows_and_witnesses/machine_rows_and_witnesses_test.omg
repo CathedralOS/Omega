@@ -429,3 +429,206 @@ public machine test_width_parameter_table_inline_and_open_spill()
     require_ok(hit_twenty_gen2.found && hit_twenty_gen2.type_reference_id == 220u64);
     require_ok(!hit_miss.found);
 }
+
+machine register_reverse_applied_step(
+    remaining: u64,
+    table: @mutable |rw|::AppliedMachineTable,
+    entries: @mutable [|rw|::AppliedMachineEntry],
+    by_machine: @mutable [u64],
+    symbol_slots: @mutable [u64]
+) -> u64
+    requires remaining <= 24u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let machine_id: u64 = remaining + 1u64;
+            let symbol_id: u64 = match machine_id % 2u64 == 0u64 {
+                true -> 200u64,
+                false -> 300u64 + machine_id
+            };
+            let args_fp: u64 = match machine_id == 18u64 {
+                true -> 999u64,
+                false -> 111u64
+            };
+            _ = |rw|::register_applied_machine(table, entries, by_machine, symbol_slots, machine_id, symbol_id, args_fp, true, 1u64);
+            register_reverse_applied_step(remaining - 1u64, table, entries, by_machine, symbol_slots)
+        }
+    }
+}
+
+public machine test_applied_machine_table_inline_and_open_spill()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+{
+    let empty_entry: |rw|::AppliedMachineEntry = |rw|::AppliedMachineEntry {
+        machine_id: 0u64,
+        symbol_id: 0u64,
+        arguments_fingerprint: 0u64,
+        has_caller: false,
+        caller_machine_id: 0u64
+    };
+    mutable entries: [|rw|::AppliedMachineEntry; 24] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let e: u64 = |rw|::APPLIED_MACHINE_EMPTY_SLOT;
+    mutable by_machine: [u64; 24] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable symbol_slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |rw|::AppliedMachineTable = |rw|::new_applied_machine_table();
+
+    require_ok(|rw|::register_applied_machine(
+        @mutable table,
+        @mutable entries[..],
+        @mutable by_machine[..],
+        @mutable symbol_slots[..],
+        1u64,
+        100u64,
+        111u64,
+        false,
+        0u64
+    ));
+    require_ok(!table.using_open_slots && table.entry_count == 1u64);
+    require_ok(|rw|::applied_contains_machine(@by_machine[..], 1u64));
+    let snap_inline: |rw|::AppliedMachineTable = |rw|::AppliedMachineTable {
+        entry_count: table.entry_count,
+        using_open_slots: table.using_open_slots
+    };
+    require_ok(|rw|::applied_is_root_application(snap_inline, @entries[..], @by_machine[..], 1u64));
+
+    // Spill past 16 entries in descending machine ID order.
+    _ = register_reverse_applied_step(23u64, @mutable table, @mutable entries[..], @mutable by_machine[..], @mutable symbol_slots[..]);
+    require_ok(table.using_open_slots && table.entry_count == 24u64);
+
+    let snap: |rw|::AppliedMachineTable = |rw|::AppliedMachineTable {
+        entry_count: table.entry_count,
+        using_open_slots: table.using_open_slots
+    };
+    require_ok(|rw|::applied_is_root_application(snap, @entries[..], @by_machine[..], 1u64));
+    require_ok(!|rw|::applied_is_root_application(snap, @entries[..], @by_machine[..], 18u64));
+
+    let caller18: |rw|::AppliedCallerLookup = |rw|::applied_caller_of(snap, @entries[..], @by_machine[..], 18u64);
+    require_ok(caller18.registered && caller18.has_caller && caller18.caller_machine_id == 1u64);
+    let missing_caller: |rw|::AppliedCallerLookup = |rw|::applied_caller_of(snap, @entries[..], @by_machine[..], 99u64);
+    require_ok(!missing_caller.registered);
+
+    let hit_root: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 100u64, 111u64);
+    require_ok(hit_root.found && hit_root.machine_id == 1u64);
+    let hit_18: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 200u64, 999u64);
+    require_ok(hit_18.found && hit_18.machine_id == 18u64);
+    let miss: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 100u64, 999u64);
+    require_ok(!miss.found);
+}

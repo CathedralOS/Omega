@@ -145,17 +145,15 @@ impl<'t> Program<'t> {
     }
 
     /// Reading a contract can discover another application before the caller
-    /// finishes. Lookups by machine ID require the order of allocation.
+    /// finishes. Indexed densely by `MachineId` and by template `SymbolHandle`.
     pub(super) fn register_application(
         &mut self,
         machine: MachineId,
         arguments: Vec<ValueType>,
         caller: Option<MachineId>,
     ) {
-        let position = self
-            .applied
-            .partition_point(|(known, _, _)| *known < machine);
-        self.applied.insert(position, (machine, arguments, caller));
+        let symbol = self.symbols.get(machine).copied();
+        self.applied.insert(machine, symbol, arguments, caller);
     }
 
     /// The rows of machine `id`, `symbol` read as `reading`.
@@ -399,10 +397,10 @@ impl<'t> Program<'t> {
         } else if map_arguments.is_some() {
             return Err(foreign(caller, "named member lost its supplying map"));
         }
-        if let Some((id, _, _)) = self.applied.iter().find(|(id, applied, _)| {
-            self.symbols.get(*id) == Some(&symbol) && self.same_type_arguments(applied, &arguments)
+        if let Some(id) = self.applied.find_for_symbol(symbol, |applied| {
+            self.same_type_arguments(applied, &arguments)
         }) {
-            return Ok(*id);
+            return Ok(id);
         }
         // Exact recurrence reuses the tuple above. A new tuple cannot revisit
         // its introducing template: expanding changing-type recursion has no
@@ -425,10 +423,10 @@ impl<'t> Program<'t> {
                     Unserved::Call("recursive generic type application changes its arguments"),
                 ));
             }
-            let Ok(position) = self.applied.binary_search_by_key(&current, |row| row.0) else {
+            let Some(parent) = self.applied.caller_of(current) else {
                 break;
             };
-            ancestor = self.applied[position].2;
+            ancestor = parent;
             if ancestor.is_some_and(|parent| parent >= current) {
                 return Err(foreign(
                     caller,
@@ -695,5 +693,71 @@ mod qualification_closure_tests {
         ];
         close_open_qualification_params(&mut open_params, &edges);
         assert_eq!(open_params, vec![sym(10), sym(20), sym(30), sym(40)]);
+    }
+
+    #[test]
+    fn applied_machine_table_handles_inline_and_open_symbol_spill() {
+        let mut table = crate::read::AppliedMachineTable::default();
+        let template_a = sym(100);
+        let template_b = sym(200);
+        let scalar_a = ValueType::Scalar(
+            semantic_vocabulary::ScalarType::Boolean,
+            crate::body::Qualification::NONE,
+        );
+        let scalar_b = ValueType::Scalar(
+            semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .unwrap(),
+            ),
+            crate::body::Qualification::NONE,
+        );
+
+        let root_machine = MachineId::new(1).unwrap();
+        table.insert(root_machine, Some(template_a), vec![scalar_a], None);
+        assert!(table.contains_machine(root_machine));
+        assert!(table.is_root_application(root_machine));
+        assert_eq!(table.caller_of(root_machine), Some(None));
+
+        // Spill past the inline-16 threshold in non-monotonic machine ID order.
+        for offset in (2u64..=24u64).rev() {
+            let machine = MachineId::new(offset).unwrap();
+            let template = if offset % 2 == 0 {
+                template_b
+            } else {
+                sym(300 + offset as u32)
+            };
+            let args = if offset == 18 {
+                vec![scalar_b]
+            } else {
+                vec![scalar_a]
+            };
+            table.insert(machine, Some(template), args, Some(root_machine));
+        }
+
+        assert!(table.is_using_open_symbol_slots());
+        assert!(table.is_root_application(root_machine));
+        assert!(!table.is_root_application(MachineId::new(18).unwrap()));
+        assert_eq!(
+            table.caller_of(MachineId::new(18).unwrap()),
+            Some(Some(root_machine))
+        );
+        assert_eq!(table.caller_of(MachineId::new(999).unwrap()), None);
+        assert!(!table.contains_machine(MachineId::new(999).unwrap()));
+
+        assert_eq!(
+            table.find_for_symbol(template_a, |args| args == [scalar_a]),
+            Some(root_machine)
+        );
+        assert_eq!(
+            table.find_for_symbol(template_b, |args| args == [scalar_b]),
+            Some(MachineId::new(18).unwrap())
+        );
+        assert_eq!(
+            table.find_for_symbol(template_a, |args| args == [scalar_b]),
+            None
+        );
     }
 }
