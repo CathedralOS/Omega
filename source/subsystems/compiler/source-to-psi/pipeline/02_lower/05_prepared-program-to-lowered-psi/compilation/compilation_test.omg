@@ -14,8 +14,7 @@ machine require_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -30,8 +29,7 @@ machine check_u64_at(
     crashes? Trap
 {
     match idx < slice.length && slice[idx] == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -784,4 +782,174 @@ public machine test_mathematics_natural_fuel_lemmas()
     check_u64_at(@out_read[..], 0u64, 0u64);
     check_u64_at(@out_read[..], 1u64, 4u64);
     check_u64_at(@out_read[..], 2u64, 1u64);
+}
+
+machine insert_reverse_templates_step(
+    remaining: u64,
+    set: @mutable |idt|::IndexedTemplateSet,
+    entries: @mutable [|idt|::IndexedTemplateKey],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let arena_value: u32 = (remaining + 9u64) as u32;
+            _ = |idt|::indexed_template_insert(set, entries, slots, |idt|::IndexedTemplateKey { arena_index: arena_value, generation: 1u32 });
+            insert_reverse_templates_step(remaining - 1u64, set, entries, slots)
+        }
+    }
+}
+
+public machine test_indexed_template_set_inline_and_open_spill()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    let zero_key: |idt|::IndexedTemplateKey = |idt|::IndexedTemplateKey { arena_index: 0u32, generation: 0u32 };
+    mutable entries: [|idt|::IndexedTemplateKey; 48] = [
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key,
+        zero_key
+    ];
+    let e: u64 = |idt|::INDEXED_TEMPLATE_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable set: |idt|::IndexedTemplateSet = |idt|::new_indexed_template_set();
+
+    let key_five: |idt|::IndexedTemplateKey = |idt|::IndexedTemplateKey { arena_index: 5u32, generation: 1u32 };
+    require_true(|idt|::indexed_template_insert(@mutable set, @mutable entries[..], @mutable slots[..], key_five));
+    require_true(!|idt|::indexed_template_insert(@mutable set, @mutable entries[..], @mutable slots[..], key_five));
+    require_true(!set.using_open_slots && set.entry_count == 1u64);
+
+    // Spill past 16 entries in descending order.
+    _ = insert_reverse_templates_step(30u64, @mutable set, @mutable entries[..], @mutable slots[..]);
+    require_true(set.using_open_slots && set.entry_count == 31u64);
+
+    // Duplicates rejected after spill; distinct generation accepted.
+    require_true(!|idt|::indexed_template_insert(@mutable set, @mutable entries[..], @mutable slots[..], key_five));
+    require_true(!|idt|::indexed_template_insert(
+        @mutable set,
+        @mutable entries[..],
+        @mutable slots[..],
+        |idt|::IndexedTemplateKey { arena_index: 25u32, generation: 1u32 }
+    ));
+    require_true(|idt|::indexed_template_insert(
+        @mutable set,
+        @mutable entries[..],
+        @mutable slots[..],
+        |idt|::IndexedTemplateKey { arena_index: 25u32, generation: 2u32 }
+    ));
+    require_true(set.entry_count == 32u64);
 }
