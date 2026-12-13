@@ -235,15 +235,27 @@ public machine test_foreign_extents_and_callback_slots()
     let types: [|sr|::ForeignTypeDesc; 6] = [t1, t2, t3, t4, t5, t6];
     let children: [u64; 4] = [2u64, 1u64, 3u64, 6u64];
 
-    // Foreign extent dependencies from [3, 5] collect app_bit 3 without error.
-    let roots_ok: [u64; 2] = [3u64, 5u64];
+    // A shared child and repeated roots must all reuse completed rows.
+    let roots_ok: [u64; 4] = [3u64, 5u64, 2u64, 3u64];
     let ext_ok: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 6u64, @children[..], @roots_ok[..]);
     require_true(ext_ok.status == |sr|::EXTENT_OK && ext_ok.app_mask == |sr|::bit_u64(3u64));
+
+    let invalid_roots: [u64; 2] = [3u64, 0u64];
+    let missing: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 6u64, @children[..], @invalid_roots[..]);
+    require_true(missing.status == |sr|::EXTENT_ERR_MISSING && missing.app_mask == 0u64);
 
     // Cycle root 6 rejects with EXTENT_ERR_CYCLE.
     let roots_cyc: [u64; 1] = [6u64];
     let ext_cyc: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 6u64, @children[..], @roots_cyc[..]);
     require_true(ext_cyc.status == |sr|::EXTENT_ERR_CYCLE);
+
+    // Record 3 has two fields backed by the same clear record 2.
+    let shared_children: [u64; 4] = [2u64, 2u64, 1u64, 1u64];
+    let records: [|sr|::ForeignTypeDesc; 3] = [t1, t6, t3];
+    require_true(|sr|::callback_storage_has_slots(@records[..], 3u64, @shared_children[..], 0u64) == |sr|::SLOTS_ERR_MISSING);
+    require_true(|sr|::callback_storage_has_slots(@records[..], 3u64, @shared_children[..], 3u64) == |sr|::SLOTS_FALSE);
+    let recursive_children: [u64; 4] = [2u64, 2u64, 1u64, 3u64];
+    require_true(|sr|::callback_storage_has_slots(@records[..], 3u64, @recursive_children[..], 3u64) == |sr|::SLOTS_ERR_CYCLE);
 
     // callback_storage_has_slots: 3 -> false, 4 -> true, 6 -> cycle error.
     require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 3u64) == |sr|::SLOTS_FALSE);

@@ -45,20 +45,28 @@ pub mod types;
 mod exports;
 pub use exports::*;
 
-/// Finds the row with `id` in a declaration table.
-///
-/// The decoder refuses an artifact unless its machines, structural types and
-/// domains are in strictly ascending identity order, so a binary search finds
-/// the row. A module that is still being built may be in any order, so a miss
-/// falls back to the scan.
 pub(crate) fn find_by_identity<Row, Id: Ord + Copy>(
     rows: &[Row],
     id: Id,
     identity: impl Fn(&Row) -> Id,
 ) -> Option<&Row> {
+    position_by_identity(rows, id, identity).map(|position| &rows[position])
+}
+
+/// Finds the position of `id` in a declaration table.
+///
+/// The decoder refuses an artifact unless its machines, structural types and
+/// domains are in strictly ascending identity order, so a binary search finds
+/// the row. A module that is still being built may be in any order, so a miss
+/// falls back to the scan.
+pub(crate) fn position_by_identity<Row, Id: Ord + Copy>(
+    rows: &[Row],
+    id: Id,
+    identity: impl Fn(&Row) -> Id,
+) -> Option<usize> {
     let first = rows.first()?;
     if identity(first) == id {
-        return Some(first);
+        return Some(0);
     }
     if rows.len() == 1 {
         return None;
@@ -68,8 +76,8 @@ pub(crate) fn find_by_identity<Row, Id: Ord + Copy>(
     // still being built may hold duplicates until it is checked.
     let position = rows.partition_point(|row| identity(row) < id);
     match rows.get(position) {
-        Some(row) if identity(row) == id => Some(row),
-        _ => rows.iter().find(|row| identity(row) == id),
+        Some(row) if identity(row) == id => Some(position),
+        _ => rows.iter().position(|row| identity(row) == id),
     }
 }
 
