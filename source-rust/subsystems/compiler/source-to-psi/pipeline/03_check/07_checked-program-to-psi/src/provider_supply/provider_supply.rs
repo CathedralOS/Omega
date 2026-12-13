@@ -154,16 +154,35 @@ impl PreparedTargetSupply {
     /// Computes target supply demand on an accepted module using checked provider candidates.
     pub fn prepare(request: TargetSupplyRequest<'_>) -> Result<Self, Vec<Diagnostic>> {
         let module = request.module;
-        Self::prepare_with_applications(request, |boundary, machine, identity| {
-            module
-                .interfaces
-                .provider_candidates
-                .iter()
-                .any(|candidate| {
+        let candidates = &module.interfaces.provider_candidates;
+        if candidates.len() <= 4 {
+            return Self::prepare_with_applications(request, |boundary, machine, identity| {
+                candidates.iter().any(|candidate| {
                     candidate.boundary == boundary
                         && candidate.candidate == machine
                         && module.identities.text(candidate.provider_identity) == Some(identity)
                 })
+            });
+        }
+        let mut application_keys: Vec<(BoundaryMachineId, MachineId, &str)> = candidates
+            .iter()
+            .filter_map(|candidate| {
+                module
+                    .identities
+                    .text(candidate.provider_identity)
+                    .map(|identity| (candidate.boundary, candidate.candidate, identity))
+            })
+            .collect();
+        if application_keys.len() > 1 {
+            if !application_keys.is_sorted() {
+                application_keys.sort_unstable();
+            }
+            application_keys.dedup();
+        }
+        Self::prepare_with_applications(request, |boundary, machine, identity| {
+            application_keys
+                .binary_search(&(boundary, machine, identity))
+                .is_ok()
         })
     }
 
@@ -175,13 +194,41 @@ impl PreparedTargetSupply {
     ) -> Result<Self, Vec<Diagnostic>> {
         use terminal_check_tables::contracts::StaticImplementation;
 
-        Self::prepare_with_applications(request, |boundary, machine, identity| {
-            questions.iter().any(|question| {
-                question.implementation == StaticImplementation::Machine(machine)
-                    && question.provider.as_ref().is_some_and(|candidate| {
-                        candidate.boundary == boundary && candidate.provider_identity == identity
-                    })
+        if questions.len() <= 4 {
+            return Self::prepare_with_applications(request, |boundary, machine, identity| {
+                questions.iter().any(|question| {
+                    question.implementation == StaticImplementation::Machine(machine)
+                        && question.provider.as_ref().is_some_and(|candidate| {
+                            candidate.boundary == boundary
+                                && candidate.provider_identity == identity
+                        })
+                })
+            });
+        }
+        let mut application_keys: Vec<(BoundaryMachineId, MachineId, &str)> = questions
+            .iter()
+            .filter_map(|question| {
+                let StaticImplementation::Machine(machine) = question.implementation else {
+                    return None;
+                };
+                let candidate = question.provider.as_ref()?;
+                Some((
+                    candidate.boundary,
+                    machine,
+                    candidate.provider_identity.as_str(),
+                ))
             })
+            .collect();
+        if application_keys.len() > 1 {
+            if !application_keys.is_sorted() {
+                application_keys.sort_unstable();
+            }
+            application_keys.dedup();
+        }
+        Self::prepare_with_applications(request, |boundary, machine, identity| {
+            application_keys
+                .binary_search(&(boundary, machine, identity))
+                .is_ok()
         })
     }
 

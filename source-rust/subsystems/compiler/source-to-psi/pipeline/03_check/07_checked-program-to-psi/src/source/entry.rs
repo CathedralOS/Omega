@@ -11,10 +11,21 @@ pub(crate) fn issue(
 ) -> psi_publication_records::PublishedEntryMetadata {
     let module = artifact.semantic_module();
     let view = artifact.view().into();
-    let mut entry_custody = Vec::with_capacity(module.interfaces.program_entry_contracts.len());
-    for entry in &module.interfaces.program_entry_contracts {
+    let contracts = &module.interfaces.program_entry_contracts;
+    let mut entry_custody = Vec::with_capacity(contracts.len());
+    let mut seen_declarations = if contracts.len() > 8 {
+        Vec::with_capacity(contracts.len())
+    } else {
+        Vec::new()
+    };
+    for entry in contracts {
         let declaration = entry.schema_declaration;
-        if entry_custody.iter().any(|(known, _)| *known == declaration) {
+        if contracts.len() > 8 {
+            match seen_declarations.binary_search(&declaration) {
+                Ok(_) => continue,
+                Err(insert_pos) => seen_declarations.insert(insert_pos, declaration),
+            }
+        } else if entry_custody.iter().any(|(known, _)| *known == declaration) {
             continue;
         }
         let custody = match owners {
