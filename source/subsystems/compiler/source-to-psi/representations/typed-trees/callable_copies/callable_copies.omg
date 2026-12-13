@@ -297,3 +297,343 @@ public machine needs_contract_writeback(
 {
     is_ensures_for_case && (old_data != new_data || old_case != new_case)
 }
+
+// Inline-16-to-open-addressed HandleCopyMap & HandleVisitSet
+// (mirrors `callables/callable_copies.rs::{HandleCopyMap, HandleVisitSet}`).
+public const HANDLE_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const HANDLE_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const HANDLE_TABLE_SLOT_COUNT: u64 = 128u64;
+
+public data HandleCopyMap [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [CopyEntry; 64];
+    slots: [u16; 128];
+}
+
+public data HandleVisitSet [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [HandleKey; 64];
+    slots: [u16; 128];
+}
+
+public data HandleCopyLookup [copy] {
+    found: bool;
+    destination: HandleKey;
+}
+
+public machine handle_copy_map_empty(
+) -> HandleCopyMap
+    reaches none
+{
+    zero_value::<HandleCopyMap>()
+}
+
+public machine handle_visit_set_empty(
+) -> HandleVisitSet
+    reaches none
+{
+    zero_value::<HandleVisitSet>()
+}
+
+machine handle_key_same(
+    left: HandleKey,
+    right: HandleKey
+) -> bool
+    reaches none
+{
+    left.index == right.index && left.generation == right.generation
+}
+
+machine handle_key_hash_slot(
+    handle_key: HandleKey
+) -> u64
+    ensures result < HANDLE_TABLE_SLOT_COUNT
+    reaches none
+{
+    let idx_lo: u64 = (handle_key.index & 4294967295u64) * 2654435761u64;
+    let gen_lo: u64 = (handle_key.generation & 4294967295u64) * 2246822519u64;
+    let combined: u64 = idx_lo ^ gen_lo;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (HANDLE_TABLE_SLOT_COUNT - 1u64)
+}
+
+machine copy_map_linear_find(
+    table: @HandleCopyMap,
+    source_key: HandleKey,
+    entry_index: u64
+) -> u64
+    requires entry_index <= HANDLE_TABLE_MAX_ENTRIES
+    ensures result <= HANDLE_TABLE_MAX_ENTRIES
+    reaches none
+    terminates by HANDLE_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < HANDLE_TABLE_MAX_ENTRIES {
+        false -> HANDLE_TABLE_MAX_ENTRIES,
+        true ->
+            match handle_key_same(table.entries[entry_index].source, source_key) {
+                true -> entry_index,
+                false -> copy_map_linear_find(table, source_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine copy_map_probe_find(
+    table: @HandleCopyMap,
+    source_key: HandleKey,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < HANDLE_TABLE_SLOT_COUNT
+    requires probe_step <= HANDLE_TABLE_SLOT_COUNT
+    ensures result <= HANDLE_TABLE_MAX_ENTRIES
+    reaches none
+    terminates by HANDLE_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < HANDLE_TABLE_SLOT_COUNT {
+        false -> HANDLE_TABLE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> HANDLE_TABLE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < HANDLE_TABLE_MAX_ENTRIES && handle_key_same(table.entries[entry_index].source, source_key) {
+                        true -> entry_index,
+                        false -> copy_map_probe_find(table, source_key, (slot_position + 1u64) & (HANDLE_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_map_place_slot(
+    table: @mutable HandleCopyMap,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < HANDLE_TABLE_MAX_ENTRIES
+    requires slot_position < HANDLE_TABLE_SLOT_COUNT
+    requires probe_step <= HANDLE_TABLE_SLOT_COUNT
+    reaches none
+    terminates by HANDLE_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < HANDLE_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> copy_map_place_slot(table, entry_index, (slot_position + 1u64) & (HANDLE_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_map_rebuild_slots(
+    table: @mutable HandleCopyMap,
+    entry_index: u64
+)
+    requires entry_index <= HANDLE_TABLE_MAX_ENTRIES
+    reaches none
+    terminates by HANDLE_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < HANDLE_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = handle_key_hash_slot(table.entries[entry_index].source);
+            copy_map_place_slot(table, entry_index, slot_position, 0u64);
+            copy_map_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine handle_copy_map_get(
+    table: @HandleCopyMap,
+    source_key: HandleKey
+) -> HandleCopyLookup
+    reaches none
+{
+    let entry_index: u64 = match table.use_slots {
+        false -> copy_map_linear_find(table, source_key, 0u64),
+        true -> copy_map_probe_find(table, source_key, handle_key_hash_slot(source_key), 0u64)
+    };
+    match entry_index < HANDLE_TABLE_MAX_ENTRIES {
+        false -> HandleCopyLookup {
+                found: false,
+                destination: HandleKey { index: 0u64, generation: 0u64 }
+            },
+        true -> HandleCopyLookup {
+                found: true,
+                destination: table.entries[entry_index].destination
+            }
+    }
+}
+
+public machine handle_copy_map_insert(
+    table: @mutable HandleCopyMap,
+    source_key: HandleKey,
+    destination_key: HandleKey
+) -> bool
+    reaches none
+{
+    match table.entry_count < HANDLE_TABLE_MAX_ENTRIES {
+        false -> false,
+        true -> {
+            let entry_index: u64 = table.entry_count;
+            table.entries[entry_index] = CopyEntry { source: source_key, destination: destination_key };
+            table.entry_count = entry_index + 1u64;
+            match table.use_slots {
+                true -> {
+                    copy_map_place_slot(table, entry_index, handle_key_hash_slot(source_key), 0u64);
+                },
+                false -> {
+                    match table.entry_count > HANDLE_TABLE_INLINE_LIMIT {
+                        false -> {},
+                        true -> {
+                            table.use_slots = true;
+                            copy_map_rebuild_slots(table, 0u64);
+                        }
+                    };
+                }
+            };
+            true
+        }
+    }
+}
+
+machine visit_set_linear_contains(
+    set: @HandleVisitSet,
+    handle_key: HandleKey,
+    entry_index: u64
+) -> bool
+    requires entry_index <= HANDLE_TABLE_MAX_ENTRIES
+    reaches none
+    terminates by HANDLE_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < set.entry_count && entry_index < HANDLE_TABLE_MAX_ENTRIES {
+        false -> false,
+        true ->
+            match handle_key_same(set.entries[entry_index], handle_key) {
+                true -> true,
+                false -> visit_set_linear_contains(set, handle_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine visit_set_probe_contains(
+    set: @HandleVisitSet,
+    handle_key: HandleKey,
+    slot_position: u64,
+    probe_step: u64
+) -> bool
+    requires slot_position < HANDLE_TABLE_SLOT_COUNT
+    requires probe_step <= HANDLE_TABLE_SLOT_COUNT
+    reaches none
+    terminates by HANDLE_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < HANDLE_TABLE_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < HANDLE_TABLE_MAX_ENTRIES && handle_key_same(set.entries[entry_index], handle_key) {
+                        true -> true,
+                        false -> visit_set_probe_contains(set, handle_key, (slot_position + 1u64) & (HANDLE_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visit_set_place_slot(
+    set: @mutable HandleVisitSet,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < HANDLE_TABLE_MAX_ENTRIES
+    requires slot_position < HANDLE_TABLE_SLOT_COUNT
+    requires probe_step <= HANDLE_TABLE_SLOT_COUNT
+    reaches none
+    terminates by HANDLE_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < HANDLE_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    set.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> visit_set_place_slot(set, entry_index, (slot_position + 1u64) & (HANDLE_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine visit_set_rebuild_slots(
+    set: @mutable HandleVisitSet,
+    entry_index: u64
+)
+    requires entry_index <= HANDLE_TABLE_MAX_ENTRIES
+    reaches none
+    terminates by HANDLE_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < set.entry_count && entry_index < HANDLE_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = handle_key_hash_slot(set.entries[entry_index]);
+            visit_set_place_slot(set, entry_index, slot_position, 0u64);
+            visit_set_rebuild_slots(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine handle_visit_set_insert(
+    set: @mutable HandleVisitSet,
+    handle_key: HandleKey
+) -> bool
+    reaches none
+{
+    let present: bool = match set.use_slots {
+        false -> visit_set_linear_contains(set, handle_key, 0u64),
+        true -> visit_set_probe_contains(set, handle_key, handle_key_hash_slot(handle_key), 0u64)
+    };
+    match present {
+        true -> false,
+        false ->
+            match set.entry_count < HANDLE_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = set.entry_count;
+                    set.entries[entry_index] = handle_key;
+                    set.entry_count = entry_index + 1u64;
+                    match set.use_slots {
+                        true -> {
+                            visit_set_place_slot(set, entry_index, handle_key_hash_slot(handle_key), 0u64);
+                        },
+                        false -> {
+                            match set.entry_count > HANDLE_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    set.use_slots = true;
+                                    visit_set_rebuild_slots(set, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}

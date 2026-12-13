@@ -16,23 +16,169 @@ use crate::source_state::types::{TypeExpressionCopy, TypeReferenceHandle};
 use crate::source_state::{SymbolRebinding, TypedTreeTables, remapped};
 use arena::{Handle, HandleSpan};
 
+const HANDLE_TABLE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn handle_key_hash<T>(handle: Handle<T>) -> u64 {
+    let packed = ((handle.arena_index() as u64) << 32) | (handle.generation() as u64);
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, packed)
+}
+
+/// Flat inline-16-to-open-addressed handle correspondence table.
+pub(crate) struct HandleCopyMap<T> {
+    entries: Vec<(Handle<T>, Handle<T>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<T> Default for HandleCopyMap<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<T> HandleCopyMap<T> {
+    pub(crate) fn get(&self, source: Handle<T>) -> Option<Handle<T>> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .find(|(existing, _)| *existing == source)
+                .map(|(_, copied)| *copied);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (handle_key_hash(source) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == source {
+                return Some(self.entries[entry_index].1);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(source, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (handle_key_hash(source) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    pub(crate) fn insert(&mut self, source: Handle<T>, copied: Handle<T>) {
+        let entry_index = self.entries.len();
+        self.entries.push((source, copied));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (handle_key_hash(source) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > HANDLE_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
+/// Flat inline-16-to-open-addressed visited handle set.
+pub(crate) struct HandleVisitSet<T> {
+    entries: Vec<Handle<T>>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<T> Default for HandleVisitSet<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<T> HandleVisitSet<T> {
+    fn contains(&self, handle: Handle<T>) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.contains(&handle);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (handle_key_hash(handle) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.entries[entry_index] == handle {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &handle) in self.entries.iter().enumerate() {
+            let mut slot_position = (handle_key_hash(handle) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    pub(crate) fn insert(&mut self, handle: Handle<T>) -> bool {
+        if self.contains(handle) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(handle);
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (handle_key_hash(handle) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > HANDLE_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        true
+    }
+}
+
 pub(crate) struct TypeCopy<'source, 'target, 'records> {
     pub(crate) source: &'source TypedTreeTables,
     pub(crate) target: &'target mut TypedTreeTables,
     pub(crate) records: &'records mut Vec<TypeExpressionCopy>,
-    pub(crate) types: Vec<(TypeReferenceHandle, TypeReferenceHandle)>,
-    contracts: Vec<(RuntimeCallableContractHandle, RuntimeCallableContractHandle)>,
-    build_requests: Vec<Handle<crate::source_state::expression::BuildSelectionCall>>,
+    pub(crate) types: HandleCopyMap<crate::source_state::types::TypeReferenceNode>,
+    contracts: HandleCopyMap<RuntimeCallableContract>,
+    build_requests: HandleVisitSet<crate::source_state::expression::BuildSelectionCall>,
 }
 
 pub(crate) struct TypeRemap<'target, 'scope> {
     pub(crate) target: &'target mut TypedTreeTables,
     pub(crate) symbols: SymbolRebinding<'scope>,
-    pub(crate) types: Vec<TypeReferenceHandle>,
-    contracts: Vec<RuntimeCallableContractHandle>,
+    pub(crate) types: HandleVisitSet<crate::source_state::types::TypeReferenceNode>,
+    contracts: HandleVisitSet<RuntimeCallableContract>,
     expressions: Vec<ExpressionHandle>,
-    facts: Vec<Handle<ProofFact>>,
-    build_requests: Vec<Handle<crate::source_state::expression::BuildSelectionCall>>,
+    facts: HandleVisitSet<ProofFact>,
+    build_requests: HandleVisitSet<crate::source_state::expression::BuildSelectionCall>,
 }
 
 impl TypedTreeTables {
@@ -85,22 +231,6 @@ impl TypedTreeTables {
     }
 }
 
-#[inline]
-fn handle_key<T>(handle: Handle<T>) -> (u32, u32) {
-    (handle.arena_index(), handle.generation())
-}
-
-fn insert_sorted_handle<T>(set: &mut Vec<Handle<T>>, handle: Handle<T>) -> bool {
-    let key = handle_key(handle);
-    match set.binary_search_by_key(&key, |&existing| handle_key(existing)) {
-        Ok(_) => false,
-        Err(position) => {
-            set.insert(position, handle);
-            true
-        }
-    }
-}
-
 impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
     fn new(
         source: &'source TypedTreeTables,
@@ -111,9 +241,9 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
             source,
             target,
             records,
-            types: Vec::new(),
-            contracts: Vec::new(),
-            build_requests: Vec::new(),
+            types: HandleCopyMap::default(),
+            contracts: HandleCopyMap::default(),
+            build_requests: HandleVisitSet::default(),
         }
     }
 
@@ -121,28 +251,22 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
         &mut self,
         source: RuntimeCallableContractHandle,
     ) -> RuntimeCallableContractHandle {
-        let key = handle_key(source);
-        match self
-            .contracts
-            .binary_search_by_key(&key, |&(original, _)| handle_key(original))
-        {
-            Ok(position) => self.contracts[position].1,
-            Err(position) => {
-                let copied = self
-                    .target
-                    .runtime_callable_contracts
-                    .insert(RuntimeCallableContract::default());
-                self.contracts.insert(position, (source, copied));
-                let source = self.source.runtime_callable_contracts.get(source).clone();
-                let signature = self.signature(source.signature);
-                *self.target.runtime_callable_contracts.get_mut(copied) = RuntimeCallableContract {
-                    signature,
-                    lexical_owner: source.lexical_owner,
-                    resolved_source: None,
-                };
-                copied
-            }
+        if let Some(existing) = self.contracts.get(source) {
+            return existing;
         }
+        let copied = self
+            .target
+            .runtime_callable_contracts
+            .insert(RuntimeCallableContract::default());
+        self.contracts.insert(source, copied);
+        let source = self.source.runtime_callable_contracts.get(source).clone();
+        let signature = self.signature(source.signature);
+        *self.target.runtime_callable_contracts.get_mut(copied) = RuntimeCallableContract {
+            signature,
+            lexical_owner: source.lexical_owner,
+            resolved_source: None,
+        };
+        copied
     }
 
     fn signature(&mut self, mut signature: StateSignature) -> StateSignature {
@@ -350,16 +474,16 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
         Self {
             target,
             symbols,
-            types: Vec::new(),
-            contracts: Vec::new(),
+            types: HandleVisitSet::default(),
+            contracts: HandleVisitSet::default(),
             expressions: Vec::new(),
-            facts: Vec::new(),
-            build_requests: Vec::new(),
+            facts: HandleVisitSet::default(),
+            build_requests: HandleVisitSet::default(),
         }
     }
 
     pub(crate) fn contract(&mut self, handle: RuntimeCallableContractHandle) {
-        if !insert_sorted_handle(&mut self.contracts, handle) {
+        if !self.contracts.insert(handle) {
             return;
         }
         let mut contract = self.target.runtime_callable_contracts.get(handle).clone();
@@ -480,7 +604,7 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
     }
 
     fn fact(&mut self, handle: Handle<ProofFact>) {
-        if !insert_sorted_handle(&mut self.facts, handle) {
+        if !self.facts.insert(handle) {
             return;
         }
         if let ProofFact::Expression(expression) = *self.target.proof_facts.get(handle) {
@@ -567,7 +691,7 @@ impl TypePayloadTransform for TypeCopy<'_, '_, '_> {
         &mut self,
         request: Handle<crate::source_state::expression::BuildSelectionCall>,
     ) -> bool {
-        insert_sorted_handle(&mut self.build_requests, request)
+        self.build_requests.insert(request)
     }
     fn tables(&mut self) -> &mut TypedTreeTables {
         self.target
@@ -597,7 +721,7 @@ impl TypePayloadTransform for TypeRemap<'_, '_> {
         &mut self,
         request: Handle<crate::source_state::expression::BuildSelectionCall>,
     ) -> bool {
-        insert_sorted_handle(&mut self.build_requests, request)
+        self.build_requests.insert(request)
     }
     fn tables(&mut self) -> &mut TypedTreeTables {
         self.target
@@ -1184,5 +1308,27 @@ mod build_request_copy_tests {
         assert!(
             matches!(source.type_reference_table.type_reference(requirement), TypeReferenceNode::Named { symbol, .. } if *symbol == binder)
         );
+    }
+
+    #[test]
+    fn handle_copy_map_and_visit_set_rehash_past_inline_limit() {
+        let mut copy_map = HandleCopyMap::<u32>::default();
+        let mut visit_set = HandleVisitSet::<u32>::default();
+        for step in (0u32..36).rev() {
+            let source_handle = Handle::<u32>::from_parts(step, (step % 3) + 1);
+            let copied_handle = Handle::<u32>::from_parts(step + 100, 1);
+            copy_map.insert(source_handle, copied_handle);
+            assert!(visit_set.insert(source_handle));
+            assert!(!visit_set.insert(source_handle));
+        }
+        assert!(copy_map.slots.is_some());
+        assert!(visit_set.slots.is_some());
+        for step in 0u32..36 {
+            let source_handle = Handle::<u32>::from_parts(step, (step % 3) + 1);
+            let copied_handle = Handle::<u32>::from_parts(step + 100, 1);
+            assert_eq!(copy_map.get(source_handle), Some(copied_handle));
+            assert!(!visit_set.insert(source_handle));
+        }
+        assert_eq!(copy_map.get(Handle::<u32>::from_parts(999, 1)), None);
     }
 }
