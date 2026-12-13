@@ -262,3 +262,56 @@ public machine test_foreign_extents_and_callback_slots()
     require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 4u64) == |sr|::SLOTS_TRUE);
     require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 6u64) == |sr|::SLOTS_ERR_CYCLE);
 }
+data RecordChildren {
+    handles: [u64; 256];
+}
+
+public machine test_wide_foreign_records()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    let leaf: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_LEAF, .. };
+    let array: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_FIXED_ARRAY,
+        array_element: 1u64,
+        has_app_extent: true,
+        app_bit: 3u64,
+        ..
+    };
+    let callback: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_RECORD, has_private_callbacks: true, .. };
+    let wide: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_RECORD, child_len: 128u64, .. };
+    let full: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_RECORD, child_len: 256u64, .. };
+    let types: [|sr|::ForeignTypeDesc; 5] = [leaf, array, callback, wide, full];
+    mutable children: RecordChildren = RecordChildren { .. };
+    fill(@mutable children.handles[..], 0u64);
+    let roots: [u64; 1] = [4u64];
+    children.handles[0u64] = 2u64;
+    let extents: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 5u64, @children.handles[..128u64], @roots[..]);
+    require_true(extents.status == |sr|::EXTENT_OK && extents.app_mask == 8u64);
+    children.handles[0u64] = 3u64;
+    require_true(|sr|::callback_storage_has_slots(@types[..], 5u64, @children.handles[..128u64], 4u64) == |sr|::SLOTS_TRUE);
+    children.handles[0u64] = 1u64;
+    children.handles[255u64] = 3u64;
+    require_true(|sr|::callback_storage_has_slots(@types[..], 5u64, @children.handles[..], 5u64) == |sr|::SLOTS_TRUE);
+    children.handles[0u64] = 5u64;
+    require_true(|sr|::callback_storage_has_slots(@types[..], 5u64, @children.handles[..], 5u64) == |sr|::SLOTS_ERR_CYCLE);
+    let truncated: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 5u64, @children.handles[..127u64], @roots[..]);
+    require_true(truncated.status == |sr|::EXTENT_ERR_MISSING);
+    require_true(|sr|::callback_storage_has_slots(@types[..], 5u64, @children.handles[..127u64], 4u64) == |sr|::SLOTS_ERR_MISSING)
+
+    machine fill(
+        handles: @mutable [u64],
+        position: u64
+    )
+        requires position <= handles.length
+        terminates by handles.length - position
+    {
+        transition position < handles.length {
+            true -> {
+                handles[position] = 1u64;
+                fill(handles, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
