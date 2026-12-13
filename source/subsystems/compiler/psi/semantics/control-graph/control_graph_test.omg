@@ -188,6 +188,11 @@ public machine test_csr_transpose_reachability_and_postorder()
     let reached_count: u64 = |cg|::csr_reachable_from(@target_offsets[..], @target_slots[..], 5u64, 0u64, @mutable reached[..], @mutable pending_stack[..]);
     require_true(reached_count == 4u64);
     require_true(reached[0u64] && reached[1u64] && reached[2u64] && reached[3u64] && !reached[4u64]);
+    // Vertex 3 is still reachable via 2 even when 1 is excluded.
+    require_true(|cg|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 1, @mutable reached[..], @mutable pending_stack[..]) == 3);
+    require_true(reached[0] && !reached[1] && reached[2] && reached[3] && !reached[4]);
+    require_true(|cg|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 0, @mutable reached[..], @mutable pending_stack[..]) == 0);
+    require_true(!reached[0] && !reached[1] && !reached[2] && !reached[3] && !reached[4]);
 
     // 3. Iterative postorder DFS from block 0 finishes [3, 1, 2, 0] (entry 0 finishes last).
     mutable entered: [bool; 5] = [false, false, false, false, false];
