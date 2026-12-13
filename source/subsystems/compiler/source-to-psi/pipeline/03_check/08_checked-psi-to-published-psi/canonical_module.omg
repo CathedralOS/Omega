@@ -561,6 +561,10 @@ public machine canonical_stage03_append_checked(
                 let ok: bool = match {
                     ins.op == |psi|::OP_NOP || (ir.inst_flags[at] & |psi|::INST_ERASED) != 0 -> true,
                     ins.op == |psi|::OP_STORE -> ins.dst > 0 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, false) && need_value(inputs, ins.arg0),
+                    ins.op == |psi|::OP_CALL && ins.type_id == |psi|::TY_UNIT && ins.dst == 0 -> {
+                        kinds[at] = |scalar|::UNIT_CALL;
+                        demand_arguments(ir, inputs, ins.arg1, ins.imm)
+                    },
                     ins.dst == 0 || ins.dst >= |psi|::MAX_VALS -> false,
                     !set_input(inputs, 128 + ins.dst, false) -> false,
                     ins.op == |psi|::OP_READ -> ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && set_input(inputs, ins.arg0, true),
@@ -861,7 +865,13 @@ public machine canonical_stage03_append_checked(
         let st: |scalar|::ScalarType = map_scalar_type(resolve_inst_type(ir, ins));
         mutable row: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
             id: frame.next_op,
-            result: |scalar|::ScalarValue { id: frame.next_value, scalar_type: st },
+            result: |scalar|::ScalarValue {
+                id: match kind == |scalar|::UNIT_CALL {
+                    true -> 0,
+                    _ -> frame.next_value
+                },
+                scalar_type: st
+            },
             kind: kind,
             constant: 0,
             callee: 0,
@@ -870,7 +880,7 @@ public machine canonical_stage03_append_checked(
             left: 0,
             right: 0
         };
-        let supported: bool = match kind == |scalar|::SCALAR_CALL {
+        let supported: bool = match |scalar|::direct_call(kind) {
             true -> fill_call(module, ir, @frame.values, ins, @mutable row),
             _ -> fill_leaf(ir, @frame.values, ins, @mutable row)
         };
@@ -899,12 +909,22 @@ public machine canonical_stage03_append_checked(
         let index: u64 = module.input.op_count;
         let value: u64 = row.result.id;
         let ty: u8 = row.result.scalar_type.tag;
-        transition ty != 0 && ty != 255 && dst > 0 && dst < |psi|::MAX_VALS && index < |canon|::CANONICAL_MAX_OPS && value < |psi|::MAX_VALS && row.id < |psi|::MAX_INSTS {
+        let result_ok: bool = match row.kind == |scalar|::UNIT_CALL {
+            true -> ty == 255 && dst == 0 && value == 0,
+            _ -> ty != 0 && ty != 255 && dst > 0 && value > 0
+        };
+        transition result_ok && dst < |psi|::MAX_VALS && index < |canon|::CANONICAL_MAX_OPS && value < |psi|::MAX_VALS && row.id < |psi|::MAX_INSTS {
             true -> {
                 module.input.ops[index] = row;
                 module.input.op_count = index + 1;
-                frame.values[dst] = value;
-                frame.next_value = value + 1;
+                // Unit calls consume an operation ID but define no scalar.
+                match dst != 0 {
+                    true -> {
+                        frame.values[dst] = value;
+                        frame.next_value = value + 1;
+                    },
+                    _ -> {}
+                };
                 frame.next_op = row.id + 1;
                 true
             },

@@ -384,7 +384,7 @@ machine check_calls(
         // operation needs its own profile rows before it can be admitted.
         caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN ->
             check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
-        caller_ops[operation_index].kind != |scalar|::SCALAR_CALL -> false,
+        !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
             let target: u64 = |scope|::machine_index(graph, op.callee);

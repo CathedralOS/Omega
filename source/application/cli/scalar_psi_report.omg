@@ -308,6 +308,7 @@ machine print_operation_name(
         |scalar|::INTEGER_BITWISE_NOT -> |console|::Console::write("IntegerBitwiseNot"),
         |scalar|::INTEGER_WIDEN -> |console|::Console::write("IntegerWiden"),
         |scalar|::SCALAR_CALL -> |console|::Console::write("Call"),
+        |scalar|::UNIT_CALL -> |console|::Console::write("CallUnit"),
         _ -> |console|::Console::write("Unknown")
     }
 }
@@ -324,6 +325,17 @@ machine print_operations(
 {
     transition i < ops.length {
         true -> {
+            match ops[i].kind == |scalar|::UNIT_CALL {
+                true -> {
+                    locator("call_lanes", machine, block);
+                    |console|::Console::write(" operation=operation:");
+                    |output|::write_u64(ops[i].id);
+                    |console|::Console::write(" runtime_scalars=[");
+                    print_arguments(arguments, ops[i].argument_count, ops[i].argument_start, 0);
+                    |console|::Console::write_line("] erased_scalars=[] erased_proofs=[]");
+                },
+                _ -> {}
+            };
             locator("operation", machine, block);
             |console|::Console::write(" id=operation:");
             |output|::write_u64(ops[i].id);
@@ -342,6 +354,11 @@ machine print_operations(
                         _ -> |output|::write_u64(ops[i].constant)
                     };
                     |console|::Console::write_line(") }");
+                },
+                |scalar|::UNIT_CALL -> {
+                    |console|::Console::write(" callee=machine:");
+                    |output|::write_u64(ops[i].callee);
+                    |console|::Console::write_line(" callee_attachment=none arguments=[] transfers=[]");
                 },
                 |scalar|::SCALAR_CALL -> {
                     |console|::Console::write(" { callee: MachineId(");
