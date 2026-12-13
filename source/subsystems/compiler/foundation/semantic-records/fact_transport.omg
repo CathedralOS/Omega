@@ -1,0 +1,3420 @@
+// Target-neutral semantic fact identity, transformation history,
+// anti-escape-hatch boundary dispositions, and canonical stage-boundary
+// accounting reports shared across source checking, Psi publication, native
+// lowering, optimization, and independent verification.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport.rs` 1:1.
+
+public const UNASSIGNED_SITE_ID: u64 = 18446744073709551615u64;
+public const UNASSIGNED_CARRIER_ID: u32 = 4294967295u32;
+public const FACT_ACCOUNTING_REPORT_VERSION: u32 = 1u32;
+public const FACT_FAMILY_ALL_MASK: u16 = 511u16;
+
+// FactOriginStage canonical tags (0..=8).
+public const STAGE_SOURCE_CHECK_06: u8 = 0u8;
+public const STAGE_PSI_OPTIMIZE: u8 = 1u8;
+public const STAGE_PSI_PUBLISH_07: u8 = 2u8;
+public const STAGE_NATIVE_ADMIT_00: u8 = 3u8;
+public const STAGE_NATIVE_TARGET_LOWER_04: u8 = 4u8;
+public const STAGE_NATIVE_SELECT_05: u8 = 5u8;
+public const STAGE_NATIVE_OPTIMIZE_06: u8 = 6u8;
+public const STAGE_NATIVE_ALLOCATE_07: u8 = 7u8;
+public const STAGE_NATIVE_EMIT_11: u8 = 8u8;
+public const STAGE_NONE: u8 = 255u8;
+
+// CompilerImplementation tags.
+public const COMPILER_RUST: u8 = 0u8;
+public const COMPILER_OMEGA: u8 = 1u8;
+public const COMPILER_NONE: u8 = 255u8;
+
+// FactFamily bit indices (0..=8).
+public const FAMILY_ARITHMETIC_RANGE: u8 = 0u8;
+public const FAMILY_RELATIONAL_ORDER_EQUALITY: u8 = 1u8;
+public const FAMILY_OWNERSHIP_CLEANUP: u8 = 2u8;
+public const FAMILY_BORROW_LOAN_DISJOINTNESS: u8 = 3u8;
+public const FAMILY_FIELD_PATH_STORAGE_VERSION: u8 = 4u8;
+public const FAMILY_DATA_DOMAIN_INVARIANT_WINDOW: u8 = 5u8;
+public const FAMILY_CONTROL_FLOW_REACHABILITY_RANKING: u8 = 6u8;
+public const FAMILY_SYNCHRONIZATION_EFFECT: u8 = 7u8;
+public const FAMILY_OPERATION_SAFETY_OBLIGATION: u8 = 8u8;
+public const FAMILY_NONE: u8 = 255u8;
+
+// FactSubjectIdentity kinds.
+public const SUBJECT_SSA_VALUE: u8 = 0u8;
+public const SUBJECT_EXACT_STORAGE_VERSION: u8 = 1u8;
+public const SUBJECT_OPERATION_SITE: u8 = 2u8;
+public const SUBJECT_EDGE_SITE: u8 = 3u8;
+public const SUBJECT_TERMINATOR_SITE: u8 = 4u8;
+public const SUBJECT_MULTI_SUBJECT: u8 = 5u8;
+
+// FactValidityScope kinds.
+public const SCOPE_MACHINE_ENTRY: u8 = 0u8;
+public const SCOPE_BLOCK_DOMINATED: u8 = 1u8;
+public const SCOPE_BRANCH_EDGE: u8 = 2u8;
+public const SCOPE_POST_OPERATION: u8 = 3u8;
+public const SCOPE_LOOP_INVARIANT: u8 = 4u8;
+public const SCOPE_LOAN_LIFETIME: u8 = 5u8;
+public const SCOPE_INVARIANT_WINDOW: u8 = 6u8;
+
+// SupportingEvidenceKind kinds.
+public const EVIDENCE_SEALED_OBLIGATION: u8 = 0u8;
+public const EVIDENCE_CHECKED_CONTRACT_CLAUSE: u8 = 1u8;
+public const EVIDENCE_CHECKED_BRANCH_GUARD: u8 = 2u8;
+public const EVIDENCE_CHECKED_STORAGE_VERSION: u8 = 3u8;
+public const EVIDENCE_TARGET_SPECIFIC_DERIVATION: u8 = 4u8;
+
+// TranslationBasis kinds.
+public const BASIS_IDENTITY_REMAP: u8 = 0u8;
+public const BASIS_FORMAL_TO_ACTUAL_SUBSTITUTION: u8 = 1u8;
+public const BASIS_MANY_TO_ONE_CARRIER_MERGE: u8 = 2u8;
+public const BASIS_EXACT_OPERATION_PRESERVATION: u8 = 3u8;
+public const BASIS_CONTRACT_PROVENANCE_PROJECTION: u8 = 4u8;
+public const BASIS_EFFECT_ORDER_PROJECTION: u8 = 5u8;
+public const BASIS_TARGET_LOWERING_LEGALIZATION: u8 = 6u8;
+
+// InvalidationReason kinds.
+public const INVALIDATION_ALIASING_WRITE: u8 = 0u8;
+public const INVALIDATION_RUNTIME_INDEXED_STORE_PREFIX: u8 = 1u8;
+public const INVALIDATION_MUTATING_CALL_BARRIER: u8 = 2u8;
+public const INVALIDATION_LOOP_CUT_WITHOUT_INVARIANT: u8 = 3u8;
+public const INVALIDATION_LOAN_OR_LIFETIME_END: u8 = 4u8;
+public const INVALIDATION_INVARIANT_WINDOW_OPENED: u8 = 5u8;
+public const INVALIDATION_CONTROL_FLOW_TOPOLOGY_MUTATION: u8 = 6u8;
+
+// DischargeReason kinds.
+public const DISCHARGE_CHECKED_CONSUMER_SATISFIED: u8 = 0u8;
+public const DISCHARGE_IDENTITY_FOLD_WITNESSED: u8 = 1u8;
+public const DISCHARGE_PROVEN_DEAD_SITE_ELIMINATED: u8 = 2u8;
+public const DISCHARGE_CONSTANT_EVALUATION_CLOSED: u8 = 3u8;
+
+// BoundaryDisposition kinds.
+public const DISPOSITION_PRESERVED: u8 = 0u8;
+public const DISPOSITION_TRANSLATED: u8 = 1u8;
+public const DISPOSITION_LEGITIMATELY_INVALIDATED: u8 = 2u8;
+public const DISPOSITION_DISCHARGED: u8 = 3u8;
+public const DISPOSITION_RETAINED_AS_PROVENANCE: u8 = 4u8;
+public const DISPOSITION_UNEXPLAINED_LOSS: u8 = 5u8;
+
+// FactTransportValidationError kinds.
+public const ERR_FIREWALL_A_VIOLATION: u8 = 0u8;
+public const ERR_BACKWARD_STAGE_BOUNDARY: u8 = 1u8;
+public const ERR_INVALID_FAMILY_MASK: u8 = 2u8;
+public const ERR_MISALIGNED_FACT_ID: u8 = 3u8;
+public const ERR_INVALID_SUBJECT_COORDINATE: u8 = 4u8;
+public const ERR_INVALID_SCOPE_COORDINATE: u8 = 5u8;
+public const ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS: u8 = 6u8;
+public const ERR_TARGET_SPECIFIC_EVIDENCE_LEAK: u8 = 7u8;
+public const ERR_INVALID_MULTI_SUBJECT_SET: u8 = 8u8;
+public const ERR_NESTED_MULTI_SUBJECT_SET: u8 = 9u8;
+public const ERR_DUPLICATE_MULTI_SUBJECT_MEMBER: u8 = 10u8;
+public const ERR_INVALID_TRANSFORM_HISTORY_SPAN: u8 = 11u8;
+public const ERR_INVALID_RULE_IDENTIFIER: u8 = 12u8;
+public const ERR_EMPTY_RULE_NAME: u8 = 13u8;
+public const ERR_UNEXPLAINED_FACT_LOSS: u8 = 14u8;
+public const ERR_MISSING_INVALIDATION_BARRIER: u8 = 15u8;
+public const ERR_MISSING_DISCHARGE_WITNESS: u8 = 16u8;
+public const ERR_MISSING_PHYSICAL_CARRIER: u8 = 17u8;
+public const ERR_MISSING_TRANSLATION_HISTORY: u8 = 18u8;
+public const ERR_TRANSLATION_HISTORY_MISMATCH: u8 = 19u8;
+public const ERR_TRANSLATION_BOUNDARY_MISMATCH: u8 = 20u8;
+public const ERR_INVALID_TARGET_LOWERING_LEGALIZATION: u8 = 21u8;
+public const ERR_SILENT_SUBJECT_SUBSTITUTION: u8 = 22u8;
+public const ERR_SILENT_EVIDENCE_SUBSTITUTION: u8 = 23u8;
+public const ERR_INVALID_SCOPE_WIDENING: u8 = 24u8;
+public const ERR_INVALID_CONSUMER_FACT_REFERENCE: u8 = 25u8;
+public const ERR_INVALID_CONSUMER_USE_SITE: u8 = 26u8;
+public const ERR_STALE_FACT_REUSED_ACROSS_BARRIER: u8 = 27u8;
+public const ERR_DEAD_DISCHARGED_FACT_REUSED: u8 = 28u8;
+public const ERR_DISPOSITION_COUNT_MISMATCH: u8 = 29u8;
+
+// FactReportParseError kinds.
+public const PARSE_OK: u8 = 0u8;
+public const PARSE_ERR_INVALID_PREFIX: u8 = 1u8;
+public const PARSE_ERR_UNEXPECTED_TOKEN_COUNT: u8 = 2u8;
+public const PARSE_ERR_UNEXPECTED_FIELD_KEY: u8 = 3u8;
+public const PARSE_ERR_MALFORMED_FIELD: u8 = 4u8;
+public const PARSE_ERR_INVALID_ENUM_VALUE: u8 = 5u8;
+public const PARSE_ERR_INVALID_INTEGER_VALUE: u8 = 6u8;
+public const PARSE_ERR_INCONSISTENT_FAMILY_MASK: u8 = 7u8;
+public const PARSE_ERR_BOUNDARY_MISMATCH: u8 = 8u8;
+public const PARSE_ERR_INVALID_STAGE_BOUNDARY: u8 = 9u8;
+public const PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH: u8 = 10u8;
+public const PARSE_ERR_COUNTER_OVERFLOW: u8 = 11u8;
+
+public data SliceSpan [copy] {
+    offset: u32;
+    count: u32;
+}
+
+public data MultiSubjectSet [copy] {
+    offset: u32;
+    count: u32;
+}
+
+public data StageBoundary [copy] {
+    from_stage: u8;
+    to_stage: u8;
+}
+
+public data FactSubjectIdentity [copy] {
+    kind: u8;
+    primary: u64;
+    secondary: u64;
+    offset: u32;
+    count: u32;
+}
+
+public data FactValidityScope [copy] {
+    kind: u8;
+    site: u64;
+}
+
+public data SupportingEvidenceKind [copy] {
+    kind: u8;
+    digest: [u8; 32];
+    id_u32: u32;
+    site_u64: u64;
+}
+
+public data FactTransformStep [copy] {
+    boundary: StageBoundary;
+    translation_basis: u8;
+    rule_identifier: u32;
+    prior_subject: FactSubjectIdentity;
+    prior_scope: FactValidityScope;
+    prior_evidence: SupportingEvidenceKind;
+}
+
+public data BoundaryDisposition [copy] {
+    kind: u8;
+    new_subject: FactSubjectIdentity;
+    proof_rule: u8;
+    reason: u8;
+    site: u64;
+    physical_carrier: u32;
+}
+
+public data TrackedSemanticFact [copy] {
+    fact_id: u32;
+    origin_stage: u8;
+    fact_family: u8;
+    subject: FactSubjectIdentity;
+    validity_scope: FactValidityScope;
+    evidence_kind: SupportingEvidenceKind;
+    transform_history: SliceSpan;
+    disposition: BoundaryDisposition;
+}
+
+public data FactConsumerUse [copy] {
+    fact_id: u32;
+    use_site: u64;
+    use_scope: FactValidityScope;
+    crossed_barrier_site: u64;
+    observed_subject: FactSubjectIdentity;
+    observed_evidence: SupportingEvidenceKind;
+}
+
+public data AccountingDenominators [copy] {
+    supported_cases: u64;
+    unsupported_cases: u64;
+    unresolved_cases: u64;
+    inapplicable_cases: u64;
+}
+
+public data AccountingTelemetry [copy] {
+    wall_ms: u64;
+    peak_rss_kib: u64;
+    artifact_bytes: u64;
+    proof_searches: u64;
+    proof_verifications: u64;
+}
+
+public data FactBoundaryAccountingReport [copy] {
+    compiler_implementation: u8;
+    boundary: StageBoundary;
+    machine_id: u64;
+    inventoried_families_mask: u16;
+    accounted_families_mask: u16;
+    inventoried_families_total: u64;
+    inventoried_families_accounted: u64;
+    facts_in: u64;
+    preserved: u64;
+    translated: u64;
+    legitimately_invalidated: u64;
+    discharged: u64;
+    retained_as_provenance: u64;
+    unexplained_loss: u64;
+    avoidable_rediscovery_count: u64;
+    invalidated_reused_count: u64;
+    silent_substitution_count: u64;
+    denominators: AccountingDenominators;
+    telemetry: AccountingTelemetry;
+}
+
+public data FactTransportValidationError [copy] {
+    kind: u8;
+    fact_id: u32;
+    auxiliary_u32: u32;
+    auxiliary_u64: u64;
+    secondary_u64: u64;
+    boundary: StageBoundary;
+}
+
+public data LedgerValidationResult [copy] {
+    report: FactBoundaryAccountingReport;
+    error_count: u64;
+    overflowed: bool;
+}
+
+public data ReportMergeResult [copy] {
+    ok: bool;
+    error_kind: u8;
+    report: FactBoundaryAccountingReport;
+}
+
+public data ReportRenderResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public data ReportParseResult [copy] {
+    ok: bool;
+    error_kind: u8;
+    report: FactBoundaryAccountingReport;
+}
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data CheckedSpanRange [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+}
+
+// -----------------------------------------------------------------------------
+// Constructors & Predicates
+// -----------------------------------------------------------------------------
+
+public machine empty_slice_span(
+) -> SliceSpan {
+    SliceSpan { offset: 0u32, count: 0u32 }
+}
+
+public machine slice_span_range_checked(
+    span: SliceSpan,
+    arena_length: u64
+) -> CheckedSpanRange {
+    let start: u64 = span.offset as u64;
+    let count: u64 = span.count as u64;
+    match start <= arena_length && count <= arena_length - start {
+        true -> CheckedSpanRange { ok: true, start: start, end: start + count },
+        _ -> CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+    }
+}
+
+public machine multi_subject_range_checked(
+    subject_set: MultiSubjectSet,
+    arena_length: u64
+) -> CheckedSpanRange {
+    slice_span_range_checked(SliceSpan { offset: subject_set.offset, count: subject_set.count }, arena_length)
+}
+
+public machine stage_is_target_independent(
+    stage: u8
+) -> bool {
+    stage == STAGE_SOURCE_CHECK_06 || stage == STAGE_PSI_OPTIMIZE || stage == STAGE_PSI_PUBLISH_07 || stage == STAGE_NATIVE_ADMIT_00
+}
+
+public machine stage_boundary_new(
+    from_stage: u8,
+    to_stage: u8
+) -> StageBoundary {
+    StageBoundary { from_stage: from_stage, to_stage: to_stage }
+}
+
+public machine stage_boundary_eq(
+    left: StageBoundary,
+    right: StageBoundary
+) -> bool {
+    left.from_stage == right.from_stage && left.to_stage == right.to_stage
+}
+
+public machine stage_boundary_violates_firewall_a(
+    boundary: StageBoundary
+) -> bool {
+    boundary.from_stage == STAGE_PSI_OPTIMIZE || boundary.to_stage == STAGE_PSI_OPTIMIZE
+}
+
+public machine stage_boundary_is_backward(
+    boundary: StageBoundary
+) -> bool {
+    boundary.to_stage < boundary.from_stage
+}
+
+public machine fact_family_bit_mask(
+    family: u8
+) -> u16 {
+    match family {
+        0u8 -> 1u16,
+        1u8 -> 2u16,
+        2u8 -> 4u16,
+        3u8 -> 8u16,
+        4u8 -> 16u16,
+        5u8 -> 32u16,
+        6u8 -> 64u16,
+        7u8 -> 128u16,
+        8u8 -> 256u16,
+        _ -> 0u16
+    }
+}
+
+public machine count_ones_u16(
+    mask: u16
+) -> u64 {
+    mutable total: u64 = 0u64;
+    mutable shifted: u16 = mask;
+    count_loop(shifted, 0u64, total)
+
+    machine count_loop(
+        remaining: u16,
+        bit_index: u64,
+        accum: u64
+    ) -> u64
+        requires bit_index <= 16u64 && accum <= bit_index
+        terminates by 16u64 - bit_index
+    {
+        transition bit_index < 16u64 {
+            true ->
+                match (remaining & 1u16) != 0u16 {
+                    true -> count_loop(remaining >> 1u16, bit_index + 1u64, accum + 1u64),
+                    _ -> count_loop(remaining >> 1u16, bit_index + 1u64, accum)
+                },
+            _ -> accum
+        }
+    }
+}
+
+public machine subject_ssa_value(
+    value_id: u64
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_SSA_VALUE,
+        primary: value_id,
+        secondary: 0u64,
+        offset: 0u32,
+        count: 0u32
+    }
+}
+
+public machine subject_exact_storage_version(
+    storage_target_id: u64,
+    storage_version: u64
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_EXACT_STORAGE_VERSION,
+        primary: storage_target_id,
+        secondary: storage_version,
+        offset: 0u32,
+        count: 0u32
+    }
+}
+
+public machine subject_operation_site(
+    block_id: u64,
+    operation_id: u64
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_OPERATION_SITE,
+        primary: block_id,
+        secondary: operation_id,
+        offset: 0u32,
+        count: 0u32
+    }
+}
+
+public machine subject_edge_site(
+    edge_id: u64
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_EDGE_SITE,
+        primary: edge_id,
+        secondary: 0u64,
+        offset: 0u32,
+        count: 0u32
+    }
+}
+
+public machine subject_terminator_site(
+    terminator_id: u64
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_TERMINATOR_SITE,
+        primary: terminator_id,
+        secondary: 0u64,
+        offset: 0u32,
+        count: 0u32
+    }
+}
+
+public machine subject_multi(
+    subject_set: MultiSubjectSet
+) -> FactSubjectIdentity {
+    FactSubjectIdentity {
+        kind: SUBJECT_MULTI_SUBJECT,
+        primary: 0u64,
+        secondary: 0u64,
+        offset: subject_set.offset,
+        count: subject_set.count
+    }
+}
+
+public machine subject_is_valid_coordinate(
+    subject: FactSubjectIdentity
+) -> bool {
+    match subject.kind {
+        0u8 -> subject.primary != UNASSIGNED_SITE_ID,
+        1u8 -> subject.primary != UNASSIGNED_SITE_ID && subject.secondary != UNASSIGNED_SITE_ID,
+        2u8 -> subject.primary != UNASSIGNED_SITE_ID && subject.secondary != UNASSIGNED_SITE_ID,
+        3u8 -> subject.primary != UNASSIGNED_SITE_ID,
+        4u8 -> subject.primary != UNASSIGNED_SITE_ID,
+        5u8 -> subject.count > 0u32 && subject.offset <= UNASSIGNED_CARRIER_ID - subject.count,
+        _ -> false
+    }
+}
+
+public machine subject_is_multi(
+    subject: FactSubjectIdentity
+) -> bool {
+    subject.kind == SUBJECT_MULTI_SUBJECT
+}
+
+public machine subject_eq(
+    left: FactSubjectIdentity,
+    right: FactSubjectIdentity
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind {
+                0u8 -> left.primary == right.primary,
+                1u8 -> left.primary == right.primary && left.secondary == right.secondary,
+                2u8 -> left.primary == right.primary && left.secondary == right.secondary,
+                3u8 -> left.primary == right.primary,
+                4u8 -> left.primary == right.primary,
+                5u8 -> left.offset == right.offset && left.count == right.count,
+                _ -> false
+            }
+    }
+}
+
+public machine scope_machine_entry(
+) -> FactValidityScope {
+    FactValidityScope { kind: SCOPE_MACHINE_ENTRY, site: 0u64 }
+}
+
+public machine scope_at(
+    kind: u8,
+    site: u64
+) -> FactValidityScope {
+    FactValidityScope { kind: kind, site: site }
+}
+
+public machine scope_is_valid_coordinate(
+    scope: FactValidityScope
+) -> bool {
+    match scope.kind {
+        0u8 -> true,
+        1u8 -> scope.site != UNASSIGNED_SITE_ID,
+        2u8 -> scope.site != UNASSIGNED_SITE_ID,
+        3u8 -> scope.site != UNASSIGNED_SITE_ID,
+        4u8 -> scope.site != UNASSIGNED_SITE_ID,
+        5u8 -> scope.site != UNASSIGNED_SITE_ID,
+        6u8 -> scope.site != UNASSIGNED_SITE_ID,
+        _ -> false
+    }
+}
+
+public machine scope_eq(
+    left: FactValidityScope,
+    right: FactValidityScope
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind == SCOPE_MACHINE_ENTRY {
+                true -> true,
+                _ -> left.site == right.site
+            }
+    }
+}
+
+public machine scope_widens_to(
+    prior: FactValidityScope,
+    target: FactValidityScope
+) -> bool {
+    match scope_eq(prior, target) {
+        true -> false,
+        false ->
+            match prior.kind {
+                0u8 -> false,
+                1u8 ->
+                    match target.kind {
+                        2u8 -> false,
+                        3u8 -> false,
+                        5u8 -> false,
+                        6u8 -> false,
+                        _ -> true
+                    },
+                4u8 ->
+                    match target.kind {
+                        2u8 -> false,
+                        3u8 -> false,
+                        5u8 -> false,
+                        6u8 -> false,
+                        _ -> true
+                    },
+                _ -> true
+            }
+    }
+}
+
+public machine zero_digest(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine evidence_sealed_obligation(
+    digest: [u8; 32]
+) -> SupportingEvidenceKind {
+    SupportingEvidenceKind {
+        kind: EVIDENCE_SEALED_OBLIGATION,
+        digest: digest,
+        id_u32: 0u32,
+        site_u64: 0u64
+    }
+}
+
+public machine evidence_contract_clause(
+    clause_id: u32
+) -> SupportingEvidenceKind {
+    SupportingEvidenceKind {
+        kind: EVIDENCE_CHECKED_CONTRACT_CLAUSE,
+        digest: zero_digest(),
+        id_u32: clause_id,
+        site_u64: 0u64
+    }
+}
+
+public machine evidence_branch_guard(
+    guard_site: u64
+) -> SupportingEvidenceKind {
+    SupportingEvidenceKind {
+        kind: EVIDENCE_CHECKED_BRANCH_GUARD,
+        digest: zero_digest(),
+        id_u32: 0u32,
+        site_u64: guard_site
+    }
+}
+
+public machine evidence_storage_version(
+    version_site: u64
+) -> SupportingEvidenceKind {
+    SupportingEvidenceKind {
+        kind: EVIDENCE_CHECKED_STORAGE_VERSION,
+        digest: zero_digest(),
+        id_u32: 0u32,
+        site_u64: version_site
+    }
+}
+
+public machine evidence_target_specific(
+    derivation_id: u32
+) -> SupportingEvidenceKind {
+    SupportingEvidenceKind {
+        kind: EVIDENCE_TARGET_SPECIFIC_DERIVATION,
+        digest: zero_digest(),
+        id_u32: derivation_id,
+        site_u64: 0u64
+    }
+}
+
+public machine evidence_is_target_independent(
+    evidence: SupportingEvidenceKind
+) -> bool {
+    evidence.kind != EVIDENCE_TARGET_SPECIFIC_DERIVATION
+}
+
+public machine evidence_is_target_specific(
+    evidence: SupportingEvidenceKind
+) -> bool {
+    evidence.kind == EVIDENCE_TARGET_SPECIFIC_DERIVATION
+}
+
+machine digest_is_non_zero(
+    digest: @[u8]
+) -> bool {
+    scan_loop(digest, 0u64)
+
+    machine scan_loop(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true ->
+                match bytes[byte_index] != 0u8 {
+                    true -> true,
+                    _ -> scan_loop(bytes, byte_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        true -> cmp_loop(left, right, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        lhs: @[u8],
+        rhs: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= lhs.length && lhs.length == rhs.length
+        terminates by lhs.length - byte_index
+    {
+        transition byte_index < lhs.length {
+            true ->
+                match lhs[byte_index] == rhs[byte_index] {
+                    true -> cmp_loop(lhs, rhs, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine evidence_has_valid_witness(
+    evidence: SupportingEvidenceKind
+) -> bool {
+    match evidence.kind {
+        0u8 -> digest_is_non_zero(@evidence.digest[..]),
+        1u8 -> evidence.id_u32 != UNASSIGNED_CARRIER_ID,
+        2u8 -> evidence.site_u64 != UNASSIGNED_SITE_ID,
+        3u8 -> evidence.site_u64 != UNASSIGNED_SITE_ID,
+        4u8 -> evidence.id_u32 != UNASSIGNED_CARRIER_ID,
+        _ -> false
+    }
+}
+
+public machine evidence_eq(
+    left: SupportingEvidenceKind,
+    right: SupportingEvidenceKind
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind {
+                0u8 -> bytes_equal(@left.digest[..], @right.digest[..]),
+                1u8 -> left.id_u32 == right.id_u32,
+                2u8 -> left.site_u64 == right.site_u64,
+                3u8 -> left.site_u64 == right.site_u64,
+                4u8 -> left.id_u32 == right.id_u32,
+                _ -> false
+            }
+    }
+}
+
+public machine disposition_preserved(
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_PRESERVED,
+        new_subject: subject_ssa_value(0u64),
+        proof_rule: 0u8,
+        reason: 0u8,
+        site: 0u64,
+        physical_carrier: 0u32
+    }
+}
+
+public machine disposition_translated(
+    new_subject: FactSubjectIdentity,
+    proof_rule: u8
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_TRANSLATED,
+        new_subject: new_subject,
+        proof_rule: proof_rule,
+        reason: 0u8,
+        site: 0u64,
+        physical_carrier: 0u32
+    }
+}
+
+public machine disposition_legitimately_invalidated(
+    reason: u8,
+    barrier_site: u64
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_LEGITIMATELY_INVALIDATED,
+        new_subject: subject_ssa_value(0u64),
+        proof_rule: 0u8,
+        reason: reason,
+        site: barrier_site,
+        physical_carrier: 0u32
+    }
+}
+
+public machine disposition_discharged(
+    reason: u8,
+    witness_site: u64
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_DISCHARGED,
+        new_subject: subject_ssa_value(0u64),
+        proof_rule: 0u8,
+        reason: reason,
+        site: witness_site,
+        physical_carrier: 0u32
+    }
+}
+
+public machine disposition_retained_as_provenance(
+    physical_carrier: u32
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_RETAINED_AS_PROVENANCE,
+        new_subject: subject_ssa_value(0u64),
+        proof_rule: 0u8,
+        reason: 0u8,
+        site: 0u64,
+        physical_carrier: physical_carrier
+    }
+}
+
+public machine disposition_unexplained_loss(
+) -> BoundaryDisposition {
+    BoundaryDisposition {
+        kind: DISPOSITION_UNEXPLAINED_LOSS,
+        new_subject: subject_ssa_value(0u64),
+        proof_rule: 0u8,
+        reason: 0u8,
+        site: 0u64,
+        physical_carrier: 0u32
+    }
+}
+
+public machine empty_denominators(
+) -> AccountingDenominators {
+    AccountingDenominators {
+        supported_cases: 0u64,
+        unsupported_cases: 0u64,
+        unresolved_cases: 0u64,
+        inapplicable_cases: 0u64
+    }
+}
+
+public machine empty_telemetry(
+) -> AccountingTelemetry {
+    AccountingTelemetry {
+        wall_ms: 0u64,
+        peak_rss_kib: 0u64,
+        artifact_bytes: 0u64,
+        proof_searches: 0u64,
+        proof_verifications: 0u64
+    }
+}
+
+public machine empty_report(
+) -> FactBoundaryAccountingReport {
+    FactBoundaryAccountingReport {
+        compiler_implementation: COMPILER_OMEGA,
+        boundary: stage_boundary_new(STAGE_SOURCE_CHECK_06, STAGE_SOURCE_CHECK_06),
+        machine_id: 0u64,
+        inventoried_families_mask: 0u16,
+        accounted_families_mask: 0u16,
+        inventoried_families_total: 0u64,
+        inventoried_families_accounted: 0u64,
+        facts_in: 0u64,
+        preserved: 0u64,
+        translated: 0u64,
+        legitimately_invalidated: 0u64,
+        discharged: 0u64,
+        retained_as_provenance: 0u64,
+        unexplained_loss: 0u64,
+        avoidable_rediscovery_count: 0u64,
+        invalidated_reused_count: 0u64,
+        silent_substitution_count: 0u64,
+        denominators: empty_denominators(),
+        telemetry: empty_telemetry()
+    }
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= UNASSIGNED_SITE_ID - right {
+        true -> left + right,
+        _ -> UNASSIGNED_SITE_ID
+    }
+}
+
+machine checked_add_u64(
+    left: u64,
+    right: u64
+) -> CheckedU64 {
+    match left <= UNASSIGNED_SITE_ID - right {
+        true -> CheckedU64 { ok: true, value: left + right },
+        _ -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine saturating_sub_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left - right,
+        _ -> 0u64
+    }
+}
+
+machine saturating_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        _ -> 4294967295u32
+    }
+}
+
+public machine accounting_denominators_total_cases(
+    denominators: AccountingDenominators
+) -> u64 {
+    let sum_ab: u64 = saturating_add_u64(denominators.supported_cases, denominators.unsupported_cases);
+    let sum_abc: u64 = saturating_add_u64(sum_ab, denominators.unresolved_cases);
+    saturating_add_u64(sum_abc, denominators.inapplicable_cases)
+}
+
+public machine report_checked_disposition_sum(
+    report: FactBoundaryAccountingReport
+) -> CheckedU64 {
+    let s1: CheckedU64 = checked_add_u64(report.preserved, report.translated);
+    match s1.ok {
+        false -> CheckedU64 { ok: false, value: 0u64 },
+        true -> {
+            let s2: CheckedU64 = checked_add_u64(s1.value, report.legitimately_invalidated);
+            match s2.ok {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                true -> {
+                    let s3: CheckedU64 = checked_add_u64(s2.value, report.discharged);
+                    match s3.ok {
+                        false -> CheckedU64 { ok: false, value: 0u64 },
+                        true -> {
+                            let s4: CheckedU64 = checked_add_u64(s3.value, report.retained_as_provenance);
+                            match s4.ok {
+                                false -> CheckedU64 { ok: false, value: 0u64 },
+                                true -> checked_add_u64(s4.value, report.unexplained_loss)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine report_is_accounting_clean(
+    report: FactBoundaryAccountingReport
+) -> bool {
+    let sum: CheckedU64 = report_checked_disposition_sum(report);
+    report.unexplained_loss == 0u64 && report.invalidated_reused_count == 0u64 && report.silent_substitution_count == 0u64 && sum.ok && report.facts_in == sum.value
+}
+
+public machine has_consistent_family_accounting(
+    inventoried_families_mask: u16,
+    accounted_families_mask: u16,
+    inventoried_families_total: u64,
+    inventoried_families_accounted: u64,
+    facts_in: u64,
+    unexplained_loss: u64
+) -> bool {
+    let inv_mask_ok: bool = (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
+    let acc_mask_ok: bool = (accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
+    let subset_ok: bool = (accounted_families_mask & (~inventoried_families_mask)) == 0u16;
+    let inv_count_ok: bool = inventoried_families_total == count_ones_u16(inventoried_families_mask);
+    let acc_count_ok: bool = inventoried_families_accounted == count_ones_u16(accounted_families_mask);
+    let cap_ok: bool = inventoried_families_accounted <= saturating_sub_u64(facts_in, unexplained_loss);
+    let unexplained_ok: bool = !(unexplained_loss > 0u64 && accounted_families_mask == FACT_FAMILY_ALL_MASK);
+    inv_mask_ok && acc_mask_ok && subset_ok && inv_count_ok && acc_count_ok && cap_ok && unexplained_ok
+}
+
+public machine report_merge_same_boundary(
+    left: FactBoundaryAccountingReport,
+    right: FactBoundaryAccountingReport
+) -> ReportMergeResult {
+    match left.compiler_implementation != right.compiler_implementation || !stage_boundary_eq(left.boundary, right.boundary) {
+        true -> ReportMergeResult {
+                ok: false,
+                error_kind: PARSE_ERR_BOUNDARY_MISMATCH,
+                report: left
+            },
+        _ ->
+            match stage_boundary_violates_firewall_a(left.boundary) || stage_boundary_is_backward(left.boundary) {
+                true -> ReportMergeResult {
+                        ok: false,
+                        error_kind: PARSE_ERR_INVALID_STAGE_BOUNDARY,
+                        report: left
+                    },
+                _ -> merge_checked_pair(left, right)
+            }
+    }
+
+    machine merge_checked_pair(
+        lhs: FactBoundaryAccountingReport,
+        rhs: FactBoundaryAccountingReport
+    ) -> ReportMergeResult {
+        let lhs_sum: CheckedU64 = report_checked_disposition_sum(lhs);
+        let rhs_sum: CheckedU64 = report_checked_disposition_sum(rhs);
+        match !lhs_sum.ok || lhs.facts_in != lhs_sum.value || !rhs_sum.ok || rhs.facts_in != rhs_sum.value {
+            true -> ReportMergeResult {
+                    ok: false,
+                    error_kind: PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH,
+                    report: lhs
+                },
+            _ -> {
+                let lhs_fam_ok: bool = has_consistent_family_accounting(
+                    lhs.inventoried_families_mask,
+                    lhs.accounted_families_mask,
+                    lhs.inventoried_families_total,
+                    lhs.inventoried_families_accounted,
+                    lhs.facts_in,
+                    lhs.unexplained_loss
+                );
+                let rhs_fam_ok: bool = has_consistent_family_accounting(
+                    rhs.inventoried_families_mask,
+                    rhs.accounted_families_mask,
+                    rhs.inventoried_families_total,
+                    rhs.inventoried_families_accounted,
+                    rhs.facts_in,
+                    rhs.unexplained_loss
+                );
+                match !lhs_fam_ok || !rhs_fam_ok {
+                    true -> ReportMergeResult {
+                            ok: false,
+                            error_kind: PARSE_ERR_INCONSISTENT_FAMILY_MASK,
+                            report: lhs
+                        },
+                    _ -> merge_counters(lhs, rhs)
+                }
+            }
+        }
+    }
+
+    machine merge_counters(
+        lhs: FactBoundaryAccountingReport,
+        rhs: FactBoundaryAccountingReport
+    ) -> ReportMergeResult {
+        let m_facts_in: CheckedU64 = checked_add_u64(lhs.facts_in, rhs.facts_in);
+        let m_preserved: CheckedU64 = checked_add_u64(lhs.preserved, rhs.preserved);
+        let m_translated: CheckedU64 = checked_add_u64(lhs.translated, rhs.translated);
+        let m_invalidated: CheckedU64 = checked_add_u64(lhs.legitimately_invalidated, rhs.legitimately_invalidated);
+        let m_discharged: CheckedU64 = checked_add_u64(lhs.discharged, rhs.discharged);
+        let m_retained: CheckedU64 = checked_add_u64(lhs.retained_as_provenance, rhs.retained_as_provenance);
+        let m_unexplained: CheckedU64 = checked_add_u64(lhs.unexplained_loss, rhs.unexplained_loss);
+        let m_rediscovery: CheckedU64 = checked_add_u64(lhs.avoidable_rediscovery_count, rhs.avoidable_rediscovery_count);
+        let m_reused: CheckedU64 = checked_add_u64(lhs.invalidated_reused_count, rhs.invalidated_reused_count);
+        let m_silent: CheckedU64 = checked_add_u64(lhs.silent_substitution_count, rhs.silent_substitution_count);
+        let m_supported: CheckedU64 = checked_add_u64(lhs.denominators.supported_cases, rhs.denominators.supported_cases);
+        let m_unsupported: CheckedU64 = checked_add_u64(lhs.denominators.unsupported_cases, rhs.denominators.unsupported_cases);
+        let m_unresolved: CheckedU64 = checked_add_u64(lhs.denominators.unresolved_cases, rhs.denominators.unresolved_cases);
+        let m_inapplicable: CheckedU64 = checked_add_u64(lhs.denominators.inapplicable_cases, rhs.denominators.inapplicable_cases);
+        let all_ok: bool = m_facts_in.ok && m_preserved.ok && m_translated.ok && m_invalidated.ok && m_discharged.ok && m_retained.ok && m_unexplained.ok
+            && m_rediscovery.ok && m_reused.ok && m_silent.ok && m_supported.ok && m_unsupported.ok && m_unresolved.ok && m_inapplicable.ok;
+        match all_ok {
+            false -> ReportMergeResult {
+                    ok: false,
+                    error_kind: PARSE_ERR_COUNTER_OVERFLOW,
+                    report: lhs
+                },
+            true -> {
+                let unaccounted_lhs: u16 = lhs.inventoried_families_mask & (~lhs.accounted_families_mask);
+                let unaccounted_rhs: u16 = rhs.inventoried_families_mask & (~rhs.accounted_families_mask);
+                let merged_inv_mask: u16 = lhs.inventoried_families_mask | rhs.inventoried_families_mask;
+                let merged_acc_mask: u16 = (lhs.accounted_families_mask | rhs.accounted_families_mask) & (~(unaccounted_lhs | unaccounted_rhs));
+                let merged_inv_total: u64 = count_ones_u16(merged_inv_mask);
+                let merged_acc_total: u64 = count_ones_u16(merged_acc_mask);
+                match !has_consistent_family_accounting(
+                        merged_inv_mask,
+                        merged_acc_mask,
+                        merged_inv_total,
+                        merged_acc_total,
+                        m_facts_in.value,
+                        m_unexplained.value
+                    ) {
+                    true -> ReportMergeResult {
+                            ok: false,
+                            error_kind: PARSE_ERR_INCONSISTENT_FAMILY_MASK,
+                            report: lhs
+                        },
+                    _ -> {
+                        let merged_peak: u64 = match lhs.telemetry.peak_rss_kib >= rhs.telemetry.peak_rss_kib {
+                            true -> lhs.telemetry.peak_rss_kib,
+                            _ -> rhs.telemetry.peak_rss_kib
+                        };
+                        ReportMergeResult {
+                            ok: true,
+                            error_kind: PARSE_OK,
+                            report: FactBoundaryAccountingReport {
+                                compiler_implementation: lhs.compiler_implementation,
+                                boundary: lhs.boundary,
+                                machine_id: lhs.machine_id,
+                                inventoried_families_mask: merged_inv_mask,
+                                accounted_families_mask: merged_acc_mask,
+                                inventoried_families_total: merged_inv_total,
+                                inventoried_families_accounted: merged_acc_total,
+                                facts_in: m_facts_in.value,
+                                preserved: m_preserved.value,
+                                translated: m_translated.value,
+                                legitimately_invalidated: m_invalidated.value,
+                                discharged: m_discharged.value,
+                                retained_as_provenance: m_retained.value,
+                                unexplained_loss: m_unexplained.value,
+                                avoidable_rediscovery_count: m_rediscovery.value,
+                                invalidated_reused_count: m_reused.value,
+                                silent_substitution_count: m_silent.value,
+                                denominators: AccountingDenominators {
+                                    supported_cases: m_supported.value,
+                                    unsupported_cases: m_unsupported.value,
+                                    unresolved_cases: m_unresolved.value,
+                                    inapplicable_cases: m_inapplicable.value
+                                },
+                                telemetry: AccountingTelemetry {
+                                    wall_ms: saturating_add_u64(lhs.telemetry.wall_ms, rhs.telemetry.wall_ms),
+                                    peak_rss_kib: merged_peak,
+                                    artifact_bytes: saturating_add_u64(lhs.telemetry.artifact_bytes, rhs.telemetry.artifact_bytes),
+                                    proof_searches: saturating_add_u64(lhs.telemetry.proof_searches, rhs.telemetry.proof_searches),
+                                    proof_verifications: saturating_add_u64(lhs.telemetry.proof_verifications, rhs.telemetry.proof_verifications)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Canonical Name Parsing & Rendering
+// -----------------------------------------------------------------------------
+
+public machine compiler_from_canonical_name(
+    name: @[u8]
+) -> u8 {
+    match bytes_equal(name, "rust") {
+        true -> COMPILER_RUST,
+        _ ->
+            match bytes_equal(name, "omega") {
+                true -> COMPILER_OMEGA,
+                _ -> COMPILER_NONE
+            }
+    }
+}
+
+public machine stage_from_canonical_name(
+    name: @[u8]
+) -> u8 {
+    match bytes_equal(name, "source_check_06") {
+        true -> STAGE_SOURCE_CHECK_06,
+        _ ->
+            match bytes_equal(name, "psi_optimize") {
+                true -> STAGE_PSI_OPTIMIZE,
+                _ ->
+                    match bytes_equal(name, "psi_publish_07") {
+                        true -> STAGE_PSI_PUBLISH_07,
+                        _ ->
+                            match bytes_equal(name, "native_admit_00") {
+                                true -> STAGE_NATIVE_ADMIT_00,
+                                _ ->
+                                    match bytes_equal(name, "native_target_lower_04") {
+                                        true -> STAGE_NATIVE_TARGET_LOWER_04,
+                                        _ ->
+                                            match bytes_equal(name, "native_select_05") {
+                                                true -> STAGE_NATIVE_SELECT_05,
+                                                _ ->
+                                                    match bytes_equal(name, "native_optimize_06") {
+                                                        true -> STAGE_NATIVE_OPTIMIZE_06,
+                                                        _ ->
+                                                            match bytes_equal(name, "native_allocate_07") {
+                                                                true -> STAGE_NATIVE_ALLOCATE_07,
+                                                                _ ->
+                                                                    match bytes_equal(name, "native_emit_11") {
+                                                                        true -> STAGE_NATIVE_EMIT_11,
+                                                                        _ -> STAGE_NONE
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine family_from_canonical_name(
+    name: @[u8]
+) -> u8 {
+    match bytes_equal(name, "arithmetic_range") {
+        true -> FAMILY_ARITHMETIC_RANGE,
+        _ ->
+            match bytes_equal(name, "relational_order_equality") {
+                true -> FAMILY_RELATIONAL_ORDER_EQUALITY,
+                _ ->
+                    match bytes_equal(name, "ownership_cleanup") {
+                        true -> FAMILY_OWNERSHIP_CLEANUP,
+                        _ ->
+                            match bytes_equal(name, "borrow_loan_disjointness") {
+                                true -> FAMILY_BORROW_LOAN_DISJOINTNESS,
+                                _ ->
+                                    match bytes_equal(name, "field_path_storage_version") {
+                                        true -> FAMILY_FIELD_PATH_STORAGE_VERSION,
+                                        _ ->
+                                            match bytes_equal(name, "data_domain_invariant_window") {
+                                                true -> FAMILY_DATA_DOMAIN_INVARIANT_WINDOW,
+                                                _ ->
+                                                    match bytes_equal(name, "control_flow_reachability_ranking") {
+                                                        true -> FAMILY_CONTROL_FLOW_REACHABILITY_RANKING,
+                                                        _ ->
+                                                            match bytes_equal(name, "synchronization_effect") {
+                                                                true -> FAMILY_SYNCHRONIZATION_EFFECT,
+                                                                _ ->
+                                                                    match bytes_equal(name, "operation_safety_obligation") {
+                                                                        true -> FAMILY_OPERATION_SAFETY_OBLIGATION,
+                                                                        _ -> FAMILY_NONE
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine append_bytes(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool,
+    src: @[u8]
+) {
+    match $ok_flag && $cursor <= out_buf.length && src.length <= out_buf.length - $cursor {
+        true -> copy_loop(out_buf, cursor, src, 0u64),
+        _ -> {
+            $ok_flag = false;
+        }
+    }
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        pos: @mutable u64,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length && $pos < dst.length {
+            true -> {
+                dst[$pos] = bytes[byte_index];
+                $pos = $pos + 1u64;
+                copy_loop(dst, pos, bytes, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine append_u64_decimal(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool,
+    value: u64
+) {
+    mutable digits: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    match value == 0u64 {
+        true -> append_bytes(out_buf, cursor, ok_flag, "0"),
+        _ -> {
+            let digit_count: u64 = extract_digits(@mutable digits[..], 0u64, value, 20u64);
+            match digit_count <= digits.length {
+                true -> emit_reversed(out_buf, cursor, ok_flag, @digits[..], digit_count),
+                _ -> {}
+            }
+        }
+    }
+
+    machine extract_digits(
+        digits_buf: @mutable [u8],
+        count: u64,
+        remaining: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires count <= digits_buf.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && remaining > 0u64 && count < digits_buf.length {
+            true -> {
+                let digit: u8 = ((remaining % 10u64) as u8) + 48u8;
+                digits_buf[count] = digit;
+                extract_digits(digits_buf, count + 1u64, remaining / 10u64, steps_remaining - 1u64)
+            },
+            _ -> count
+        }
+    }
+
+    machine emit_reversed(
+        dst: @mutable [u8],
+        pos: @mutable u64,
+        ok: @mutable bool,
+        digits_buf: @[u8],
+        remaining: u64
+    )
+        requires remaining <= digits_buf.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let single: [u8; 1] = [digits_buf[remaining - 1u64]];
+                append_bytes(dst, pos, ok, @single[..]);
+                emit_reversed(dst, pos, ok, digits_buf, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine append_compiler_name(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool,
+    compiler: u8
+) {
+    match compiler {
+        0u8 -> append_bytes(out_buf, cursor, ok_flag, "rust"),
+        1u8 -> append_bytes(out_buf, cursor, ok_flag, "omega"),
+        _ -> {
+            $ok_flag = false;
+        }
+    }
+}
+
+machine append_stage_name(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool,
+    stage: u8
+) {
+    match stage {
+        0u8 -> append_bytes(out_buf, cursor, ok_flag, "source_check_06"),
+        1u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_optimize"),
+        2u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_publish_07"),
+        3u8 -> append_bytes(out_buf, cursor, ok_flag, "native_admit_00"),
+        4u8 -> append_bytes(out_buf, cursor, ok_flag, "native_target_lower_04"),
+        5u8 -> append_bytes(out_buf, cursor, ok_flag, "native_select_05"),
+        6u8 -> append_bytes(out_buf, cursor, ok_flag, "native_optimize_06"),
+        7u8 -> append_bytes(out_buf, cursor, ok_flag, "native_allocate_07"),
+        8u8 -> append_bytes(out_buf, cursor, ok_flag, "native_emit_11"),
+        _ -> {
+            $ok_flag = false;
+        }
+    }
+}
+
+machine append_kv_u64(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool,
+    prefix: @[u8],
+    value: u64
+) {
+    append_bytes(out_buf, cursor, ok_flag, prefix);
+    append_u64_decimal(out_buf, cursor, ok_flag, value);
+}
+
+public machine render_canonical_report_line(
+    report: FactBoundaryAccountingReport,
+    out_buf: @mutable [u8]
+) -> ReportRenderResult {
+    mutable cursor: u64 = 0u64;
+    mutable ok_flag: bool = true;
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, "fact_accounting_v1 compiler=");
+    append_compiler_name(out_buf, @mutable cursor, @mutable ok_flag, report.compiler_implementation);
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " from_stage=");
+    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.from_stage);
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " to_stage=");
+    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.to_stage);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " machine_id=", report.machine_id);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_mask=", report.inventoried_families_mask as u64);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " accounted_families_mask=", report.accounted_families_mask as u64);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_total=", report.inventoried_families_total);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_accounted=", report.inventoried_families_accounted);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " facts_in=", report.facts_in);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " preserved=", report.preserved);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " translated=", report.translated);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " legitimately_invalidated=", report.legitimately_invalidated);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " discharged=", report.discharged);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " retained_as_provenance=", report.retained_as_provenance);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unexplained_loss=", report.unexplained_loss);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " avoidable_rediscovery_count=", report.avoidable_rediscovery_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " invalidated_reused_count=", report.invalidated_reused_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " silent_substitution_count=", report.silent_substitution_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " supported_cases=", report.denominators.supported_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unsupported_cases=", report.denominators.unsupported_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unresolved_cases=", report.denominators.unresolved_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inapplicable_cases=", report.denominators.inapplicable_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " wall_ms=", report.telemetry.wall_ms);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " peak_rss_kib=", report.telemetry.peak_rss_kib);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " artifact_bytes=", report.telemetry.artifact_bytes);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_searches=", report.telemetry.proof_searches);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_verifications=", report.telemetry.proof_verifications);
+    ReportRenderResult { ok: ok_flag, written: cursor }
+}
+
+// -----------------------------------------------------------------------------
+// Canonical Report Line Parser
+// -----------------------------------------------------------------------------
+
+machine is_ascii_whitespace_not_space(
+    byte_value: u8
+) -> bool {
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 12u8 || byte_value == 13u8
+}
+
+machine line_has_bad_whitespace(
+    line: @[u8]
+) -> bool {
+    match line.length == 0u64 {
+        true -> false,
+        _ ->
+            match line[0u64] == 32u8 || line[line.length - 1u64] == 32u8 {
+                true -> true,
+                _ -> scan_ws(line, 0u64, false)
+            }
+    }
+
+    machine scan_ws(
+        bytes: @[u8],
+        byte_index: u64,
+        prev_space: bool
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true -> {
+                let current_byte: u8 = bytes[byte_index];
+                match is_ascii_whitespace_not_space(current_byte) || (prev_space && current_byte == 32u8) {
+                    true -> true,
+                    _ -> scan_ws(bytes, byte_index + 1u64, current_byte == 32u8)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+data TokenBounds [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine tokenize_spaces_28(
+    line: @[u8],
+    out_tokens: @mutable [TokenBounds]
+) -> u64
+    requires out_tokens.length >= 28u64
+{
+    mutable token_count: u64 = 0u64;
+    scan_tokens(line, out_tokens, 0u64, 0u64, @mutable token_count);
+    token_count
+
+    machine scan_tokens(
+        bytes: @[u8],
+        tokens: @mutable [TokenBounds],
+        token_start: u64,
+        byte_index: u64,
+        count: @mutable u64
+    )
+        requires token_start <= byte_index && byte_index <= bytes.length && tokens.length >= 28u64
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true ->
+                match bytes[byte_index] == 32u8 {
+                    true -> {
+                        match $count < 28u64 {
+                            true -> {
+                                tokens[$count] = TokenBounds { start: token_start, end: byte_index };
+                            },
+                            _ -> {}
+                        };
+                        $count = saturating_add_u64($count, 1u64);
+                        scan_tokens(bytes, tokens, byte_index + 1u64, byte_index + 1u64, count)
+                    },
+                    _ -> scan_tokens(bytes, tokens, token_start, byte_index + 1u64, count)
+                },
+            _ -> {
+                match $count < 28u64 {
+                    true -> {
+                        tokens[$count] = TokenBounds { start: token_start, end: bytes.length };
+                    },
+                    _ -> {}
+                };
+                $count = saturating_add_u64($count, 1u64);
+            }
+        }
+    }
+}
+
+data KeyValueSplit [copy] {
+    error_kind: u8;
+    value_start: u64;
+    value_end: u64;
+}
+
+machine find_equals(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= bytes.length
+{
+    scan_eq(bytes, start, end)
+
+    machine scan_eq(
+        data_bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> u64
+        requires byte_index <= limit && limit <= data_bytes.length
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true ->
+                match data_bytes[byte_index] == 61u8 {
+                    true -> byte_index,
+                    _ -> scan_eq(data_bytes, byte_index + 1u64, limit)
+                },
+            _ -> limit
+        }
+    }
+}
+
+machine parse_key_value_bounds(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8]
+) -> KeyValueSplit {
+    match token.start <= token.end && token.end <= line.length {
+        false -> KeyValueSplit {
+                error_kind: PARSE_ERR_MALFORMED_FIELD,
+                value_start: 0u64,
+                value_end: 0u64
+            },
+        true -> {
+            let eq_pos: u64 = find_equals(line, token.start, token.end);
+            match eq_pos >= token.start && eq_pos < token.end {
+                false -> KeyValueSplit {
+                        error_kind: PARSE_ERR_MALFORMED_FIELD,
+                        value_start: 0u64,
+                        value_end: 0u64
+                    },
+                true ->
+                    match bytes_equal(line[token.start..eq_pos], expected_key) {
+                        false -> KeyValueSplit {
+                                error_kind: PARSE_ERR_UNEXPECTED_FIELD_KEY,
+                                value_start: 0u64,
+                                value_end: 0u64
+                            },
+                        true -> KeyValueSplit {
+                                error_kind: PARSE_OK,
+                                value_start: eq_pos + 1u64,
+                                value_end: token.end
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_strict_u64(
+    bytes: @[u8]
+) -> CheckedU64 {
+    match bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        _ -> digit_loop(bytes, 0u64, 0u64)
+    }
+
+    machine digit_loop(
+        digits: @[u8],
+        byte_index: u64,
+        accum: u64
+    ) -> CheckedU64
+        requires byte_index <= digits.length
+        terminates by digits.length - byte_index
+    {
+        transition byte_index < digits.length {
+            true -> {
+                let ch: u8 = digits[byte_index];
+                match ch >= 48u8 && ch <= 57u8 {
+                    false -> CheckedU64 { ok: false, value: 0u64 },
+                    true -> {
+                        let digit: u64 = (ch - 48u8) as u64;
+                        match accum < 1844674407370955161u64 || (accum == 1844674407370955161u64 && digit <= 5u64) {
+                            false -> CheckedU64 { ok: false, value: 0u64 },
+                            true -> digit_loop(digits, byte_index + 1u64, accum * 10u64 + digit)
+                        }
+                    }
+                }
+            },
+            _ -> CheckedU64 { ok: true, value: accum }
+        }
+    }
+}
+
+machine parse_u64_field(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8],
+    out_val: @mutable u64,
+    err_out: @mutable u8
+) {
+    match $err_out != PARSE_OK {
+        true -> {},
+        _ -> {
+            let kv: KeyValueSplit = parse_key_value_bounds(line, token, expected_key);
+            match kv.error_kind != PARSE_OK {
+                true -> {
+                    $err_out = kv.error_kind;
+                },
+                _ ->
+                    match kv.value_start <= kv.value_end && kv.value_end <= line.length {
+                        true -> {
+                            let parsed: CheckedU64 = parse_strict_u64(line[kv.value_start..kv.value_end]);
+                            match parsed.ok {
+                                true -> {
+                                    $out_val = parsed.value;
+                                },
+                                _ -> {
+                                    $err_out = PARSE_ERR_INVALID_INTEGER_VALUE;
+                                }
+                            }
+                        },
+                        _ -> {
+                            $err_out = PARSE_ERR_MALFORMED_FIELD;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_u16_field(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8],
+    out_val: @mutable u16,
+    err_out: @mutable u8
+) {
+    mutable wide: u64 = 0u64;
+    parse_u64_field(line, token, expected_key, @mutable wide, err_out);
+    match $err_out == PARSE_OK {
+        true ->
+            match wide <= 65535u64 {
+                true -> {
+                    $out_val = wide as u16;
+                },
+                _ -> {
+                    $err_out = PARSE_ERR_INVALID_INTEGER_VALUE;
+                }
+            },
+        _ -> {}
+    }
+}
+
+public machine parse_canonical_report_line(
+    line: @[u8]
+) -> ReportParseResult {
+    let blank_report: FactBoundaryAccountingReport = empty_report();
+    match line.length == 0u64 {
+        true -> ReportParseResult {
+                ok: false,
+                error_kind: PARSE_ERR_INVALID_PREFIX,
+                report: blank_report
+            },
+        _ ->
+            match line_has_bad_whitespace(line) {
+                true -> ReportParseResult {
+                        ok: false,
+                        error_kind: PARSE_ERR_MALFORMED_FIELD,
+                        report: blank_report
+                    },
+                _ -> parse_tokenized(line, blank_report)
+            }
+    }
+
+    machine parse_tokenized(
+        bytes: @[u8],
+        blank: FactBoundaryAccountingReport
+    ) -> ReportParseResult {
+        let zero_tok: TokenBounds = TokenBounds { start: 0u64, end: 0u64 };
+        mutable tokens: [TokenBounds; 28] = [
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok
+        ];
+        let token_count: u64 = tokenize_spaces_28(bytes, @mutable tokens[..]);
+        let prefix_tok: TokenBounds = tokens[0u64];
+        match prefix_tok.start <= prefix_tok.end && prefix_tok.end <= bytes.length {
+            false -> ReportParseResult {
+                    ok: false,
+                    error_kind: PARSE_ERR_INVALID_PREFIX,
+                    report: blank
+                },
+            true ->
+                match !bytes_equal(bytes[prefix_tok.start..prefix_tok.end], "fact_accounting_v1") {
+                    true -> ReportParseResult {
+                            ok: false,
+                            error_kind: PARSE_ERR_INVALID_PREFIX,
+                            report: blank
+                        },
+                    _ ->
+                        match token_count != 28u64 {
+                            true -> ReportParseResult {
+                                    ok: false,
+                                    error_kind: PARSE_ERR_UNEXPECTED_TOKEN_COUNT,
+                                    report: blank
+                                },
+                            _ -> parse_fields(bytes, @tokens[..], blank)
+                        }
+                }
+        }
+    }
+
+    machine parse_fields(
+        bytes: @[u8],
+        tokens: @[TokenBounds],
+        blank: FactBoundaryAccountingReport
+    ) -> ReportParseResult
+        requires tokens.length == 28u64
+    {
+        mutable report: FactBoundaryAccountingReport = blank;
+        mutable err_kind: u8 = PARSE_OK;
+        // Validate token bounds safely before slicing.
+        match !all_token_bounds_valid(tokens, bytes.length) {
+            true -> ReportParseResult {
+                    ok: false,
+                    error_kind: PARSE_ERR_MALFORMED_FIELD,
+                    report: blank
+                },
+            _ -> {
+                let comp_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[1u64], "compiler");
+                match comp_kv.error_kind != PARSE_OK {
+                    true -> {
+                        err_kind = comp_kv.error_kind;
+                    },
+                    _ ->
+                        match comp_kv.value_start <= comp_kv.value_end && comp_kv.value_end <= bytes.length {
+                            true -> {
+                                let comp: u8 = compiler_from_canonical_name(bytes[comp_kv.value_start..comp_kv.value_end]);
+                                match comp == COMPILER_NONE {
+                                    true -> {
+                                        err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
+                                    },
+                                    _ -> {
+                                        report.compiler_implementation = comp;
+                                    }
+                                }
+                            },
+                            _ -> {
+                                err_kind = PARSE_ERR_MALFORMED_FIELD;
+                            }
+                        }
+                };
+                match err_kind == PARSE_OK {
+                    true -> {
+                        let from_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[2u64], "from_stage");
+                        match from_kv.error_kind != PARSE_OK {
+                            true -> {
+                                err_kind = from_kv.error_kind;
+                            },
+                            _ ->
+                                match from_kv.value_start <= from_kv.value_end && from_kv.value_end <= bytes.length {
+                                    true -> {
+                                        let from_stage: u8 = stage_from_canonical_name(bytes[from_kv.value_start..from_kv.value_end]);
+                                        match from_stage == STAGE_NONE {
+                                            true -> {
+                                                err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
+                                            },
+                                            _ -> {
+                                                report.boundary.from_stage = from_stage;
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        err_kind = PARSE_ERR_MALFORMED_FIELD;
+                                    }
+                                }
+                        }
+                    },
+                    _ -> {}
+                };
+                match err_kind == PARSE_OK {
+                    true -> {
+                        let to_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[3u64], "to_stage");
+                        match to_kv.error_kind != PARSE_OK {
+                            true -> {
+                                err_kind = to_kv.error_kind;
+                            },
+                            _ ->
+                                match to_kv.value_start <= to_kv.value_end && to_kv.value_end <= bytes.length {
+                                    true -> {
+                                        let to_stage: u8 = stage_from_canonical_name(bytes[to_kv.value_start..to_kv.value_end]);
+                                        match to_stage == STAGE_NONE {
+                                            true -> {
+                                                err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
+                                            },
+                                            _ -> {
+                                                report.boundary.to_stage = to_stage;
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        err_kind = PARSE_ERR_MALFORMED_FIELD;
+                                    }
+                                }
+                        }
+                    },
+                    _ -> {}
+                };
+                match err_kind == PARSE_OK && (stage_boundary_violates_firewall_a(report.boundary) || stage_boundary_is_backward(report.boundary)) {
+                    true -> {
+                        err_kind = PARSE_ERR_INVALID_STAGE_BOUNDARY;
+                    },
+                    _ -> {}
+                };
+                parse_u64_field(bytes, tokens[4u64], "machine_id", @mutable report.machine_id, @mutable err_kind);
+                parse_u16_field(bytes, tokens[5u64], "inventoried_families_mask", @mutable report.inventoried_families_mask, @mutable err_kind);
+                parse_u16_field(bytes, tokens[6u64], "accounted_families_mask", @mutable report.accounted_families_mask, @mutable err_kind);
+                parse_u64_field(bytes, tokens[7u64], "inventoried_families_total", @mutable report.inventoried_families_total, @mutable err_kind);
+                parse_u64_field(bytes, tokens[8u64], "inventoried_families_accounted", @mutable report.inventoried_families_accounted, @mutable err_kind);
+                match err_kind == PARSE_OK {
+                    true -> {
+                        let mask_bad: bool = (report.inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16
+                            || (report.accounted_families_mask & (~report.inventoried_families_mask)) != 0u16 || report.inventoried_families_total != count_ones_u16(report.inventoried_families_mask)
+                            || report.inventoried_families_accounted != count_ones_u16(report.accounted_families_mask);
+                        match mask_bad {
+                            true -> {
+                                err_kind = PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                };
+                parse_u64_field(bytes, tokens[9u64], "facts_in", @mutable report.facts_in, @mutable err_kind);
+                parse_u64_field(bytes, tokens[10u64], "preserved", @mutable report.preserved, @mutable err_kind);
+                parse_u64_field(bytes, tokens[11u64], "translated", @mutable report.translated, @mutable err_kind);
+                parse_u64_field(bytes, tokens[12u64], "legitimately_invalidated", @mutable report.legitimately_invalidated, @mutable err_kind);
+                parse_u64_field(bytes, tokens[13u64], "discharged", @mutable report.discharged, @mutable err_kind);
+                parse_u64_field(bytes, tokens[14u64], "retained_as_provenance", @mutable report.retained_as_provenance, @mutable err_kind);
+                parse_u64_field(bytes, tokens[15u64], "unexplained_loss", @mutable report.unexplained_loss, @mutable err_kind);
+                match err_kind == PARSE_OK {
+                    true -> {
+                        let sum: CheckedU64 = report_checked_disposition_sum(report);
+                        match !sum.ok || report.facts_in != sum.value {
+                            true -> {
+                                err_kind = PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH;
+                            },
+                            _ ->
+                                match !has_consistent_family_accounting(
+                                        report.inventoried_families_mask,
+                                        report.accounted_families_mask,
+                                        report.inventoried_families_total,
+                                        report.inventoried_families_accounted,
+                                        report.facts_in,
+                                        report.unexplained_loss
+                                    ) {
+                                    true -> {
+                                        err_kind = PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                                    },
+                                    _ -> {}
+                                }
+                        }
+                    },
+                    _ -> {}
+                };
+                parse_u64_field(bytes, tokens[16u64], "avoidable_rediscovery_count", @mutable report.avoidable_rediscovery_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[17u64], "invalidated_reused_count", @mutable report.invalidated_reused_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[18u64], "silent_substitution_count", @mutable report.silent_substitution_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[19u64], "supported_cases", @mutable report.denominators.supported_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[20u64], "unsupported_cases", @mutable report.denominators.unsupported_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[21u64], "unresolved_cases", @mutable report.denominators.unresolved_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[22u64], "inapplicable_cases", @mutable report.denominators.inapplicable_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[23u64], "wall_ms", @mutable report.telemetry.wall_ms, @mutable err_kind);
+                parse_u64_field(bytes, tokens[24u64], "peak_rss_kib", @mutable report.telemetry.peak_rss_kib, @mutable err_kind);
+                parse_u64_field(bytes, tokens[25u64], "artifact_bytes", @mutable report.telemetry.artifact_bytes, @mutable err_kind);
+                parse_u64_field(bytes, tokens[26u64], "proof_searches", @mutable report.telemetry.proof_searches, @mutable err_kind);
+                parse_u64_field(bytes, tokens[27u64], "proof_verifications", @mutable report.telemetry.proof_verifications, @mutable err_kind);
+                match err_kind == PARSE_OK {
+                    true -> ReportParseResult { ok: true, error_kind: PARSE_OK, report: report },
+                    _ -> ReportParseResult { ok: false, error_kind: err_kind, report: blank }
+                }
+            }
+        }
+    }
+
+    machine all_token_bounds_valid(
+        tokens: @[TokenBounds],
+        line_length: u64
+    ) -> bool {
+        check_loop(tokens, line_length, 0u64)
+
+        machine check_loop(
+            toks: @[TokenBounds],
+            limit: u64,
+            token_index: u64
+        ) -> bool
+            requires token_index <= toks.length
+            terminates by toks.length - token_index
+        {
+            transition token_index < toks.length {
+                true ->
+                    match toks[token_index].start <= toks[token_index].end && toks[token_index].end <= limit {
+                        true -> check_loop(toks, limit, token_index + 1u64),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Anti-Escape-Hatch Stage Boundary Ledger Validator
+// -----------------------------------------------------------------------------
+
+machine push_error(
+    errors_out: @mutable [FactTransportValidationError],
+    error_count: @mutable u64,
+    overflowed: @mutable bool,
+    error_entry: FactTransportValidationError
+) {
+    match $error_count < errors_out.length {
+        true -> {
+            errors_out[$error_count] = error_entry;
+            $error_count = $error_count + 1u64;
+        },
+        _ -> {
+            $overflowed = true;
+            $error_count = saturating_add_u64($error_count, 1u64);
+        }
+    }
+}
+
+machine make_error(
+    kind: u8,
+    fact_id: u32,
+    auxiliary_u32: u32,
+    auxiliary_u64: u64,
+    secondary_u64: u64,
+    boundary: StageBoundary
+) -> FactTransportValidationError {
+    FactTransportValidationError {
+        kind: kind,
+        fact_id: fact_id,
+        auxiliary_u32: auxiliary_u32,
+        auxiliary_u64: auxiliary_u64,
+        secondary_u64: secondary_u64,
+        boundary: boundary
+    }
+}
+
+machine slice_contains_subject(
+    subject_members: @[FactSubjectIdentity],
+    start: u64,
+    end: u64,
+    target: FactSubjectIdentity
+) -> bool
+    requires start <= end && end <= subject_members.length
+{
+    scan_loop(subject_members, start, end, target)
+
+    machine scan_loop(
+        members: @[FactSubjectIdentity],
+        member_index: u64,
+        limit: u64,
+        needle: FactSubjectIdentity
+    ) -> bool
+        requires member_index <= limit && limit <= members.length
+        terminates by limit - member_index
+    {
+        transition member_index < limit {
+            true ->
+                match subject_eq(members[member_index], needle) {
+                    true -> true,
+                    _ -> scan_loop(members, member_index + 1u64, limit, needle)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine members_subset_of(
+    subject_members: @[FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64
+) -> bool
+    requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length
+{
+    check_loop(subject_members, req_start, req_end, cand_start, cand_end)
+
+    machine check_loop(
+        members: @[FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64
+    ) -> bool
+        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
+        terminates by req_limit - req_index
+    {
+        transition req_index < req_limit {
+            true ->
+                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
+                    true -> check_loop(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine subject_covers_multi_set(
+    subject_members: @[FactSubjectIdentity],
+    candidate_subject: FactSubjectIdentity,
+    required_set: MultiSubjectSet
+) -> bool {
+    let req_range: CheckedSpanRange = multi_subject_range_checked(required_set, subject_members.length);
+    match req_range.ok && candidate_subject.kind == SUBJECT_MULTI_SUBJECT {
+        false -> false,
+        true -> {
+            let cand_range: CheckedSpanRange = multi_subject_range_checked(
+                MultiSubjectSet {
+                    offset: candidate_subject.offset,
+                    count: candidate_subject.count
+                },
+                subject_members.length
+            );
+            match cand_range.ok && req_range.start <= req_range.end && req_range.end <= subject_members.length && cand_range.start <= cand_range.end
+                    && cand_range.end <= subject_members.length {
+                true -> members_subset_of(subject_members, req_range.start, req_range.end, cand_range.start, cand_range.end),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine many_to_one_preserves_leaves(
+    subject_members: @[FactSubjectIdentity],
+    prior_subject: FactSubjectIdentity,
+    merged_subject: FactSubjectIdentity
+) -> bool {
+    match merged_subject.kind == SUBJECT_MULTI_SUBJECT {
+        false -> false,
+        true -> {
+            let merged_range: CheckedSpanRange = multi_subject_range_checked(
+                MultiSubjectSet { offset: merged_subject.offset, count: merged_subject.count },
+                subject_members.length
+            );
+            match merged_range.ok && merged_range.start <= merged_range.end && merged_range.end <= subject_members.length {
+                false -> false,
+                true ->
+                    match prior_subject.kind == SUBJECT_MULTI_SUBJECT {
+                        true -> {
+                            let prior_range: CheckedSpanRange = multi_subject_range_checked(
+                                MultiSubjectSet { offset: prior_subject.offset, count: prior_subject.count },
+                                subject_members.length
+                            );
+                            match prior_range.ok && prior_range.start <= prior_range.end && prior_range.end <= subject_members.length {
+                                true -> members_subset_of(subject_members, prior_range.start, prior_range.end, merged_range.start, merged_range.end),
+                                _ -> false
+                            }
+                        },
+                        _ -> slice_contains_subject(subject_members, merged_range.start, merged_range.end, prior_subject)
+                    }
+            }
+        }
+    }
+}
+
+machine subject_covers_subject(
+    subject_members: @[FactSubjectIdentity],
+    container_subject: FactSubjectIdentity,
+    required_subject: FactSubjectIdentity
+) -> bool {
+    match subject_eq(container_subject, required_subject) {
+        true -> true,
+        _ ->
+            match required_subject.kind == SUBJECT_MULTI_SUBJECT {
+                true ->
+                    subject_covers_multi_set(
+                        subject_members,
+                        container_subject,
+                        MultiSubjectSet {
+                            offset: required_subject.offset,
+                            count: required_subject.count
+                        }
+                    ),
+                _ ->
+                    match container_subject.kind == SUBJECT_MULTI_SUBJECT {
+                        true -> {
+                            let container_range: CheckedSpanRange = multi_subject_range_checked(
+                                MultiSubjectSet {
+                                    offset: container_subject.offset,
+                                    count: container_subject.count
+                                },
+                                subject_members.length
+                            );
+                            match container_range.ok && container_range.start <= container_range.end && container_range.end <= subject_members.length {
+                                true -> slice_contains_subject(subject_members, container_range.start, container_range.end, required_subject),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+    }
+}
+
+machine consumer_subject_matches(
+    subject_members: @[FactSubjectIdentity],
+    active_subject: FactSubjectIdentity,
+    observed_subject: FactSubjectIdentity
+) -> bool {
+    match subject_eq(active_subject, observed_subject) {
+        true -> true,
+        _ ->
+            match active_subject.kind == SUBJECT_MULTI_SUBJECT {
+                true -> {
+                    let active_range: CheckedSpanRange = multi_subject_range_checked(
+                        MultiSubjectSet { offset: active_subject.offset, count: active_subject.count },
+                        subject_members.length
+                    );
+                    match active_range.ok && active_range.start <= active_range.end && active_range.end <= subject_members.length {
+                        true -> slice_contains_subject(subject_members, active_range.start, active_range.end, observed_subject),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine rule_name_is_blank(
+    rule_name_bytes: @[u8],
+    span: SliceSpan
+) -> bool {
+    let range: CheckedSpanRange = slice_span_range_checked(span, rule_name_bytes.length);
+    match range.ok && range.start <= range.end && range.end <= rule_name_bytes.length {
+        false -> true,
+        true -> scan_non_ws(rule_name_bytes, range.start, range.end)
+    }
+
+    machine scan_non_ws(
+        bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> bool
+        requires byte_index <= limit && limit <= bytes.length
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                let ch: u8 = bytes[byte_index];
+                match ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 12u8 || ch == 13u8 {
+                    true -> scan_non_ws(bytes, byte_index + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine validate_subject_entry(
+    subject_members: @[FactSubjectIdentity],
+    fact_id: u32,
+    subject: FactSubjectIdentity,
+    boundary: StageBoundary,
+    errors_out: @mutable [FactTransportValidationError],
+    error_count: @mutable u64,
+    overflowed: @mutable bool
+) {
+    match subject.kind == SUBJECT_MULTI_SUBJECT {
+        false ->
+            match !subject_is_valid_coordinate(subject) {
+                true ->
+                    push_error(
+                        errors_out,
+                        error_count,
+                        overflowed,
+                        make_error(ERR_INVALID_SUBJECT_COORDINATE, fact_id, 0u32, subject.primary, subject.secondary, boundary)
+                    ),
+                _ -> {}
+            },
+        true -> {
+            let range: CheckedSpanRange = multi_subject_range_checked(MultiSubjectSet { offset: subject.offset, count: subject.count }, subject_members.length);
+            match !range.ok || range.start == range.end || range.start > range.end || range.end > subject_members.length {
+                true ->
+                    push_error(
+                        errors_out,
+                        error_count,
+                        overflowed,
+                        make_error(ERR_INVALID_MULTI_SUBJECT_SET, fact_id, subject.offset, subject.count as u64, subject_members.length, boundary)
+                    ),
+                _ -> validate_members_loop(subject_members, fact_id, boundary, range.start, range.start, range.end, errors_out, error_count, overflowed)
+            }
+        }
+    }
+
+    machine validate_members_loop(
+        members: @[FactSubjectIdentity],
+        fid: u32,
+        bnd: StageBoundary,
+        base_start: u64,
+        member_index: u64,
+        limit: u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires base_start <= member_index && member_index <= limit && limit <= members.length
+        terminates by limit - member_index
+    {
+        transition member_index < limit {
+            true -> {
+                let member: FactSubjectIdentity = members[member_index];
+                let member_offset: u32 = saturating_u64_to_u32(member_index - base_start);
+                match subject_is_multi(member) {
+                    true -> push_error(errs, err_cnt, ovf, make_error(ERR_NESTED_MULTI_SUBJECT_SET, fid, member_offset, 0u64, 0u64, bnd)),
+                    _ -> {
+                        match !subject_is_valid_coordinate(member) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(ERR_INVALID_SUBJECT_COORDINATE, fid, member_offset, member.primary, member.secondary, bnd)
+                                ),
+                            _ -> {}
+                        };
+                        match slice_contains_subject(members, base_start, member_index, member) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(ERR_DUPLICATE_MULTI_SUBJECT_MEMBER, fid, member_offset, member.primary, member.secondary, bnd)
+                                ),
+                            _ -> {}
+                        }
+                    }
+                };
+                validate_members_loop(members, fid, bnd, base_start, member_index + 1u64, limit, errs, err_cnt, ovf)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine analyze_boundary_ledger(
+    compiler_implementation: u8,
+    boundary: StageBoundary,
+    machine_id: u64,
+    inventoried_families_mask: u16,
+    facts: @[TrackedSemanticFact],
+    subject_members: @[FactSubjectIdentity],
+    transform_steps: @[FactTransformStep],
+    rule_name_bytes: @[u8],
+    rule_name_spans: @[SliceSpan],
+    consumer_uses: @[FactConsumerUse],
+    avoidable_rediscovery_count: u64,
+    denominators: AccountingDenominators,
+    telemetry: AccountingTelemetry,
+    errors_out: @mutable [FactTransportValidationError]
+) -> LedgerValidationResult {
+    mutable error_count: u64 = 0u64;
+    mutable overflowed: bool = false;
+    match stage_boundary_violates_firewall_a(boundary) {
+        true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(ERR_FIREWALL_A_VIOLATION, 0u32, 0u32, 0u64, 0u64, boundary)),
+        _ -> {}
+    };
+    match stage_boundary_is_backward(boundary) {
+        true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(ERR_BACKWARD_STAGE_BOUNDARY, 0u32, 0u32, 0u64, 0u64, boundary)),
+        _ -> {}
+    };
+    match (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16 {
+        true ->
+            push_error(
+                errors_out,
+                @mutable error_count,
+                @mutable overflowed,
+                make_error(ERR_INVALID_FAMILY_MASK, 0u32, inventoried_families_mask as u32, 0u64, 0u64, boundary)
+            ),
+        _ -> {}
+    };
+
+    mutable preserved: u64 = 0u64;
+    mutable translated: u64 = 0u64;
+    mutable legitimately_invalidated: u64 = 0u64;
+    mutable discharged: u64 = 0u64;
+    mutable retained_as_provenance: u64 = 0u64;
+    mutable unexplained_loss: u64 = 0u64;
+    mutable invalidated_reused_count: u64 = 0u64;
+    mutable silent_substitution_count: u64 = 0u64;
+    mutable accounted_clean_mask: u16 = 0u16;
+    mutable unexplained_family_mask: u16 = 0u16;
+
+    validate_facts_loop(
+        boundary,
+        facts,
+        subject_members,
+        transform_steps,
+        rule_name_bytes,
+        rule_name_spans,
+        0u64,
+        @mutable preserved,
+        @mutable translated,
+        @mutable legitimately_invalidated,
+        @mutable discharged,
+        @mutable retained_as_provenance,
+        @mutable unexplained_loss,
+        @mutable silent_substitution_count,
+        @mutable accounted_clean_mask,
+        @mutable unexplained_family_mask,
+        errors_out,
+        @mutable error_count,
+        @mutable overflowed
+    );
+
+    validate_consumer_uses_loop(
+        boundary,
+        facts,
+        subject_members,
+        consumer_uses,
+        0u64,
+        @mutable invalidated_reused_count,
+        @mutable silent_substitution_count,
+        errors_out,
+        @mutable error_count,
+        @mutable overflowed
+    );
+
+    let valid_inventoried_mask: u16 = inventoried_families_mask & FACT_FAMILY_ALL_MASK;
+    let accounted_families_mask: u16 = (accounted_clean_mask & (~unexplained_family_mask)) & valid_inventoried_mask;
+    let report: FactBoundaryAccountingReport = FactBoundaryAccountingReport {
+        compiler_implementation: compiler_implementation,
+        boundary: boundary,
+        machine_id: machine_id,
+        inventoried_families_mask: valid_inventoried_mask,
+        accounted_families_mask: accounted_families_mask,
+        inventoried_families_total: count_ones_u16(valid_inventoried_mask),
+        inventoried_families_accounted: count_ones_u16(accounted_families_mask),
+        facts_in: facts.length,
+        preserved: preserved,
+        translated: translated,
+        legitimately_invalidated: legitimately_invalidated,
+        discharged: discharged,
+        retained_as_provenance: retained_as_provenance,
+        unexplained_loss: unexplained_loss,
+        avoidable_rediscovery_count: avoidable_rediscovery_count,
+        invalidated_reused_count: invalidated_reused_count,
+        silent_substitution_count: silent_substitution_count,
+        denominators: denominators,
+        telemetry: telemetry
+    };
+    let disp_sum: CheckedU64 = report_checked_disposition_sum(report);
+    match !disp_sum.ok || report.facts_in != disp_sum.value {
+        true ->
+            push_error(
+                errors_out,
+                @mutable error_count,
+                @mutable overflowed,
+                make_error(ERR_DISPOSITION_COUNT_MISMATCH, 0u32, 0u32, report.facts_in, disp_sum.value, boundary)
+            ),
+        _ -> {}
+    };
+    LedgerValidationResult {
+        report: report,
+        error_count: error_count,
+        overflowed: overflowed
+    }
+
+    machine validate_facts_loop(
+        ledger_boundary: StageBoundary,
+        all_facts: @[TrackedSemanticFact],
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[SliceSpan],
+        fact_index: u64,
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires fact_index <= all_facts.length
+        terminates by all_facts.length - fact_index
+    {
+        transition fact_index < all_facts.length {
+            true -> {
+                validate_one_fact(
+                    ledger_boundary,
+                    all_facts[fact_index],
+                    saturating_u64_to_u32(fact_index),
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    cnt_preserved,
+                    cnt_translated,
+                    cnt_invalidated,
+                    cnt_discharged,
+                    cnt_retained,
+                    cnt_unexplained,
+                    cnt_silent,
+                    clean_mask,
+                    unexp_mask,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_facts_loop(
+                    ledger_boundary,
+                    all_facts,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    fact_index + 1u64,
+                    cnt_preserved,
+                    cnt_translated,
+                    cnt_invalidated,
+                    cnt_discharged,
+                    cnt_retained,
+                    cnt_unexplained,
+                    cnt_silent,
+                    clean_mask,
+                    unexp_mask,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine validate_one_fact(
+        ledger_boundary: StageBoundary,
+        fact: TrackedSemanticFact,
+        expected_fact_id: u32,
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[SliceSpan],
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    ) {
+        match fact.fact_id != expected_fact_id {
+            true -> push_error(errs, err_cnt, ovf, make_error(ERR_MISALIGNED_FACT_ID, fact.fact_id, expected_fact_id, 0u64, 0u64, ledger_boundary)),
+            _ -> {}
+        };
+        match fact.origin_stage == STAGE_PSI_OPTIMIZE {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_FIREWALL_A_VIOLATION, fact.fact_id, 0u32, 0u64, 0u64, stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage))
+                ),
+            _ ->
+                match fact.origin_stage > ledger_boundary.to_stage {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_BACKWARD_STAGE_BOUNDARY,
+                                fact.fact_id,
+                                0u32,
+                                0u64,
+                                0u64,
+                                stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage)
+                            )
+                        ),
+                    _ -> {}
+                }
+        };
+        validate_subject_entry(all_members, fact.fact_id, fact.subject, ledger_boundary, errs, err_cnt, ovf);
+        match !scope_is_valid_coordinate(fact.validity_scope) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_INVALID_SCOPE_COORDINATE, fact.fact_id, fact.validity_scope.kind as u32, fact.validity_scope.site, 0u64, ledger_boundary)
+                ),
+            _ -> {}
+        };
+        match !evidence_has_valid_witness(fact.evidence_kind) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS,
+                        fact.fact_id,
+                        fact.evidence_kind.kind as u32,
+                        fact.evidence_kind.site_u64,
+                        0u64,
+                        ledger_boundary
+                    )
+                ),
+            _ -> {}
+        };
+        let is_target_legalization: bool = fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
+        match evidence_is_target_specific(fact.evidence_kind) && (stage_is_target_independent(fact.origin_stage) || stage_is_target_independent(ledger_boundary.to_stage)) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, fact.origin_stage as u32, 0u64, 0u64, ledger_boundary)
+                ),
+            _ ->
+                match evidence_is_target_specific(fact.evidence_kind) && stage_is_target_independent(ledger_boundary.from_stage) && !is_target_legalization {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, ledger_boundary.from_stage as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    _ -> {}
+                }
+        };
+        let active_subject: FactSubjectIdentity = match fact.disposition.kind == DISPOSITION_TRANSLATED {
+            true -> fact.disposition.new_subject,
+            _ -> fact.subject
+        };
+        let keeps_subject_alive: bool = fact.disposition.kind == DISPOSITION_PRESERVED || fact.disposition.kind == DISPOSITION_TRANSLATED || fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE;
+        let steps_range: CheckedSpanRange = slice_span_range_checked(fact.transform_history, all_steps.length);
+        mutable checked_fact_subject_merge: bool = false;
+        match !steps_range.ok || steps_range.start > steps_range.end || steps_range.end > all_steps.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        ERR_INVALID_TRANSFORM_HISTORY_SPAN,
+                        fact.fact_id,
+                        fact.transform_history.offset,
+                        fact.transform_history.count as u64,
+                        all_steps.length,
+                        ledger_boundary
+                    )
+                ),
+            _ ->
+                validate_steps_loop(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    steps_range.start,
+                    steps_range.start,
+                    steps_range.end,
+                    @mutable checked_fact_subject_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+        };
+        validate_fact_disposition(
+            ledger_boundary,
+            fact,
+            all_members,
+            all_steps,
+            steps_range,
+            checked_fact_subject_merge,
+            cnt_preserved,
+            cnt_translated,
+            cnt_invalidated,
+            cnt_discharged,
+            cnt_retained,
+            cnt_unexplained,
+            cnt_silent,
+            clean_mask,
+            unexp_mask,
+            errs,
+            err_cnt,
+            ovf
+        );
+    }
+
+    machine validate_fact_disposition(
+        ledger_boundary: StageBoundary,
+        fact: TrackedSemanticFact,
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        steps_range: CheckedSpanRange,
+        checked_fact_subject_merge: bool,
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    ) {
+        let family_bit: u16 = fact_family_bit_mask(fact.fact_family);
+        match fact.disposition.kind {
+            0u8 -> {
+                $cnt_preserved = saturating_add_u64($cnt_preserved, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+            },
+            1u8 -> {
+                $cnt_translated = saturating_add_u64($cnt_translated, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                validate_subject_entry(all_members, fact.fact_id, fact.disposition.new_subject, ledger_boundary, errs, err_cnt, ovf);
+                let has_steps: bool = steps_range.ok && steps_range.start < steps_range.end && steps_range.end <= all_steps.length;
+                match fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION && stage_is_target_independent(ledger_boundary.to_stage)
+                        && !has_steps {
+                    true ->
+                        push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)),
+                    _ -> {}
+                };
+                match has_steps {
+                    false ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_MISSING_TRANSLATION_HISTORY, fact.fact_id, fact.disposition.proof_rule as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    true -> {
+                        let final_step: FactTransformStep = all_steps[steps_range.end - 1u64];
+                        match !stage_boundary_eq(final_step.boundary, ledger_boundary) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(ERR_TRANSLATION_BOUNDARY_MISMATCH, fact.fact_id, 0u32, 0u64, 0u64, final_step.boundary)
+                                ),
+                            _ -> {}
+                        };
+                        match final_step.translation_basis != fact.disposition.proof_rule {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_TRANSLATION_HISTORY_MISMATCH,
+                                        fact.fact_id,
+                                        final_step.translation_basis as u32,
+                                        fact.disposition.proof_rule as u64,
+                                        0u64,
+                                        ledger_boundary
+                                    )
+                                ),
+                            _ -> {}
+                        };
+                        match !subject_eq(final_step.prior_subject, fact.subject) {
+                            true -> {
+                                $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                        fact.fact_id,
+                                        0u32,
+                                        fact.subject.primary,
+                                        final_step.prior_subject.primary,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            _ -> {}
+                        }
+                    }
+                };
+                match fact.disposition.proof_rule == BASIS_MANY_TO_ONE_CARRIER_MERGE && !checked_fact_subject_merge && !many_to_one_preserves_leaves(
+                        all_members,
+                        fact.subject,
+                        fact.disposition.new_subject
+                    ) {
+                    true -> {
+                        $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                fact.fact_id,
+                                0u32,
+                                fact.subject.primary,
+                                fact.disposition.new_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ -> {}
+                }
+            },
+            2u8 -> {
+                $cnt_invalidated = saturating_add_u64($cnt_invalidated, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.site == UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_MISSING_INVALIDATION_BARRIER, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    _ -> {}
+                }
+            },
+            3u8 -> {
+                $cnt_discharged = saturating_add_u64($cnt_discharged, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.site == UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_MISSING_DISCHARGE_WITNESS, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    _ -> {}
+                }
+            },
+            4u8 -> {
+                $cnt_retained = saturating_add_u64($cnt_retained, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.physical_carrier == UNASSIGNED_CARRIER_ID {
+                    true -> push_error(errs, err_cnt, ovf, make_error(ERR_MISSING_PHYSICAL_CARRIER, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)),
+                    _ -> {}
+                }
+            },
+            _ -> {
+                $cnt_unexplained = saturating_add_u64($cnt_unexplained, 1u64);
+                $unexp_mask = $unexp_mask | family_bit;
+                push_error(errs, err_cnt, ovf, make_error(ERR_UNEXPLAINED_FACT_LOSS, fact.fact_id, fact.fact_family as u32, 0u64, 0u64, ledger_boundary));
+            }
+        }
+    }
+
+    machine validate_steps_loop(
+        ledger_boundary: StageBoundary,
+        fact: TrackedSemanticFact,
+        active_subject: FactSubjectIdentity,
+        keeps_subject_alive: bool,
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[SliceSpan],
+        base_start: u64,
+        step_cursor: u64,
+        limit: u64,
+        checked_merge: @mutable bool,
+        cnt_silent: @mutable u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires base_start <= step_cursor && step_cursor <= limit && limit <= all_steps.length
+        terminates by limit - step_cursor
+    {
+        transition step_cursor < limit {
+            true -> {
+                validate_one_step(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    step_cursor,
+                    saturating_u64_to_u32(step_cursor - base_start),
+                    limit,
+                    checked_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_steps_loop(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    base_start,
+                    step_cursor + 1u64,
+                    limit,
+                    checked_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine validate_one_step(
+        ledger_boundary: StageBoundary,
+        fact: TrackedSemanticFact,
+        active_subject: FactSubjectIdentity,
+        keeps_subject_alive: bool,
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[SliceSpan],
+        step_cursor: u64,
+        step_index: u32,
+        limit: u64,
+        checked_merge: @mutable bool,
+        cnt_silent: @mutable u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires step_cursor < limit && limit <= all_steps.length
+    {
+        let step: FactTransformStep = all_steps[step_cursor];
+        let is_final_step: bool = step_cursor + 1u64 == limit;
+        match stage_boundary_violates_firewall_a(step.boundary) {
+            true -> push_error(errs, err_cnt, ovf, make_error(ERR_FIREWALL_A_VIOLATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            _ -> {}
+        };
+        match stage_boundary_is_backward(step.boundary) {
+            true -> push_error(errs, err_cnt, ovf, make_error(ERR_BACKWARD_STAGE_BOUNDARY, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            _ -> {}
+        };
+        let max_to_stage: u8 = match fact.disposition.kind == DISPOSITION_TRANSLATED {
+            true -> ledger_boundary.to_stage,
+            _ -> ledger_boundary.from_stage
+        };
+        match step.boundary.to_stage > max_to_stage {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_BACKWARD_STAGE_BOUNDARY, fact.fact_id, step_index, 0u64, 0u64, stage_boundary_new(step.boundary.to_stage, max_to_stage))
+                ),
+            _ -> {}
+        };
+        let rule_id_u64: u64 = step.rule_identifier as u64;
+        match rule_id_u64 >= all_rule_spans.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_INVALID_RULE_IDENTIFIER, fact.fact_id, step_index, rule_id_u64, all_rule_spans.length, ledger_boundary)
+                ),
+            _ ->
+                match rule_name_is_blank(all_rule_bytes, all_rule_spans[rule_id_u64]) {
+                    true -> push_error(errs, err_cnt, ovf, make_error(ERR_EMPTY_RULE_NAME, fact.fact_id, step_index, rule_id_u64, 0u64, ledger_boundary)),
+                    _ -> {}
+                }
+        };
+        validate_subject_entry(all_members, fact.fact_id, step.prior_subject, ledger_boundary, errs, err_cnt, ovf);
+        match !scope_is_valid_coordinate(step.prior_scope) {
+            true ->
+                push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_SCOPE_COORDINATE, fact.fact_id, step_index, step.prior_scope.site, 0u64, ledger_boundary)),
+            _ ->
+                match scope_widens_to(step.prior_scope, fact.validity_scope) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_INVALID_SCOPE_WIDENING, fact.fact_id, step_index, step.prior_scope.site, fact.validity_scope.site, ledger_boundary)
+                        ),
+                    _ -> {}
+                }
+        };
+        match !evidence_has_valid_witness(step.prior_evidence) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS, fact.fact_id, step_index, step.prior_evidence.site_u64, 0u64, ledger_boundary)
+                ),
+            _ -> {}
+        };
+        match evidence_is_target_specific(step.prior_evidence) && (stage_is_target_independent(step.boundary.from_stage) || stage_is_target_independent(step.boundary.to_stage)) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, step.boundary.from_stage as u32, 0u64, 0u64, step.boundary)
+                ),
+            _ -> {}
+        };
+        match step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && (stage_is_target_independent(step.boundary.to_stage) || stage_is_target_independent(ledger_boundary.to_stage)
+                || fact.disposition.kind == DISPOSITION_PRESERVED) {
+            true -> push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            _ -> {}
+        };
+        validate_step_chain(
+            ledger_boundary,
+            fact,
+            step,
+            active_subject,
+            keeps_subject_alive,
+            is_final_step,
+            all_members,
+            all_steps,
+            step_cursor,
+            step_index,
+            limit,
+            checked_merge,
+            cnt_silent,
+            errs,
+            err_cnt,
+            ovf
+        );
+    }
+
+    machine validate_step_chain(
+        ledger_boundary: StageBoundary,
+        fact: TrackedSemanticFact,
+        step: FactTransformStep,
+        active_subject: FactSubjectIdentity,
+        keeps_subject_alive: bool,
+        is_final_step: bool,
+        all_members: @[FactSubjectIdentity],
+        all_steps: @[FactTransformStep],
+        step_cursor: u64,
+        step_index: u32,
+        limit: u64,
+        checked_merge: @mutable bool,
+        cnt_silent: @mutable u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires step_cursor < limit && limit <= all_steps.length
+    {
+        match step_cursor + 1u64 < limit {
+            true -> {
+                let next_step: FactTransformStep = all_steps[step_cursor + 1u64];
+                match step.boundary.to_stage > next_step.boundary.from_stage {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_BACKWARD_STAGE_BOUNDARY,
+                                fact.fact_id,
+                                step_index,
+                                0u64,
+                                0u64,
+                                stage_boundary_new(step.boundary.to_stage, next_step.boundary.from_stage)
+                            )
+                        ),
+                    _ -> {}
+                };
+                match scope_is_valid_coordinate(step.prior_scope) && scope_is_valid_coordinate(next_step.prior_scope) && scope_widens_to(
+                        step.prior_scope,
+                        next_step.prior_scope
+                    ) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_INVALID_SCOPE_WIDENING, fact.fact_id, step_index, step.prior_scope.site, next_step.prior_scope.site, ledger_boundary)
+                        ),
+                    _ -> {}
+                };
+                match !evidence_eq(step.prior_evidence, next_step.prior_evidence) {
+                    true -> {
+                        let allowed_step_leg: bool = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
+                            && evidence_is_target_specific(next_step.prior_evidence) && evidence_has_valid_witness(next_step.prior_evidence) && !stage_is_target_independent(step.boundary.to_stage)
+                            && !stage_is_target_independent(ledger_boundary.to_stage) && fact.disposition.kind != DISPOSITION_PRESERVED;
+                        match !allowed_step_leg {
+                            true -> {
+                                $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_evidence.site_u64,
+                                        next_step.prior_evidence.site_u64,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ ->
+                match !evidence_eq(step.prior_evidence, fact.evidence_kind) {
+                    true -> {
+                        let allowed_final_leg: bool = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
+                            && evidence_is_target_specific(fact.evidence_kind) && evidence_has_valid_witness(fact.evidence_kind) && !stage_is_target_independent(step.boundary.to_stage)
+                            && !stage_is_target_independent(ledger_boundary.to_stage) && fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
+                        match !allowed_final_leg {
+                            true -> {
+                                $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_evidence.site_u64,
+                                        fact.evidence_kind.site_u64,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+        };
+        match keeps_subject_alive {
+            true -> {
+                let step_loses_subjects: bool = match step.translation_basis == BASIS_MANY_TO_ONE_CARRIER_MERGE {
+                    true -> {
+                        match is_final_step && subject_eq(step.prior_subject, fact.subject) {
+                            true -> {
+                                $checked_merge = true;
+                            },
+                            _ -> {}
+                        };
+                        !many_to_one_preserves_leaves(all_members, step.prior_subject, active_subject)
+                    },
+                    _ ->
+                        match step.prior_subject.kind == SUBJECT_MULTI_SUBJECT {
+                            true ->
+                                !subject_covers_multi_set(
+                                    all_members,
+                                    active_subject,
+                                    MultiSubjectSet {
+                                        offset: step.prior_subject.offset,
+                                        count: step.prior_subject.count
+                                    }
+                                ),
+                            _ -> false
+                        }
+                };
+                match step_loses_subjects {
+                    true -> {
+                        $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                fact.fact_id,
+                                step_index,
+                                step.prior_subject.primary,
+                                active_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ ->
+                        match (fact.disposition.kind == DISPOSITION_PRESERVED && !subject_eq(step.prior_subject, fact.subject)) || (fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE
+                                && !subject_covers_subject(all_members, fact.subject, step.prior_subject)) {
+                            true -> {
+                                $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_subject.primary,
+                                        fact.subject.primary,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            _ -> {}
+                        }
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine validate_consumer_uses_loop(
+        ledger_boundary: StageBoundary,
+        all_facts: @[TrackedSemanticFact],
+        all_members: @[FactSubjectIdentity],
+        all_uses: @[FactConsumerUse],
+        use_index: u64,
+        cnt_reused: @mutable u64,
+        cnt_silent: @mutable u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    )
+        requires use_index <= all_uses.length
+        terminates by all_uses.length - use_index
+    {
+        transition use_index < all_uses.length {
+            true -> {
+                validate_one_consumer_use(
+                    ledger_boundary,
+                    all_facts,
+                    all_members,
+                    all_uses[use_index],
+                    saturating_u64_to_u32(use_index),
+                    cnt_reused,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_consumer_uses_loop(ledger_boundary, all_facts, all_members, all_uses, use_index + 1u64, cnt_reused, cnt_silent, errs, err_cnt, ovf)
+            },
+            _ -> {}
+        }
+    }
+
+    machine validate_one_consumer_use(
+        ledger_boundary: StageBoundary,
+        all_facts: @[TrackedSemanticFact],
+        all_members: @[FactSubjectIdentity],
+        consumer_use: FactConsumerUse,
+        use_index_u32: u32,
+        cnt_reused: @mutable u64,
+        cnt_silent: @mutable u64,
+        errs: @mutable [FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool
+    ) {
+        let fact_idx: u64 = consumer_use.fact_id as u64;
+        match fact_idx >= all_facts.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(ERR_INVALID_CONSUMER_FACT_REFERENCE, consumer_use.fact_id, use_index_u32, all_facts.length, 0u64, ledger_boundary)
+                ),
+            _ -> {
+                let fact: TrackedSemanticFact = all_facts[fact_idx];
+                match consumer_use.use_site == UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_INVALID_CONSUMER_USE_SITE, consumer_use.fact_id, use_index_u32, consumer_use.use_site, 0u64, ledger_boundary)
+                        ),
+                    _ -> {}
+                };
+                match consumer_use.crossed_barrier_site != UNASSIGNED_SITE_ID {
+                    true -> {
+                        $cnt_reused = saturating_add_u64($cnt_reused, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_STALE_FACT_REUSED_ACROSS_BARRIER,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                consumer_use.crossed_barrier_site,
+                                consumer_use.use_site,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ ->
+                        match fact.disposition.kind == DISPOSITION_LEGITIMATELY_INVALIDATED && (fact.disposition.site == UNASSIGNED_SITE_ID || consumer_use.use_site == UNASSIGNED_SITE_ID
+                                || consumer_use.use_site >= fact.disposition.site) {
+                            true -> {
+                                $cnt_reused = saturating_add_u64($cnt_reused, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_STALE_FACT_REUSED_ACROSS_BARRIER,
+                                        consumer_use.fact_id,
+                                        use_index_u32,
+                                        fact.disposition.site,
+                                        consumer_use.use_site,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            _ -> {}
+                        }
+                };
+                match fact.disposition.kind == DISPOSITION_DISCHARGED && fact.disposition.reason == DISCHARGE_PROVEN_DEAD_SITE_ELIMINATED {
+                    true -> {
+                        $cnt_reused = saturating_add_u64($cnt_reused, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_DEAD_DISCHARGED_FACT_REUSED,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                fact.disposition.site,
+                                consumer_use.use_site,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ -> {}
+                };
+                let active_subject: FactSubjectIdentity = match fact.disposition.kind == DISPOSITION_TRANSLATED {
+                    true -> fact.disposition.new_subject,
+                    _ -> fact.subject
+                };
+                match !consumer_subject_matches(all_members, active_subject, consumer_use.observed_subject) {
+                    true -> {
+                        $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                active_subject.primary,
+                                consumer_use.observed_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ -> {}
+                };
+                match !evidence_eq(consumer_use.observed_evidence, fact.evidence_kind) {
+                    true -> {
+                        $cnt_silent = saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                fact.evidence_kind.site_u64,
+                                consumer_use.observed_evidence.site_u64,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    _ -> {}
+                };
+                match !scope_is_valid_coordinate(consumer_use.use_scope) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(ERR_INVALID_SCOPE_COORDINATE, consumer_use.fact_id, use_index_u32, consumer_use.use_scope.site, 0u64, ledger_boundary)
+                        ),
+                    _ ->
+                        match scope_widens_to(fact.validity_scope, consumer_use.use_scope) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        ERR_INVALID_SCOPE_WIDENING,
+                                        consumer_use.fact_id,
+                                        use_index_u32,
+                                        fact.validity_scope.site,
+                                        consumer_use.use_scope.site,
+                                        ledger_boundary
+                                    )
+                                ),
+                            _ -> {}
+                        }
+                }
+            }
+        }
+    }
+}

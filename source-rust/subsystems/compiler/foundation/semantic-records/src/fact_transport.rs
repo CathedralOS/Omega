@@ -2034,6 +2034,56 @@ fn analyze_boundary_ledger(
     (report, errors)
 }
 
+const MULTI_SUBJECT_INLINE_THRESHOLD: usize = 16;
+
+fn subject_hash(subject: FactSubjectIdentity) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(subject) as usize
+}
+
+fn members_subset_of(
+    required_members: &[FactSubjectIdentity],
+    candidate_members: &[FactSubjectIdentity],
+) -> bool {
+    if required_members.len() <= MULTI_SUBJECT_INLINE_THRESHOLD
+        || candidate_members.len() <= MULTI_SUBJECT_INLINE_THRESHOLD
+    {
+        return required_members
+            .iter()
+            .all(|required_member| candidate_members.contains(required_member));
+    }
+    let capacity = candidate_members
+        .len()
+        .saturating_mul(2)
+        .max(MULTI_SUBJECT_INLINE_THRESHOLD * 2)
+        .next_power_of_two();
+    let mask = capacity - 1;
+    let mut candidate_slots = vec![None; capacity];
+    for (member_index, &member) in candidate_members.iter().enumerate() {
+        let mut slot_position = subject_hash(member) & mask;
+        loop {
+            match candidate_slots[slot_position] {
+                Some(existing_index) if candidate_members[existing_index] == member => break,
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    candidate_slots[slot_position] = Some(member_index);
+                    break;
+                }
+            }
+        }
+    }
+    required_members.iter().all(|&required_member| {
+        let mut slot_position = subject_hash(required_member) & mask;
+        while let Some(existing_index) = candidate_slots[slot_position] {
+            if candidate_members[existing_index] == required_member {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    })
+}
+
 fn validate_subject(
     ledger: &FactBoundaryLedger,
     fact_id: u32,
@@ -2060,6 +2110,16 @@ fn validate_subject(
                 });
                 return;
             }
+            let mut seen_slots = if members.len() > MULTI_SUBJECT_INLINE_THRESHOLD {
+                let capacity = members
+                    .len()
+                    .saturating_mul(2)
+                    .max(MULTI_SUBJECT_INLINE_THRESHOLD * 2)
+                    .next_power_of_two();
+                vec![None; capacity]
+            } else {
+                Vec::new()
+            };
             for (member_offset, &member) in members.iter().enumerate() {
                 if member.is_multi_subject() {
                     errors.push(FactTransportValidationError::NestedMultiSubjectSet {
@@ -2074,7 +2134,25 @@ fn validate_subject(
                         subject: member,
                     });
                 }
-                if members[..member_offset].contains(&member) {
+                let is_duplicate = if seen_slots.is_empty() {
+                    members[..member_offset].contains(&member)
+                } else {
+                    let mask = seen_slots.len() - 1;
+                    let mut slot_position = subject_hash(member) & mask;
+                    loop {
+                        match seen_slots[slot_position] {
+                            Some(existing_index) if members[existing_index] == member => {
+                                break true;
+                            }
+                            Some(_) => slot_position = (slot_position + 1) & mask,
+                            None => {
+                                seen_slots[slot_position] = Some(member_offset);
+                                break false;
+                            }
+                        }
+                    }
+                };
+                if is_duplicate {
                     errors.push(FactTransportValidationError::DuplicateMultiSubjectMember {
                         fact_id,
                         duplicate_subject: member,
@@ -2107,9 +2185,7 @@ fn subject_covers_multi_set(
     let Some(candidate_members) = ledger.subject_members_slice(candidate_set) else {
         return false;
     };
-    required_members
-        .iter()
-        .all(|required_member| candidate_members.contains(required_member))
+    members_subset_of(required_members, candidate_members)
 }
 
 fn many_to_one_preserves_leaves(
@@ -2128,9 +2204,7 @@ fn many_to_one_preserves_leaves(
             let Some(prior_members) = ledger.subject_members_slice(prior_set) else {
                 return false;
             };
-            prior_members
-                .iter()
-                .all(|member| merged_members.contains(member))
+            members_subset_of(prior_members, merged_members)
         }
         single_leaf => merged_members.contains(&single_leaf),
     }
@@ -3931,6 +4005,72 @@ mod tests {
                 fact_id: 0,
                 step_index: 0,
                 rule_identifier: blank_rule_id,
+            })
+        );
+    }
+
+    #[test]
+    fn large_multi_subject_sets_use_open_addressed_dedup_and_subset_checks() {
+        let boundary = StageBoundary::new(
+            FactOriginStage::NativeTargetLower04,
+            FactOriginStage::NativeSelect05,
+        );
+        let mut ledger = FactBoundaryLedger::new(
+            CompilerImplementation::Rust,
+            boundary,
+            99,
+            FactFamily::ArithmeticRange.bit_mask(),
+        );
+        let merge_rule = ledger.intern_rule_name("large_many_to_one_merge");
+        let prior_members: Vec<FactSubjectIdentity> =
+            (1..=24).map(FactSubjectIdentity::SsaValue).collect();
+        let merged_members: Vec<FactSubjectIdentity> =
+            (1..=32).map(FactSubjectIdentity::SsaValue).collect();
+        let prior_set = ledger.push_multi_subject_set(&prior_members);
+        let merged_set = ledger.push_multi_subject_set(&merged_members);
+        let evidence = SupportingEvidenceKind::CheckedContractClause(3);
+        let steps = ledger.push_transform_steps(&[FactTransformStep {
+            boundary,
+            translation_basis: TranslationBasis::ManyToOneCarrierMerge,
+            rule_identifier: merge_rule,
+            prior_subject: FactSubjectIdentity::MultiSubject(prior_set),
+            prior_scope: FactValidityScope::MachineEntry,
+            prior_evidence: evidence,
+        }]);
+        ledger.push_fact(
+            FactOriginStage::SourceCheck06,
+            FactFamily::ArithmeticRange,
+            FactSubjectIdentity::MultiSubject(prior_set),
+            FactValidityScope::MachineEntry,
+            evidence,
+            steps,
+            BoundaryDisposition::Translated {
+                new_subject: FactSubjectIdentity::MultiSubject(merged_set),
+                proof_rule: TranslationBasis::ManyToOneCarrierMerge,
+            },
+        );
+        let report = validate_boundary_ledger(&ledger)
+            .expect("large superset many-to-one merge should validate cleanly");
+        assert_eq!(report.translated, 1);
+
+        let mut dup_members = merged_members.clone();
+        dup_members.push(FactSubjectIdentity::SsaValue(17));
+        let dup_set = ledger.push_multi_subject_set(&dup_members);
+        ledger.push_fact(
+            FactOriginStage::SourceCheck06,
+            FactFamily::ArithmeticRange,
+            FactSubjectIdentity::MultiSubject(dup_set),
+            FactValidityScope::MachineEntry,
+            evidence,
+            SliceSpan::EMPTY,
+            BoundaryDisposition::Preserved,
+        );
+        let errors = validate_boundary_ledger(&ledger)
+            .expect_err("large multi-subject duplicate member must fail");
+        assert!(
+            errors.contains(&FactTransportValidationError::DuplicateMultiSubjectMember {
+                fact_id: 1,
+                duplicate_subject: FactSubjectIdentity::SsaValue(17),
             })
         );
     }
