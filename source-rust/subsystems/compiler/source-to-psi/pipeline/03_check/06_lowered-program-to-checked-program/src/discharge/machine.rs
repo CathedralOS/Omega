@@ -998,22 +998,35 @@ fn check_prepared_machine(
     // it establishes the same clause with the call unfolded to its body: a
     // total, pure call denotes its body (domains.md, "Total, pure machines may
     // appear as denotational terms inside propositions").
-    for &(written, unfolded) in &tables.restated_ensures {
-        for (index, (_, row)) in tables.obligations.iter().enumerate() {
-            let ObligationKind::NormalGuarantee { exit, clause, .. } = row.kind else {
-                continue;
-            };
-            if clause != written || decided[index].is_some() {
-                continue;
+    if !tables.restated_ensures.is_empty() {
+        let mut normal_by_clause = Vec::new();
+        let mut normal_by_exit_clause = Vec::new();
+        for (obligation_index, (_, row)) in tables.obligations.iter().enumerate() {
+            if let ObligationKind::NormalGuarantee { exit, clause, .. } = row.kind {
+                normal_by_clause.push((clause, exit, obligation_index));
+                normal_by_exit_clause.push(((exit, clause), obligation_index));
             }
-            let proved = tables.obligations.iter().position(|(_, candidate)| {
-                matches!(
-                    candidate.kind,
-                    ObligationKind::NormalGuarantee { exit: other, clause, .. }
-                        if other == exit && clause == unfolded
-                )
-            });
-            decided[index] = proved.and_then(|proved| decided[proved].clone());
+        }
+        normal_by_clause
+            .sort_unstable_by_key(|&(clause, _, obligation_index)| (clause, obligation_index));
+        normal_by_exit_clause
+            .sort_unstable_by_key(|&(key, obligation_index)| (key, obligation_index));
+        normal_by_exit_clause.dedup_by_key(|(key, _)| *key);
+        for &(written, unfolded) in &tables.restated_ensures {
+            let start = normal_by_clause.partition_point(|&(clause, _, _)| clause < written);
+            let mut cursor = start;
+            while cursor < normal_by_clause.len() && normal_by_clause[cursor].0 == written {
+                let (_, exit, obligation_index) = normal_by_clause[cursor];
+                cursor += 1;
+                if decided[obligation_index].is_some() {
+                    continue;
+                }
+                let proved = normal_by_exit_clause
+                    .binary_search_by_key(&(exit, unfolded), |&(key, _)| key)
+                    .ok()
+                    .map(|found_index| normal_by_exit_clause[found_index].1);
+                decided[obligation_index] = proved.and_then(|proved| decided[proved].clone());
+            }
         }
     }
     // Decide published guarantees from normal-return verdicts before moving results out.
@@ -1126,22 +1139,25 @@ fn check_prepared_machine(
         empty_contracts,
         inhabitation,
     )?;
+    let mut use_index = StorageUseIndex::new(&uses);
     for goal in case_goals {
         let proved = decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)?;
-        if !proved
-            && let Some(used) = uses
-                .iter_mut()
-                .find(|used| used.at == goal.at && used.verdict.is_ok())
-        {
-            used.verdict = Err(places::unproved_payload_case(id, goal.at));
+        if !proved && let Some(used_slot) = use_index.find_first_ok_at(&uses, goal.at) {
+            uses[used_slot].verdict = Err(places::unproved_payload_case(id, goal.at));
         }
     }
     // Check byte-domain establishments at their producer, even if the result is unused.
     for judged in storage.byte_predicate_establishments(module, references)? {
-        match uses.iter_mut().find(|used| used.at == judged.at) {
-            Some(used) if used.verdict.is_ok() => used.verdict = judged.verdict,
+        match use_index.find_first_at(&uses, judged.at) {
+            Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                uses[used_slot].verdict = judged.verdict;
+            }
             Some(_) => {}
-            None => uses.push(judged),
+            None => {
+                let new_slot = uses.len();
+                uses.push(judged);
+                use_index.record_pushed(&uses, new_slot);
+            }
         }
     }
     let mut closures = Vec::new();
@@ -1196,13 +1212,19 @@ fn check_prepared_machine(
                     },
                     obligation: Some(window.obligation),
                 };
-                match uses.iter_mut().find(|used| used.at == consumption.at) {
-                    Some(used) if used.verdict.is_ok() => used.verdict = Err(unestablished.clone()),
+                match use_index.find_first_at(&uses, consumption.at) {
+                    Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                        uses[used_slot].verdict = Err(unestablished.clone());
+                    }
                     Some(_) => {}
-                    None => uses.push(crate::StorageUse {
-                        at: consumption.at,
-                        verdict: Err(unestablished.clone()),
-                    }),
+                    None => {
+                        let new_slot = uses.len();
+                        uses.push(crate::StorageUse {
+                            at: consumption.at,
+                            verdict: Err(unestablished.clone()),
+                        });
+                        use_index.record_pushed(&uses, new_slot);
+                    }
                 }
                 Err(unestablished)
             }
@@ -2000,5 +2022,186 @@ fn construction_parts(
             Some(())
         }
         _ => None,
+    }
+}
+
+struct StorageUseIndex {
+    slots: Vec<Option<usize>>,
+    unique_count: usize,
+    has_duplicate_at: bool,
+}
+
+impl StorageUseIndex {
+    const INLINE_LIMIT: usize = 16;
+
+    fn hash_construct(at: Construct) -> usize {
+        use arena::NumericId;
+        let (tag, raw): (u64, u64) = match at {
+            Construct::Machine => (1, 0),
+            Construct::Block(id) => (2, id.get()),
+            Construct::Operation(id) => (3, id.get()),
+            Construct::Edge(id) => (4, id.get()),
+            Construct::Value(id) => (5, id.get()),
+            Construct::Place(id) => (6, id.get()),
+            Construct::Obligation(id) => (7, id.get()),
+            Construct::Invocation(id) => (8, id.get()),
+        };
+        let mixed =
+            raw.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ tag.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0x94d0_49bb_1331_11eb) as usize
+    }
+
+    fn new(uses: &[crate::StorageUse]) -> Self {
+        let mut index = Self {
+            slots: Vec::new(),
+            unique_count: 0,
+            has_duplicate_at: false,
+        };
+        if uses.len() > Self::INLINE_LIMIT {
+            index.rebuild(uses);
+        }
+        index
+    }
+
+    fn rebuild(&mut self, uses: &[crate::StorageUse]) {
+        let slot_capacity = ((uses.len() * 10) / 7 + 1).next_power_of_two().max(32);
+        let mut next_slots: Vec<Option<usize>> = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        let mut unique_count = 0usize;
+        let mut has_duplicate_at = false;
+        for (use_slot, entry) in uses.iter().enumerate() {
+            let mut bucket = Self::hash_construct(entry.at) & slot_mask;
+            loop {
+                match next_slots[bucket] {
+                    Some(existing_slot) => {
+                        if uses[existing_slot].at == entry.at {
+                            has_duplicate_at = true;
+                            break;
+                        }
+                        bucket = (bucket + 1) & slot_mask;
+                    }
+                    None => {
+                        next_slots[bucket] = Some(use_slot);
+                        unique_count += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        self.slots = next_slots;
+        self.unique_count = unique_count;
+        self.has_duplicate_at = has_duplicate_at;
+    }
+
+    fn find_first_at(&self, uses: &[crate::StorageUse], at: Construct) -> Option<usize> {
+        if self.slots.is_empty() {
+            return uses.iter().position(|entry| entry.at == at);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_construct(at) & slot_mask;
+        while let Some(use_slot) = self.slots[bucket] {
+            if uses[use_slot].at == at {
+                return Some(use_slot);
+            }
+            bucket = (bucket + 1) & slot_mask;
+        }
+        None
+    }
+
+    fn find_first_ok_at(&self, uses: &[crate::StorageUse], at: Construct) -> Option<usize> {
+        if self.slots.is_empty() || self.has_duplicate_at {
+            return uses
+                .iter()
+                .position(|entry| entry.at == at && entry.verdict.is_ok());
+        }
+        let use_slot = self.find_first_at(uses, at)?;
+        uses[use_slot].verdict.is_ok().then_some(use_slot)
+    }
+
+    fn record_pushed(&mut self, uses: &[crate::StorageUse], new_slot: usize) {
+        if self.slots.is_empty() {
+            if uses.len() > Self::INLINE_LIMIT {
+                self.rebuild(uses);
+            }
+            return;
+        }
+        if (self.unique_count + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild(uses);
+            return;
+        }
+        let at = uses[new_slot].at;
+        let slot_mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_construct(at) & slot_mask;
+        loop {
+            match self.slots[bucket] {
+                Some(existing_slot) => {
+                    if uses[existing_slot].at == at {
+                        self.has_duplicate_at = true;
+                        return;
+                    }
+                    bucket = (bucket + 1) & slot_mask;
+                }
+                None => {
+                    self.slots[bucket] = Some(new_slot);
+                    self.unique_count += 1;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod storage_use_index_tests {
+    use super::StorageUseIndex;
+    use semantic_vocabulary::{MachineId, OperationId};
+    use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
+
+    fn make_refusal(op_raw: u64) -> Refusal {
+        Refusal {
+            reason: RefusalReason::Unestablished,
+            site: RefusalSite::Machine(
+                MachineId::new(1).unwrap(),
+                Construct::Operation(OperationId::new(op_raw).unwrap()),
+            ),
+            source_span: None,
+            detail: String::new(),
+            obligation: None,
+        }
+    }
+
+    #[test]
+    fn storage_use_index_handles_unique_duplicates_and_pushes() {
+        let make_at = |raw: u64| Construct::Operation(OperationId::new(raw).unwrap());
+        let mut uses: Vec<crate::StorageUse> = (1u64..=24u64)
+            .map(|raw| crate::StorageUse {
+                at: make_at(raw),
+                verdict: Ok(()),
+            })
+            .collect();
+        // Make site 5 fail first, then add a duplicate site 5 with Ok(()).
+        uses[4].verdict = Err(make_refusal(5));
+        uses.push(crate::StorageUse {
+            at: make_at(5),
+            verdict: Ok(()),
+        });
+
+        let mut index = StorageUseIndex::new(&uses);
+        assert!(!index.slots.is_empty());
+        assert!(index.has_duplicate_at);
+        assert_eq!(index.find_first_at(&uses, make_at(5)), Some(4));
+        assert_eq!(index.find_first_ok_at(&uses, make_at(5)), Some(24));
+        assert_eq!(index.find_first_at(&uses, make_at(99)), None);
+
+        // Push fresh sites past resize threshold and verify lookup.
+        for raw in 25u64..=60u64 {
+            let new_slot = uses.len();
+            uses.push(crate::StorageUse {
+                at: make_at(raw),
+                verdict: Ok(()),
+            });
+            index.record_pushed(&uses, new_slot);
+            assert_eq!(index.find_first_at(&uses, make_at(raw)), Some(new_slot));
+        }
     }
 }
