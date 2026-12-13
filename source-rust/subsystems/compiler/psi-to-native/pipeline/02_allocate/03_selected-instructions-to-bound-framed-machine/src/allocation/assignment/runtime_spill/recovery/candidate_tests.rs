@@ -331,6 +331,61 @@ fn unplaced_component_precedes_neighbors_and_falls_back_after_retirement() {
 }
 
 #[test]
+fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{LiveRangeFragment, VirtualLiveRange, VirtualOccurrence};
+
+    // An entry value is reused at several straight-line calls. The peer
+    // survives across the same calls but is read only by the final reduction.
+    let mut ranges = split_ranges(&[], &[], &[(1, 2)]);
+    for (register, uses) in [(1, &[6, 10, 14, 18][..]), (2, &[20][..])] {
+        let occurrence = |point, access| VirtualOccurrence {
+            position: LivenessPosition(point),
+            point: LiveRangePoint(point),
+            instruction: SelectedInstructionId(point),
+            operand: 0,
+            access,
+        };
+        let mut occurrences = vec![occurrence(register, RegisterOperandAccess::Def)];
+        occurrences.extend(
+            uses.iter()
+                .map(|&point| occurrence(point, RegisterOperandAccess::Use)),
+        );
+        ranges.virtual_registers.push(VirtualLiveRange {
+            virtual_register: VirtualRegisterId(register),
+            class: RegisterClassId(0),
+            occurrences,
+            fixed_constraints: Vec::new(),
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(register),
+                end: LiveRangePoint(uses.last().unwrap() + 1),
+            }],
+            edge_connectors: Vec::new(),
+        });
+    }
+    let index = BatchFunctionIndex::new(&ranges);
+    let input = VirtualRegisterId(1);
+    let result = VirtualRegisterId(2);
+    for domain in [
+        FailedDomain::in_function(0, &ranges, input),
+        FailedDomain::in_function_indexed(0, &ranges, &index, input),
+    ] {
+        let mut roster = FunctionRoster::new(0, vec![(0, input), (0, result)]);
+        assert_eq!(
+            select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+            Some((0, result))
+        );
+        roster.remove_register(result);
+        assert_eq!(
+            select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+            Some((0, input))
+        );
+    }
+}
+
+#[test]
 fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;

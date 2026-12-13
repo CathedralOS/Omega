@@ -412,7 +412,7 @@ fn recover_over_unsealed(
         let mut fact_updates = Vec::with_capacity(recovered.len());
         for (_, item) in recovered {
             let mut item = item?;
-            // Recovery ran in isolation. Use only finalized direct callees.
+            // Use the same finalized direct callees as the recovery probes.
             // Do not change a function whose summary a caller may have used.
             if let Some(context) = &ipra_ctx
                 && crate::allocation::home_assignment::compute::placement::exchanges_enabled()

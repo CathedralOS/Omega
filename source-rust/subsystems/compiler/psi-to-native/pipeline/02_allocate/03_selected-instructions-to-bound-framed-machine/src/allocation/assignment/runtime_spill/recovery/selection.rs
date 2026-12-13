@@ -1044,7 +1044,7 @@ impl Ord for SpillCandidateRank {
                 lhs.cmp(&rhs)
             })
             // Outside loops all use densities can be zero. Repeated
-            // occurrences then predict extra reloads at equal relief.
+            // occurrences suggest extra reloads when densities tie.
             .then_with(|| self.extra_occurrences.cmp(&other.extra_occurrences))
             .then_with(|| self.not_member.cmp(&other.not_member))
             .then_with(|| other.direct_relief.cmp(&self.direct_relief))
