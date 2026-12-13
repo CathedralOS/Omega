@@ -1835,7 +1835,7 @@ impl Program<'_> {
                         ));
                     }
                     ExpressionNode::Cast(cast) => {
-                        let entry = match cast.form {
+                        match cast.form {
                             language_core::cast_form::CastForm::Value => {
                                 return Err(identity(
                                     "value cast in a clause lost its result type",
@@ -1848,14 +1848,13 @@ impl Program<'_> {
                                     "reference recast cannot be used as a scalar value in a clause",
                                 ));
                             }
-                            language_core::cast_form::CastForm::Entry(entry) => entry,
+                            language_core::cast_form::CastForm::Entry(_) => {}
                         };
                         let run = self.read_domain_cast(
                             id,
                             crate::read::casts::CastContext::Clause,
-                            expression,
-                            cast,
-                            entry,
+                            read,
+                            origin,
                         )?;
                         let (term, actual) = self
                             .clause_term(id, scope, run.value, ClauseUse::Scalar(expected))?

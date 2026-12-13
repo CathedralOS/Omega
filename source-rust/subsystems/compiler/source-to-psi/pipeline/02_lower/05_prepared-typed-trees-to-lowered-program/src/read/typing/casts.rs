@@ -76,8 +76,8 @@ impl Program<'_> {
         cast: &TableCastExpression,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if let Some(entry) = cast.form.entry() {
-            return self.domain_entry(id, slots, handle, cast, entry, source);
+        if cast.form.entry().is_some() {
+            return self.domain_entry(id, slots, handle, source);
         }
         if let Some(access) = cast.form.recast_access() {
             // A view of `N` elements casts directly to `@mutable [T; N]` over
@@ -604,13 +604,11 @@ impl Program<'_> {
         id: MachineId,
         slots: &[Slot],
         handle: ExpressionHandle,
-        cast: &TableCastExpression,
-        entry: language_core::cast_form::CastEntry,
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let elision =
             std::mem::replace(&mut self.elision, crate::read::regions::Elision::Variables);
-        let run = self.read_domain_cast(id, CastContext::Body(slots), handle, cast, entry);
+        let run = self.read_domain_cast(id, CastContext::Body(slots), handle, source);
         self.elision = elision;
         let DomainCast {
             value,
@@ -737,8 +735,7 @@ impl Program<'_> {
         id: MachineId,
         context: CastContext<'_>,
         handle: ExpressionHandle,
-        _first_read: &TableCastExpression,
-        _entry: language_core::cast_form::CastEntry,
+        source: SourceOrigin,
     ) -> Checked<DomainCast> {
         let typed = self.typed;
         let Some(plan) = typed.expression_table.resolved_domain_cast(handle) else {
@@ -756,22 +753,14 @@ impl Program<'_> {
                 },
             )?;
             if matches!(context, CastContext::Clause) && !self.is_core_policy_marker(domain) {
-                return Err(reject(
-                    id,
-                    SourceOrigin::of(typed.expression_table.source_span(handle)),
-                    "domain establishment in a clause term",
-                ));
+                return Err(reject(id, source, "domain establishment in a clause term"));
             }
             added = added
                 .with(domain)
                 .ok_or_else(|| foreign(id, "domain cast repeats an addition"))?;
         }
         if matches!(context, CastContext::Clause) && plan.adds_trapping_policy {
-            return Err(reject(
-                id,
-                SourceOrigin::of(typed.expression_table.source_span(handle)),
-                "domain establishment in a clause term",
-            ));
+            return Err(reject(id, source, "domain establishment in a clause term"));
         }
         let mut removed = Vec::with_capacity(plan.removed_domains.len());
         for entry in &plan.removed_domains {

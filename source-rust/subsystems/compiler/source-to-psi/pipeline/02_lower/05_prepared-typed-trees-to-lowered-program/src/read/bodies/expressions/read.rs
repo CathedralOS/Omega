@@ -130,7 +130,10 @@ impl<'t> Program<'t> {
         mutable_destination: bool,
     ) -> Checked<Expression> {
         let typed = self.typed;
-        let node = self.node(id, handle)?;
+        // A constant's cast plan belongs to its materialized initializer.
+        // Keep the authored handle for the use site's source location.
+        let read = self.constant_value(id, handle)?;
+        let node = typed.expression_table.expression(read);
         if let ExpressionNode::Call(call) = node
             && call.runtime_call.is_none()
             && call.layout_query.is_none()
@@ -670,7 +673,7 @@ impl<'t> Program<'t> {
             ExpressionNode::Atomic(atomic) => {
                 return self.atomic_value(id, slots, atomic, expected, source);
             }
-            ExpressionNode::Cast(cast) => return self.cast(id, slots, handle, cast, source),
+            ExpressionNode::Cast(cast) => return self.cast(id, slots, read, cast, source),
             ExpressionNode::Float(literal) => {
                 let value = self.float_literal(id, literal, expected_scalar, source)?;
                 (
