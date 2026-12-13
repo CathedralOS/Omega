@@ -10,9 +10,9 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as image_verify;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {omega_interpreter}/psi_wire.omg;
+use cli/saved_psi.omg as saved;
+use {system}/virtual_memory.omg as vm;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
-use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/executable_output.omg;
@@ -769,95 +769,20 @@ public machine os_handle_run_psi_file(
     budget: u64
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fsauth|::FilesystemMetadataQuery + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    mutable psi_buf: |pw_cod|::PsiBuffer;
-    mutable pm: |pw_cod|::PsiModule;
-    transition |bytes|::no_nul(path) {
-        true -> blocks? read_psi(path, av, plan, budget, @mutable psi_buf, @mutable pm),
-        _ -> {
-            |lr_hlp|::report_err_simple("run", path, "path contains NUL");
+    mutable workspace: |saved|::Workspace;
+    match blocks? |saved|::read(path, av, plan, @mutable workspace) {
+        |saved|::SavedInput::InterpreterModule { used as _, digest as _ } ->
+            blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @workspace.interpreter),
+        |saved|::SavedInput::Portable { program as _ } -> {
+            |lr_hlp|::report_err_simple("run", path, "portable Psi execution is not supported by this interpreter");
             1
-        }
-    }
-    machine read_psi(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires |bytes|::no_nul(path)
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi_wire|::PSI_MAX_BYTES);
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> blocks? verify_and_run(path, av, plan, budget, count, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, "cannot read .psi artifact");
-                1
-            }
-        }
-    }
-    machine verify_and_run(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        transition count <= |psi_wire|::PSI_MAX_BYTES {
-            true -> blocks? check_trust(path, av, plan, budget, count, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds buffer capacity");
-                1
-            }
-        }
-    }
-    machine check_trust(
-        path: @[u8],
-        av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires count <= |psi_wire|::PSI_MAX_BYTES
-        blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
-        terminates?
-    {
-        mutable dig: |pkey|::Digest32;
-        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
-        psi_buf.len = count;
-        psi_buf.pos = 0;
-        psi_buf.ok = true;
-        let max_in: u64 = match plan.has_max_psi_in {
-            true -> plan.max_psi_input_bytes,
-            _ -> |psi_wire|::PSI_MAX_BYTES
-        };
-        transition {
-            v_rc != |cli_spec|::EXIT_COMPLETE -> {
-                |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
-                v_rc as i32
-            },
-            |psi_wire|::decode_psi_module(psi_buf, max_in, pm) -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("run", path, "invalid .psi artifact wire format");
-                1
-            }
-        }
+        },
+        |saved|::SavedInput::Refused { reason } -> |saved|::report("run", path, reason)
     }
 }
 

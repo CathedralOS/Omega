@@ -49,13 +49,12 @@ use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
-use cli/saved_psi_inspection.omg as saved;
+use cli/saved_psi.omg as saved;
 use cli/saved_psi_profile.omg as profile;
 use cli/scalar_psi_report.omg as report;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {psi_artifact_codec}/inspection_records.omg as records;
 use {system}/virtual_memory.omg as vm;
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 use cli/live_native_provider.omg as native_provider;
@@ -2842,70 +2841,22 @@ public machine os_handle_psi_inspect_artifact(
     crashes? Trap
     crashes? Abort
 {
-    transition |bytes|::no_nul(art_path) {
-        true -> blocks? read_art(art_path, arguments, plan),
-        _ -> reject(art_path, "artifact path contains NUL")
-    }
-
-    machine read_art(
-        art_path: @[u8],
-        argv: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan
-    ) -> i32
-        requires |bytes|::no_nul(art_path)
-        blocks?
-        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
-        terminates?
-        crashes? Trap
-        crashes? Abort
-    {
-        mutable psi_buf: |pw_cod|::PsiBuffer;
-        mutable parameters: [|scalar|::ScalarValue; 1024];
-        mutable operations: [|scalar|::ScalarOperation; 2048];
-        mutable arguments: [u64; 1024];
-        let input: |saved|::SavedInput = blocks? |saved|::read_with_arguments(
-            art_path as + |fshost|::Path,
-            plan.has_max_psi_in,
-            plan.max_psi_input_bytes,
-            @mutable psi_buf.bytes[..],
-            @mutable parameters[..],
-            @mutable operations[..],
-            @mutable arguments[..]
-        );
-        match input {
-            |saved|::SavedInput::InterpreterModule { used } -> {
-                mutable pm: |pw_cod|::PsiModule;
-                match used <= |psi_wire|::PSI_MAX_BYTES && plan.profile_len == 0 {
-                    true -> decode_and_print(art_path, plan, used, @mutable psi_buf, @mutable pm),
-                    _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
-                }
+    mutable workspace: |saved|::Workspace;
+    match blocks? |saved|::read(art_path, arguments, plan, @mutable workspace) {
+        |saved|::SavedInput::InterpreterModule { used, digest } ->
+            match plan.profile_len == 0 {
+                true -> print_art(art_path, used, @workspace.interpreter, digest),
+                _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
             },
-            |saved|::SavedInput::Saved { inspection } ->
-                match inspection {
-                    |inspect|::Inspection::Program { summary } -> {
-                        let profile_ok: bool = blocks? |profile|::apply(argv, plan, @summary, @parameters[..]);
-                        transition {
-                            !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
-                            |report|::write_program("artifact", @summary, @parameters[..], @operations[..], @arguments[..]) -> 0,
-                            _ -> reject(art_path, "saved Psi exceeds inspector resources")
-                        }
-                    },
-                    |inspect|::Inspection::UnsupportedShape -> reject(art_path, "unsupported or invalid saved Psi module"),
-                    |inspect|::Inspection::RecordRefusal { reason } ->
-                        match reason {
-                            |records|::InspectionRecords::InvalidEnvelope -> reject(art_path, "invalid saved Psi envelope"),
-                            |records|::InspectionRecords::InvalidSemanticPrefix -> reject(art_path, "invalid semantic module header or identities"),
-                            |records|::InspectionRecords::InvalidOptimization -> reject(art_path, "invalid Psi optimization record"),
-                            |records|::InspectionRecords::InvalidDeclarations -> reject(art_path, "invalid Psi publication declarations"),
-                            |records|::InspectionRecords::InvalidEvidence -> reject(art_path, "invalid Psi operation evidence"),
-                            |records|::InspectionRecords::ResourceLimit -> reject(art_path, "saved Psi exceeds inspector resources"),
-                            |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> reject(art_path, "incomplete saved Psi validation")
-                        }
-                },
-            |saved|::SavedInput::TooLarge -> reject(art_path, ".psi artifact exceeds --max-psi-input-bytes"),
-            |saved|::SavedInput::NoMemory -> reject(art_path, "cannot allocate saved Psi input"),
-            _ -> reject(art_path, "cannot read .psi artifact")
-        }
+        |saved|::SavedInput::Portable { program } -> {
+            let profile_ok: bool = blocks? |profile|::apply(arguments, plan, @program, @workspace.parameters[..]);
+            transition {
+                !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
+                |report|::write_program("artifact", @program, @workspace.parameters[..], @workspace.operations[..], @workspace.arguments[..]) -> 0,
+                _ -> reject(art_path, "saved Psi exceeds inspector resources")
+            }
+        },
+        |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
     }
     machine reject(
         path: @[u8],
@@ -2916,36 +2867,6 @@ public machine os_handle_psi_inspect_artifact(
     {
         |lr_hlp|::report_err_simple("psi inspect", path, message);
         1
-    }
-    machine decode_and_print(
-        art_path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
-    ) -> i32
-        requires count <= |psi_wire|::PSI_MAX_BYTES
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
-    {
-        mutable hctx: |pkey|::Blake3Ctx;
-        |pkey|::blake3_init(@mutable hctx);
-        |pkey|::blake3_update_bytes(@mutable hctx, @psi_buf.bytes[0..count]);
-        let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable hctx);
-        psi_buf.len = count;
-        psi_buf.pos = 0;
-        psi_buf.ok = true;
-        let max_in: u64 = match plan.has_max_psi_in {
-            true -> plan.max_psi_input_bytes,
-            _ -> |psi_wire|::PSI_MAX_BYTES
-        };
-        transition |psi_wire|::decode_psi_module(psi_buf, max_in, pm) {
-            true -> print_art(art_path, count, pm, dig),
-            _ -> {
-                |lr_hlp|::report_err_simple("psi inspect", art_path, "invalid .psi artifact");
-                1
-            }
-        }
     }
     machine print_art(
         art_path: @[u8],
