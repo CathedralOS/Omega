@@ -1230,8 +1230,14 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
         self.parser.unit_index = previous_unit;
         transition self.parser.status {
             OmegaParserStatus::Complete -> parsed(row, roots)
-            _ -> restore(roots, -1)
+            _ -> product_failure(roots)
         }
+    }
+    // A deferred body still belongs to its Product file. Keep its parser
+    // disposition and source coordinate across temporary scope restoration.
+    machine product_failure(roots: i32) {
+        self.build.product_parse_failed = 1;
+        transition true { true -> restore(roots, -1) }
     }
     machine parsed(row: OmegaMachineSyntax, roots: i32) {
         transition (self.parser.root_count == roots + 1) &&

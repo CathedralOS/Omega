@@ -47,6 +47,7 @@ machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
 machine OmegaParser::reset_syntax(@mutable self) {
     self.build_type_pool_active = 0;
     self.unit_first_type_reference = 0;
+    self.unit_first_path_member = 0;
     self.root_count = 0;
     self.const_count = 0;
     self.parsing_const = 0;
@@ -462,8 +463,17 @@ machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
         (self.type_reference_count <= 65536 - needed);
 }
 
+// Build lookup retains paths from earlier declarations and deferred helpers.
+// Keep each append within the ordinary path budget and the shared arena.
+machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
+    return (needed >= 0) && (needed <= 16384) &&
+        (self.member_count - self.unit_first_path_member <= 16384 - needed) &&
+        (self.member_count <= 32768 - needed);
+}
+
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
     self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
+    self.unit_first_path_member = self.build_type_pool_active * self.member_count;
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.parsing_const = 0;
@@ -1804,7 +1814,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.cursor = self.scan.next_cursor;
         transition self.file_import(source) {
             1 -> retain_use()
-            2 -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            2 -> path_rows_exhausted(1)
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathSeparatorOrSemicolon, self.scan.token_start, self.scan.token_end)
         }
     }
@@ -2332,9 +2342,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine admit_boundary_requirement_name() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_boundary_requirement_name()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
     machine retain_boundary_requirement_name() {
@@ -2378,13 +2388,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -2712,11 +2718,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine callback_capacity() {
-        // Each callback reserves its name in the path-member table, so this
-        // check covers the equally sized callback table as well.
-        transition self.member_count < 16384 {
+        transition (self.native_callback_count < 16384) && (self.path_rows_fit(1) == 1) {
             true -> retain_callback_name()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> paired_path_failure(self.native_callback_count, 1)
         }
     }
     machine retain_callback_name() {
@@ -2915,9 +2919,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine bounded_effect_member(resume: i32) {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_effect_member(resume)
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -3198,9 +3202,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_stack_clause_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> start_stack_clause()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -3304,14 +3308,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_satisfies_clause() {
-        transition (self.member_count <= 16382) &&
-            (self.machine_clause_count < 16384) {
+        transition (self.machine_clause_count < 16384) && (self.path_rows_fit(2) == 1) {
             true -> begin_satisfies_clause_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 2
-            )
+            _ -> paired_path_failure(self.machine_clause_count, 2)
         }
     }
 
@@ -3386,14 +3385,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_satisfies_requirement() {
-        transition (self.member_count <= 16382) &&
-            (self.machine_clause_count < 16384) {
+        transition (self.machine_clause_count < 16384) && (self.path_rows_fit(2) == 1) {
             true -> retain_satisfies_requirement_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 2
-            )
+            _ -> paired_path_failure(self.machine_clause_count, 2)
         }
     }
 
@@ -3695,14 +3689,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> retain_effect_clause(OmegaMachineClauseKind::EventualTermination) }
     }
     machine begin_private_termination_clause() {
-        transition (self.member_count < 16384) &&
-            (self.machine_clause_count < 16384) {
+        transition (self.machine_clause_count < 16384) && (self.path_rows_fit(1) == 1) {
             true -> begin_termination_clause_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> paired_path_failure(self.machine_clause_count, 1)
         }
     }
 
@@ -3813,13 +3802,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_termination_subject_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_termination_subject_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -3892,13 +3877,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_termination_view_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_termination_view_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -4401,8 +4382,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.ordinary_name_token() { 1 -> assembly_capacity() _ -> operand_error() }
     }
     machine assembly_capacity() {
-        transition self.member_count < 16384 { true -> append_member()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1) }
+        transition self.path_rows_fit(1) == 1 { true -> append_member()
+            _ -> path_rows_exhausted(1) }
     }
     machine append_member() {
         self.members[self.member_count].start = self.scan.token_start;
@@ -6510,13 +6491,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_transition_guard_path_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_transition_guard_path_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -6602,7 +6579,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition named { 0 -> local_pattern_fields() _ -> local_pattern_head() }
     }
     machine local_pattern_head() {
-        transition (self.local_data_is_mutable == 0) && (self.member_count < 16384) {
+        transition (self.local_data_is_mutable == 0) && (self.path_rows_fit(1) == 1) {
             true -> keep_local_head()
             _ -> incomplete_root()
         }
@@ -6680,13 +6657,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_transition_destructure_field() {
-        transition self.member_count < 16384 {
+        transition (self.transition_pattern_field_count < 16384) && (self.path_rows_fit(1) == 1) {
             true -> begin_transition_destructure_field_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> paired_path_failure(self.transition_pattern_field_count, 1)
         }
     }
 
@@ -8728,13 +8701,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_statement_path_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_statement_path_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -9347,13 +9316,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_static_argument_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> path_argument(self.static_argument.kind)
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -9600,9 +9565,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine applied_member_capacity() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> select_applied_member(self.member_count)
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
     machine select_applied_member(slot: i32) {
@@ -9985,13 +9950,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_path_expression_member() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_path_expression_member_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::PathMembers,
-                16384,
-                self.member_count + 1
-            )
+            _ -> path_rows_exhausted(1)
         }
     }
 
@@ -12363,9 +12324,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine binding_slot_capacity() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_binding_slot()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
     machine retain_binding_slot() {
@@ -12588,9 +12549,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, self.scan.token_start, self.scan.token_end) }
     }
     machine record_parent_argument() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_parent_argument(self.trait_parent_count - 1)
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
     machine retain_parent_argument(index: i32) {
@@ -13960,9 +13921,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(148) }
     }
     machine lifetime_span_capacity() {
-        transition self.member_count < 16384 {
+        transition self.path_rows_fit(1) == 1 {
             true -> retain_lifetime_span()
-            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+            _ -> path_rows_exhausted(1)
         }
     }
     machine retain_lifetime_span() {
@@ -16686,6 +16647,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.diagnostic_end = end;
     }
 
+    // A path can own a clause, callback or pattern field. Their tables
+    // retain the original bound even when Build keeps more path rows.
+    machine paired_path_failure(count: i32, needed: i32) {
+        transition count >= 16384 {
+            true -> resource_failure(OmegaParserResource::PathMembers, 16384, count + 1)
+            _ -> path_rows_exhausted(needed)
+        }
+    }
+    machine path_rows_exhausted(needed: i32) {
+        let local: i32 = self.member_count - self.unit_first_path_member + needed;
+        transition local > 16384 {
+            true -> resource_failure(OmegaParserResource::PathMembers, 16384, local)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 32768, self.member_count + needed)
+        }
+    }
     machine type_rows_exhausted(needed: i32) {
         let local: i32 = self.type_reference_count - self.unit_first_type_reference + needed;
         transition local > 16384 {

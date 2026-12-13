@@ -1665,7 +1665,7 @@ data OmegaParser {
     implementation_first_parameter: i32;
     implementation_is_public: i32;
     pending_boundary_keyword: OmegaRelativeSpan;
-    members: [OmegaRelativeSpan; 16384];
+    members: [OmegaRelativeSpan; 32768];
     uses: [OmegaUseSyntax; 4096];
     data_items: [OmegaDataSyntax; 4096];
     type_alias_count: i32;
@@ -1779,6 +1779,7 @@ data OmegaParser {
     type_reference_count: i32;
     build_type_pool_active: i32;
     unit_first_type_reference: i32;
+    unit_first_path_member: i32;
     cursor: i32;
     item_start: i32;
     first_member: i32;
