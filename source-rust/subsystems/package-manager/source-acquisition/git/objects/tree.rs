@@ -93,42 +93,101 @@ fn lookup_git_tree_entry(entries: &[GitTreeEntry], target: &[u8]) -> Result<usiz
     }
 }
 
-fn insert_sorted_unique_path<'a>(seen: &mut Vec<&'a [u8]>, path: &'a [u8]) -> bool {
-    let Some(&last) = seen.last() else {
-        seen.push(path);
-        return true;
-    };
-    let last_index = seen.len() - 1;
-    match last.cmp(path) {
-        std::cmp::Ordering::Less => {
-            seen.push(path);
-            return true;
+const UNIQUE_BYTES_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_byte_slice(bytes: &[u8]) -> u64 {
+    let mut state = 0xcbf2_9ce4_8422_2325u64 ^ (bytes.len() as u64);
+    for &byte in bytes {
+        state = (state ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    state = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    state = (state ^ (state >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    state ^ (state >> 31)
+}
+
+/// Hash-prefiltered inline-16-to-open-addressed uniqueness set for borrowed byte slices.
+#[derive(Default)]
+pub(crate) struct UniqueByteSliceSet<'a> {
+    entries: Vec<(u64, &'a [u8])>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'a> UniqueByteSliceSet<'a> {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: None,
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
     }
-    if last_index == 0 {
-        seen.insert(0, path);
-        return true;
-    }
-    match seen[0].cmp(path) {
-        std::cmp::Ordering::Greater => {
-            seen.insert(0, path);
-            return true;
+
+    fn contains_with_hash(&self, key_hash: u64, slice: &[u8]) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .any(|&(entry_hash, existing)| entry_hash == key_hash && existing == slice);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            let (entry_hash, existing) = self.entries[entry_index];
+            if entry_hash == key_hash && existing == slice {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Less => {}
+        false
     }
-    if last_index == 1 {
-        seen.insert(1, path);
-        return true;
-    }
-    match seen[1..last_index].binary_search(&path) {
-        Ok(_) => false,
-        Err(offset) => {
-            seen.insert(offset + 1, path);
-            true
+
+    pub(crate) fn insert_bytes(&mut self, slice: &'a [u8]) -> bool {
+        let key_hash = hash_byte_slice(slice);
+        if self.contains_with_hash(key_hash, slice) {
+            return false;
         }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, slice));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > UNIQUE_BYTES_INLINE_LIMIT {
+            self.rehash();
+        }
+        true
+    }
+
+    pub(crate) fn insert_str(&mut self, text: &'a str) -> bool {
+        self.insert_bytes(text.as_bytes())
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
     }
 }
 
@@ -139,7 +198,7 @@ fn parse_git_tree_entries_with_policy(
     inspection_scope: GitTreeInspectionScope,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     let mut entries: Vec<GitTreeEntry> = Vec::new();
-    let mut seen_paths: Option<Vec<&[u8]>> = None;
+    let mut seen_paths: Option<UniqueByteSliceSet<'_>> = None;
     let mut entries_sorted = true;
     let mut blob_bytes = 0_u64;
     let mut submodule_edges: Vec<GitSubmoduleEdge> = Vec::new();
@@ -223,27 +282,24 @@ fn parse_git_tree_entries_with_policy(
             _ => return Err(git_tree_invalid(path, "unsupported Git tree entry")),
         };
         if let Some(seen) = &mut seen_paths {
-            if !insert_sorted_unique_path(seen, path) {
+            if !seen.insert_bytes(path) {
                 return Err(git_tree_invalid(path, "duplicate path"));
             }
         } else if entries
             .last()
             .is_some_and(|last| last.relative_bytes.as_slice() >= path)
         {
-            let insert_at = match lookup_git_tree_entry(&entries, path) {
-                Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
-                Err(insert_at) => insert_at,
-            };
+            if lookup_git_tree_entry(&entries, path).is_ok() {
+                return Err(git_tree_invalid(path, "duplicate path"));
+            }
             entries_sorted = false;
-            // Prior records were strictly ascending, so extending directly seeds
-            // a strictly sorted flat table without re-sorting.
-            let mut seen = Vec::with_capacity(entries.len().saturating_add(16));
+            let mut seen = UniqueByteSliceSet::with_capacity(entries.len().saturating_add(16));
             for prior in listing[..record_start].split(|byte| *byte == 0) {
                 if let Some(prior_tab) = prior.iter().position(|byte| *byte == b'\t') {
-                    seen.push(&prior[prior_tab + 1..]);
+                    seen.insert_bytes(&prior[prior_tab + 1..]);
                 }
             }
-            seen.insert(insert_at, path);
+            seen.insert_bytes(path);
             seen_paths = Some(seen);
         }
         let identity_entry_count = entries
@@ -553,5 +609,24 @@ mod unit_tests {
         let err = parse_git_tree_entries(&missing_parent, Path::new("repo"), default_limits())
             .expect_err("missing parent must fail");
         assert!(format!("{err:?}").contains("omitted a parent-tree edge"));
+    }
+
+    #[test]
+    fn unique_byte_slice_set_rehashes_and_rejects_duplicates() {
+        let owned: Vec<String> = (1..=36)
+            .rev()
+            .map(|step| format!("dir/file_{step}.omg"))
+            .collect();
+        let mut seen = UniqueByteSliceSet::with_capacity(owned.len());
+        for text in &owned {
+            assert!(seen.insert_str(text));
+            assert!(!seen.insert_str(text));
+        }
+        assert!(seen.slots.is_some());
+        assert_eq!(seen.entries.len(), 36);
+        for text in &owned {
+            assert!(!seen.insert_bytes(text.as_bytes()));
+        }
+        assert!(seen.insert_str("dir/fresh.omg"));
     }
 }
