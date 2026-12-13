@@ -214,3 +214,221 @@ public machine resolve_layout_argument_owner(
         }
     }
 }
+
+/*
+    1:1 mirror of `SeenSymbolSet` in `layout_storage.rs`:
+    16-entry inline fast path that spills into an open-addressed table
+    keyed by `(arena_index, generation)` without O(N^2) sorted-vector shifts.
+*/
+public const INLINE_SEEN_SYMBOL_LIMIT: u64 = 16u64;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SeenSymbolSlot [copy] {
+    occupied: bool;
+    key: SymbolKey;
+}
+
+public data SeenSymbolSet [copy] {
+    inline_entries: [SymbolKey; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
+}
+
+public machine symbol_key_equal(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine symbol_key_hash(
+    key: SymbolKey
+) -> u64 {
+    let arena_wide: u64 = key.arena_index as u64;
+    let generation_wide: u64 = key.generation as u64;
+    let mut_step_0: u64 = arena_wide ^ (generation_wide << 17u64);
+    let mut_step_1: u64 = mut_step_0 ^ (mut_step_0 >> 16u64);
+    let low_bits: u64 = mut_step_1 & 4294967295u64;
+    let mut_step_2: u64 = mut_step_1 ^ (low_bits << 11u64);
+    mut_step_2 ^ (mut_step_2 >> 19u64)
+}
+
+public machine seen_symbol_set_new(
+) -> SeenSymbolSet {
+    let empty_key: SymbolKey = SymbolKey { arena_index: 0u32, generation: 0u32 };
+    SeenSymbolSet {
+        inline_entries: [
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_symbol_loop(
+    entries: @[SymbolKey],
+    count: u64,
+    key: SymbolKey,
+    entry_index: u64
+) -> bool
+    requires count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> false,
+        true ->
+            match symbol_key_equal(entries[entry_index], key) {
+                true -> true,
+                false -> find_inline_symbol_loop(entries, count, key, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_open_symbol_slot_loop(
+    slots: @mutable [SeenSymbolSlot],
+    key: SymbolKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: SeenSymbolSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = SeenSymbolSlot { occupied: true, key: key };
+                    true
+                },
+                true ->
+                    match symbol_key_equal(current.key, key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_symbol_slot_loop(slots, key, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_open_symbol_slot(
+    slots: @mutable [SeenSymbolSlot],
+    key: SymbolKey
+) -> bool
+    requires slots.length > 0u64
+{
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = symbol_key_hash(key) % slot_count;
+    insert_open_symbol_slot_loop(slots, key, start_slot, slot_count)
+}
+
+machine spill_inline_entries_loop(
+    entries: @[SymbolKey],
+    count: u64,
+    slots: @mutable [SeenSymbolSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let ignored: bool = insert_open_symbol_slot(slots, entries[entry_index]);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_entries_loop(entries, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine seen_symbol_set_insert(
+    set: @mutable SeenSymbolSet,
+    overflow_slots: @mutable [SeenSymbolSlot],
+    key: SymbolKey
+) -> bool
+    requires overflow_slots.length > 0u64
+{
+    match set.spilled {
+        false -> {
+            let current_inline: u64 = match set.inline_count <= INLINE_SEEN_SYMBOL_LIMIT {
+                true -> set.inline_count,
+                false -> INLINE_SEEN_SYMBOL_LIMIT
+            };
+            match find_inline_symbol_loop(@set.inline_entries[..], current_inline, key, 0u64) {
+                true -> false,
+                false ->
+                    match current_inline < INLINE_SEEN_SYMBOL_LIMIT {
+                        true -> {
+                            set.inline_entries[current_inline] = key;
+                            set.inline_count = current_inline + 1u64;
+                            set.occupied_count = set.inline_count;
+                            true
+                        },
+                        false -> {
+                            spill_inline_entries_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            set.spilled = true;
+                            let inserted: bool = insert_open_symbol_slot(overflow_slots, key);
+                            match inserted {
+                                true -> {
+                                    match set.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            set.occupied_count = set.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            inserted
+                        }
+                    }
+            }
+        },
+        true -> {
+            let inserted: bool = insert_open_symbol_slot(overflow_slots, key);
+            match inserted {
+                true -> {
+                    match set.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            set.occupied_count = set.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inserted
+        }
+    }
+}

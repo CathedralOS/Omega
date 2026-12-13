@@ -140,18 +140,10 @@ impl TypedTrees {
                 self.normalized_hermetic_symbol_identity(*base_symbol)?;
                 let mut pending =
                     crate::source_state::references::collect_type_symbol_dependencies(self, origin);
-                let mut seen: Vec<(u32, u32)> = Vec::new();
+                let mut seen = SeenSymbolSet::new();
                 while let Some(symbol) = pending.pop() {
-                    let key = (symbol.arena_index(), symbol.generation());
-                    match seen.last().map(|existing| existing.cmp(&key)) {
-                        Some(std::cmp::Ordering::Equal) => continue,
-                        None | Some(std::cmp::Ordering::Less) => seen.push(key),
-                        Some(std::cmp::Ordering::Greater) => {
-                            match seen[..seen.len() - 1].binary_search(&key) {
-                                Ok(_) => continue,
-                                Err(slot) => seen.insert(slot, key),
-                            }
-                        }
+                    if !seen.insert((symbol.arena_index(), symbol.generation())) {
+                        continue;
                     }
                     if self.symbols.builtin_type_atom(symbol).is_some() {
                         continue;
@@ -428,5 +420,116 @@ impl LayoutStorageArguments {
                 .normalized_hermetic_symbol_identity(data.symbol)
                 .map(|schema| format!("closed-plan-laid-data::{policy}::{schema}"))
         })
+    }
+}
+
+const INLINE_SEEN_SYMBOL_LIMIT: usize = 16;
+
+enum SeenSymbolSet {
+    Inline {
+        entries: [(u32, u32); INLINE_SEEN_SYMBOL_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<(u32, u32)>>,
+        occupied_count: usize,
+    },
+}
+
+fn symbol_key_hash(key: (u32, u32)) -> usize {
+    let mut mixed = (key.0 as u64) ^ ((key.1 as u64) << 17);
+    mixed ^= mixed >> 16;
+    let low = mixed & 4_294_967_295u64;
+    mixed ^= low << 11;
+    mixed ^= mixed >> 19;
+    mixed as usize
+}
+
+impl SeenSymbolSet {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [(0, 0); INLINE_SEEN_SYMBOL_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn insert(&mut self, key: (u32, u32)) -> bool {
+        match self {
+            Self::Inline { entries, count } => {
+                for existing in &entries[..*count] {
+                    if *existing == key {
+                        return false;
+                    }
+                }
+                if *count < INLINE_SEEN_SYMBOL_LIMIT {
+                    entries[*count] = key;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for existing in &entries[..*count] {
+                    insert_into_open_slots(&mut slots, *existing);
+                }
+                let inserted = insert_into_open_slots(&mut slots, key);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().copied().flatten() {
+                        insert_into_open_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = insert_into_open_slots(slots, key);
+                if inserted {
+                    *occupied_count += 1;
+                }
+                inserted
+            }
+        }
+    }
+}
+
+fn insert_into_open_slots(slots: &mut [Option<(u32, u32)>], key: (u32, u32)) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = symbol_key_hash(key) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(key);
+                return true;
+            }
+            Some(existing) if existing == key => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SeenSymbolSet;
+
+    #[test]
+    fn seen_symbol_set_handles_inline_spill_and_growth() {
+        let mut seen = SeenSymbolSet::new();
+        for arena_index in (0u32..80).rev() {
+            assert!(seen.insert((arena_index, 1)));
+            assert!(!seen.insert((arena_index, 1)));
+        }
+        // Same arena_index with a different generation is distinct.
+        for arena_index in 0u32..80 {
+            assert!(seen.insert((arena_index, 2)));
+            assert!(!seen.insert((arena_index, 2)));
+            assert!(!seen.insert((arena_index, 1)));
+        }
     }
 }
