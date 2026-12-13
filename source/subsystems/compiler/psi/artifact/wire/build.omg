@@ -4,6 +4,7 @@ use structural_catalog_test.omg as catalog_tests;
 use service_reach_catalog_test.omg as service_reach_tests;
 use structural_domain_catalog_test.omg as domain_catalog_tests;
 use layout_catalog_test.omg as layout_catalog_tests;
+use machine_body_catalog_test.omg as machine_body_tests;
 use scalar_machine_body_test.omg as scalar_body_tests;
 use call_validation_test.omg as cvtest;
 use proof_scope_test.omg as pstest;
@@ -26,6 +27,7 @@ machine build(
     _ = builder.tests.group::<|service_reach_tests|::ServiceReachCatalogTests::run>();
     _ = builder.tests.group::<|domain_catalog_tests|::StructuralDomainCatalogTests::run>();
     _ = builder.tests.group::<|layout_catalog_tests|::LayoutCatalogTests::run>();
+    _ = builder.tests.group::<|machine_body_tests|::MachineBodyCatalogTests::run>();
     _ = builder.tests.group::<|scalar_body_tests|::ScalarMachineBodyTests::run>();
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();

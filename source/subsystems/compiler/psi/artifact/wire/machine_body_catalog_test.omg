@@ -1,0 +1,998 @@
+use machine_body_catalog.omg as catalog;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+
+public trait MachineBodyCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine require_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+machine require_error_result(
+    result: |catalog|::MachineBodyPrefixResult,
+    expected_status: u8,
+    expected_offset: u64
+)
+    crashes? Trap
+{
+    require_true(result.status == expected_status);
+    require_true(result.next == expected_offset);
+    require_true(result.row.start == 0u64);
+    require_true(result.row.blocks_end == 0u64);
+    require_true(result.row.machine_id == 0u64);
+    require_true(result.row.assembly_target == 0u8);
+    require_true(result.row.entry_block == 0u64);
+    require_true(result.row.structural_place_count == 0u64);
+    require_true(result.row.call_formation_count == 0u64);
+    require_true(result.row.loan_completion_count == 0u64);
+    require_true(result.row.block_count == 0u64);
+    require_true(result.row.operation_count == 0u64);
+}
+
+machine write_u32_scalar_type(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    require_ok(|places|::encode_scalar_type_wire(writer, buffer, scalar));
+}
+
+machine write_u32_value_declaration(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value_id: u64,
+    qualifications: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, value_id));
+    write_u32_scalar_type(writer, buffer);
+    require_ok(|wire|::write_u64(writer, buffer, qualifications));
+}
+
+machine write_structural_argument(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    place_id: u64,
+    access_tag: u8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, place_id));
+    require_ok(|wire|::write_u8(writer, buffer, access_tag));
+    require_ok(|wire|::write_len(writer, buffer, 0u64));
+}
+
+machine write_minimal_machine_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_id: u64,
+    assembly_target: u8,
+    entry_block: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, machine_id));
+    require_ok(|wire|::write_u8(writer, buffer, assembly_target));
+    require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64));
+    require_ok(|wire|::write_u8(writer, buffer, 0u8)); // RankedScc::None
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // structural_places
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // block_entry_claims
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // call_formations
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // loan_completions
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // content_identity_reshuffles
+    require_ok(|wire|::write_len(writer, buffer, 0u64)); // content_partition_compositions
+    require_ok(|wire|::write_id(writer, buffer, entry_block));
+}
+
+// ============================================================================
+// Positive test 1: Real Rust-exported scalar machine (`tick(x: u32) = x +% 1`)
+// ============================================================================
+
+public machine test_rust_scalar_machine_stops_at_contract_boundary()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    // Exact Rust wire bytes for `tick` machine fields 1..12 (196 bytes) flanked
+    // by a 2-byte prefix and a 4-byte sentinel standing in for field 13 (`contract`).
+    mutable buffer: [u8; 202];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 254u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 237u8));
+    let machine_start: u64 = writer.offset;
+
+    // Machine header and BlockRow header (75 bytes).
+    require_ok(|wire|::write_bytes(
+        @mutable writer,
+        @mutable buffer[..],
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
+    ));
+    // IntegerConstant operation (50 bytes).
+    require_ok(|wire|::write_bytes(
+        @mutable writer,
+        @mutable buffer[..],
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ));
+    // WrappingIntegerAdd operation (49 bytes).
+    require_ok(|wire|::write_bytes(
+        @mutable writer,
+        @mutable buffer[..],
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
+    ));
+    // Return terminator and absent AssemblyExit (22 bytes).
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0"));
+    let expected_contract_start: u64 = writer.offset;
+    match machine_start <= 202u64 {
+        true -> {
+            require_true(expected_contract_start == machine_start + 196u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Trailing sentinel standing in for MachineContract field 13.
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 305419896u32));
+
+    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[..], machine_start);
+    require_true(decoded.status == |codec|::CODEC_OK);
+    require_true(decoded.next == expected_contract_start);
+    require_true(decoded.row.start == machine_start);
+    require_true(decoded.row.blocks_end == expected_contract_start);
+    require_true(decoded.row.machine_id == 1u64);
+    require_true(decoded.row.assembly_target == |catalog|::ASSEMBLY_TARGET_ANY);
+    require_true(decoded.row.entry_block == 1u64);
+    require_true(decoded.row.structural_place_count == 0u64);
+    require_true(decoded.row.call_formation_count == 0u64);
+    require_true(decoded.row.loan_completion_count == 0u64);
+    require_true(decoded.row.block_count == 1u64);
+    require_true(decoded.row.operation_count == 2u64);
+
+    // Verify streaming reader variant leaves reader positioned directly at contract sentinel.
+    mutable stream_reader: |wire|::WireReader = |wire|::WireReader { offset: machine_start };
+    mutable stream_row: |catalog|::MachineBodyRow = |catalog|::zero_machine_body_row();
+    let stream_status: u8 = |catalog|::decode_machine_body_prefix_reader(@mutable stream_reader, @buffer[..], @mutable stream_row);
+    require_ok(stream_status);
+    require_true(stream_reader.offset == expected_contract_start);
+    let sentinel: |wire|::ReadU32Result = |wire|::read_u32(@mutable stream_reader, @buffer[..]);
+    require_ok(sentinel.status);
+    require_true(sentinel.value == 305419896u32);
+}
+
+// ============================================================================
+// Positive test 2: Full structural multi-block machine (floor/generics_heavy)
+// ============================================================================
+
+machine build_rich_structural_machine(
+    buffer: @mutable [u8]
+) -> u64
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Field 1: machine id = 7
+    require_ok(|wire|::write_id(@mutable writer, buffer, 7u64));
+    // Field 2: assembly_target_requirement = X86_64 (1)
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |catalog|::ASSEMBLY_TARGET_X86_64));
+    // Field 3: attachment = Some(42)
+    require_ok(|wire|::write_optional_id(@mutable writer, buffer, true, 42u64));
+
+    // Field 4: ranked_scc = Natural (tag 3), 1 component, 2 block ranks (2-tuple), 1 strict edge
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    // Block 1 rank tuple: (u32 v1, u64 v2)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 32u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 64u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    // Block 2 rank tuple: (u32 v3, u64 v4)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 32u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 64u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    // 1 strict rank edge from block 2 to block 1
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 11u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 32u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 5u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, buffer, 64u16));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 6u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Strict
+
+    // Field 5: structural_places (3 places: Parameter, OperationResult, BlockParameter)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::PLACE_PARAMETER));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::PLACE_OPERATION_RESULT));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::PLACE_BLOCK_PARAMETER));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+
+    // Field 6: block_entry_claims (1 claim with Field + FixedIndex path)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 50u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_FIELD));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 3u32));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_FIXED_INDEX));
+    require_ok(|wire|::write_u64(@mutable writer, buffer, 1u64));
+
+    // Field 7: call_formations (2 entries: Operation without tail_callee, Edge with tail_callee)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    // Entry 0: CallSite::Operation(9), Authored, no suspend/block, Never/Never, tail_callee = None
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 9u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_optional_id(@mutable writer, buffer, false, 0u64));
+    // Entry 1: CallSite::Edge(22), CompilerGenerated, acknowledges suspend+block, May/Must, tail_callee = Some(19)
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 22u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_optional_id(@mutable writer, buffer, true, 19u64));
+
+    // Field 8: loan_completions (1 entry with path, Affine multiplicity, 1 ClaimBinding)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 9u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_REFERENT));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Affine
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 50u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+
+    // Field 9: content_identity_reshuffles (1 entry)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 50u64));
+    // input ContentPlace: Entry(1), root 1, 1 Field segment "items"
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_string(@mutable writer, buffer, "items"));
+    // output ContentPlace: Current(2), root 2, 0 segments
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    // projections: 1 ClaimProjection
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 70u64));
+    require_ok(|wire|::write_u64(@mutable writer, buffer, 999u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // CountedQuantity
+    require_ok(|wire|::write_string(@mutable writer, buffer, "u64"));
+
+    // Field 10: content_partition_compositions (0 entries)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+
+    // Field 11: entry = block 1
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+
+    // Field 12: blocks (4 blocks, 10 operations total)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 4u64));
+
+    // --- Block 1: structural params, erased formals, 9 diverse ops, StructuralCase terminator ---
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    // parameters (1 u32)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    write_u32_value_declaration(@mutable writer, buffer, 1u64, 0u64);
+    // erased_scalar_formals (1 u32)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    write_u32_value_declaration(@mutable writer, buffer, 2u64, 0u64);
+    // erased_proof_formals (2: ValueParameter and GenericParameter)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 4u32));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 5u32));
+    // structural_parameters (1 with qualifications + projected_qualifications)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Unrestricted
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8)); // MutableBorrow
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 88u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_ALL_ELEMENTS));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 89u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+
+    // operations (9 operations)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 9u64));
+
+    // Op 1: Scalar result, ExactIntegerAdd (tag 24)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Scalar
+    write_u32_value_declaration(@mutable writer, buffer, 3u64, 0u64);
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 24u8)); // ExactIntegerAdd
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 101u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 2: Scalar result, ScalarStructuralField (tag 47) with canonical field path
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Scalar
+    write_u32_value_declaration(@mutable writer, buffer, 4u64, 0u64);
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 47u8)); // ScalarStructuralField
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 4u8)); // Referent
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Field
+    require_ok(|wire|::write_id(@mutable writer, buffer, 12u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 13u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 3: Unit result, StructuralScalarFieldStore ranged (tag 75)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 75u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 13u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 102u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 4: Structural result (with establishment + claim), EstablishRecord (tag 68)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Structural
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Affine
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // qualification_establishments
+    require_ok(|wire|::write_id(@mutable writer, buffer, 88u64));
+    require_ok(|wire|::write_u64(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // claims
+    require_ok(|wire|::write_id(@mutable writer, buffer, 51u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 68u8)); // EstablishRecord
+    require_ok(|wire|::write_len(@mutable writer, buffer, 3u64));
+    // Field 1: Scalar with range_obligation
+    require_ok(|wire|::write_id(@mutable writer, buffer, 12u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_optional_id(@mutable writer, buffer, true, 103u64));
+    // Field 2: Structural argument
+    require_ok(|wire|::write_id(@mutable writer, buffer, 13u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    write_structural_argument(@mutable writer, buffer, 1u64, 2u8);
+    // Field 3: Uninitialized
+    require_ok(|wire|::write_id(@mutable writer, buffer, 14u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 5: Structural result, EstablishStructuralCase (tag 83)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 5u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Structural
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 11u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 83u8)); // EstablishStructuralCase
+    require_ok(|wire|::write_id(@mutable writer, buffer, 31u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 15u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 4u8)); // PendingScalar
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 6: Structural result, EstablishReference with storage view (tag 111)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 6u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Structural
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 12u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 111u8)); // EstablishReference + storage
+    write_structural_argument(@mutable writer, buffer, 1u64, 2u8);
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64)); // byte_offset
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // window_end
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 104u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 7: Unit result, ReleaseReference projected (tag 108)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 7u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 108u8)); // ReleaseReference projected
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_FIELD));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 6u32));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 8: Unit result, CallUnit (tag 34) with static_reach_binding, required_contract,
+    // erased scalar term (multi-row BooleanNot(Value)), erased proof term (Formal),
+    // structural argument, claim transfer, crash route with Proposition::Truth, and suspension_crossing
+    require_ok(|wire|::write_id(@mutable writer, buffer, 8u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 2u32)); // static_reach_binding
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 90u64)); // required_contract
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 34u8)); // CallUnit
+    require_ok(|wire|::write_id(@mutable writer, buffer, 19u64)); // callee
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // arguments
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    // erased_arguments: 1 ScalarTerm = BooleanNot(Boolean(true)) (2-row postorder table)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // ScalarTerm::Boolean
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 10u8)); // ScalarTerm::BooleanNot
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32)); // handle 0
+    // erased_proof_arguments: 1 ProofTerm = Formal(0) (1-row postorder table)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // ProofTerm::Formal
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+    // structural_arguments (1)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    write_structural_argument(@mutable writer, buffer, 1u64, 2u8);
+    // claim_transfers (1)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 50u64));
+    require_ok(|wire|::write_u32(@mutable writer, buffer, 0u32));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    // requirement_obligations (1)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 105u64));
+    // crash_continuations (1 Trap bucket with Truth + Predicate(Truth))
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Trap
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Predicate
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Proposition::Truth
+    // suspension_crossing = Some(77)
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 77u64));
+
+    // Op 9: Scalar result, CpuSupports (tag 159: x86-64 AVX2 = (0, 8))
+    require_ok(|wire|::write_id(@mutable writer, buffer, 9u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Scalar
+    require_ok(|wire|::write_id(@mutable writer, buffer, 5u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SCALAR_BOOLEAN));
+    require_ok(|wire|::write_u64(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 159u8)); // CpuSupports
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // X86_64
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 8u8)); // Avx2
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Block 1 terminator: StructuralCase (tag 16) with 1 CaseSuccessor carrying all 4 cleanup action kinds
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 16u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 20u64)); // edge
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64)); // target
+    require_ok(|wire|::write_id(@mutable writer, buffer, 31u64)); // case
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // payload_fields
+    require_ok(|wire|::write_id(@mutable writer, buffer, 15u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // structural_arguments
+    write_structural_argument(@mutable writer, buffer, 2u64, 1u8);
+    // cleanup_actions (4: DiscardRoot, DiscardResidual, RetireHome, InvokeOwned)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // DiscardRoot
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // DiscardResidual
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 4u8)); // RetireHome
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 6u8)); // InvokeOwned
+    write_structural_argument(@mutable writer, buffer, 2u64, 1u8);
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 25u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    // Block 1 assembly_exit: None
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // --- Block 2: Jump (tag 14) with cleanup actions + AssemblyExit::Adjacent (tag 1) ---
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // 1 op: AtomicAccess (tag 93, CompareExchangeOnce)
+    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 93u8)); // AtomicAccess
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 6u8)); // CompareExchangeOnce
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // SingleAttempt
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Observing
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // AtomicCompareExchangeOnceOutcome
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 4u8)); // ReceivePublish
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Receive
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    // Jump terminator (tag 14)
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 14u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 21u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64)); // arguments
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64)); // erased_arguments
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64)); // erased_proof_arguments
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64)); // structural_arguments
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // cleanup_actions
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // DiscardRoot
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    // AssemblyExit::Adjacent (tag 1) with x86-64 slots 0 (`eax`) and 13 (`r15d`)
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 13u8));
+
+    // --- Block 3: ReturnStructural (tag 18) + AssemblyExit::ScalarReturn (tag 2) ---
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 18u8)); // ReturnStructural
+    require_ok(|wire|::write_id(@mutable writer, buffer, 22u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // returned_claims
+    require_ok(|wire|::write_id(@mutable writer, buffer, 51u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64)); // cleanup_actions
+    // AssemblyExit::ScalarReturn (tag 2) with AArch64 slot 22 (`w0`)
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 22u8));
+
+    // --- Block 4: ExternalCompletion (tag 17) + AssemblyExit::HardwareEntryExit (tag 3) ---
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 17u8)); // ExternalCompletion
+    require_ok(|wire|::write_id(@mutable writer, buffer, 23u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 99u64));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // ProcessExit
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
+    // AssemblyExit::HardwareEntryExit (tag 3, Syscall = 3)
+    require_ok(|wire|::write_bool(@mutable writer, buffer, true));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 3u8));
+
+    writer.offset
+}
+
+public machine test_rich_structural_machine_and_all_truncations()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 2048];
+    let body_length: u64 = build_rich_structural_machine(@mutable buffer[..]);
+    match body_length > 400u64 && body_length < 2040u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Append a sentinel byte after field 12 to confirm field 13 (`contract`) is untouched.
+            buffer[body_length] = 171u8;
+
+            let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[0u64..(body_length + 1u64)], 0u64);
+            require_true(decoded.status == |codec|::CODEC_OK);
+            require_true(decoded.next == body_length);
+            require_true(decoded.row.start == 0u64);
+            require_true(decoded.row.blocks_end == body_length);
+            require_true(decoded.row.machine_id == 7u64);
+            require_true(decoded.row.assembly_target == |catalog|::ASSEMBLY_TARGET_X86_64);
+            require_true(decoded.row.entry_block == 1u64);
+            require_true(decoded.row.structural_place_count == 3u64);
+            require_true(decoded.row.call_formation_count == 2u64);
+            require_true(decoded.row.loan_completion_count == 1u64);
+            require_true(decoded.row.block_count == 4u64);
+            require_true(decoded.row.operation_count == 10u64);
+
+            // Every strict prefix of the encoded machine must fail with CODEC_ERR_UNEXPECTED_END.
+            check_every_truncated_prefix(@buffer[..], 0u64, body_length);
+        }
+    };
+}
+
+machine check_every_truncated_prefix(
+    encoded: @[u8],
+    prefix_length: u64,
+    full_length: u64
+)
+    requires prefix_length <= full_length && full_length <= encoded.length
+    terminates by full_length - prefix_length
+    crashes? Trap
+{
+    transition prefix_length < full_length {
+        true -> {
+            let truncated: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@encoded[0u64..prefix_length], 0u64);
+            require_error_result(truncated, |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
+            check_every_truncated_prefix(encoded, prefix_length + 1u64, full_length)
+        },
+        _ -> {}
+    }
+}
+
+// ============================================================================
+// Negative tests: invalid tags, booleans, zero IDs, AssemblyExit, OperationKind
+// ============================================================================
+
+public machine test_header_and_metadata_refusals()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let machine_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+    let target_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    let attachment_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64));
+    let ranked_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // places
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // entry claims
+    // 1 call formation to test invalid site tag and invalid boolean
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let site_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    let ack_bool_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // loan completions
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // reshuffles
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // compositions
+    let entry_block_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // blocks
+    let encoded_length: u64 = writer.offset;
+    require_true(encoded_length <= 256u64 && machine_id_offset < encoded_length && target_offset < encoded_length && attachment_tag_offset < encoded_length
+        && ranked_tag_offset < encoded_length && site_tag_offset < encoded_length && ack_bool_offset < encoded_length && entry_block_offset < encoded_length);
+
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64).status == |codec|::CODEC_OK);
+
+    // Zero machine_id
+    buffer[machine_id_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[machine_id_offset] = 5u8;
+
+    // Invalid assembly_target_requirement (3)
+    buffer[target_offset] = 3u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0u64);
+    buffer[target_offset] = 0u8;
+
+    // Invalid attachment OptionalId tag (2)
+    buffer[attachment_tag_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[attachment_tag_offset] = 0u8;
+
+    // Invalid RankedScc tag (2)
+    buffer[ranked_tag_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[ranked_tag_offset] = 0u8;
+
+    // Invalid CallSite tag (2)
+    buffer[site_tag_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[site_tag_offset] = 0u8;
+
+    // Invalid CallAcknowledgement boolean (2)
+    buffer[ack_bool_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_BOOLEAN, 0u64);
+    buffer[ack_bool_offset] = 0u8;
+
+    // Zero entry_block ID
+    buffer[entry_block_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[entry_block_offset] = 1u8;
+}
+
+public machine test_operation_terminator_and_assembly_exit_refusals()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_minimal_machine_header(@mutable writer, @mutable buffer[..], 3u64, 1u8, 1u64);
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64)); // 1 block
+    let block_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64)); // 1 operation
+    let operation_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    let reach_bool_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let result_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8)); // Unit
+    let operation_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 94u8)); // EstablishZeroedStructural (0 payload bytes)
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // suspension_crossing
+    // ReturnUnit (tag 13) with 1 DiscardRoot cleanup action
+    let terminator_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 13u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let cleanup_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    // AssemblyExit::ScalarReturn (tag 2) with valid slot 0
+    let exit_present_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    let exit_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    let exit_register_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    let encoded_length: u64 = writer.offset;
+    require_true(encoded_length <= 256u64 && block_id_offset < encoded_length && operation_id_offset < encoded_length && reach_bool_offset < encoded_length
+        && result_tag_offset < encoded_length && operation_tag_offset < encoded_length && terminator_tag_offset < encoded_length && cleanup_tag_offset < encoded_length
+        && exit_present_offset < encoded_length && exit_tag_offset < encoded_length && exit_register_offset < encoded_length);
+
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64).status == |codec|::CODEC_OK);
+
+    // Zero block ID
+    buffer[block_id_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[block_id_offset] = 1u8;
+
+    // Zero operation ID
+    buffer[operation_id_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[operation_id_offset] = 1u8;
+
+    // Invalid Optional<U32> boolean for static_reach_binding
+    buffer[reach_bool_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_BOOLEAN, 0u64);
+    buffer[reach_bool_offset] = 0u8;
+
+    // Invalid OperationResult tag (3)
+    buffer[result_tag_offset] = 3u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[result_tag_offset] = 0u8;
+
+    // Unassigned OperationKind tags fail closed with CODEC_ERR_INVALID_TAG
+    buffer[operation_tag_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[operation_tag_offset] = 48u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[operation_tag_offset] = 109u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[operation_tag_offset] = 160u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[operation_tag_offset] = 94u8;
+
+    // Invalid Terminator tag (22)
+    buffer[terminator_tag_offset] = 22u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[terminator_tag_offset] = 13u8;
+
+    // Retired borrowed cleanup tags (3 and 5) fail closed
+    buffer[cleanup_tag_offset] = 3u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[cleanup_tag_offset] = 5u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[cleanup_tag_offset] = 1u8;
+
+    // Invalid AssemblyExit presence boolean (2)
+    buffer[exit_present_offset] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_BOOLEAN, 0u64);
+    buffer[exit_present_offset] = 1u8;
+
+    // Invalid AssemblyExit variant tag (4)
+    buffer[exit_tag_offset] = 4u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[exit_tag_offset] = 2u8;
+
+    // Invalid AssemblyExit register slot bytes: 14 (`zf`), 21 (temp), 51 (out of range)
+    buffer[exit_register_offset] = 14u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[exit_register_offset] = 21u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[exit_register_offset] = 51u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    // Boundary valid AArch64 slot 50 (`w28`) succeeds
+    buffer[exit_register_offset] = 50u8;
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64).status == |codec|::CODEC_OK);
+}
+
+public machine test_cpu_supports_and_ranked_tuple_refusals()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    // Test CpuSupports invalid arch/feature tags
+    mutable cpu_buffer: [u8; 160];
+    mutable cpu_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_minimal_machine_header(@mutable cpu_writer, @mutable cpu_buffer[..], 9u64, 0u8, 1u64);
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable cpu_writer, @mutable cpu_buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable cpu_writer, @mutable cpu_buffer[..], 1u64));
+    require_ok(|wire|::write_bool(@mutable cpu_writer, @mutable cpu_buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable cpu_writer, @mutable cpu_buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable cpu_writer, @mutable cpu_buffer[..], 0u8));
+    require_ok(|wire|::write_u8(@mutable cpu_writer, @mutable cpu_buffer[..], 159u8)); // CpuSupports
+    let arch_offset: u64 = cpu_writer.offset;
+    require_ok(|wire|::write_u8(@mutable cpu_writer, @mutable cpu_buffer[..], 1u8)); // Aarch64
+    let feature_offset: u64 = cpu_writer.offset;
+    require_ok(|wire|::write_u8(@mutable cpu_writer, @mutable cpu_buffer[..], 5u8)); // Sve
+    require_ok(|wire|::write_bool(@mutable cpu_writer, @mutable cpu_buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable cpu_writer, @mutable cpu_buffer[..], 13u8)); // ReturnUnit
+    require_ok(|wire|::write_id(@mutable cpu_writer, @mutable cpu_buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable cpu_writer, @mutable cpu_buffer[..], 0u64));
+    require_ok(|wire|::write_bool(@mutable cpu_writer, @mutable cpu_buffer[..], false));
+    let cpu_length: u64 = cpu_writer.offset;
+    require_true(cpu_length <= 160u64 && arch_offset < cpu_length && feature_offset < cpu_length);
+
+    require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    // Out-of-range AArch64 feature tag (6)
+    cpu_buffer[feature_offset] = 6u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    // Valid x86-64 feature tag 19 (Avx512Vnni)
+    cpu_buffer[arch_offset] = 0u8;
+    cpu_buffer[feature_offset] = 19u8;
+    require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    // Out-of-range x86-64 feature tag 20
+    cpu_buffer[feature_offset] = 20u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    // Unknown architecture 2
+    cpu_buffer[arch_offset] = 2u8;
+    cpu_buffer[feature_offset] = 1u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+
+    // Mismatched rank edge tuple width (header has 2 entries, edge has 1) fails closed.
+    mutable rank_buffer: [u8; 160];
+    mutable rank_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 11u64));
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 0u8));
+    require_ok(|wire|::write_optional_id(@mutable rank_writer, @mutable rank_buffer[..], false, 0u64));
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 3u8)); // Natural
+    require_ok(|wire|::write_len(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable rank_writer, @mutable rank_buffer[..], 2u64));
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable rank_writer, @mutable rank_buffer[..], 64u16));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable rank_writer, @mutable rank_buffer[..], 64u16));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 2u64));
+    require_ok(|wire|::write_len(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable rank_writer, @mutable rank_buffer[..], 1u64)); // dropped suffix
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable rank_writer, @mutable rank_buffer[..], 64u16));
+    require_ok(|wire|::write_id(@mutable rank_writer, @mutable rank_buffer[..], 3u64));
+    require_ok(|wire|::write_u8(@mutable rank_writer, @mutable rank_buffer[..], 2u8));
+    let rank_length: u64 = rank_writer.offset;
+    match rank_length <= 160u64 {
+        true -> {
+            require_error_result(|catalog|::decode_machine_body_prefix(@rank_buffer[0u64..rank_length], 0u64), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
