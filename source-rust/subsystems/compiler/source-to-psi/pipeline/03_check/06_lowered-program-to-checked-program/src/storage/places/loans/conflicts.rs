@@ -615,13 +615,9 @@ impl<'a> super::super::Storage<'a> {
     ) -> Checked<Vec<(super::super::Lineage, LoanRegion, ReferenceAccess)>> {
         let concerns = Construct::Edge(edge);
         let mut accesses = self
-            .cleanup_writes
+            .cleanup_writes_for_edge_ordinal(edge, ordinal)
             .iter()
-            .filter(|write| {
-                write.edge == edge
-                    && write.action_ordinal == ordinal
-                    && write.content == terminal_check_tables::bindings::Content::Overwritten
-            })
+            .filter(|write| write.content == terminal_check_tables::bindings::Content::Overwritten)
             .map(|write| {
                 (
                     super::super::Lineage {

@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -238,4 +237,67 @@ public machine test_operation_touch_and_storage_effect_classification_matches_ru
         mutation_kind: |eff|::MUT_RETAINED_MUTABLE_LOAN
     };
     assert_true(|eff|::classify_write_log_effect(retained_entry, true, @lenders_wo[..], 1u64, @segs[..]) == |eff|::EFFECT_NONE);
+}
+
+public machine test_edge_sorted_cleanup_write_spans_and_indexed_arrival()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+{
+    let segs: [|cln|::PathSeg; 2] = [
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    ];
+    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+
+    // Sorted by (edge, action_ordinal): edge 10 ordinals [0, 2], edge 11 ordinal [0], edge 20 ordinal [1].
+    let sorted_writes: [|cln|::CleanupWriteRow; 4] = [
+        |cln|::CleanupWriteRow {
+            edge: 10u64,
+            action_ordinal: 0u64,
+            backing: field0,
+            content: |cln|::CONTENT_ESTABLISHED,
+            only_carrier_above_referent: false
+        },
+        |cln|::CleanupWriteRow {
+            edge: 10u64,
+            action_ordinal: 2u64,
+            backing: root_place,
+            content: |cln|::CONTENT_ESTABLISHED,
+            only_carrier_above_referent: false
+        },
+        |cln|::CleanupWriteRow {
+            edge: 11u64,
+            action_ordinal: 0u64,
+            backing: root_place,
+            content: |cln|::CONTENT_ESTABLISHED,
+            only_carrier_above_referent: false
+        },
+        |cln|::CleanupWriteRow {
+            edge: 20u64,
+            action_ordinal: 1u64,
+            backing: root_place,
+            content: |cln|::CONTENT_VACATED,
+            only_carrier_above_referent: false
+        }
+    ];
+
+    let s10: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 10u64);
+    assert_true(s10.start_index == 0u64 && s10.end_index == 2u64);
+    let s10_before2: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, false);
+    assert_true(s10_before2.start_index == 0u64 && s10_before2.end_index == 1u64);
+    let s10_after2: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, true);
+    assert_true(s10_after2.start_index == 0u64 && s10_after2.end_index == 2u64);
+    let s_missing: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 15u64);
+    assert_true(s_missing.start_index == s_missing.end_index);
+
+    // Zero-scratch indexed arrival: both edges 10 and 11 restore root_place -> REACHED_CLOSED.
+    let edges: [|cln|::SuccessorEdgeRow; 3] = [
+        |cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
+        |cln|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
+        |cln|::SuccessorEdgeRow { edge: 20u64, target_block: 50u64 }
+    ];
+    assert_true(|cln|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..]) == |cln|::REACHED_CLOSED);
+    // Edge 20 vacates root_place -> REACHED_UNESTABLISHED.
+    assert_true(|cln|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 50u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
 }

@@ -82,7 +82,7 @@ impl<'a> Storage<'a> {
 
     /// Whether cleanup on `edge` writes storage after the edge's own point.
     pub(crate) fn edge_cleanup_writes(&self, edge: EdgeId) -> bool {
-        self.cleanup_writes.iter().any(|write| write.edge == edge)
+        !self.cleanup_writes_for_edge(edge).is_empty()
     }
 }
 
@@ -160,10 +160,7 @@ impl<'a> AtJoin<'_, 'a> {
         let block = self.inputs.block;
         if block != storage.lowered.entry
             || !storage.graph.predecessors(block)?.is_empty()
-            || storage
-                .cleanup_writes
-                .iter()
-                .any(|write| write.edge == edge)
+            || storage.edge_cleanup_writes(edge)
         {
             return Ok(false);
         }

@@ -156,9 +156,8 @@ impl<'a> Storage<'a> {
     ) -> Checked<bool> {
         let place = self.cleanup_backing(references, place, edge, ordinal, concerns)?;
         Ok(self
-            .cleanup_writes
+            .cleanup_writes_on_edge_up_to(edge, ordinal, false)
             .iter()
-            .filter(|write| write.edge == edge && write.action_ordinal < ordinal)
             .all(|write| {
                 !crate::places::overlap(
                     &self.field_overlaps,
@@ -193,13 +192,14 @@ impl<'a> Storage<'a> {
         if self.graph.locate(point)?.0 != block {
             return Ok(None);
         }
+        let writes = match limit {
+            Some((action_ordinal, inclusive)) => {
+                self.cleanup_writes_on_edge_up_to(edge, action_ordinal, inclusive)
+            }
+            None => self.cleanup_writes_for_edge(edge),
+        };
         let mut changed = false;
-        for write in self.cleanup_writes.iter().filter(|write| {
-            write.edge == edge
-                && limit.is_none_or(|(ordinal, after)| {
-                    write.action_ordinal < ordinal || after && write.action_ordinal == ordinal
-                })
-        }) {
+        for write in writes {
             let written = Backing::direct(Lineage {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
@@ -244,61 +244,44 @@ impl<'a> Storage<'a> {
         if edges.is_empty() {
             return Ok(None);
         }
-        if edges.len() > 1 && !edges.is_sorted_by_key(|(edge, _)| *edge) {
-            edges.sort_unstable_by_key(|(edge, _)| *edge);
-        }
-        let single_edge = edges.len() == 1;
         let is_window = matches!(asked, Asked::Window { .. });
         let mut changed = false;
-        let mut restored_edges = Vec::new();
-        for write in &self.cleanup_writes {
-            if !watched
-                .possible_regions()
-                .any(|region| region.root == write.backing.root)
-            {
-                continue;
-            }
-            if single_edge {
-                if edges[0].0 != write.edge {
+        let mut all_edges_restored = true;
+        for &(edge, _) in &edges {
+            let mut edge_restored = false;
+            for write in self.cleanup_writes_for_edge(edge) {
+                if !watched
+                    .possible_regions()
+                    .any(|region| region.root == write.backing.root)
+                {
                     continue;
                 }
-            } else if edges
-                .binary_search_by_key(&write.edge, |(edge, _)| *edge)
-                .is_err()
-            {
-                continue;
-            }
-            let written = Backing::direct(Lineage {
-                root: write.backing.root,
-                segments: write.backing.path.clone(),
-            });
-            if !crate::places::overlap(&self.field_overlaps, watched, &written)
-                || (write.content == Content::Vacated
-                    && written.only_carrier_above_referent(self, watched))
-            {
-                continue;
-            }
-            let ends = cleanup_write_ends(asked, watched, &written);
-            if write.content == Content::Vacated {
-                // A payload vacancy does not change its enclosing sum's tag.
-                if !matches!(asked, Asked::Case(..)) || ends {
-                    return Ok(Some(Reached::Unestablished));
+                let written = Backing::direct(Lineage {
+                    root: write.backing.root,
+                    segments: write.backing.path.clone(),
+                });
+                if !crate::places::overlap(&self.field_overlaps, watched, &written)
+                    || (write.content == Content::Vacated
+                        && written.only_carrier_above_referent(self, watched))
+                {
+                    continue;
                 }
+                let ends = cleanup_write_ends(asked, watched, &written);
+                if write.content == Content::Vacated {
+                    // A payload vacancy does not change its enclosing sum's tag.
+                    if !matches!(asked, Asked::Case(..)) || ends {
+                        return Ok(Some(Reached::Unestablished));
+                    }
+                }
+                changed |= ends;
+                edge_restored |= ends;
             }
-            changed |= ends;
-            if ends && is_window && !single_edge && !restored_edges.contains(&write.edge) {
-                restored_edges.push(write.edge);
-            }
+            all_edges_restored &= edge_restored;
         }
         if is_window {
             // Every actual incoming edge must restore this exact captured owner.
             // One alternative's write cannot close another alternative's window.
-            let closed = if single_edge {
-                changed
-            } else {
-                edges.iter().all(|(edge, _)| restored_edges.contains(edge))
-            };
-            return Ok(closed.then_some(Reached::Closed));
+            return Ok(all_edges_restored.then_some(Reached::Closed));
         }
         Ok(changed.then_some(Reached::Unknown))
     }
