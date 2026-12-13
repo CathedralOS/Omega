@@ -1,0 +1,2 @@
+boundary trait Write { machine put(x: @mutable u8) reaches none; }
+machine main() -> u8 { 42 }

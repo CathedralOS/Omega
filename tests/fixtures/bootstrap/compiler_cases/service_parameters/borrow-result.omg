@@ -1,0 +1,3 @@
+data Cell { n: u8; }
+boundary trait Read { machine read() -> @Cell reaches none; }
+machine main() -> u8 { 42 }

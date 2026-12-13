@@ -1540,8 +1540,11 @@ Requirement names may repeat across overloads. Reach, invocation, crash and
 blocking clauses use the ordinary machine-header parser. Each `invokes Entry`
 on a free machine or trait requirement owns a distinct binding-name span, including the file qualifier in
 `invokes |firmware|::Entry`. The rows preserve source order. Checking an entry ceiling needs the binding and
-its direction, so this compiler currently returns `Incomplete` on such contracts. Bare `terminates` on a
-requirement retains the public eventual-termination guarantee. The checker resolves a memberless service to its exact declaration, including
+its direction, so this compiler currently returns `Incomplete` on such contracts.
+Omitting a termination clause promises termination. A requirement may opt
+out with `terminates?`. A bare `terminates` clause is retired. An inline
+implementation supplies its own progress evidence just like a free machine.
+The checker resolves a memberless service to its exact declaration, including
 its package and module. A boundary can inherit marker services from its own file
 or an explicitly imported file. The checker closes each reach over the exact
 parent graph and rejects inheritance cycles. The parser also retains named
@@ -1559,11 +1562,15 @@ declarations across a package edge and runs the resulting tape on Alpha.
 
 A Build can receive the core sandbox stream declarations before it selects a
 provider. The bootstrap checker resolves each requirement's parameter and result
-types, public reach and supported numeric result predicates. Loading the
+types, public reach and supported numeric result predicates. Abstract operations
+can borrow named records and scalars through shared and mutable parameters.
+Their result types remain restricted to the supported scalars and shared
+scalar slices. Loading the
 declarations alone supplies no callable host endpoint. The regression executes
 an entry that imports the bundled streams, then checks refusal of an uninstalled
 write and malformed variants of those same declarations.
 [Stream declaration checks](../../../tests/bootstrap/independent/abstract_requirements.py)
+· [Service parameters](../../../tests/fixtures/bootstrap/compiler_cases/service_parameters/cases.tsv)
 
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal

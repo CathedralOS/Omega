@@ -1,0 +1,18 @@
+provider	exit	42
+plain-optional	exit	42
+mutable-scalar	exit	42
+narrow	exit	42
+recursive	exit	42
+private-type	refuse	2	0	locator: @Locator
+unknown	refuse	2	0	locator: @NoSuch
+missing-reach	refuse	1	0	open_image(session:
+missing-provider	refuse	2	0	-> 42, _
+by-value	refuse	2	0	locator: Locator
+invalid-lifetime	refuse	1	0	a Locator) -> u64
+duplicate-termination	refuse	1	0	terminates?;
+bare-requirement	refuse	1	0	terminates;
+borrow-result	refuse	2	0	read() -> @Cell
+default-cycle	refuse	2	0	Worker::next(true)
+bare-trait	refuse	2	0	trait Counter
+bare-inline	refuse	2
+later	exit	42

@@ -41,6 +41,27 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     machine binding(index: i32, row: OmegaMachineParameterSyntax) {
         transition (row.is_const == 0) && (row.is_mutable == 0) && (self.abstract_service_type(source, row.type_reference, exposed) == 1) {
             true -> prior(index, row.name, 0)
+            _ -> borrowed(index, row, self.required_signature_parameter(source, req.first_parameter + index, 0))
+        }
+    }
+    // A reference can borrow a record or scalar in either access mode.
+    // Resolve the exact referent in this file and check its visibility.
+    // This does not admit a borrowed result or a record by value.
+    machine borrowed(index: i32, row: OmegaMachineParameterSyntax, carrier: i32) {
+        transition omega_reference_target(carrier) > 0 {
+            true -> visible(index, row)
+            _ -> unsupported(row.name.start)
+        }
+    }
+    machine visible(index: i32, row: OmegaMachineParameterSyntax) {
+        transition exposed {
+            0 -> prior(index, row.name, 0)
+            _ -> public_reference(index, row)
+        }
+    }
+    machine public_reference(index: i32, row: OmegaMachineParameterSyntax) {
+        transition self.public_type(source, row.type_reference) {
+            OmegaTypeVisibility::Public -> prior(index, row.name, 0)
             _ -> unsupported(row.name.start)
         }
     }
@@ -73,7 +94,14 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
             OmegaMachineClauseKind::Reaches -> reach(index, flags)
             OmegaMachineClauseKind::Blocks -> block(index, flags, row.start)
             OmegaMachineClauseKind::BlocksFalse -> block(index, flags, row.start)
+            OmegaMachineClauseKind::EventualTermination -> termination(index, flags, row)
             _ -> unsupported(row.start)
+        }
+    }
+    machine termination(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition ((flags & 4) == 0) && (self.optional_termination(source, row) == 1) {
+            true -> clause(index + 1, flags | 4)
+            _ -> rejected(row.start)
         }
     }
     machine reach(index: i32, flags: i32) {

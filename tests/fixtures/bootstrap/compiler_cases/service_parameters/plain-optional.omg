@@ -1,0 +1,2 @@
+public boundary trait Source { machine read() -> u8 reaches none terminates?; }
+machine main() -> u8 { 42 }
