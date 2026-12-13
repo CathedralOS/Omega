@@ -1,0 +1,37 @@
+// Live semantic fact transport evidence dashboard (`tools/fact_dashboard/`).
+//
+// Validates `# omega-fact-accounting/1` stage-boundary accounting TSV inputs,
+// enforces disposition conservation and strict evidence gates, and renders a
+// deterministic Markdown dashboard summary.
+
+use fact_dashboard.omg as dashboard_app;
+use fact_dashboard_test.omg as dashboard_tests;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "fact_dashboard" };
+    let allowed_services: [BoundaryServiceReference; 8] = [
+        Build::service::<|process_authority|::ProcessArguments>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_authority|::StandardError>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder)
+    ];
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dependency, @allowed_services[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |dashboard_app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |dashboard_app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |dashboard_app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |dashboard_app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |dashboard_app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |dashboard_app|::main);
+    _ = builder.tests.group::<|dashboard_tests|::FactDashboardTests::run>();
+}

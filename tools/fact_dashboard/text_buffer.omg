@@ -1,0 +1,720 @@
+// Pure byte-buffer formatting, ASCII parsing, checked arithmetic, and slice
+// matching helpers for `tools/fact_dashboard/`.
+
+public const REPORT_BUFFER_CAPACITY: u64 = 65536;
+const MAX_U64_VALUE: u64 = 18446744073709551615;
+const MAX_U64_DIV_TEN: u64 = 1844674407370955161;
+
+public data ReportBuffer
+    requires length <= 65536
+{
+    bytes: [u8; 65536];
+    length: u64;
+    overflowed: bool;
+}
+
+public data ParsedUnsigned [copy] {
+    valid: bool;
+    value: u64;
+}
+
+public data CheckedUnsigned [copy] {
+    valid: bool;
+    value: u64;
+}
+
+public machine buffer_clear(
+    report_buffer: @mutable ReportBuffer
+)
+    reaches none
+    terminates?
+{
+    report_buffer.length = 0;
+    report_buffer.overflowed = false;
+}
+
+public machine buffer_push_byte(
+    report_buffer: @mutable ReportBuffer,
+    byte_value: u8
+)
+    reaches none
+    terminates?
+{
+    let current_length: u64 = report_buffer.length;
+    transition current_length < REPORT_BUFFER_CAPACITY {
+        true -> write_byte(report_buffer, current_length, byte_value),
+        false -> {
+            report_buffer.overflowed = true;
+        }
+    }
+
+    machine write_byte(
+        report_buffer: @mutable ReportBuffer,
+        offset: u64,
+        byte_value: u8
+    )
+        requires offset < REPORT_BUFFER_CAPACITY
+        reaches none
+        terminates?
+    {
+        report_buffer.bytes[offset] = byte_value;
+        report_buffer.length = offset + 1;
+    }
+}
+
+public machine buffer_push_bytes(
+    report_buffer: @mutable ReportBuffer,
+    source: @[u8]
+)
+    reaches none
+    terminates?
+{
+    let start_offset: u64 = report_buffer.length;
+    let available: u64 = REPORT_BUFFER_CAPACITY - start_offset;
+    transition source.length <= available {
+        true -> append_all(report_buffer, source, start_offset),
+        false -> {
+            report_buffer.overflowed = true;
+        }
+    }
+
+    machine append_all(
+        report_buffer: @mutable ReportBuffer,
+        source: @[u8],
+        start_offset: u64
+    )
+        requires start_offset <= REPORT_BUFFER_CAPACITY && source.length <= REPORT_BUFFER_CAPACITY - start_offset
+        reaches none
+        terminates?
+    {
+        copy_loop(report_buffer, source, start_offset, 0);
+        report_buffer.length = start_offset + source.length;
+    }
+
+    machine copy_loop(
+        report_buffer: @mutable ReportBuffer,
+        source: @[u8],
+        start_offset: u64,
+        byte_index: u64
+    )
+        requires start_offset <= REPORT_BUFFER_CAPACITY && source.length <= REPORT_BUFFER_CAPACITY - start_offset && byte_index <= source.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < source.length {
+            true -> copy_step(report_buffer, source, start_offset, byte_index),
+            false -> {}
+        }
+    }
+
+    machine copy_step(
+        report_buffer: @mutable ReportBuffer,
+        source: @[u8],
+        start_offset: u64,
+        byte_index: u64
+    )
+        requires start_offset <= REPORT_BUFFER_CAPACITY && source.length <= REPORT_BUFFER_CAPACITY - start_offset && byte_index < source.length
+        reaches none
+        terminates?
+    {
+        report_buffer.bytes[start_offset + byte_index] = source[byte_index];
+        transition {
+            _ -> copy_loop(report_buffer, source, start_offset, byte_index + 1)
+        }
+    }
+}
+
+public machine buffer_push_u64(
+    report_buffer: @mutable ReportBuffer,
+    number: u64
+)
+    reaches none
+    terminates?
+{
+    mutable reversed_digits: [u8; 24];
+    let digit_count: u64 = format_u64_digits(number, @mutable reversed_digits);
+    emit_reversed(report_buffer, @reversed_digits, digit_count);
+
+    machine emit_reversed(
+        report_buffer: @mutable ReportBuffer,
+        reversed_digits: @[u8; 24],
+        remaining: u64
+    )
+        requires remaining <= 24
+        reaches none
+        terminates?
+    {
+        transition remaining > 0 {
+            true -> emit_step(report_buffer, reversed_digits, remaining),
+            false -> {}
+        }
+    }
+
+    machine emit_step(
+        report_buffer: @mutable ReportBuffer,
+        reversed_digits: @[u8; 24],
+        remaining: u64
+    )
+        requires remaining > 0 && remaining <= 24
+        reaches none
+        terminates?
+    {
+        buffer_push_byte(report_buffer, reversed_digits[remaining - 1]);
+        transition {
+            _ -> emit_reversed(report_buffer, reversed_digits, remaining - 1)
+        }
+    }
+}
+
+machine format_u64_digits(
+    number: u64,
+    reversed_digits: @mutable [u8; 24]
+) -> u64
+    ensures result >= 1 && result <= 24
+    reaches none
+    terminates?
+{
+    transition number == 0 {
+        true -> write_zero(reversed_digits),
+        false -> extract_loop(number, reversed_digits, 0)
+    }
+
+    machine write_zero(
+        reversed_digits: @mutable [u8; 24]
+    ) -> u64
+        ensures result == 1
+        reaches none
+        terminates?
+    {
+        reversed_digits[0] = 48;
+        1
+    }
+
+    machine extract_loop(
+        remaining: u64,
+        reversed_digits: @mutable [u8; 24],
+        digit_count: u64
+    ) -> u64
+        requires digit_count <= 24 && (remaining > 0 || digit_count >= 1)
+        ensures result >= 1 && result <= 24
+        reaches none
+        terminates?
+    {
+        transition remaining > 0 && digit_count < 24 {
+            true -> extract_step(remaining, reversed_digits, digit_count),
+            false -> finish_digits(digit_count)
+        }
+    }
+
+    machine extract_step(
+        remaining: u64,
+        reversed_digits: @mutable [u8; 24],
+        digit_count: u64
+    ) -> u64
+        requires remaining > 0 && digit_count < 24
+        ensures result >= 1 && result <= 24
+        reaches none
+        terminates?
+    {
+        let digit: u64 = remaining % 10;
+        reversed_digits[digit_count] = (48 + digit) as u8;
+        transition {
+            _ -> extract_loop(remaining / 10, reversed_digits, digit_count + 1)
+        }
+    }
+
+    machine finish_digits(
+        digit_count: u64
+    ) -> u64
+        requires digit_count >= 1 && digit_count <= 24
+        ensures result >= 1 && result <= 24
+        reaches none
+        terminates?
+    {
+        digit_count
+    }
+}
+
+public machine scaled_per_mille(
+    numerator: u64,
+    denominator: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    transition denominator == 0 {
+        true -> 0,
+        false -> compute_ratio(numerator, denominator)
+    }
+
+    machine compute_ratio(
+        numerator: u64,
+        denominator: u64
+    ) -> u64
+        requires denominator > 0
+        reaches none
+        terminates?
+    {
+        transition numerator <= 18000000000000000 {
+            true -> ((numerator * 1000) / denominator),
+            false -> compute_large_ratio(numerator, denominator)
+        }
+    }
+
+    machine compute_large_ratio(
+        numerator: u64,
+        denominator: u64
+    ) -> u64
+        requires denominator > 0
+        reaches none
+        terminates?
+    {
+        let quotient: u64 = numerator / denominator;
+        let remainder: u64 = numerator % denominator;
+        let whole_per_mille: u64 = scale_quotient(quotient);
+        let fractional_per_mille: u64 = scale_remainder(remainder, denominator);
+        let combined: CheckedUnsigned = checked_add_u64(whole_per_mille, fractional_per_mille);
+        match combined.valid {
+            true -> combined.value,
+            false -> MAX_U64_VALUE
+        }
+    }
+
+    machine scale_quotient(
+        quotient: u64
+    ) -> u64
+        reaches none
+        terminates?
+    {
+        transition quotient <= 18000000000000000 {
+            true -> (quotient * 1000),
+            false -> MAX_U64_VALUE
+        }
+    }
+
+    machine scale_remainder(
+        remainder: u64,
+        denominator: u64
+    ) -> u64
+        requires denominator > 0
+        reaches none
+        terminates?
+    {
+        transition remainder <= 18000000000000000 {
+            true -> ((remainder * 1000) / denominator),
+            false -> scale_large_remainder(remainder, denominator)
+        }
+    }
+
+    machine scale_large_remainder(
+        remainder: u64,
+        denominator: u64
+    ) -> u64
+        requires denominator > 0
+        reaches none
+        terminates?
+    {
+        let scaled_denominator: u64 = denominator / 1000;
+        transition scaled_denominator > 0 {
+            true -> clamp_fractional(remainder / scaled_denominator),
+            false -> 0
+        }
+    }
+
+    machine clamp_fractional(
+        raw_scaled: u64
+    ) -> u64
+        reaches none
+        terminates?
+    {
+        match raw_scaled > 999 {
+            true -> 999,
+            false -> raw_scaled
+        }
+    }
+}
+
+public machine buffer_push_percent_tenths(
+    report_buffer: @mutable ReportBuffer,
+    numerator: u64,
+    denominator: u64
+)
+    reaches none
+    terminates?
+{
+    transition denominator == 0 {
+        true -> buffer_push_bytes(report_buffer, "n/a"),
+        false -> emit_percent(report_buffer, scaled_per_mille(numerator, denominator))
+    }
+
+    machine emit_percent(
+        report_buffer: @mutable ReportBuffer,
+        per_mille: u64
+    )
+        reaches none
+        terminates?
+    {
+        let whole_part: u64 = per_mille / 10;
+        let tenth_digit: u64 = per_mille % 10;
+        buffer_push_u64(report_buffer, whole_part);
+        buffer_push_byte(report_buffer, 46);
+        buffer_push_byte(report_buffer, (48 + tenth_digit) as u8);
+        buffer_push_byte(report_buffer, 37);
+    }
+}
+
+public machine checked_add_u64(
+    left: u64,
+    right: u64
+) -> CheckedUnsigned
+    reaches none
+    terminates?
+{
+    transition left <= MAX_U64_VALUE - right {
+        true -> CheckedUnsigned { valid: true, value: left + right },
+        false -> CheckedUnsigned { valid: false, value: 0 }
+    }
+}
+
+public machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+public machine saturating_inc_u64(
+    value: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    transition value < MAX_U64_VALUE {
+        true -> value + 1,
+        false -> value
+    }
+}
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition left.length == right.length {
+        true -> compare_loop(left, right, 0),
+        false -> false
+    }
+
+    machine compare_loop(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < left.length {
+            true -> compare_step(left, right, byte_index),
+            false -> true
+        }
+    }
+
+    machine compare_step(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index < left.length
+        reaches none
+        terminates?
+    {
+        transition left[byte_index] == right[byte_index] {
+            true -> compare_loop(left, right, byte_index + 1),
+            false -> false
+        }
+    }
+}
+
+public machine bytes_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition prefix.length <= haystack.length {
+        true -> prefix_loop(haystack, prefix, 0),
+        false -> false
+    }
+
+    machine prefix_loop(
+        haystack: @[u8],
+        prefix: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires prefix.length <= haystack.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < prefix.length {
+            true -> prefix_step(haystack, prefix, byte_index),
+            false -> true
+        }
+    }
+
+    machine prefix_step(
+        haystack: @[u8],
+        prefix: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires prefix.length <= haystack.length && byte_index < prefix.length
+        reaches none
+        terminates?
+    {
+        transition haystack[byte_index] == prefix[byte_index] {
+            true -> prefix_loop(haystack, prefix, byte_index + 1),
+            false -> false
+        }
+    }
+}
+
+public machine find_byte(
+    source: @[u8],
+    start_offset: u64,
+    target_byte: u8
+) -> u64
+    requires start_offset <= source.length
+    ensures result >= start_offset && result <= source.length
+    reaches none
+    terminates?
+{
+    let located: u64 = search_loop(source, start_offset, target_byte);
+    transition located >= start_offset && located <= source.length {
+        true -> located,
+        false -> source.length
+    }
+
+    machine search_loop(
+        source: @[u8],
+        byte_index: u64,
+        target_byte: u8
+    ) -> u64
+        requires byte_index <= source.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < source.length {
+            true -> search_step(source, byte_index, target_byte),
+            false -> byte_index
+        }
+    }
+
+    machine search_step(
+        source: @[u8],
+        byte_index: u64,
+        target_byte: u8
+    ) -> u64
+        requires byte_index < source.length
+        reaches none
+        terminates?
+    {
+        transition source[byte_index] == target_byte {
+            true -> byte_index,
+            false -> search_loop(source, byte_index + 1, target_byte)
+        }
+    }
+}
+
+public machine contains_subslice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition needle.length == 0 {
+        true -> true,
+        false -> check_length(haystack, needle)
+    }
+
+    machine check_length(
+        haystack: @[u8],
+        needle: @[u8]
+    ) -> bool
+        requires needle.length > 0
+        reaches none
+        terminates?
+    {
+        transition needle.length <= haystack.length {
+            true -> scan_positions(haystack, needle, 0, haystack.length - needle.length),
+            false -> false
+        }
+    }
+
+    machine scan_positions(
+        haystack: @[u8],
+        needle: @[u8],
+        position: u64,
+        last_start: u64
+    ) -> bool
+        requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length
+        reaches none
+        terminates?
+    {
+        transition position <= last_start {
+            true -> check_position(haystack, needle, position, last_start),
+            false -> false
+        }
+    }
+
+    machine check_position(
+        haystack: @[u8],
+        needle: @[u8],
+        position: u64,
+        last_start: u64
+    ) -> bool
+        requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length && position <= last_start
+        reaches none
+        terminates?
+    {
+        transition bytes_equal(@haystack[position..position + needle.length], needle) {
+            true -> true,
+            false -> advance_position(haystack, needle, position, last_start)
+        }
+    }
+
+    machine advance_position(
+        haystack: @[u8],
+        needle: @[u8],
+        position: u64,
+        last_start: u64
+    ) -> bool
+        requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length && position <= last_start
+        reaches none
+        terminates?
+    {
+        transition position < last_start {
+            true -> scan_positions(haystack, needle, position + 1, last_start),
+            false -> false
+        }
+    }
+}
+
+public machine copy_slice_clamped(
+    source: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    ensures result <= destination.length
+    reaches none
+    terminates?
+{
+    let copy_count: u64 = match source.length < destination.length {
+        true -> source.length,
+        false -> destination.length
+    };
+    copy_loop(source, destination, 0, copy_count);
+    copy_count
+
+    machine copy_loop(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= source.length && copy_count <= destination.length && byte_index <= copy_count
+        reaches none
+        terminates?
+    {
+        transition byte_index < copy_count {
+            true -> copy_step(source, destination, byte_index, copy_count),
+            false -> {}
+        }
+    }
+
+    machine copy_step(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64,
+        copy_count: u64
+    )
+        requires copy_count <= source.length && copy_count <= destination.length && byte_index < copy_count
+        reaches none
+        terminates?
+    {
+        destination[byte_index] = source[byte_index];
+        transition {
+            _ -> copy_loop(source, destination, byte_index + 1, copy_count)
+        }
+    }
+}
+
+public machine parse_u64(
+    source: @[u8]
+) -> ParsedUnsigned
+    reaches none
+    terminates?
+{
+    transition source.length > 0 && source.length <= 20 {
+        true -> parse_loop(source, 0, 0),
+        false -> ParsedUnsigned { valid: false, value: 0 }
+    }
+
+    machine parse_loop(
+        source: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> ParsedUnsigned
+        requires byte_index <= source.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < source.length {
+            true -> parse_step(source, byte_index, accumulator),
+            false -> ParsedUnsigned { valid: true, value: accumulator }
+        }
+    }
+
+    machine parse_step(
+        source: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> ParsedUnsigned
+        requires byte_index < source.length
+        reaches none
+        terminates?
+    {
+        let character: u8 = source[byte_index];
+        transition character >= 48 && character <= 57 && (accumulator < MAX_U64_DIV_TEN || (accumulator == MAX_U64_DIV_TEN && character <= 53)) {
+            true -> parse_advance(source, byte_index, accumulator, character),
+            false -> ParsedUnsigned { valid: false, value: 0 }
+        }
+    }
+
+    machine parse_advance(
+        source: @[u8],
+        byte_index: u64,
+        accumulator: u64,
+        character: u8
+    ) -> ParsedUnsigned
+        requires byte_index < source.length
+            && character >= 48
+            && character <= 57
+            && (accumulator < MAX_U64_DIV_TEN || (accumulator == MAX_U64_DIV_TEN && character <= 53))
+        reaches none
+        terminates?
+    {
+        let digit: u64 = (character - 48) as u64;
+        transition {
+            _ -> parse_loop(source, byte_index + 1, (accumulator * 10) + digit)
+        }
+    }
+}

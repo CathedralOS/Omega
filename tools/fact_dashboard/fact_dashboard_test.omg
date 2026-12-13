@@ -1,0 +1,261 @@
+// Registered TestGroup covering positive and negative cases for
+// `tools/fact_dashboard/` (executed on both Psi and native via
+// `omega build --compare-tests tools/fact_dashboard/build.omg`).
+
+use accounting.omg;
+use text_buffer.omg;
+
+public trait FactDashboardTests {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine count_lines(
+    bytes: @[u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    walk_lines(bytes, 0, 0)
+
+    machine walk_lines(
+        bytes: @[u8],
+        byte_index: u64,
+        line_count: u64
+    ) -> u64
+        requires byte_index <= bytes.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < bytes.length {
+            true -> step_line(bytes, byte_index, line_count),
+            false -> line_count
+        }
+    }
+
+    machine step_line(
+        bytes: @[u8],
+        byte_index: u64,
+        line_count: u64
+    ) -> u64
+        requires byte_index < bytes.length
+        reaches none
+        terminates?
+    {
+        let next_count: u64 = match bytes[byte_index] == 10 {
+            true -> |text_buffer|::saturating_inc_u64(line_count),
+            false -> line_count
+        };
+        transition {
+            _ -> walk_lines(bytes, byte_index + 1, next_count)
+        }
+    }
+}
+
+public machine test_clean_strict_row_passes()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\n# baseline_revision=clean_rev\n# generated_date=2026-12-13\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_1\tcorpus\t9\t9\t100\t40\t20\t15\t15\t10\t0\t0\t0\t0\t0\t5\t5\t100\t0\t0\t0\t12\t1024\t4096\t50\t50\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, true, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(state.outcome.strict_passed);
+    require_true(state.outcome.strict_failed_boundaries == 0);
+    require_true(state.table.row_count == 1);
+    require_true(state.rollups.rollup_count == 1);
+    let report_length: u64 = state.report.length;
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "`PASS`"));
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "corpus"));
+    require_true(count_lines(@state.report.bytes[0..report_length]) <= 300);
+}
+
+public machine test_strict_fails_on_unexplained_loss()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tNative_05->Native_06\tmachine_2\tcorpus\t9\t9\t10\t9\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t10\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, true, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(!state.outcome.strict_passed);
+    require_true(state.outcome.total_unexplained_loss == 1);
+    let report_length: u64 = state.report.length;
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "`FAIL`"));
+}
+
+public machine test_strict_fails_on_invalidated_reused()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tNative_05->Native_06\tmachine_3\tcorpus\t9\t9\t10\t10\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t10\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(!state.outcome.strict_passed);
+    require_true(state.outcome.total_invalidated_reused == 1);
+}
+
+public machine test_strict_fails_on_silent_substitution()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tNative_05->Native_06\tmachine_4\tcorpus\t9\t9\t10\t10\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t10\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(!state.outcome.strict_passed);
+    require_true(state.outcome.total_silent_substitution == 1);
+}
+
+public machine test_strict_fails_on_undetected_mutations()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tNative_05->Native_06\tmachine_5\tcorpus\t9\t9\t10\t10\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t10\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(!state.outcome.strict_passed);
+    require_true(state.outcome.total_undetected_mutations == 1);
+}
+
+public machine test_imbalanced_dispositions_rejected()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_bad\tcorpus\t9\t9\t10\t4\t3\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t10\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, true, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_DISPOSITION_IMBALANCE);
+    require_true(state.outcome.error_line == 3);
+}
+
+public machine test_family_and_parity_bounds_rejected()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let bad_families: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_f\tcorpus\t9\t10\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(bad_families, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_FAMILY_BOUND);
+
+    let bad_parity: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nOmega\tSource_06->Psi_08\tmachine_p\tcorpus\t9\t9\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t2\t3\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(bad_parity, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_PARITY_BOUND);
+}
+
+public machine test_malformed_inputs_rejected()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable state: |accounting|::DashboardState;
+
+    let missing_magic: @[u8] = "compiler_impl\tstage_boundary\n";
+    |accounting|::process_accounting_input(missing_magic, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_MISSING_MAGIC);
+
+    let wrong_columns: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tOnlyTwoCols\n";
+    |accounting|::process_accounting_input(wrong_columns, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_WRONG_COLUMN_COUNT);
+
+    let bad_compiler: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nPython\tSource_06->Psi_07\tmachine_1\tcorpus\t9\t9\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(bad_compiler, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_INVALID_COMPILER);
+
+    let bad_scope: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_1\tuniversal\t9\t9\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(bad_scope, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_INVALID_SCOPE);
+
+    let bad_integer: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_1\tcorpus\t9\t9\t-1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(bad_integer, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_INVALID_UNSIGNED);
+
+    let pipe_identifier: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource|Injected\tmachine_1\tcorpus\t9\t9\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(pipe_identifier, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_INVALID_IDENTIFIER);
+
+    let backtick_identifier: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource`Code`\tmachine_1\tcorpus\t9\t9\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\n";
+    |accounting|::process_accounting_input(backtick_identifier, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_INVALID_IDENTIFIER);
+}
+
+public machine test_open_status_and_scope_separation_rollup()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tSource_06->Psi_07\tmachine_a\tcorpus\t9\t3\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t3\t6\t1\t0\t5\t100\t512\t10\t10\nRust\tSource_06->Psi_07\tmachine_b\tcorpus\t9\t3\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t3\t6\t1\t0\t7\t250\t256\t20\t20\nOmega\tPsi_08->Native_00_05\tproof_arch\tarchitectural\t9\t9\t12\t12\t0\t0\t0\t0\t0\t0\t0\t0\t0\t2\t2\t12\t0\t0\t0\t4\t128\t1024\t4\t4\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, true, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    require_true(state.outcome.strict_passed);
+    require_true(state.table.row_count == 3);
+    require_true(state.table.corpus_row_count == 2);
+    require_true(state.table.architectural_row_count == 1);
+    require_true(state.rollups.rollup_count == 2);
+    require_true(state.rollups.rollups[0].wall_ms == 12);
+    require_true(state.rollups.rollups[0].peak_rss_kib == 250);
+    require_true(state.rollups.rollups[0].artifact_bytes == 768);
+    let report_length: u64 = state.report.length;
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "`OPEN`"));
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "`PASS`"));
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "Rust (`corpus`)"));
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "Omega (`architectural`)"));
+    require_true(count_lines(@state.report.bytes[0..report_length]) <= 300);
+}
+
+public machine test_global_rollup_overflow_rejected_in_check_only_mode()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tBoundary_One\tmachine_1\tcorpus\t9\t9\t18446744073709551615\t18446744073709551615\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\nRust\tBoundary_Two\tmachine_2\tcorpus\t9\t9\t1\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, false, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_AGGREGATION_OVERFLOW);
+    require_true(!state.outcome.strict_passed);
+}
+
+public machine test_large_ratio_per_mille_accuracy()
+    satisfies FactDashboardTests::run
+    terminates?
+    crashes? Trap
+{
+    require_true(|text_buffer|::scaled_per_mille(18000000000000000, 18000000000000001) == 999);
+    require_true(|text_buffer|::scaled_per_mille(18000000000000001, 18000000000000002) == 999);
+    require_true(|text_buffer|::scaled_per_mille(18446744073709551614, 18446744073709551615) == 999);
+    require_true(|text_buffer|::scaled_per_mille(18446744073709551615, 18446744073709551615) == 1000);
+    require_true(|text_buffer|::scaled_per_mille(18000000000000001, 36000000000000002) == 500);
+
+    let input: @[u8] = "# omega-fact-accounting/1\ncompiler_impl\tstage_boundary\tmachine_id\tcoverage_scope\tinventoried_families_total\tinventoried_families_accounted\tfacts_in\tpreserved\ttranslated\tlegitimately_invalidated\tdischarged\tretained_as_provenance\tunexplained_loss\tavoidable_rediscovery_count\tinvalidated_reused_count\tsilent_substitution_count\tundetected_mutations_count\trust_omega_qualified_total\trust_omega_qualified_agreed\tsupported_cases\tunsupported_cases\tunresolved_cases\tinapplicable_cases\twall_ms\tpeak_rss_kib\tartifact_bytes\tproof_searches\tproof_verifications\nRust\tLarge_Ratio\tmachine_ratio\tcorpus\t18446744073709551615\t18446744073709551614\t1\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t18000000000000002\t18000000000000001\t1\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    mutable state: |accounting|::DashboardState;
+    |accounting|::process_accounting_input(input, true, @mutable state);
+    require_true(state.outcome.error_code == |accounting|::ERROR_NONE);
+    let report_length: u64 = state.report.length;
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "18446744073709551614/18446744073709551615 (99.9%)"));
+    require_true(|text_buffer|::contains_subslice(@state.report.bytes[0..report_length], "18000000000000001/18000000000000002 (99.9%)"));
+}
