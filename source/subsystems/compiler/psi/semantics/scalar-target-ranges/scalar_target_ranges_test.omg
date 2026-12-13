@@ -221,6 +221,55 @@ machine test_flat_visit_subst_and_owned_frontier()
     assert_true(|ft|::frontier_all_matched(@fm));
 }
 
+machine test_frontier_matches_follow_inserted_claims()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    mutable frontier: |ft|::OwnedFrontierMatcher;
+    assert_true(|ft|::frontier_all_matched(@frontier));
+    assert_true(|ft|::frontier_register_claim(@mutable frontier, 40u64));
+    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 40u64));
+    assert_true(|ft|::frontier_register_claim(@mutable frontier, 15u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 40u64));
+    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 15u64));
+    assert_true(|ft|::frontier_register_claim(@mutable frontier, 30u64));
+    assert_true(!|ft|::frontier_all_matched(@frontier));
+    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 15u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 40u64));
+    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 30u64));
+    assert_true(|ft|::frontier_all_matched(@frontier));
+}
+
+machine test_frontier_inserts_at_capacity_boundary()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    mutable frontier: |ft|::OwnedFrontierMatcher;
+    fill(@mutable frontier, |ft|::FT_MAX_ROWS);
+    assert_true(|ft|::frontier_all_matched(@frontier));
+    assert_true(!|ft|::frontier_register_claim(@mutable frontier, 0u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, |ft|::FT_MAX_ROWS));
+    assert_true(|ft|::frontier_all_matched(@frontier));
+
+    machine fill(
+        matcher: @mutable |ft|::OwnedFrontierMatcher,
+        remaining: u64
+    )
+        crashes? Trap
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                assert_true(|ft|::frontier_register_claim(matcher, remaining));
+                assert_true(!|ft|::frontier_all_matched(matcher));
+                assert_true(|ft|::frontier_consume_claim(matcher, remaining));
+                fill(matcher, remaining - 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine test_flat_scalar_and_resident_captures()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap

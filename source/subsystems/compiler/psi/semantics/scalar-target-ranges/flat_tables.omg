@@ -6,7 +6,7 @@ Semantics/scalar-target-ranges/flat_tables.omg:
 - `structural/content_transformations/boundary_calls.rs` sorted `ContentPlaceSubstitution`
   table (`substitutions`) and sorted `input_claims`,
 - `structural/owned_structure/owned_structure.rs::validate_owned_claim_frontier`
-  sorted unique `remaining` claim paths paired with dense `matched: [bool; 16]` flags.
+  sorted unique claim paths with one match bit per slot.
 */
 
 public const FT_MAX_ROWS: u64 = 16u64;
@@ -97,8 +97,7 @@ machine visit_shift_right(
             tbl.entries[cur] = tbl.entries[cur - 1u64];
             visit_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -194,8 +193,7 @@ machine subst_shift_right(
             tbl.entries[cur] = tbl.entries[cur - 1u64];
             subst_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -273,13 +271,11 @@ public machine boundary_subst_get(
     }
 }
 
-// Mirrors Rust `owned_structure.rs::validate_owned_claim_frontier`:
-// sorted unique claim ids + dense `matched: [bool; 16]` flags + `matched_count`.
+// Each sorted claim occupies one slot in the match mask.
 public data OwnedFrontierMatcher [copy] {
     claims: [u64; 16];
-    matched: [bool; 16];
     len: u64;
-    matched_count: u64;
+    matched: u64;
 }
 
 machine u64_claim_lower_bound(
@@ -312,94 +308,81 @@ machine u64_claim_lower_bound(
 }
 
 machine frontier_shift_right(
-    fm: @mutable OwnedFrontierMatcher,
-    pos: u64,
-    cur: u64
+    frontier: @mutable OwnedFrontierMatcher,
+    insertion: u64,
+    cursor: u64
 )
-    requires pos <= cur && cur < FT_MAX_ROWS
+    requires insertion <= cursor && cursor < FT_MAX_ROWS
     reaches none
-    terminates by cur - pos
+    terminates by cursor - insertion
 {
-    transition cur > pos {
+    transition cursor > insertion {
         true -> {
-            fm.claims[cur] = fm.claims[cur - 1u64];
-            frontier_shift_right(fm, pos, cur - 1u64)
+            frontier.claims[cursor] = frontier.claims[cursor - 1u64];
+            frontier_shift_right(frontier, insertion, cursor - 1u64)
         },
-        _ -> {
+        _ -> {}
+    }
+}
+
+// Keep each match bit with its claim when inserting into a partially consumed frontier.
+public machine frontier_register_claim(
+    frontier: @mutable OwnedFrontierMatcher,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    let count: u64 = frontier.len;
+    match count < FT_MAX_ROWS {
+        false -> false,
+        true -> {
+            let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
+            transition {
+                slot > count -> false,
+                slot < count && frontier.claims[slot] == claim_id -> false,
+                _ -> {
+                    let prefix: u64 = (1u64 << slot) - 1u64;
+                    let suffix: u64 = frontier.matched & ~prefix & ((1u64 << FT_MAX_ROWS) - 1u64);
+                    frontier.matched = (frontier.matched & prefix) | (suffix << 1u64);
+                    frontier_shift_right(frontier, slot, count);
+                    frontier.claims[slot] = claim_id;
+                    frontier.len = count + 1u64;
+                    true
+                }
+            }
         }
     }
 }
 
-// Registers an accounted claim path in sorted order; returns false on duplicate or overflow.
-public machine frontier_register_claim(
-    fm: @mutable OwnedFrontierMatcher,
-    claim_id: u64
-) -> bool
-    reaches none
-{
-    let len: u64 = fm.len;
-    match len <= FT_MAX_ROWS {
-        true -> {
-            let pos: u64 = u64_claim_lower_bound(@fm.claims[0u64..len], 0u64, len, claim_id);
-            let dup: bool = match pos < len {
-                true -> fm.claims[pos] == claim_id,
-                _ -> false
-            };
-            match dup {
-                true -> false,
-                false ->
-                    match len < FT_MAX_ROWS && pos <= len {
-                        true -> {
-                            frontier_shift_right(fm, pos, len);
-                            fm.claims[pos] = claim_id;
-                            fm.len = len + 1u64;
-                            true
-                        },
-                        false -> false
-                    }
-            }
-        },
-        false -> false
-    }
-}
-
-// Consumes an exact live nominal claim; returns false if missing or already matched.
 public machine frontier_consume_claim(
-    fm: @mutable OwnedFrontierMatcher,
+    frontier: @mutable OwnedFrontierMatcher,
     claim_id: u64
 ) -> bool
     reaches none
 {
-    let len: u64 = fm.len;
-    match len <= FT_MAX_ROWS {
+    let count: u64 = frontier.len;
+    match count <= FT_MAX_ROWS {
+        false -> false,
         true -> {
-            let pos: u64 = u64_claim_lower_bound(@fm.claims[0u64..len], 0u64, len, claim_id);
-            match pos < len {
-                true ->
-                    match fm.claims[pos] == claim_id && !fm.matched[pos] {
-                        true -> {
-                            fm.matched[pos] = true;
-                            match fm.matched_count < FT_MAX_ROWS {
-                                true -> {
-                                    fm.matched_count = fm.matched_count + 1u64;
-                                    true
-                                },
-                                false -> false
-                            }
-                        },
-                        false -> false
-                    },
-                false -> false
+            let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
+            transition {
+                slot >= count -> false,
+                frontier.claims[slot] != claim_id -> false,
+                _ -> {
+                    let bit: u64 = 1u64 << slot;
+                    let fresh: bool = (frontier.matched & bit) == 0u64;
+                    frontier.matched = frontier.matched | bit;
+                    fresh
+                }
             }
-        },
-        false -> false
+        }
     }
 }
 
 public machine frontier_all_matched(
-    fm: @OwnedFrontierMatcher
+    frontier: @OwnedFrontierMatcher
 ) -> bool
     reaches none
 {
-    fm.matched_count == fm.len
+    frontier.len <= FT_MAX_ROWS && frontier.matched == (1u64 << frontier.len) - 1u64
 }
