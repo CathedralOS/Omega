@@ -436,8 +436,7 @@ machine rewrite_inst_uses(
                 ir.insts[idx].arg1 = na1;
                 ir.insts[idx].imm = nimm;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match cnt < 1000000 && delta <= 3 {
             true -> cnt + delta,
@@ -465,8 +464,7 @@ machine rewrite_inst_uses(
                     true -> {
                         ir.call_args[ca] = new_v;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let ncnt: u32 = match cnt < 1000000 && chg <= 1 {
                     true -> cnt + chg,
@@ -488,8 +486,7 @@ machine clr_u8_slice(
 ) {
     transition i <= arr.length {
         true -> loop_clr(arr, i, lim),
-        _ -> {
-        }
+        _ -> {}
     }
     machine loop_clr(
         arr: @mutable [u8],
@@ -504,8 +501,7 @@ machine clr_u8_slice(
                 arr[i] = 0;
                 loop_clr(arr, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -517,8 +513,7 @@ machine clr_u16_slice(
 ) {
     transition i <= arr.length {
         true -> loop_clr(arr, i, lim),
-        _ -> {
-        }
+        _ -> {}
     }
     machine loop_clr(
         arr: @mutable [u16],
@@ -533,8 +528,7 @@ machine clr_u16_slice(
                 arr[i] = 0;
                 loop_clr(arr, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -549,8 +543,7 @@ public machine opt_pass_cfg_cleanup_buf(
     reached: @mutable [u8]
 ) {
     transition ir.block_count <= 1 || reached.length <= 1 || reached.length <= ir.block_count || foldable_branch_edges.length <= ir.block_count {
-        true -> {
-        },
+        true -> {},
         _ -> run_cfg(ir, stats, foldable_branch_edges, reached)
     }
     machine run_cfg(
@@ -582,13 +575,11 @@ public machine opt_pass_cfg_cleanup_buf(
                 let terminator: u64 = ir.blocks[block_id].term_inst;
                 match terminator > 0 && terminator <= ir.inst_count && terminator < |psi|::MAX_INSTS {
                     true -> fold_checked_branch(ir, stats, terminator, foldable_branch_edges[block_id]),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 fold_branches(ir, foldable_branch_edges, stats, block_id + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine fold_checked_branch(
@@ -610,12 +601,10 @@ public machine opt_pass_cfg_cleanup_buf(
                 };
                 match target > 0 && target <= ir.block_count {
                     true -> replace_with_jump(ir, stats, index, target),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine replace_with_jump(
@@ -650,8 +639,7 @@ public machine opt_pass_cfg_cleanup_buf(
                 do_tt(ir, stats, idx, ins);
                 thread_trampolines(ir, stats, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_tt(
@@ -673,8 +661,7 @@ public machine opt_pass_cfg_cleanup_buf(
                             _ -> stats.cfg_cleaned
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             ins.op == |psi|::OP_BRANCH -> {
@@ -688,8 +675,7 @@ public machine opt_pass_cfg_cleanup_buf(
                             _ -> stats.cfg_cleaned
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match nt2 != ins.imm && nt2 > 0 {
                     true -> {
@@ -699,19 +685,16 @@ public machine opt_pass_cfg_cleanup_buf(
                             _ -> stats.cfg_cleaned
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 // Threading can make the two targets coincide. No predicate
                 // needs to be re-evaluated for this structural case.
                 match nt1 > 0 && nt1 == nt2 {
                     true -> replace_with_jump(ir, stats, idx, nt1),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine resolve_trampoline(
@@ -803,20 +786,20 @@ public machine opt_pass_cfg_cleanup_buf(
         reached: @mutable [u8],
         round: u64
     )
-        requires round <= 128
-        terminates by 128u64 - round
+        requires round <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - round
     {
-        transition round < 128 {
+        // Each changing round discovers at least one new block. Backward
+        // numbering may require one round per block before cleanup is safe.
+        transition round < |psi|::MAX_BLOCKS {
             true -> {
                 let chg: bool = walk_blks_r(ir, reached, 1, false);
                 match chg {
                     true -> mark_reach_rounds(ir, reached, round + 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_blks_r(
@@ -905,13 +888,11 @@ public machine opt_pass_cfg_cleanup_buf(
                 let blk: |psi|::Block = ir.blocks[b];
                 match reached[b] == 0 {
                     true -> nop_blk(ir, blk, stats),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clean_unreachable_blks(ir, reached, stats, b + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine nop_blk(
@@ -922,8 +903,7 @@ public machine opt_pass_cfg_cleanup_buf(
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
         match ok_rng {
             true -> walk_nop(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst, stats),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine walk_nop(
@@ -938,21 +918,38 @@ public machine opt_pass_cfg_cleanup_buf(
     {
         transition i < end_i && i < |psi|::MAX_INSTS {
             true -> {
-                match i != tidx && ir.insts[i].op != |psi|::OP_NOP {
+                let terminal: bool = i == tidx;
+                let retired: u8 = match terminal {
+                    true -> |psi|::OP_UNREACHABLE,
+                    _ -> |psi|::OP_NOP
+                };
+                match ir.insts[i].op != retired {
                     true -> {
-                        ir.insts[i].op = |psi|::OP_NOP;
+                        // A dead return or branch can refer to a removed
+                        // definition. Close the block with no operand uses.
+                        match terminal {
+                            true -> {
+                                ir.insts[i] = |psi|::Inst {
+                                    op: |psi|::OP_UNREACHABLE,
+                                    type_id: |psi|::TY_NEVER,
+                                    src_tok: ir.insts[i].src_tok,
+                                    ..
+                                };
+                            },
+                            _ -> {
+                                ir.insts[i].op = |psi|::OP_NOP;
+                            }
+                        };
                         stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 {
                             true -> stats.cfg_cleaned + 1,
                             _ -> stats.cfg_cleaned
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_nop(ir, i + 1, end_i, tidx, stats)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1058,8 +1055,7 @@ public machine opt_pass_sccp_buf(
 ) {
     transition is_const.length >= |psi|::MAX_VALS && cval.length >= |psi|::MAX_VALS {
         true -> run_sccp(ir, stats, is_const, cval),
-        _ -> {
-        }
+        _ -> {}
     }
     machine run_sccp(
         ir: @mutable |psi|::TerminalMachine,
@@ -1089,13 +1085,11 @@ public machine opt_pass_sccp_buf(
                 let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
                 match !is_er {
                     true -> handle_inst(ir, ic, cv, stats, idx, ins),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_i(ir, ic, cv, stats, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine handle_inst(
@@ -1123,8 +1117,7 @@ public machine opt_pass_sccp_buf(
             ins.op == |psi|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> try_br(ir, ic, cv, stats, idx, ins),
             ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && is_unsigned_scalar(ins.type_id) ->
                 try_bin(ir, ic, cv, stats, idx, ins),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine record_c(
@@ -1170,8 +1163,7 @@ public machine opt_pass_sccp_buf(
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS && ir.vals[ins.dst].type_id == |psi|::TY_BOOL {
             true -> chk_not_def(ir, stats, idx, di),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_not_def(
@@ -1201,8 +1193,7 @@ public machine opt_pass_sccp_buf(
             },
             !is_er && (def.op == |psi|::OP_CMP_LT || def.op == |psi|::OP_CMP_LE) && def.arg0 > 0 && def.arg0 < |psi|::MAX_VALS && def.arg1 > 0 && def.arg1 < |psi|::MAX_VALS ->
                 chk_not_ord(ir, stats, idx, def),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_not_ord(
@@ -1230,8 +1221,7 @@ public machine opt_pass_sccp_buf(
                     _ -> stats.sccp_folded
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine chk_dbl_not(
@@ -1244,8 +1234,7 @@ public machine opt_pass_sccp_buf(
     {
         match ir.vals[inner].type_id == |psi|::TY_BOOL {
             true -> rewrite_to_copy(ir, stats, idx, inner),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_un_bnot(
@@ -1277,8 +1266,7 @@ public machine opt_pass_sccp_buf(
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
             true -> chk_bnot_def(ir, stats, idx, ins, di),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_bnot_def(
@@ -1294,8 +1282,7 @@ public machine opt_pass_sccp_buf(
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
         transition !is_er && def.op == |psi|::OP_BIT_NOT && def.type_id == ins.type_id && def.arg0 > 0 && def.arg0 < |psi|::MAX_VALS {
             true -> chk_dbl_bnot(ir, stats, idx, ins.dst, def.arg0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_dbl_bnot(
@@ -1309,8 +1296,7 @@ public machine opt_pass_sccp_buf(
     {
         match ir.vals[inner].type_id == ir.vals[dst].type_id {
             true -> rewrite_to_copy(ir, stats, idx, inner),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_int_bit_op(
@@ -1330,8 +1316,7 @@ public machine opt_pass_sccp_buf(
                 commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
             },
             ins.imm == |psi|::BITOP_BSWAP -> try_bswap_sym(ir, stats, idx, ins),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_bswap_sym(
@@ -1345,8 +1330,7 @@ public machine opt_pass_sccp_buf(
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
             true -> chk_bswap_def(ir, stats, idx, ins, di),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_bswap_def(
@@ -1362,8 +1346,7 @@ public machine opt_pass_sccp_buf(
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
         transition !is_er && def.op == |psi|::OP_INT_BIT_OP && def.imm == |psi|::BITOP_BSWAP && def.type_id == ins.type_id && def.arg0 > 0 && def.arg0 < |psi|::MAX_VALS {
             true -> chk_dbl_bnot(ir, stats, idx, ins.dst, def.arg0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_cast(
@@ -1379,8 +1362,7 @@ public machine opt_pass_sccp_buf(
         let v: u64 = cv[ins.arg0];
         match ic[ins.arg0] != 0 && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id {
             true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_sel(
@@ -1401,13 +1383,11 @@ public machine opt_pass_sccp_buf(
                 };
                 match chosen > 0 && chosen < |psi|::MAX_VALS {
                     true -> finish_sel(ir, ic, cv, stats, idx, ins, chosen),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             ins.arg1 == ins.imm && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> finish_sel(ir, ic, cv, stats, idx, ins, ins.arg1),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine finish_sel(
@@ -1425,8 +1405,7 @@ public machine opt_pass_sccp_buf(
         transition {
             ic[chosen] != 0 && is_unsigned_scalar(ins.type_id) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
             ir.vals[ins.dst].type_id == ir.vals[chosen].type_id -> rewrite_to_copy(ir, stats, idx, chosen),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_br(
@@ -1454,8 +1433,7 @@ public machine opt_pass_sccp_buf(
                     _ -> stats.sccp_folded
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_bin(
@@ -1477,8 +1455,7 @@ public machine opt_pass_sccp_buf(
                 let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, ins.imm, v0, v1);
                 match fr.ok {
                     true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, fr.val),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             ins.arg0 == ins.arg1 -> try_self_bin(ir, ic, cv, stats, idx, ins),
@@ -1512,8 +1489,7 @@ public machine opt_pass_sccp_buf(
         let di1: u64 = ir.vals[ins.arg1].def_inst;
         transition comb_ok && (is_64 || is_32) && ir.vals[ins.dst].type_id == ty && di0 > 0 && di0 < |psi|::MAX_INSTS && di1 > 0 && di1 < |psi|::MAX_INSTS {
             true -> chk_rot_pair(ir, ic, cv, stats, idx, ty, width, di0, di1),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_rot_pair(
@@ -1552,8 +1528,7 @@ public machine opt_pass_sccp_buf(
             && l_vid > 0 && r_vid > 0;
         transition ok_shape && base_v < |psi|::MAX_VALS && l_vid < |psi|::MAX_VALS && r_vid < |psi|::MAX_VALS {
             true -> chk_rot_counts(ir, ic, cv, stats, idx, ty, width, base_v, l_vid, r_vid),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_rot_counts(
@@ -1584,8 +1559,7 @@ public machine opt_pass_sccp_buf(
                     _ -> stats.sccp_folded
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_self_bin(
@@ -1609,8 +1583,7 @@ public machine opt_pass_sccp_buf(
                 commit_fold(ir, ic, cv, stats, idx, ins.dst, 0),
             same_ty && (op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR) ->
                 rewrite_to_copy(ir, stats, idx, ins.arg0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_rhs_const(
@@ -1642,8 +1615,7 @@ public machine opt_pass_sccp_buf(
             same_ty && is_pow2 && op == |psi|::OP_MOD_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_BIT_AND, v1, v1 - 1),
             same_ty && is_pow2 && op == |psi|::OP_DIV_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_SHR, v1, pow2_log2(v1)),
             same_ty && is_pow2 && op == |psi|::OP_MUL_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_SHL, v1, pow2_log2(v1)),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_lhs_const(
@@ -1671,8 +1643,7 @@ public machine opt_pass_sccp_buf(
                 rewrite_to_copy(ir, stats, idx, ins.arg1),
             // Commutative unsigned power-of-two multiply (2^k * x -> x << k):
             same_ty && is_pow2 && op == |psi|::OP_MUL_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg1, ins.arg0, |psi|::OP_SHL, v0, pow2_log2(v0)),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_pow2_strength_reduce(
@@ -1693,8 +1664,7 @@ public machine opt_pass_sccp_buf(
         let sh_ok: bool = new_op == |psi|::OP_BIT_AND || new_imm < shift_width_for_ty(ir.insts[idx].type_id);
         transition ty_ok && sh_ok && def_idx > 0 && def_idx < |psi|::MAX_INSTS {
             true -> chk_const_def(ir, cv, stats, idx, def_idx, val_arg, const_arg, new_op, old_imm, new_imm),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_const_def(
@@ -1727,8 +1697,7 @@ public machine opt_pass_sccp_buf(
                     _ -> stats.sccp_folded
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine rewrite_to_copy(
@@ -1792,8 +1761,7 @@ public machine opt_pass_copy_prop_buf(
                 _ -> stats.copies_propagated
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk_blks(
@@ -1813,13 +1781,11 @@ public machine opt_pass_copy_prop_buf(
                 let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
                 match ok_rng {
                     true -> walk_i(ir, alias, pv, any_a, blk.first_inst, blk.first_inst + blk.inst_count),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_blks(ir, alias, pv, any_a, b + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_i(
@@ -1844,14 +1810,12 @@ public machine opt_pass_copy_prop_buf(
                             true -> {
                                 pv[ins.dst] = 0;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
                 walk_i(ir, alias, pv, any_a, idx + 1, end_i)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine handle_cp(
@@ -1883,8 +1847,7 @@ public machine opt_pass_copy_prop_buf(
                 pv[ins.dst] = 0;
             },
             clobbers_mem -> clr_u16_slice(pv, 1, ir.place_count),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_sel_same(
@@ -1901,8 +1864,7 @@ public machine opt_pass_copy_prop_buf(
         let r2: u64 = resolve_alias(alias, v2);
         match r1 > 0 && r1 < |psi|::MAX_VALS && r1 == r2 && ir.vals[dst].type_id == ir.vals[r1].type_id {
             true -> set_alias(alias, any_a, dst, r1),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine set_pv(
@@ -1958,8 +1920,7 @@ public machine opt_pass_copy_prop_buf(
             cur == 0 || (cur < |psi|::MAX_VALS && is_mut_snapshot(ir, pid, cur)) -> {
                 pv[pid] = (dst & 65535) as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine set_alias(
@@ -1976,8 +1937,7 @@ public machine opt_pass_copy_prop_buf(
                 alias[dst] = root as u16;
                 $any_a = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2234,8 +2194,7 @@ public machine opt_pass_gvn_buf(
         true -> {
             _ = rewrite_inst_uses(ir, alias, 1);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk_dfs(
@@ -2266,8 +2225,7 @@ public machine opt_pass_gvn_buf(
                 };
                 walk_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine enter_blk(
@@ -2291,21 +2249,18 @@ public machine opt_pass_gvn_buf(
                 stk.mark[sp0] = (mark & 65535) as u16;
                 stk.sp = sp0 + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let blk: |psi|::Block = ir.blocks[b];
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
         match ok_rng {
             true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
-            _ -> {
-            }
+            _ -> {}
         };
         let bc: u64 = ir.block_count;
         match bc < 256 && bc > b {
             true -> push_children(idom, stk, b, bc),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine push_children(
@@ -2326,13 +2281,11 @@ public machine opt_pass_gvn_buf(
                         stk.mark[sp] = 0;
                         stk.sp = sp + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_children(idom, stk, parent, c - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_blks(
@@ -2353,13 +2306,11 @@ public machine opt_pass_gvn_buf(
                 let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
                 match ok_rng {
                     true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_blks(ir, alias, tbl, any_e, stats, b + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_i(
@@ -2380,13 +2331,11 @@ public machine opt_pass_gvn_buf(
                 let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
                 match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.dst < alias.length {
                     true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine handle_gvn(
@@ -2473,8 +2422,7 @@ public machine opt_pass_gvn_buf(
         let n: u64 = tbl.count;
         transition n < 64 {
             true -> wr_g(tbl, n, op, ty, c0, c1, imm_k, dst),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine wr_g(
@@ -2522,8 +2470,7 @@ public machine opt_pass_dead_pure_buf(
     ) {
         transition v > 0 && v < uses.length {
             true -> do_inc(uses, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_inc(
@@ -2537,8 +2484,7 @@ public machine opt_pass_dead_pure_buf(
             true -> {
                 uses[v] = c + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine dec_u(
@@ -2547,8 +2493,7 @@ public machine opt_pass_dead_pure_buf(
     ) {
         transition v > 0 && v < uses.length {
             true -> do_dec(uses, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_dec(
@@ -2562,8 +2507,7 @@ public machine opt_pass_dead_pure_buf(
             true -> {
                 uses[v] = c - 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine count_all_uses(
@@ -2584,40 +2528,33 @@ public machine opt_pass_dead_pure_buf(
                         // protecting every proof/assert/assume/call/store/branch/return operand:
                         match op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL {
                             true -> inc_u(uses, ins.arg0),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE {
                             true -> inc_u(uses, ins.arg1),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match op == |psi|::OP_SELECT {
                             true -> inc_u(uses, ins.imm),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
                             true -> inc_u(uses, ins.imm >> 8),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match op == |psi|::OP_MAKE_SUBSLICE {
                             true -> {
                                 inc_u(uses, (ins.imm >> 16) & 65535);
                                 inc_u(uses, ins.imm & 65535);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 count_all_uses(ir, uses, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine count_call_arg_uses(
@@ -2633,8 +2570,7 @@ public machine opt_pass_dead_pure_buf(
                 inc_u(uses, ir.call_args[ca]);
                 count_call_arg_uses(ir, uses, ca + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine sweep_dead(
@@ -2651,17 +2587,14 @@ public machine opt_pass_dead_pure_buf(
                 let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
                 match !is_er && is_pure_dce_inst(ins) && ins.dst > 0 && ins.dst < uses.length {
                     true -> try_elim(ir, uses, stats, idx, ins),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match idx > 1 {
                     true -> sweep_dead(ir, uses, stats, idx - 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_elim(
@@ -2677,24 +2610,20 @@ public machine opt_pass_dead_pure_buf(
             true -> {
                 match ins.op != |psi|::OP_CONST_INT && ins.op != |psi|::OP_READ {
                     true -> dec_u(uses, ins.arg0),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match ins.op != |psi|::OP_CONST_INT && ins.op != |psi|::OP_READ && ins.op != |psi|::OP_LOG_NOT && ins.op != |psi|::OP_BIT_NOT
                         && ins.op != |psi|::OP_INT_BIT_OP {
                     true -> dec_u(uses, ins.arg1),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match ins.op == |psi|::OP_SELECT {
                     true -> dec_u(uses, ins.imm),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match ins.op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
                     true -> dec_u(uses, ins.imm >> 8),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ir.insts[idx].op = |psi|::OP_NOP;
                 stats.dead_eliminated = match stats.dead_eliminated < 1000000 {
@@ -2702,8 +2631,7 @@ public machine opt_pass_dead_pure_buf(
                     _ -> stats.dead_eliminated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2717,8 +2645,7 @@ public machine opt_pass_proof_elision(
 ) {
     transition cs.ok {
         true -> walk_i(ir, stats, 1),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk_i(
         ir: @mutable |psi|::TerminalMachine,
@@ -2734,8 +2661,7 @@ public machine opt_pass_proof_elision(
                 try_elide(ir, stats, idx, ins);
                 walk_i(ir, stats, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     // A predicate can be true on the last checked path and unknown at an
@@ -2769,12 +2695,10 @@ public machine opt_pass_proof_elision(
                     true -> {
                         stats.proofs_elided = stats.proofs_elided + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2799,13 +2723,11 @@ public machine opt_pass_simd_fusion(
                 let ins: |psi|::Inst = ir.insts[idx];
                 match ins.op == |psi|::OP_SIMD_PACKED {
                     true -> try_fuse(ir, stats, idx, ins),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_f(ir, stats, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine def_of(
@@ -2834,8 +2756,7 @@ public machine opt_pass_simd_fusion(
             pk == |psi|::SIMD_PK_VPACKSSDW_I16X8 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqrshrn(ir, stats, idx, d0, d1),
             pk == |psi|::SIMD_PK_VPACKUSWB_U8X16 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqshrun_pair(ir, stats, idx, d0, d1),
             (pk == |psi|::SIMD_PK_VPACKUSWB || pk == |psi|::SIMD_PK_VPACKUSWB_LOW4) && d0 > 0 && d0 < 1024 -> fuse_sqshrun_low8(ir, stats, idx, d0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine fuse_bsl(
@@ -2874,8 +2795,7 @@ public machine opt_pass_simd_fusion(
                             _ -> stats.gvn_eliminated
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
     }
@@ -2893,8 +2813,7 @@ public machine opt_pass_simd_fusion(
         transition {
             d1 > 0 && d1 < 1024 -> try_mla_side(ir, stats, idx, a0, d1),
             d0 > 0 && d0 < 1024 -> try_mla_side(ir, stats, idx, a1, d0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine try_mla_side(
@@ -2917,8 +2836,7 @@ public machine opt_pass_simd_fusion(
                     _ -> stats.gvn_eliminated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine fuse_sqrshrn(
@@ -2946,8 +2864,7 @@ public machine opt_pass_simd_fusion(
                     _ -> stats.gvn_eliminated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine fuse_sqshrun_pair(
@@ -2975,8 +2892,7 @@ public machine opt_pass_simd_fusion(
                     _ -> stats.gvn_eliminated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine fuse_sqshrun_low8(
@@ -2999,8 +2915,7 @@ public machine opt_pass_simd_fusion(
                     _ -> stats.gvn_eliminated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -3147,8 +3062,7 @@ public machine opt_pass_inline_leaf_call(
                     _ -> stats.copies_propagated
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok {
             true -> (inlined + 1),
@@ -3514,66 +3428,56 @@ public machine optimize_checked_ir(
             true -> {
                 match ir.block_count > 1 {
                     true -> opt_pass_cfg_cleanup_buf(ir, st, @cs.cfg.foldable_branch_edges[..], @mutable cs.work_scratch.reached[..]),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_CFG_CLEANUP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match (eff_mask & OPT_SCCP) != 0 {
             true -> {
                 opt_pass_sccp_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
                 st.passes_run = st.passes_run | OPT_SCCP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match (eff_mask & OPT_COPY_PROP) != 0 {
             true -> {
                 opt_pass_copy_prop_buf(ir, st, @mutable cs.nll_uses.val_last_use[..], @mutable cs.nll_uses.place_last_use[..]);
                 st.passes_run = st.passes_run | OPT_COPY_PROP;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match (eff_mask & OPT_GVN) != 0 {
             true -> {
                 match ir.inst_count >= 2 {
                     true -> opt_pass_gvn_buf(ir, st, @mutable cs.nll_uses.val_last_use[..]),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_GVN;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match !simd_disabled && ir.has_simd_packed != 0 {
             true -> opt_pass_simd_fusion(ir, st),
-            _ -> {
-            }
+            _ -> {}
         };
         match (eff_mask & OPT_DEAD_PURE) != 0 {
             true -> {
                 opt_pass_dead_pure_buf(ir, st, @mutable cs.nll_uses.val_last_use[..]);
                 st.passes_run = st.passes_run | OPT_DEAD_PURE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match (eff_mask & OPT_PROOF_ELISION) != 0 {
             true -> {
                 match ir.has_proof_elide_op != 0 {
                     true -> opt_pass_proof_elision(ir, cs, st),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_PROOF_ELISION;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         st.ok = true;
         st.err_code = |cst|::CHK_OK;
