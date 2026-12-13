@@ -194,29 +194,18 @@ public machine axis_flag(
     }
 }
 
-machine find_binder_loop(
+machine find_binder(
     binders: @[BinderRow],
-    start: u64,
-    len: u64,
     position: u64,
-    off: u64
+    index: u64
 ) -> LookupU64
-    requires off <= len
-    terminates by len - off
+    requires index <= binders.length
+    terminates by binders.length - index
 {
-    match off < len {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < binders.length {
-                false -> LookupU64 { found: false, value: 0u64 },
-                true ->
-                    match binders[idx].position == position {
-                        true -> LookupU64 { found: true, value: idx },
-                        false -> find_binder_loop(binders, start, len, position, off + 1u64)
-                    }
-            }
-        }
+    transition {
+        index >= binders.length -> LookupU64 { .. },
+        binders[index].position == position -> LookupU64 { found: true, value: index },
+        _ -> find_binder(binders, position, index + 1u64)
     }
 }
 
@@ -242,254 +231,122 @@ machine find_forwarded_call_loop(
     }
 }
 
-machine find_forwarded_binding_loop(
+machine find_forwarded_binding(
     bindings: @[ForwardedBindingRow],
-    start: u64,
-    len: u64,
     callee_binder: u64,
-    off: u64
+    index: u64
 ) -> LookupU64
-    requires off <= len
-    terminates by len - off
+    requires index <= bindings.length
+    terminates by bindings.length - index
 {
-    match off < len {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < bindings.length {
-                false -> LookupU64 { found: false, value: 0u64 },
-                true ->
-                    match bindings[idx].callee_binder == callee_binder {
-                        true -> LookupU64 { found: true, value: bindings[idx].caller_binder },
-                        false -> find_forwarded_binding_loop(bindings, start, len, callee_binder, off + 1u64)
-                    }
-            }
-        }
+    transition {
+        index >= bindings.length -> LookupU64 { .. },
+        bindings[index].callee_binder == callee_binder -> LookupU64 { found: true, value: bindings[index].caller_binder },
+        _ -> find_forwarded_binding(bindings, callee_binder, index + 1u64)
     }
 }
 
-machine join_forwarded_params_loop(
-    callee_params: @[u64],
-    param_start: u64,
-    param_len: u64,
-    bindings: @[ForwardedBindingRow],
-    binding_start: u64,
-    binding_len: u64,
-    caller_binders: @[BinderRow],
-    callee_binders: @[BinderRow],
-    callee_binder_start: u64,
-    callee_binder_len: u64,
-    axis: u64,
-    off: u64,
-    target_concrete: @mutable [bool],
-    target_params: @mutable [u64],
-    target_len: @mutable [u64]
-) -> u64
-    requires off <= param_len
-    terminates by param_len - off
-{
-    match off < param_len {
-        false -> STATUS_OK,
-        true -> {
-            let idx: u64 = param_start +% off;
-            match idx < callee_params.length {
-                false -> STATUS_OK,
-                true -> {
-                    let callee_binder: u64 = callee_params[idx];
-                    let mapped: LookupU64 = find_forwarded_binding_loop(bindings, binding_start, binding_len, callee_binder, 0u64);
-                    match mapped.found {
-                        true -> {
-                            let caller_binder: u64 = mapped.value;
-                            let hit: LookupU64 = find_binder_loop(caller_binders, 0u64, caller_binders.length, caller_binder, 0u64);
-                            match hit.found && hit.value < caller_binders.length && caller_binders[hit.value].is_machine {
-                                false -> STATUS_ERR_MISSING_CALLER_BINDER,
-                                true -> {
-                                    let may: bool = axis_flag(caller_binders[hit.value].upper, axis);
-                                    match may && target_concrete.length > 0u64 && !target_concrete[0u64] {
-                                        false ->
-                                            join_forwarded_params_loop(
-                                                callee_params,
-                                                param_start,
-                                                param_len,
-                                                bindings,
-                                                binding_start,
-                                                binding_len,
-                                                caller_binders,
-                                                callee_binders,
-                                                callee_binder_start,
-                                                callee_binder_len,
-                                                axis,
-                                                off + 1u64,
-                                                target_concrete,
-                                                target_params,
-                                                target_len
-                                            ),
-                                        true ->
-                                            match target_len.length > 0u64 && target_len[0u64] < target_params.length {
-                                                false -> STATUS_ERR_CAPACITY,
-                                                true -> {
-                                                    let pos: u64 = target_len[0u64];
-                                                    target_params[pos] = caller_binder;
-                                                    target_len[0u64] = pos +% 1u64;
-                                                    join_forwarded_params_loop(
-                                                        callee_params,
-                                                        param_start,
-                                                        param_len,
-                                                        bindings,
-                                                        binding_start,
-                                                        binding_len,
-                                                        caller_binders,
-                                                        callee_binders,
-                                                        callee_binder_start,
-                                                        callee_binder_len,
-                                                        axis,
-                                                        off + 1u64,
-                                                        target_concrete,
-                                                        target_params,
-                                                        target_len
-                                                    )
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let chit: LookupU64 = find_binder_loop(callee_binders, callee_binder_start, callee_binder_len, callee_binder, 0u64);
-                            match chit.found && chit.value < callee_binders.length && callee_binders[chit.value].is_machine {
-                                false -> STATUS_ERR_OUTSIDE_TELESCOPE,
-                                true -> {
-                                    let selected: bool = axis_flag(callee_binders[chit.value].selected, axis);
-                                    match selected {
-                                        true -> {
-                                            match target_concrete.length > 0u64 {
-                                                true -> {
-                                                    target_concrete[0u64] = true;
-                                                },
-                                                false -> {
-                                                }
-                                            };
-                                            match target_len.length > 0u64 {
-                                                true -> {
-                                                    target_len[0u64] = 0u64;
-                                                },
-                                                false -> {
-                                                }
-                                            };
-                                            STATUS_OK
-                                        },
-                                        false ->
-                                            join_forwarded_params_loop(
-                                                callee_params,
-                                                param_start,
-                                                param_len,
-                                                bindings,
-                                                binding_start,
-                                                binding_len,
-                                                caller_binders,
-                                                callee_binders,
-                                                callee_binder_start,
-                                                callee_binder_len,
-                                                axis,
-                                                off + 1u64,
-                                                target_concrete,
-                                                target_params,
-                                                target_len
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+// Keep the active prefix sorted and unique. An unconditional effect or
+// suppressed crash can still absorb a row that ran out of output slots.
+data AxisDependency [copy] {
+    concrete: bool;
+    count: u64;
+    overflow: bool;
 }
 
-// Insertion sort + dedup for a normalized parameter slice.
-machine insert_param_shift_loop(
-    buf: @mutable [u64],
-    key: u64,
-    pos: u64
+machine binder_slot(
+    parameters: @[u64],
+    binder: u64,
+    start: u64,
+    span: u64
 ) -> u64
-    terminates by pos
+    requires start <= parameters.length && span <= parameters.length - start
+    ensures result <= parameters.length
+    terminates by span
 {
-    match pos == 0u64 {
-        true -> 0u64,
+    transition span == 0u64 {
+        true -> start,
         false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < buf.length && pos < buf.length && buf[prev] > key {
-                false -> pos,
+            let half: u64 = span / 2u64;
+            let remaining: u64 = span - half;
+            transition half < span && half <= parameters.length - start && remaining > 0u64 {
                 true -> {
-                    buf[pos] = buf[prev];
-                    insert_param_shift_loop(buf, key, prev)
+                    let middle: u64 = start + half;
+                    transition parameters[middle] < binder {
+                        true -> binder_slot(parameters, binder, middle + 1u64, remaining - 1u64),
+                        false -> binder_slot(parameters, binder, start, half)
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+machine open_binder_slot(
+    parameters: @mutable [u64],
+    slot: u64,
+    end: u64
+)
+    requires slot <= end && end < parameters.length
+    terminates by end - slot
+{
+    transition end > slot {
+        true -> {
+            parameters[end] = parameters[end - 1u64];
+            open_binder_slot(parameters, slot, end - 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine record_binder(
+    dependency: @mutable AxisDependency,
+    parameters: @mutable [u64],
+    binder: u64
+) {
+    let count: u64 = dependency.count;
+    transition {
+        dependency.concrete || dependency.overflow -> {},
+        count > parameters.length -> {
+            dependency.overflow = true;
+        },
+        _ -> {
+            let slot: u64 = match {
+                count == 0u64 || parameters[count - 1u64] < binder -> count,
+                parameters[count - 1u64] == binder -> count - 1u64,
+                _ -> binder_slot(@parameters[..count], binder, 0u64, count)
+            };
+            transition {
+                slot < count && parameters[slot] == binder -> {},
+                count < parameters.length && slot <= count -> {
+                    open_binder_slot(parameters, slot, count);
+                    parameters[slot] = binder;
+                    dependency.count = count + 1u64;
+                },
+                _ -> {
+                    dependency.overflow = true;
                 }
             }
         }
     }
 }
 
-machine sort_params_loop(
-    buf: @mutable [u64],
-    len: u64,
-    idx: u64
+machine normalize_binders(
+    dependency: @mutable AxisDependency,
+    parameters: @mutable [u64],
+    position: u64
 )
-    requires idx <= len
-    terminates by len - idx
+    requires position <= parameters.length
+    terminates by parameters.length - position
 {
-    match idx >= len {
+    transition position < parameters.length {
         true -> {
+            let binder: u64 = parameters[position];
+            record_binder(dependency, parameters, binder);
+            normalize_binders(dependency, parameters, position + 1u64)
         },
-        false ->
-            match idx < buf.length {
-                false -> {
-                },
-                true -> {
-                    let key: u64 = buf[idx];
-                    let slot: u64 = insert_param_shift_loop(buf, key, idx);
-                    match slot < buf.length {
-                        true -> {
-                            buf[slot] = key;
-                        },
-                        false -> {
-                        }
-                    };
-                    sort_params_loop(buf, len, idx + 1u64)
-                }
-            }
-    }
-}
-
-machine dedup_params_loop(
-    buf: @mutable [u64],
-    len: u64,
-    read: u64,
-    write: u64
-) -> u64
-    requires read <= len
-    terminates by len - read
-{
-    match read >= len {
-        true -> write,
-        false ->
-            match read < buf.length && write < buf.length {
-                false -> write,
-                true -> {
-                    let val: u64 = buf[read];
-                    let dup: bool = match write == 0u64 {
-                        true -> false,
-                        false -> buf[write - 1u64] == val
-                    };
-                    match dup {
-                        true -> dedup_params_loop(buf, len, read + 1u64, write),
-                        false -> {
-                            buf[write] = val;
-                            dedup_params_loop(buf, len, read + 1u64, write + 1u64)
-                        }
-                    }
-                }
-            }
+        false -> {}
     }
 }
 
@@ -498,11 +355,66 @@ public machine normalize_dep(
     buf: @mutable [u64],
     len: u64
 ) -> u64 {
-    match concrete || len == 0u64 {
+    transition concrete || len == 0u64 {
         true -> 0u64,
         false -> {
-            sort_params_loop(buf, len, 1u64);
-            dedup_params_loop(buf, len, 0u64, 0u64)
+            mutable dependency: AxisDependency;
+            let count: u64 = match len <= buf.length {
+                true -> len,
+                false -> buf.length
+            };
+            normalize_binders(@mutable dependency, @mutable buf[..count], 0u64);
+            dependency.count
+        }
+    }
+}
+
+machine join_forwarded_binders(
+    parameters: @[u64],
+    position: u64,
+    bindings: @[ForwardedBindingRow],
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    axis: u64,
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
+) -> u64
+    requires position <= parameters.length
+    terminates by parameters.length - position
+{
+    transition position >= parameters.length {
+        true -> STATUS_OK,
+        false -> {
+            let binder: u64 = parameters[position];
+            let mapped: LookupU64 = find_forwarded_binding(bindings, binder, 0u64);
+            transition mapped.found {
+                true -> {
+                    let caller: LookupU64 = find_binder(caller_binders, mapped.value, 0u64);
+                    transition caller.found && caller.value < caller_binders.length && caller_binders[caller.value].is_machine {
+                        false -> STATUS_ERR_MISSING_CALLER_BINDER,
+                        true -> {
+                            match axis_flag(caller_binders[caller.value].upper, axis) {
+                                true -> {
+                                    record_binder(dependency, output, mapped.value);
+                                },
+                                false -> {}
+                            };
+                            join_forwarded_binders(parameters, position + 1u64, bindings, caller_binders, callee_binders, axis, dependency, output)
+                        }
+                    }
+                },
+                false -> {
+                    let callee: LookupU64 = find_binder(callee_binders, binder, 0u64);
+                    transition {
+                        !callee.found || callee.value >= callee_binders.length || !callee_binders[callee.value].is_machine -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                        axis_flag(callee_binders[callee.value].selected, axis) -> {
+                            dependency.concrete = true;
+                            STATUS_OK
+                        },
+                        _ -> join_forwarded_binders(parameters, position + 1u64, bindings, caller_binders, callee_binders, axis, dependency, output)
+                    }
+                }
+            }
         }
     }
 }
@@ -574,8 +486,63 @@ public machine is_sorted_subset(
     }
 }
 
-// Compute a single operational axis's required ContractDependency (1:1 port of
-// `direct_with_forwarded` per axis, avoiding intermediate allocations).
+machine join_forwarded_call(
+    call: ForwardedCallRow,
+    bindings: @[ForwardedBindingRow],
+    applications: @[CalleeAppRow],
+    dependencies: @[ContractDepSlice],
+    parameters: @[u64],
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    axis: u64,
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
+) -> u64 {
+    transition call.callee_app_index < applications.length {
+        false -> STATUS_ERR_MISSING_FORWARDED_APP,
+        true -> {
+            let application: CalleeAppRow = applications[call.callee_app_index];
+            transition application.dep_base <= dependencies.length && axis < dependencies.length - application.dep_base {
+                false -> STATUS_ERR_MISSING_FORWARDED_APP,
+                true -> {
+                    let term: ContractDepSlice = dependencies[application.dep_base + axis];
+                    transition {
+                        term.concrete -> {
+                            dependency.concrete = true;
+                            STATUS_OK
+                        },
+                        term.start > parameters.length -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                        application.binder_start > callee_binders.length -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                        call.binding_start > bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                        _ -> {
+                            let remaining_parameters: @[u64] = @parameters[term.start..];
+                            let remaining_bindings: @[ForwardedBindingRow] = @bindings[call.binding_start..];
+                            let remaining_binders: @[BinderRow] = @callee_binders[application.binder_start..];
+                            transition {
+                                term.len > remaining_parameters.length -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                                application.binder_len > remaining_binders.length -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                                call.binding_len > remaining_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                _ ->
+                                    join_forwarded_binders(
+                                        @remaining_parameters[..term.len],
+                                        0u64,
+                                        @remaining_bindings[..call.binding_len],
+                                        caller_binders,
+                                        @remaining_binders[..application.binder_len],
+                                        axis,
+                                        dependency,
+                                        output
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compute one operational axis of direct_with_forwarded.
 machine direct_calls_axis_loop(
     calls: @[DirectCallRow],
     forwarded: @[ForwardedCallRow],
@@ -586,167 +553,42 @@ machine direct_calls_axis_loop(
     caller_binders: @[BinderRow],
     callee_binders: @[BinderRow],
     axis: u64,
-    idx: u64,
-    fixed_flag: @mutable [bool],
-    target_concrete: @mutable [bool],
-    target_params: @mutable [u64],
-    target_len: @mutable [u64]
+    position: u64,
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
 ) -> u64
-    requires idx <= calls.length
-    terminates by calls.length - idx
+    requires position <= calls.length
+    terminates by calls.length - position
 {
-    match idx >= calls.length {
+    transition position >= calls.length {
         true -> STATUS_OK,
         false -> {
-            let call: DirectCallRow = calls[idx];
-            match !call.is_tail && call.has_static_binding {
+            let call: DirectCallRow = calls[position];
+            let status: u64 = match !call.is_tail && call.has_static_binding {
                 true -> {
-                    let hit: LookupU64 = find_binder_loop(caller_binders, 0u64, caller_binders.length, call.static_binder, 0u64);
-                    match hit.found && hit.value < caller_binders.length && caller_binders[hit.value].is_machine {
+                    let worker: LookupU64 = find_binder(caller_binders, call.static_binder, 0u64);
+                    match worker.found && worker.value < caller_binders.length && caller_binders[worker.value].is_machine {
                         false -> STATUS_ERR_MISSING_WORKER_BINDER,
                         true -> {
-                            let may: bool = axis_flag(caller_binders[hit.value].upper, axis);
-                            match may && target_concrete.length > 0u64 && !target_concrete[0u64] {
-                                false ->
-                                    direct_calls_axis_loop(
-                                        calls,
-                                        forwarded,
-                                        bindings,
-                                        callee_apps,
-                                        callee_deps,
-                                        callee_dep_params,
-                                        caller_binders,
-                                        callee_binders,
-                                        axis,
-                                        idx + 1u64,
-                                        fixed_flag,
-                                        target_concrete,
-                                        target_params,
-                                        target_len
-                                    ),
-                                true ->
-                                    match target_len.length > 0u64 && target_len[0u64] < target_params.length {
-                                        false -> STATUS_ERR_CAPACITY,
-                                        true -> {
-                                            let pos: u64 = target_len[0u64];
-                                            target_params[pos] = call.static_binder;
-                                            target_len[0u64] = pos +% 1u64;
-                                            direct_calls_axis_loop(
-                                                calls,
-                                                forwarded,
-                                                bindings,
-                                                callee_apps,
-                                                callee_deps,
-                                                callee_dep_params,
-                                                caller_binders,
-                                                callee_binders,
-                                                axis,
-                                                idx + 1u64,
-                                                fixed_flag,
-                                                target_concrete,
-                                                target_params,
-                                                target_len
-                                            )
-                                        }
-                                    }
-                            }
+                            match axis_flag(caller_binders[worker.value].upper, axis) {
+                                true -> {
+                                    record_binder(dependency, output, call.static_binder);
+                                },
+                                false -> {}
+                            };
+                            STATUS_OK
                         }
                     }
                 },
                 false -> {
-                    let fwd_hit: LookupU64 = match call.is_tail || !call.has_required_contract {
+                    let site: LookupU64 = match call.is_tail || !call.has_required_contract {
                         true -> find_forwarded_call_loop(forwarded, call.site_kind, call.site_id, call.callee, 0u64),
-                        false -> LookupU64 { found: false, value: 0u64 }
+                        false -> LookupU64 { .. }
                     };
-                    match fwd_hit.found && fwd_hit.value < forwarded.length {
-                        true -> {
-                            let fwd: ForwardedCallRow = forwarded[fwd_hit.value];
-                            match fwd.callee_app_index < callee_apps.length {
-                                false -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                true -> {
-                                    let capp: CalleeAppRow = callee_apps[fwd.callee_app_index];
-                                    let dep_idx: u64 = capp.dep_base +% axis;
-                                    match dep_idx < callee_deps.length {
-                                        false -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                        true -> {
-                                            let cdep: ContractDepSlice = callee_deps[dep_idx];
-                                            let step_status: u64 = match cdep.concrete {
-                                                true -> {
-                                                    match target_concrete.length > 0u64 {
-                                                        true -> {
-                                                            target_concrete[0u64] = true;
-                                                        },
-                                                        false -> {
-                                                        }
-                                                    };
-                                                    match target_len.length > 0u64 {
-                                                        true -> {
-                                                            target_len[0u64] = 0u64;
-                                                        },
-                                                        false -> {
-                                                        }
-                                                    };
-                                                    STATUS_OK
-                                                },
-                                                false ->
-                                                    join_forwarded_params_loop(
-                                                        callee_dep_params,
-                                                        cdep.start,
-                                                        cdep.len,
-                                                        bindings,
-                                                        fwd.binding_start,
-                                                        fwd.binding_len,
-                                                        caller_binders,
-                                                        callee_binders,
-                                                        capp.binder_start,
-                                                        capp.binder_len,
-                                                        axis,
-                                                        0u64,
-                                                        target_concrete,
-                                                        target_params,
-                                                        target_len
-                                                    )
-                                            };
-                                            match step_status == STATUS_OK {
-                                                false -> step_status,
-                                                true ->
-                                                    direct_calls_axis_loop(
-                                                        calls,
-                                                        forwarded,
-                                                        bindings,
-                                                        callee_apps,
-                                                        callee_deps,
-                                                        callee_dep_params,
-                                                        caller_binders,
-                                                        callee_binders,
-                                                        axis,
-                                                        idx + 1u64,
-                                                        fixed_flag,
-                                                        target_concrete,
-                                                        target_params,
-                                                        target_len
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let contrib: bool = match call.is_tail && call.is_self_tail && axis == AXIS_TERMINATION {
-                                true -> false,
-                                false -> axis_flag(call.fixed, axis)
-                            };
-                            match contrib && fixed_flag.length > 0u64 {
-                                true -> {
-                                    fixed_flag[0u64] = true;
-                                },
-                                false -> {
-                                }
-                            };
-                            direct_calls_axis_loop(
-                                calls,
-                                forwarded,
+                    match site.found && site.value < forwarded.length {
+                        true ->
+                            join_forwarded_call(
+                                forwarded[site.value],
                                 bindings,
                                 callee_apps,
                                 callee_deps,
@@ -754,15 +596,34 @@ machine direct_calls_axis_loop(
                                 caller_binders,
                                 callee_binders,
                                 axis,
-                                idx + 1u64,
-                                fixed_flag,
-                                target_concrete,
-                                target_params,
-                                target_len
-                            )
+                                dependency,
+                                output
+                            ),
+                        false -> {
+                            let self_tail: bool = call.is_tail && call.is_self_tail && axis == AXIS_TERMINATION;
+                            dependency.concrete = dependency.concrete || (!self_tail && axis_flag(call.fixed, axis));
+                            STATUS_OK
                         }
                     }
                 }
+            };
+            transition status == STATUS_OK {
+                false -> status,
+                true ->
+                    direct_calls_axis_loop(
+                        calls,
+                        forwarded,
+                        bindings,
+                        callee_apps,
+                        callee_deps,
+                        callee_dep_params,
+                        caller_binders,
+                        callee_binders,
+                        axis,
+                        position + 1u64,
+                        dependency,
+                        output
+                    )
             }
         }
     }
@@ -771,59 +632,53 @@ machine direct_calls_axis_loop(
 machine boundary_calls_axis_loop(
     boundaries: @[BoundaryCallRow],
     axis: u64,
-    idx: u64,
-    fixed_flag: @mutable [bool]
+    position: u64,
+    dependency: @mutable AxisDependency
 ) -> u64
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx
+    requires position <= boundaries.length
+    terminates by boundaries.length - position
 {
-    match idx >= boundaries.length {
+    transition position >= boundaries.length {
         true -> STATUS_OK,
         false -> {
-            let row: BoundaryCallRow = boundaries[idx];
-            match !row.has_envelope && !row.is_generated_accessor {
+            let boundary: BoundaryCallRow = boundaries[position];
+            transition !boundary.has_envelope && !boundary.is_generated_accessor {
                 true -> STATUS_ERR_MISSING_BOUNDARY_CONTRACT,
                 false -> {
-                    let contrib: bool = match !row.has_envelope && (axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING) {
-                        true -> false,
-                        false -> axis_flag(row.flags, axis)
-                    };
-                    match contrib && fixed_flag.length > 0u64 {
-                        true -> {
-                            fixed_flag[0u64] = true;
-                        },
-                        false -> {
-                        }
-                    };
-                    boundary_calls_axis_loop(boundaries, axis, idx + 1u64, fixed_flag)
+                    let applies: bool = boundary.has_envelope || (axis != AXIS_SUSPENSION && axis != AXIS_BLOCKING);
+                    dependency.concrete = dependency.concrete || (applies && axis_flag(boundary.flags, axis));
+                    boundary_calls_axis_loop(boundaries, axis, position + 1u64, dependency)
                 }
             }
         }
     }
 }
 
-machine callable_calls_axis_loop(
+machine callable_contributes(
     callables: @[AxisFlags],
     axis: u64,
-    idx: u64,
-    fixed_flag: @mutable [bool]
-)
-    requires idx <= callables.length
-    terminates by callables.length - idx
+    position: u64
+) -> bool
+    requires position <= callables.length
+    terminates by callables.length - position
 {
-    match idx >= callables.length {
-        true -> {
-        },
-        false -> {
-            match axis_flag(callables[idx], axis) && fixed_flag.length > 0u64 {
-                true -> {
-                    fixed_flag[0u64] = true;
-                },
-                false -> {
-                }
-            };
-            callable_calls_axis_loop(callables, axis, idx + 1u64, fixed_flag)
-        }
+    transition {
+        position >= callables.length -> false,
+        axis_flag(callables[position], axis) -> true,
+        _ -> callable_contributes(callables, axis, position + 1u64)
+    }
+}
+
+machine published_effect(
+    effects: PublishedMachineEffects,
+    axis: u64
+) -> bool {
+    transition {
+        axis == AXIS_SUSPENSION -> effects.published_suspend,
+        axis == AXIS_BLOCKING -> effects.published_block,
+        axis == AXIS_TRAP -> effects.published_trap,
+        axis == AXIS_ABORT -> effects.published_abort,
+        _ -> false
     }
 }
 
@@ -844,129 +699,46 @@ public machine compute_axis_dependency(
     out_params: @mutable [u64],
     out_len: @mutable [u64]
 ) -> u64 {
-    mutable fixed_flag: [bool; 1] = [false];
-    fixed_flag[0u64] = match axis == AXIS_TRAP {
-        true -> effects.own_trap,
-        false ->
-            match axis == AXIS_ABORT {
-                true -> effects.own_abort,
-                false -> false
-            }
-    };
-    match out_concrete.length > 0u64 {
-        true -> {
+    transition out_concrete.length == 0u64 || out_len.length == 0u64 {
+        true -> STATUS_ERR_CAPACITY,
+        false -> {
             out_concrete[0u64] = false;
-        },
-        false -> {
-        }
-    };
-    match out_len.length > 0u64 {
-        true -> {
             out_len[0u64] = 0u64;
-        },
-        false -> {
-        }
-    };
-    let s1: u64 = direct_calls_axis_loop(
-        calls,
-        forwarded,
-        bindings,
-        callee_apps,
-        callee_deps,
-        callee_dep_params,
-        caller_binders,
-        callee_binders,
-        axis,
-        0u64,
-        @mutable fixed_flag[..],
-        out_concrete,
-        out_params,
-        out_len
-    );
-    match s1 == STATUS_OK {
-        false -> s1,
-        true -> {
-            let s2: u64 = boundary_calls_axis_loop(boundaries, axis, 0u64, @mutable fixed_flag[..]);
-            match s2 == STATUS_OK {
-                false -> s2,
+            mutable dependency: AxisDependency;
+            dependency.concrete = (axis == AXIS_TRAP && effects.own_trap) || (axis == AXIS_ABORT && effects.own_abort);
+            let direct_status: u64 = direct_calls_axis_loop(
+                calls,
+                forwarded,
+                bindings,
+                callee_apps,
+                callee_deps,
+                callee_dep_params,
+                caller_binders,
+                callee_binders,
+                axis,
+                0u64,
+                @mutable dependency,
+                out_params
+            );
+            transition direct_status == STATUS_OK {
+                false -> direct_status,
                 true -> {
-                    callable_calls_axis_loop(callables, axis, 0u64, @mutable fixed_flag[..]);
-                    let suppressed_crash: bool = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
+                    let boundary_status: u64 = boundary_calls_axis_loop(boundaries, axis, 0u64, @mutable dependency);
+                    let suppressed: bool = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
                         && !effects.declared_abort));
-                    let published_axis: bool = match axis == AXIS_SUSPENSION {
-                        true -> effects.published_suspend,
-                        false ->
-                            match axis == AXIS_BLOCKING {
-                                true -> effects.published_block,
-                                false ->
-                                    match axis == AXIS_TRAP {
-                                        true -> effects.published_trap,
-                                        false ->
-                                            match axis == AXIS_ABORT {
-                                                true -> effects.published_abort,
-                                                false -> false
-                                            }
-                                    }
-                            }
-                    };
-                    let cur_concrete: bool = match out_concrete.length > 0u64 {
-                        true -> out_concrete[0u64],
-                        false -> false
-                    };
-                    let cur_len: u64 = match out_len.length > 0u64 {
-                        true -> out_len[0u64],
-                        false -> 0u64
-                    };
-                    let possible: bool = cur_concrete || cur_len > 0u64;
-                    match suppressed_crash {
-                        true -> {
-                            match out_concrete.length > 0u64 {
-                                true -> {
-                                    out_concrete[0u64] = false;
-                                },
-                                false -> {
-                                }
-                            };
-                            match out_len.length > 0u64 {
-                                true -> {
-                                    out_len[0u64] = 0u64;
-                                },
-                                false -> {
-                                }
-                            };
+                    transition {
+                        boundary_status != STATUS_OK -> boundary_status,
+                        suppressed -> STATUS_OK,
+                        dependency.concrete || callable_contributes(callables, axis, 0u64) -> {
+                            out_concrete[0u64] = true;
                             STATUS_OK
                         },
-                        false ->
-                            match fixed_flag[0u64] || (axis < 4u64 && !possible && published_axis) {
-                                true -> {
-                                    match out_concrete.length > 0u64 {
-                                        true -> {
-                                            out_concrete[0u64] = true;
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    match out_len.length > 0u64 {
-                                        true -> {
-                                            out_len[0u64] = 0u64;
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    STATUS_OK
-                                },
-                                false -> {
-                                    let norm_len: u64 = normalize_dep(cur_concrete, out_params, cur_len);
-                                    match out_len.length > 0u64 {
-                                        true -> {
-                                            out_len[0u64] = norm_len;
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    STATUS_OK
-                                }
-                            }
+                        dependency.overflow -> STATUS_ERR_CAPACITY,
+                        _ -> {
+                            out_concrete[0u64] = dependency.count == 0u64 && published_effect(effects, axis);
+                            out_len[0u64] = dependency.count;
+                            STATUS_OK
+                        }
                     }
                 }
             }

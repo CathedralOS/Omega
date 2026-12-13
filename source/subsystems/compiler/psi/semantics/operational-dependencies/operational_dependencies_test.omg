@@ -178,6 +178,66 @@ public machine test_ceilings_crash_routes_and_forwarded_deps()
     let pub_bad_dep: |od|::ContractDepSlice = |od|::ContractDepSlice { concrete: false, start: 0u64, len: 1u64 };
     require_true(|od|::validate_axis_against_published(out_conc[0u64], @out_params[..], out_len[0u64], pub_bad_dep, @pub_ok_params[..]) == |od|::STATUS_ERR_OMITTED_EFFECT);
 
+    // The worker and forwarded callee both depend on caller binder 2.
+    let repeated: [|od|::ForwardedBindingRow; 1] = [|od|::ForwardedBindingRow { callee_binder: 0u64, caller_binder: 2u64 }];
+    let shared: u64 = |od|::compute_axis_dependency(
+        @calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @forwarded_calls[..],
+        @repeated[..],
+        @callee_apps[..],
+        @callee_deps[..],
+        @callee_dep_params[..],
+        @caller_binders[..],
+        @callee_binders[..],
+        effects,
+        |od|::AXIS_SUSPENSION,
+        @mutable out_conc[..],
+        @mutable out_params[..1u64],
+        @mutable out_len[..]
+    );
+    require_true(shared == |od|::STATUS_OK);
+    require_true(!out_conc[0u64] && out_len[0u64] == 1u64 && out_params[0u64] == 2u64);
+
+    let short: u64 = |od|::compute_axis_dependency(
+        @calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @forwarded_calls[..],
+        @forwarded_bindings[..],
+        @callee_apps[..],
+        @callee_deps[..],
+        @callee_dep_params[..],
+        @caller_binders[..],
+        @callee_binders[..],
+        effects,
+        |od|::AXIS_SUSPENSION,
+        @mutable out_conc[..],
+        @mutable out_params[..1u64],
+        @mutable out_len[..]
+    );
+    require_true(short == |od|::STATUS_ERR_CAPACITY && out_len[0u64] == 0u64);
+
+    let malformed: u64 = |od|::compute_axis_dependency(
+        @calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @forwarded_calls[..],
+        @forwarded_bindings[..],
+        @callee_apps[..],
+        @callee_deps[..],
+        @callee_dep_params[..1u64],
+        @caller_binders[..],
+        @callee_binders[..],
+        effects,
+        |od|::AXIS_SUSPENSION,
+        @mutable out_conc[..],
+        @mutable out_params[..1u64],
+        @mutable out_len[..]
+    );
+    require_true(malformed == |od|::STATUS_ERR_OUTSIDE_TELESCOPE && out_len[0u64] == 0u64);
+
     // Axis 1 (blocking): callee binder 1 is unbound with selected_may_block = true -> concrete = true!
     let st_block: u64 = |od|::compute_axis_dependency(
         @calls[..],
@@ -193,12 +253,23 @@ public machine test_ceilings_crash_routes_and_forwarded_deps()
         effects,
         |od|::AXIS_BLOCKING,
         @mutable out_conc[..],
-        @mutable out_params[..],
+        @mutable out_params[..0u64],
         @mutable out_len[..]
     );
     require_true(st_block == |od|::STATUS_OK);
     require_true(out_conc[0u64]);
     require_true(out_len[0u64] == 0u64);
+}
+
+public machine test_normalize_repeated_binders()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap
+{
+    mutable parameters: [u64; 7] = [5u64, 1u64, 0u64, 5u64, 3u64, 0u64, 1u64];
+    let count: u64 = |od|::normalize_dep(false, @mutable parameters[..], 7u64);
+    require_true(count == 4u64);
+    require_true(parameters[0u64] == 0u64 && parameters[1u64] == 1u64 && parameters[2u64] == 3u64 && parameters[3u64] == 5u64);
+    require_true(|od|::normalize_dep(true, @mutable parameters[..], count) == 0u64)
 }
 
 public machine test_aggregate_proof_matching()
