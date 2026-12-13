@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -42,44 +41,125 @@ public machine test_simultaneous_symbol_substitution()
     require_true(r_empty == 3u32);
 }
 
-public machine test_sorted_copy_and_origin_ranges()
+machine insert_handle_batch_loop(
+    handle_map: @mutable |sc|::SmallHandleMap,
+    overflow_slots: @mutable [|sc|::HandleMapSlot],
+    generation: u32,
+    base_value: u32,
+    remaining: u32
+)
+    requires overflow_slots.length > 0u64 && base_value <= 1000000u32 && remaining <= 1000u32
+    crashes? Trap
+    terminates by remaining as u64
+{
+    match remaining == 0u32 {
+        true -> {},
+        false -> {
+            let arena_index: u32 = remaining - 1u32;
+            let key: |sc|::HandleKey = |sc|::HandleKey { arena_index: arena_index, generation: generation };
+            let copied: u32 = base_value + arena_index;
+            require_true(|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied));
+            // Duplicate insert must preserve first value.
+            require_true(!|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied + 500u32));
+            insert_handle_batch_loop(handle_map, overflow_slots, generation, base_value, remaining - 1u32)
+        }
+    }
+}
+
+public machine test_small_handle_map_and_origin_ranges()
     satisfies SymbolCopiesTests::run
     crashes? Trap
 {
-    let empty_entry: |sc|::SortedCopyEntry = |sc|::SortedCopyEntry {
+    mutable handle_map: |sc|::SmallHandleMap = |sc|::small_handle_map_new();
+    let empty_slot: |sc|::HandleMapSlot = |sc|::HandleMapSlot {
+        occupied: false,
         key: |sc|::HandleKey { arena_index: 0u32, generation: 0u32 },
-        copied: 0u32
+        copied: |sc|::INVALID_HANDLE
     };
-    mutable table: [|sc|::SortedCopyEntry; 6] = [
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+    mutable overflow_slots: [|sc|::HandleMapSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
     ];
-    mutable len: u64 = 0u64;
     let k1: |sc|::HandleKey = |sc|::HandleKey { arena_index: 10u32, generation: 1u32 };
     let k2: |sc|::HandleKey = |sc|::HandleKey { arena_index: 3u32, generation: 2u32 };
     let k3: |sc|::HandleKey = |sc|::HandleKey { arena_index: 3u32, generation: 1u32 };
     let k4: |sc|::HandleKey = |sc|::HandleKey { arena_index: 7u32, generation: 1u32 };
 
-    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k1, 100u32);
-    require_true(len < 6u64);
-    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k2, 200u32);
-    require_true(len < 6u64);
-    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k3, 300u32);
-    require_true(len < 6u64);
-    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k4, 400u32);
-    require_true(len < 6u64);
-    // Duplicate key must preserve first entry.
-    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k2, 999u32);
-    require_true(len <= 6u64);
+    // Populate first 16 entries inline, then spill past 16 into open-addressed slots.
+    insert_handle_batch_loop(@mutable handle_map, @mutable overflow_slots[..], 1u32, 100u32, 16u32);
+    require_true(!handle_map.spilled && handle_map.inline_count == 16u64 && handle_map.occupied_count == 16u64);
 
-    let hit_k1: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k1);
-    let hit_k2: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k2);
-    let hit_k3: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k3);
-    let miss: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, |sc|::HandleKey { arena_index: 8u32, generation: 1u32 });
+    // 17th entry (same arena_index 3, different generation 2) triggers spill.
+    require_true(|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 200u32));
+    require_true(handle_map.spilled && handle_map.occupied_count == 17u64);
+    require_true(!|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 999u32));
+
+    let hit_k1: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], k1);
+    let hit_k2: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], k2);
+    let hit_k3: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], k3);
+    let miss: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], |sc|::HandleKey { arena_index: 99u32, generation: 1u32 });
 
     let origins: [|sc|::SortedOriginEntry; 4] = [
         |sc|::SortedOriginEntry { instance_key: k3, application: 11u32 },
@@ -90,10 +170,9 @@ public machine test_sorted_copy_and_origin_ranges()
     let range_k4: |sc|::IndexRange = |sc|::lookup_origin_range(@origins[..], 4u64, k4);
     let range_miss: |sc|::IndexRange = |sc|::lookup_origin_range(@origins[..], 4u64, k2);
 
-    require_true(len == 4u64);
-    require_true(hit_k1.found && hit_k1.value == 100u32);
+    require_true(hit_k1.found && hit_k1.value == 110u32);
     require_true(hit_k2.found && hit_k2.value == 200u32);
-    require_true(hit_k3.found && hit_k3.value == 300u32);
+    require_true(hit_k3.found && hit_k3.value == 103u32);
     require_true(!miss.found);
     require_true(range_k4.start == 1u64 && range_k4.end == 3u64);
     require_true(range_miss.start == range_miss.end);
