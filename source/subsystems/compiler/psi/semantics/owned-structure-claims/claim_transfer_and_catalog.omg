@@ -79,7 +79,7 @@ public machine claim_paths_may_overlap(
     path_starts_with(a, b) || path_starts_with(b, a)
 }
 
-// Result claim catalog matching (`matches_paths` in `structural_claims.rs`):
+// Result claim catalog matching (`matches_ordered_paths` in `structural_claims.rs`):
 // Each catalog entry is identified by its path ID and whether it is unconditional
 // (no Case segment). A returning edge supplies `(claim_id, path_id)` pairs that
 // must have strictly increasing `claim_id`, unique `path_id`s all in the catalog,
@@ -94,118 +94,64 @@ public data ReturnBinding [copy] {
     path_id: u64;
 }
 
-machine count_unconditional_loop(
-    cat: [CatalogEntry; 8],
-    cat_len: u64,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires cat_len <= 8u64
-    requires idx <= cat_len
-    requires acc <= idx
-    ensures result <= cat_len
-    terminates by cat_len - idx
-{
-    transition (idx < cat_len) {
-        false -> acc,
-        true -> {
-            transition (cat[idx].unconditional) {
-                true -> count_unconditional_loop(cat, cat_len, idx + 1u64, acc + 1u64),
-                false -> count_unconditional_loop(cat, cat_len, idx + 1u64, acc)
-            }
-        }
-    }
-}
-
-machine find_in_catalog_loop(
-    cat: [CatalogEntry; 8],
-    cat_len: u64,
-    target_path: u64,
-    idx: u64
-) -> u64
-    requires cat_len <= 8u64
-    requires idx <= cat_len
-    ensures result <= cat_len
-    terminates by cat_len - idx
-{
-    transition (idx < cat_len) {
-        false -> cat_len,
-        true -> {
-            transition (cat[idx].path_id == target_path) {
-                true -> idx,
-                false -> find_in_catalog_loop(cat, cat_len, target_path, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine validate_return_bindings_loop(
-    cat: [CatalogEntry; 8],
-    cat_len: u64,
-    uncond_total: u64,
-    ret: [ReturnBinding; 8],
-    ret_len: u64,
-    idx: u64,
-    seen_mask: u64,
-    uncond_seen: u64,
-    has_prev_claim: bool,
-    prev_claim: u64
+// Strictly ordered paths prove uniqueness while comparing a complete return.
+machine complete_ordered_return(
+    catalogue: @[CatalogEntry],
+    bindings: @[ReturnBinding],
+    index: u64
 ) -> bool
-    requires cat_len <= 8u64
-    requires ret_len <= 8u64
-    requires idx <= ret_len
-    requires uncond_seen <= idx
-    terminates by ret_len - idx
+    requires catalogue.length == bindings.length
+    requires index <= bindings.length
+    terminates by bindings.length - index
 {
-    transition (idx < ret_len) {
-        false -> {
-            uncond_seen == uncond_total
-        },
-        true -> {
-            let b: ReturnBinding = ret[idx];
-            let bad_order: bool = has_prev_claim && (prev_claim >= b.claim_id);
-            transition (bad_order) {
-                true -> false,
-                false -> {
-                    let pos: u64 = find_in_catalog_loop(cat, cat_len, b.path_id, 0u64);
-                    transition (pos < cat_len) {
-                        false -> false,
-                        true -> {
-                            let bit: u64 = 1u64 << pos;
-                            transition ((seen_mask & bit) != 0u64) {
-                                true -> false,
-                                false -> {
-                                    transition (cat[pos].unconditional) {
-                                        true ->
-                                            validate_return_bindings_loop(
-                                                cat,
-                                                cat_len,
-                                                uncond_total,
-                                                ret,
-                                                ret_len,
-                                                idx + 1u64,
-                                                seen_mask | bit,
-                                                uncond_seen + 1u64,
-                                                true,
-                                                b.claim_id
-                                            ),
-                                        false ->
-                                            validate_return_bindings_loop(
-                                                cat,
-                                                cat_len,
-                                                uncond_total,
-                                                ret,
-                                                ret_len,
-                                                idx + 1u64,
-                                                seen_mask | bit,
-                                                uncond_seen,
-                                                true,
-                                                b.claim_id
-                                            )
-                                    }
-                                }
-                            }
-                        }
+    transition {
+        index == bindings.length -> true,
+        catalogue[index].path_id != bindings[index].path_id -> false,
+        index > 0u64 && catalogue[index - 1u64].path_id >= catalogue[index].path_id -> false,
+        index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
+        _ -> complete_ordered_return(catalogue, bindings, index + 1u64)
+    }
+}
+
+machine catalogue_slot(
+    catalogue: @[CatalogEntry],
+    path_id: u64,
+    slot: u64
+) -> u64
+    requires slot <= catalogue.length
+    ensures result <= catalogue.length
+    terminates by catalogue.length - slot
+{
+    transition {
+        slot == catalogue.length -> slot,
+        catalogue[slot].path_id == path_id -> slot,
+        _ -> catalogue_slot(catalogue, path_id, slot + 1u64)
+    }
+}
+
+machine bindings_cover_required(
+    catalogue: @[CatalogEntry],
+    bindings: @[ReturnBinding],
+    index: u64,
+    required: u64,
+    seen: u64
+) -> bool
+    requires catalogue.length <= 8u64
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition {
+        index == bindings.length -> (seen & required) == required,
+        index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
+        _ -> {
+            let slot: u64 = catalogue_slot(catalogue, bindings[index].path_id, 0u64);
+            match slot < catalogue.length {
+                false -> false,
+                true -> {
+                    let bit: u64 = 1u64 << slot;
+                    match (seen & bit) == 0u64 {
+                        true -> bindings_cover_required(catalogue, bindings, index + 1u64, required, seen | bit),
+                        false -> false
                     }
                 }
             }
@@ -213,18 +159,46 @@ machine validate_return_bindings_loop(
     }
 }
 
-public machine return_matches_catalog(
-    cat: [CatalogEntry; 8],
-    cat_len: u64,
-    ret: [ReturnBinding; 8],
-    ret_len: u64
+// A reordered catalogue can have nonadjacent duplicates, including paths
+// guarded by a case that is absent from this return.
+machine check_catalogue(
+    catalogue: @[CatalogEntry],
+    bindings: @[ReturnBinding],
+    slot: u64,
+    required: u64
 ) -> bool
-    requires cat_len <= 8u64
-    requires ret_len <= 8u64
+    requires catalogue.length <= 8u64
+    requires slot <= catalogue.length
+    terminates by catalogue.length - slot
 {
-    let uncond_total: u64 = count_unconditional_loop(cat, cat_len, 0u64, 0u64);
-    transition (ret_len < uncond_total || ret_len > cat_len) {
-        true -> false,
-        false -> validate_return_bindings_loop(cat, cat_len, uncond_total, ret, ret_len, 0u64, 0u64, 0u64, false, 0u64)
+    match slot < catalogue.length {
+        false -> bindings_cover_required(catalogue, bindings, 0u64, required, 0u64),
+        true -> {
+            let entry: CatalogEntry = catalogue[slot];
+            let bit: u64 = match entry.unconditional {
+                true -> 1u64 << slot,
+                false -> 0u64
+            };
+            match catalogue_slot(@catalogue[..slot], entry.path_id, 0u64) == slot {
+                true -> check_catalogue(catalogue, bindings, slot + 1u64, required | bit),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine return_matches_catalog(
+    catalogue: [CatalogEntry; 8],
+    catalogue_length: u64,
+    bindings: [ReturnBinding; 8],
+    binding_count: u64
+) -> bool
+    requires catalogue_length <= 8u64
+    requires binding_count <= 8u64
+{
+    transition {
+        binding_count > catalogue_length -> false,
+        binding_count == catalogue_length && complete_ordered_return(@catalogue[..catalogue_length], @bindings[..binding_count], 0u64) -> true,
+        _ -> check_catalogue(@catalogue[..catalogue_length], @bindings[..binding_count], 0u64, 0u64)
     }
 }
