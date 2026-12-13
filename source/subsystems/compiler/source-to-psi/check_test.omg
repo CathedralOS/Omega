@@ -6042,6 +6042,29 @@ machine check_never_type(
     require_true(test_check_never_type(ts, prog, mono, ir, cs));
 }
 
+machine check_joined_offset_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shrink: @[u8] = "machine f(a:u64,b:u64,n:bool) -> u64 requires a <= b ensures result >= a && result <= b terminates by b - a { transition a < b { true -> match n { true -> f(a,b - 1,n), _ -> b }, _ -> b } }";
+    require_true(compile_and_check_mono(shrink, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "machine f(a:u64,b:u64,n:bool) -> u64 requires a <= b ensures result <= b terminates by b - a { transition a < b { true -> match n { true -> b, _ -> f(a,b - 1,n) }, _ -> b } }";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let strict: @[u8] = "machine f(b:u64,n:bool) -> u64 requires b > 0 ensures result < b { match n { true -> b - 1, _ -> b } }";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let wrong_side: @[u8] = "machine f(b:u64,n:bool) -> u64 requires b <= 8 ensures result <= b { match n { true -> 8 - b, _ -> b } }";
+    require_true(!compile_and_check_mono(wrong_side, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let other: @[u8] = "machine f(b:u64,c:u64,n:bool) -> u64 requires c > 0 ensures result <= b { match n { true -> c - 1, _ -> b } }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_joined_lower_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
