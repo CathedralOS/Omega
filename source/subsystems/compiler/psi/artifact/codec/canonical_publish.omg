@@ -26,6 +26,7 @@ use {psi_artifact_wire}/layout_catalog.omg as layout;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/service_reach_catalog.omg as sreach;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
 use envelope.omg;
@@ -42,6 +43,15 @@ public const CANONICAL_MAX_PUB_BYTES: u64 = 8192u64;
 public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 32u64;
 public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 64u64;
+public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 32u64;
+
+public data PublishedStructuralReferentSpec [copy] {
+    id: u64;
+    name_start: u64;
+    name_len: u64;
+    foreign_descriptor: bool;
+    abstract_opaque: bool;
+}
 
 public data PublishedStructuralField [copy] {
     id: u64;
@@ -131,6 +141,8 @@ public data CanonicalPublishInput {
     structural_fields: [PublishedStructuralField; 128];
     structural_case_count: u64;
     structural_cases: [PublishedStructuralCase; 64];
+    structural_referent_count: u64;
+    structural_referents: [PublishedStructuralReferentSpec; 32];
 }
 
 public data CanonicalPublishScratch {
@@ -147,6 +159,7 @@ public data CanonicalPublishScratch {
     structural_type_id_idx: [u32; 32];
     structural_field_id_idx: [u32; 128];
     structural_case_id_idx: [u32; 64];
+    structural_referent_id_idx: [u32; 32];
     structural_record_count: u64;
     call_count: [u64; 128];
     crash_count: [u64; 128];
@@ -177,6 +190,7 @@ public machine reset_publish_input(
     input.structural_type_count = 0u64;
     input.structural_field_count = 0u64;
     input.structural_case_count = 0u64;
+    input.structural_referent_count = 0u64;
 }
 
 machine clear_digest(
@@ -452,8 +466,15 @@ machine build_identities(
     scratch.structural_record_count = 0u64;
     transition input.machine_count <= CANONICAL_MAX_MACHINES && input.param_count <= CANONICAL_MAX_PARAMS && input.op_count <= CANONICAL_MAX_OPS
             && input.arg_count <= CANONICAL_MAX_ARGS && input.name_len <= CANONICAL_MAX_NAMES && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-            && input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS && input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES {
-        true -> walk_machines(input, scratch, 0u64) && walk_structural_types(input, scratch, 0u64, 0u64, 0u64),
+            && input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS && input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES
+            && input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS {
+        true ->
+            walk_machines(input, scratch, 0u64) && walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && walk_structural_referents(
+                input,
+                scratch,
+                0u64,
+                0u64
+            ),
         _ -> false
     }
 
@@ -471,6 +492,45 @@ machine build_identities(
                 transition target != 0u64 && input.structural_types[idx].id == target {
                     true -> true,
                     _ -> has_structural_type_id(input, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_structural_referent_id(
+        input: @CanonicalPublishInput,
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS
+        terminates by input.structural_referent_count - idx
+    {
+        transition idx < input.structural_referent_count {
+            false -> false,
+            _ -> {
+                transition target != 0u64 && input.structural_referents[idx].id == target {
+                    true -> true,
+                    _ -> has_structural_referent_id(input, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_referent_targeted_by_reference(
+        input: @CanonicalPublishInput,
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by input.structural_type_count - idx
+    {
+        transition idx < input.structural_type_count {
+            false -> false,
+            _ -> {
+                let spec: PublishedStructuralTypeSpec = input.structural_types[idx];
+                transition spec.shape_tag == 7u8 && spec.target_type == target {
+                    true -> true,
+                    _ -> is_referent_targeted_by_reference(input, target, idx + 1u64)
                 }
             }
         }
@@ -578,7 +638,7 @@ machine build_identities(
         prev_id: u64,
         record_count: u64
     ) -> bool
-        requires type_index <= input.structural_type_count, record_count <= type_index, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES, input.name_len <= CANONICAL_MAX_NAMES
+        requires type_index <= input.structural_type_count, record_count <= type_index, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS, input.name_len <= CANONICAL_MAX_NAMES
         terminates by input.structural_type_count - type_index
     {
         transition type_index == input.structural_type_count {
@@ -622,7 +682,9 @@ machine build_identities(
                                 }
                             },
                             6u8 -> true,
-                            7u8 -> has_structural_type_id(input, spec.target_type, 0u64) && spec.target_access >= 2u8 && spec.target_access <= 4u8,
+                            7u8 ->
+                                (has_structural_type_id(input, spec.target_type, 0u64) || has_structural_referent_id(input, spec.target_type, 0u64))
+                                    && spec.target_access >= 2u8 && spec.target_access <= 4u8,
                             8u8 ->
                                 has_structural_type_id(input, spec.target_type, 0u64) && (!spec.has_target_access || (spec.target_access >= 2u8
                                     && spec.target_access <= 4u8)),
@@ -631,6 +693,40 @@ machine build_identities(
                         };
                         transition name_id != 0u32 && !dup && shape_ok {
                             true -> walk_structural_types(input, scratch, type_index + 1u64, spec.id, next_records),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_structural_referents(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        ref_index: u64,
+        prev_id: u64
+    ) -> bool
+        requires ref_index <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
+        terminates by input.structural_referent_count - ref_index
+    {
+        transition ref_index == input.structural_referent_count {
+            true -> true,
+            _ -> {
+                let spec: PublishedStructuralReferentSpec = input.structural_referents[ref_index];
+                let ns: u64 = spec.name_start;
+                let nl: u64 = spec.name_len;
+                transition spec.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && !has_structural_type_id(input, spec.id, 0u64)
+                        && is_referent_targeted_by_reference(input, spec.id, 0u64) {
+                    false -> false,
+                    _ -> {
+                        let name: @[u8] = @input.name_pool[ns..ns + nl];
+                        let name_id: u32 = intern_identity(scratch, name);
+                        let dup_type: bool = has_duplicate_u32(@scratch.structural_type_id_idx[..], 0u64, input.structural_type_count, name_id);
+                        let dup_ref: bool = has_duplicate_u32(@scratch.structural_referent_id_idx[..], 0u64, ref_index, name_id);
+                        scratch.structural_referent_id_idx[ref_index] = name_id;
+                        transition name_id != 0u32 && !dup_type && !dup_ref {
+                            true -> walk_structural_referents(input, scratch, ref_index + 1u64, spec.id),
                             _ -> false
                         }
                     }
@@ -1259,9 +1355,13 @@ machine encode_semantic_module(
             true -> write_structural_types(input, scratch, w8a.next_pos),
             _ -> w8a
         };
-        let w9: |codec_bytes|::WriteResult = match w8b.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w8b.next_pos, 19u64),
+        let w8c: |codec_bytes|::WriteResult = match w8b.ok {
+            true -> write_structural_referents(input, scratch, w8b.next_pos),
             _ -> w8b
+        };
+        let w9: |codec_bytes|::WriteResult = match w8c.ok {
+            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w8c.next_pos, 18u64),
+            _ -> w8c
         };
         let w10: |codec_bytes|::WriteResult = match w9.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w9.next_pos, input.machine_count as u32),
@@ -1484,6 +1584,59 @@ machine encode_semantic_module(
                     match s1 == |decl_err|::CODEC_OK {
                         true -> walk_types(input, scratch, writer, type_index + 1u64),
                         false -> s1
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_structural_referents(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        offset: u64
+    ) -> |codec_bytes|::WriteResult {
+        transition input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS && offset <= CANONICAL_MAX_SEMANTIC_BYTES {
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            _ -> {
+                mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                writer.offset = offset;
+                let s0: u8 = |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.structural_referent_count);
+                let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+                    true -> walk_referents(input, scratch, @mutable writer, 0u64),
+                    false -> s0
+                };
+                match s1 == |decl_err|::CODEC_OK {
+                    true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                }
+            }
+        }
+
+        machine walk_referents(
+            input: @CanonicalPublishInput,
+            scratch: @mutable CanonicalPublishScratch,
+            writer: @mutable |decl_wire|::WireWriter,
+            ref_index: u64
+        ) -> u8
+            requires ref_index <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS
+            terminates by input.structural_referent_count - ref_index
+        {
+            transition ref_index == input.structural_referent_count {
+                true -> |decl_err|::CODEC_OK,
+                _ -> {
+                    let spec: PublishedStructuralReferentSpec = input.structural_referents[ref_index];
+                    let rid: u32 = scratch.structural_referent_id_idx[ref_index];
+                    let s: u8 = |sreach|::encode_structural_referent(
+                        writer,
+                        @mutable scratch.semantic_bytes[..],
+                        spec.id,
+                        rid,
+                        spec.foreign_descriptor,
+                        spec.abstract_opaque
+                    );
+                    match s == |decl_err|::CODEC_OK {
+                        true -> walk_referents(input, scratch, writer, ref_index + 1u64),
+                        false -> s
                     }
                 }
             }
