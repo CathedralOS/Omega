@@ -101,7 +101,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
             conclusion: conclusion.clone(),
             rule: ProofRule::IntegerCastBound {
                 root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-                witness: fixture.witness(),
+                witness: Box::new(fixture.witness()),
             },
         };
         let acceptance = accept_proof_evidence(

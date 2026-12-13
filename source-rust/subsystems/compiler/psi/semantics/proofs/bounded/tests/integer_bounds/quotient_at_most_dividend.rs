@@ -12,8 +12,8 @@
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_proof_evidence, check_proof_evidence, check_integer_affine_bound_conversion,
-    check_integer_affine_witness, decide_primitive, map_integer_affine_bound,
+    accept_proof_evidence, check_integer_affine_bound_conversion, check_integer_affine_witness,
+    check_proof_evidence, decide_primitive, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
@@ -97,7 +97,7 @@ fn related(integer: IntegerType, nonnegative: ProofNode, positive: ProofNode) ->
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: witness(integer),
+            witness: Box::new(witness(integer)),
         },
     }
 }
@@ -247,7 +247,8 @@ fn whole_proof_evidence_are_accepted_exactly_where_both_premises_are_provable() 
                 };
                 let proof = related(integer, assumption(facts[0].clone(), 0), divisor_premise);
                 let accepted =
-                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_ok();
+                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof)
+                        .is_ok();
                 assert_eq!(accepted, a >= 0 && d > 0, "{sign:?} {a} / {d}");
             }
         }
@@ -318,7 +319,8 @@ fn strict_quotient_order_needs_both_strengthened_premises() {
             assumption(premises[1].clone(), 1),
         );
         proof.conclusion = actual.clone();
-        let accepted = accept_proof_evidence(&context, &actual, &premises, &axioms, &proof).unwrap();
+        let accepted =
+            accept_proof_evidence(&context, &actual, &premises, &axioms, &proof).unwrap();
         assert!(
             accepted
                 .rules
@@ -345,7 +347,9 @@ fn strict_quotient_order_needs_both_strengthened_premises() {
             ScalarTerm::exact_integer_divide(integer, numerator.clone(), value(OTHER, integer))
                 .unwrap(),
         );
-        assert!(check_proof_evidence(&context, &actual, &premises, &[wrong_divisor], &proof).is_err());
+        assert!(
+            check_proof_evidence(&context, &actual, &premises, &[wrong_divisor], &proof).is_err()
+        );
         for other in [
             [at_least(integer, 0), premises[1].clone()],
             [premises[0].clone(), positive(integer, DIVISOR)],
@@ -430,10 +434,12 @@ fn a_missing_weaker_or_misdirected_premise_is_refused() {
             conclusion: conclusion(integer),
             rule: ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(root_bound),
-                witness: witness(integer),
+                witness: Box::new(witness(integer)),
             },
         };
-        assert!(check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
+        assert!(
+            check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err()
+        );
     }
 }
 

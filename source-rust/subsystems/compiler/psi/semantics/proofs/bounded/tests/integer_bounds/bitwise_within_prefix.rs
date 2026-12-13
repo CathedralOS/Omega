@@ -11,7 +11,7 @@
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, ProofNode, ProofRule, accept_proof_evidence,
-    check_proof_evidence, check_integer_affine_bound_conversion, check_integer_affine_witness,
+    check_integer_affine_bound_conversion, check_integer_affine_witness, check_proof_evidence,
     map_integer_affine_bound,
 };
 use semantic_vocabulary::{
@@ -112,7 +112,7 @@ fn bounded(
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: witness(integer),
+            witness: Box::new(witness(integer)),
         },
     }
 }
@@ -359,7 +359,7 @@ fn one_bound_alone_still_takes_the_one_endpoint_step() {
         conclusion: at_most(integer, RESULT, 63),
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(assumption(facts[0].clone(), 0)),
-            witness: witness(integer),
+            witness: Box::new(witness(integer)),
         },
     };
     let accepted =
@@ -457,11 +457,12 @@ fn the_operation_itself_can_be_the_target_with_no_definition() {
                                 parts.into_iter().map(std::sync::Arc::new).collect(),
                             ),
                         }),
-                        witness: direct(target.clone()),
+                        witness: Box::new(direct(target.clone())),
                     },
                 };
                 let accepted =
-                    accept_proof_evidence(&context, &proof.conclusion, &facts, &[], &proof).unwrap();
+                    accept_proof_evidence(&context, &proof.conclusion, &facts, &[], &proof)
+                        .unwrap();
                 assert!(
                     accepted
                         .rules

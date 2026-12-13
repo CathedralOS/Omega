@@ -142,7 +142,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
                 conclusion: Proposition::Truth,
                 rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
             }),
-            witness: witness.clone(),
+            witness: Box::new(witness.clone()),
         },
     };
     let denoted = denote_bounded_proof_evidence(
@@ -177,7 +177,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
                 conclusion: Proposition::Truth,
                 rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
             }),
-            witness,
+            witness: Box::new(witness),
         },
     };
     assert!(

@@ -1,8 +1,8 @@
 use super::*;
 use crate::proof::assumption_proof;
 use crate::{
-    ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence, check_integer_affine_witness,
-    value_context,
+    ProofNode, ProofRule, accept_proof_evidence, check_integer_affine_witness,
+    check_proof_evidence, value_context,
 };
 use semantic_vocabulary::ValueId;
 
@@ -26,7 +26,7 @@ fn proof(witness: IntegerAffineWitness, premise: Proposition) -> ProofNode {
         conclusion: Proposition::LessThan(witness.target.clone(), witness.root.clone()),
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(assumption_proof(premise, 0)),
-            witness,
+            witness: Box::new(witness),
         },
     }
 }

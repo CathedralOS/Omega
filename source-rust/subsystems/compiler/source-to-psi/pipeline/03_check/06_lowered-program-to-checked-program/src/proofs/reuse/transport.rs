@@ -684,7 +684,7 @@ impl Transport<'_> {
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
                     relation: self.shared_node(relation, shared)?,
-                    addend: self.math(addend).ok_or(None)?,
+                    addend: Box::new(self.math(addend).ok_or(None)?),
                 }
             }
             ProofRule::IntegerMultiplyOrder {
@@ -748,7 +748,7 @@ impl Transport<'_> {
                 witness,
             } => ProofRule::IntegerAffineBound {
                 root_bound: self.shared_node(root_bound, shared)?,
-                witness: IntegerAffineWitness {
+                witness: Box::new(IntegerAffineWitness {
                     root: self.term(&witness.root).ok_or(None)?,
                     target: self.term(&witness.target).ok_or(None)?,
                     definition_axioms: witness
@@ -764,7 +764,7 @@ impl Transport<'_> {
                             None => Ok(None),
                         })
                         .collect::<Result<_, _>>()?,
-                },
+                }),
             },
             ProofRule::IntegerExactAddDefinitionBound {
                 left_bound,

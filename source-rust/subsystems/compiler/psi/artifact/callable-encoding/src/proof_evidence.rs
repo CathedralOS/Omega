@@ -576,8 +576,9 @@ fn read_proof_row(
             relation,
         }),
         15 => {
-            let addend =
-                psi_declaration_encoding::terms::integer::decode_integer_math_term(reader)?;
+            let addend = Box::new(
+                psi_declaration_encoding::terms::integer::decode_integer_math_term(reader)?,
+            );
             read_unary(reader, children, |relation| {
                 R::IntegerMathOrderTranslation { relation, addend }
             })
@@ -638,12 +639,12 @@ fn read_proof_row(
             for _ in 0..count {
                 literal_axioms.push(read_optional_index(reader)?);
             }
-            let witness = terminal_psi::IntegerAffineWitness {
+            let witness = Box::new(terminal_psi::IntegerAffineWitness {
                 root,
                 target,
                 definition_axioms,
                 literal_axioms,
-            };
+            });
             read_unary(reader, children, |root_bound| R::IntegerAffineBound {
                 root_bound,
                 witness,
@@ -670,25 +671,25 @@ fn read_proof_row(
             })
         }
         26 => {
-            let witness = terminal_psi::IntegerCastChainWitness {
+            let witness = Box::new(terminal_psi::IntegerCastChainWitness {
                 root: decode_scalar_term(reader)?,
                 target: decode_scalar_term(reader)?,
                 definition_axioms: read_indices(reader)?,
-            };
+            });
             read_unary(reader, children, |root_bound| R::IntegerCastBound {
                 root_bound,
                 witness,
             })
         }
         27 => {
-            let witness = terminal_psi::IntegerCorrelatedForbiddenRootWitness {
+            let witness = Box::new(terminal_psi::IntegerCorrelatedForbiddenRootWitness {
                 dividend: read_branch(reader)?,
                 divisor: read_branch(reader)?,
                 definition_axiom_count: read_index(reader)?,
                 lower_bound_axiom: read_index(reader)?,
                 upper_bound_axiom: read_index(reader)?,
                 conclusion: decode_proposition(reader)?,
-            };
+            });
             read_leaf(reader, R::IntegerCorrelatedForbiddenRoots { witness })
         }
         28 => read_unary(reader, children, |order| R::IntegerPowerOfTwoOrder {

@@ -695,7 +695,7 @@ impl<'a> Prover<'a> {
                     goal.clone(),
                     ProofRule::IntegerCastBound {
                         root_bound: Arc::new(premise),
-                        witness,
+                        witness: Box::new(witness),
                     },
                 ));
             }

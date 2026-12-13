@@ -54,12 +54,66 @@ impl<T> PendingWork<T> {
     }
 }
 
+const RETAINED_DROP_STACK_MAX_CAPACITY: usize = 4096;
+const RETAINED_DROP_STACK_TARGET_CAPACITY: usize = 256;
+
+thread_local! {
+    static DROP_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DROP_STACK: std::cell::RefCell<Vec<ProofRule>> = const { std::cell::RefCell::new(Vec::new()) };
+    static DROP_SENTINEL: Arc<ProofNode> = Arc::new(ProofNode {
+        conclusion: semantic_vocabulary::Proposition::Truth,
+        rule: ProofRule::IntegerFloatExact,
+    });
+}
+
+struct ThreadDropGuard {
+    work: PendingWork<ProofRule>,
+}
+
+impl Drop for ThreadDropGuard {
+    fn drop(&mut self) {
+        let mut retained = std::mem::take(&mut self.work.stack);
+        retained.clear();
+        if retained.capacity() > RETAINED_DROP_STACK_MAX_CAPACITY {
+            retained.shrink_to(RETAINED_DROP_STACK_TARGET_CAPACITY);
+        }
+        let _ = DROP_STACK.try_with(|cell| {
+            *cell.borrow_mut() = retained;
+        });
+        let _ = DROP_ACTIVE.try_with(|active| active.set(false));
+    }
+}
+
 impl Drop for ProofRule {
     fn drop(&mut self) {
         if is_leaf_rule(self) {
             return;
         }
-        let sentinel = drop_leaf_sentinel();
+        match DROP_ACTIVE.try_with(std::cell::Cell::get) {
+            Ok(true) => return,
+            Ok(false) => {
+                let ran_with_tls = DROP_SENTINEL.try_with(|sentinel| {
+                    let retained_stack =
+                        DROP_STACK.try_with(|cell| cell.take()).unwrap_or_default();
+                    let _ = DROP_ACTIVE.try_with(|active| active.set(true));
+                    let mut guard = ThreadDropGuard {
+                        work: PendingWork {
+                            next: None,
+                            stack: retained_stack,
+                        },
+                    };
+                    drain_rule_children(self, &mut guard.work, sentinel);
+                    while let Some(mut rule) = guard.work.pop() {
+                        drain_rule_children(&mut rule, &mut guard.work, sentinel);
+                    }
+                });
+                if ran_with_tls.is_ok() {
+                    return;
+                }
+            }
+            Err(_) => {}
+        }
+        let sentinel = fallback_drop_leaf_sentinel();
         let mut stack = PendingWork::new();
         drain_rule_children(self, &mut stack, sentinel);
         while let Some(mut rule) = stack.pop() {
@@ -68,7 +122,7 @@ impl Drop for ProofRule {
     }
 }
 
-fn drop_leaf_sentinel() -> &'static Arc<ProofNode> {
+fn fallback_drop_leaf_sentinel() -> &'static Arc<ProofNode> {
     static SENTINEL: std::sync::OnceLock<Arc<ProofNode>> = std::sync::OnceLock::new();
     SENTINEL.get_or_init(|| {
         Arc::new(ProofNode {
@@ -758,5 +812,14 @@ mod tests {
             drop(cloned);
             drop(node);
         });
+    }
+
+    #[test]
+    fn proof_rule_stays_compact() {
+        assert!(
+            std::mem::size_of::<ProofRule>() <= 40,
+            "ProofRule grew unexpectedly to {} bytes",
+            std::mem::size_of::<ProofRule>(),
+        );
     }
 }

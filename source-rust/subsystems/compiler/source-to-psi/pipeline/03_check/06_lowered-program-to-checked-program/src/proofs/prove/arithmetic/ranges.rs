@@ -292,7 +292,7 @@ impl Prover<'_> {
             image.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: Arc::new(root_bound),
-                witness,
+                witness: Box::new(witness),
             },
         );
         if &image == goal {
@@ -404,7 +404,7 @@ impl Prover<'_> {
                             image,
                             ProofRule::IntegerAffineBound {
                                 root_bound: Arc::new(root_bound),
-                                witness: witness.clone(),
+                                witness: Box::new(witness.clone()),
                             },
                         ),
                     });
@@ -474,7 +474,7 @@ impl Prover<'_> {
                         image,
                         ProofRule::IntegerAffineBound {
                             root_bound: Arc::new(root_bound),
-                            witness,
+                            witness: Box::new(witness),
                         },
                     ),
                 )
@@ -523,7 +523,7 @@ impl Prover<'_> {
                             parts.into_iter().map(Arc::new).collect(),
                         ),
                     )),
-                    witness: witness.clone(),
+                    witness: Box::new(witness.clone()),
                 },
             ),
         })
@@ -702,7 +702,7 @@ impl Prover<'_> {
                             parts.into_iter().map(Arc::new).collect(),
                         ),
                     )),
-                    witness,
+                    witness: Box::new(witness),
                 },
             ),
         })
@@ -968,7 +968,7 @@ impl Prover<'_> {
                         premises.into_iter().map(Arc::new).collect(),
                     ),
                 )),
-                witness,
+                witness: Box::new(witness),
             },
         );
         Some((dividend.clone(), proof))
@@ -1047,7 +1047,7 @@ impl Prover<'_> {
             image,
             ProofRule::IntegerAffineBound {
                 root_bound: Arc::new(root_bound),
-                witness,
+                witness: Box::new(witness),
             },
         ))
     }
@@ -1098,7 +1098,7 @@ impl Prover<'_> {
                 conclusion,
                 ProofRule::IntegerCastBound {
                     root_bound: Arc::new(root.proof),
-                    witness,
+                    witness: Box::new(witness),
                 },
             ),
         })
@@ -1269,7 +1269,7 @@ impl Prover<'_> {
                                 image,
                                 ProofRule::IntegerAffineBound {
                                     root_bound: Arc::new(root_bound),
-                                    witness: witness.clone(),
+                                    witness: Box::new(witness.clone()),
                                 },
                             )),
                             equalities: vec![Arc::clone(&equation), Arc::clone(&fixed)],
@@ -1561,7 +1561,7 @@ impl Prover<'_> {
                 conclusion,
                 ProofRule::IntegerAffineBound {
                     root_bound: Arc::new(root_bound),
-                    witness,
+                    witness: Box::new(witness),
                 },
             ),
         })
