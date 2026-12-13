@@ -635,6 +635,64 @@ machine visible_contents_paths_ordered_loop(
     }
 }
 
+// Validated first path indices are nondecreasing. A missing index leaves
+// the cursor in place. A singleton ends at the next index.
+public machine sequence_element_end(
+    indices: @[u64],
+    start: u64,
+    element: u64
+) -> u64
+    requires start <= indices.length
+    ensures result >= start && result <= indices.length
+{
+    match start < indices.length && indices[start] == element {
+        false -> start,
+        true -> {
+            let next: u64 = start + 1u64;
+            match next < indices.length && indices[next] == element {
+                false -> next,
+                true -> {
+                    let last: u64 = indices.length - 1u64;
+                    match indices[last] == element {
+                        true -> indices.length,
+                        false -> partition_sequence_element(indices, next, indices.length - next, element)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_sequence_element(
+    indices: @[u64],
+    low: u64,
+    span: u64,
+    element: u64
+) -> u64
+    requires low <= indices.length
+    requires span <= indices.length - low
+    ensures result >= low && result <= indices.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> low,
+        false -> {
+            let half: u64 = span / 2u64;
+            let span_minus_one: u64 = span - 1u64;
+            match half <= span_minus_one && half < indices.length - low {
+                false -> low,
+                true -> {
+                    let middle: u64 = low + half;
+                    match indices[middle] == element {
+                        true -> partition_sequence_element(indices, middle + 1u64, span_minus_one - half, element),
+                        false -> partition_sequence_element(indices, low, half, element)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Each byte array prefix covers a contiguous, inclusive range of canonical
 // scalar path keys. Both the ranges and the scalar queries are in path order.
 public data ByteArrayPathRange [copy] {

@@ -227,6 +227,27 @@ public machine test_byte_array_prefix_cursor_retains_siblings_and_skips_gaps()
     require_true(!|avi|::lookup_byte_array_prefix(@ranges[..0u64], 0u64, 0u64).contained);
 }
 
+public machine test_sequence_element_groups_preserve_empty_indices()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let indices: [u64; 10] = [1u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 4u64, 5u64, 5u64];
+    let leading: u64 = |avi|::sequence_element_end(@indices[..], 0u64, 0u64);
+    require_true(leading == 0u64);
+    let single: u64 = |avi|::sequence_element_end(@indices[..], leading, 1u64);
+    require_true(single == 1u64);
+    let gap: u64 = |avi|::sequence_element_end(@indices[..], single, 2u64);
+    require_true(gap == single);
+    let pair: u64 = |avi|::sequence_element_end(@indices[..], gap, 3u64);
+    require_true(pair == 3u64);
+    let wide: u64 = |avi|::sequence_element_end(@indices[..], pair, 4u64);
+    require_true(wide == 8u64);
+    let last: u64 = |avi|::sequence_element_end(@indices[..], wide, 5u64);
+    require_true(last == 10u64);
+    require_true(|avi|::sequence_element_end(@indices[..], last, 6u64) == last);
+    require_true(|avi|::sequence_element_end(@indices[..0u64], 0u64, 0u64) == 0u64);
+}
+
 public machine test_visible_contents_order_ignores_deferred_arrays()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
