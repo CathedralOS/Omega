@@ -25,12 +25,12 @@ fn handle_key_hash<T>(handle: Handle<T>) -> u64 {
 }
 
 /// Flat inline-16-to-open-addressed handle correspondence table.
-pub(crate) struct HandleCopyMap<T> {
-    entries: Vec<(Handle<T>, Handle<T>)>,
+pub(crate) struct HandleCopyMap<K, V = K> {
+    entries: Vec<(Handle<K>, Handle<V>)>,
     slots: Option<Box<[Option<usize>]>>,
 }
 
-impl<T> Default for HandleCopyMap<T> {
+impl<K, V> Default for HandleCopyMap<K, V> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
@@ -39,8 +39,8 @@ impl<T> Default for HandleCopyMap<T> {
     }
 }
 
-impl<T> HandleCopyMap<T> {
-    pub(crate) fn get(&self, source: Handle<T>) -> Option<Handle<T>> {
+impl<K, V> HandleCopyMap<K, V> {
+    pub(crate) fn get(&self, source: Handle<K>) -> Option<Handle<V>> {
         let Some(slots) = self.slots.as_deref() else {
             return self
                 .entries
@@ -72,7 +72,7 @@ impl<T> HandleCopyMap<T> {
         self.slots = Some(slots);
     }
 
-    pub(crate) fn insert(&mut self, source: Handle<T>, copied: Handle<T>) {
+    pub(crate) fn insert(&mut self, source: Handle<K>, copied: Handle<V>) {
         let entry_index = self.entries.len();
         self.entries.push((source, copied));
         if let Some(slots) = self.slots.as_deref_mut() {
@@ -90,6 +90,13 @@ impl<T> HandleCopyMap<T> {
         } else if self.entries.len() > HANDLE_TABLE_INLINE_LIMIT {
             self.rebuild_slots(64);
         }
+    }
+
+    pub(crate) fn insert_if_absent(&mut self, source: Handle<K>, copied: Handle<V>) {
+        if self.get(source).is_some() {
+            return;
+        }
+        self.insert(source, copied);
     }
 }
 

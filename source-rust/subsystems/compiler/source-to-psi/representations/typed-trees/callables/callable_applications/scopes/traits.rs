@@ -333,6 +333,86 @@ impl TypedTrees {
     }
 }
 
+const PREPARED_ROW_INLINE_LIMIT: usize = 16;
+
+type PreparedRowKey = (
+    (u32, u32),
+    (u32, u32),
+    crate::source_state::type_identity::NormalizedTypeIdentity,
+);
+
+#[inline]
+fn prepared_row_hash(key: PreparedRowKey) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, key)
+}
+
+#[derive(Default)]
+struct PreparedRowSet {
+    entries: Vec<PreparedRowKey>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl PreparedRowSet {
+    fn contains(&self, key: PreparedRowKey) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.contains(&key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (prepared_row_hash(key) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.entries[entry_index] == key {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, key: PreparedRowKey) {
+        if self.contains(key) {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(key);
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > PREPARED_ROW_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_position = (prepared_row_hash(entry_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = prepared_row_hash(self.entries[entry_index]);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
 impl CallableSignatureRequests {
     pub fn apply(self, program: &mut TypedTrees) -> Result<(), &'static str> {
         let mut current = self;
@@ -344,7 +424,8 @@ impl CallableSignatureRequests {
                 let row_key =
                     |requirement: SymbolHandle,
                      declaration: SymbolHandle,
-                     identity: crate::source_state::type_identity::NormalizedTypeIdentity| {
+                     identity: crate::source_state::type_identity::NormalizedTypeIdentity|
+                     -> PreparedRowKey {
                         (
                             (requirement.arena_index(), requirement.generation()),
                             (declaration.arena_index(), declaration.generation()),
@@ -352,20 +433,20 @@ impl CallableSignatureRequests {
                         )
                     };
                 let index_rows = |program: &TypedTrees| {
-                    let mut rows = program
-                        .applied_callable_signatures
-                        .iter()
-                        .filter_map(|(_, prepared)| match prepared.owner {
-                            AppliedCallableOwner::Trait {
+                    let mut rows = PreparedRowSet::default();
+                    for (_, prepared) in program.applied_callable_signatures.iter() {
+                        if let AppliedCallableOwner::Trait {
+                            declaration,
+                            application,
+                            ..
+                        } = prepared.owner
+                        {
+                            rows.insert(row_key(
+                                prepared.signature.symbol,
                                 declaration,
                                 application,
-                                ..
-                            } => Some(row_key(prepared.signature.symbol, declaration, application)),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    if rows.len() > 1 && !rows.is_sorted() {
-                        rows.sort_unstable();
+                            ));
+                        }
                     }
                     (rows, program.applied_callable_signatures.revision())
                 };
@@ -374,10 +455,7 @@ impl CallableSignatureRequests {
                     if program.applied_callable_signatures.revision() != indexed_revision {
                         (prepared_rows, indexed_revision) = index_rows(program);
                     }
-                    if prepared_rows
-                        .binary_search(&row_key(requirement, owner, identity))
-                        .is_ok()
-                    {
+                    if prepared_rows.contains(row_key(requirement, owner, identity)) {
                         continue;
                     }
                     let (mut applied, is_closed) = if let Some(closed) =
@@ -433,16 +511,7 @@ impl CallableSignatureRequests {
                         });
                     let after_insert = program.applied_callable_signatures.revision();
                     if before_insert == indexed_revision && after_insert == before_insert + 1 {
-                        match prepared_rows.last() {
-                            None => prepared_rows.push(inserted),
-                            Some(&last) if last < inserted => prepared_rows.push(inserted),
-                            Some(&last) if last == inserted => {}
-                            Some(_) => {
-                                if let Err(position) = prepared_rows.binary_search(&inserted) {
-                                    prepared_rows.insert(position, inserted);
-                                }
-                            }
-                        }
+                        prepared_rows.insert(inserted);
                         indexed_revision = after_insert;
                     } else {
                         (prepared_rows, indexed_revision) = index_rows(program);
@@ -573,5 +642,32 @@ impl TypedTrees {
             arguments.push(argument);
         }
         Ok(arguments)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::type_identity::TypeIdentityTable;
+
+    #[test]
+    fn prepared_row_set_rehashes_and_deduplicates() {
+        let identities = TypeIdentityTable::default();
+        let mut set = PreparedRowSet::default();
+        let mut keys = Vec::new();
+        for step in (1u32..=36).rev() {
+            let identity = identities.intern(&format!("row-{step}"));
+            let key = ((step, 1), (step * 3, 2), identity);
+            set.insert(key);
+            set.insert(key);
+            keys.push(key);
+        }
+        assert!(set.slots.is_some());
+        assert_eq!(set.entries.len(), 36);
+        for key in &keys {
+            assert!(set.contains(*key));
+        }
+        let missing = identities.intern("missing-row");
+        assert!(!set.contains(((999, 1), (999, 2), missing)));
     }
 }
