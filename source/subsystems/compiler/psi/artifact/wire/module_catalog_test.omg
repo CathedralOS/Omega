@@ -243,6 +243,8 @@ machine put_empty_full_module(
 
 data PopulatedModuleOffsets [copy] {
     first_table_offset: u64;
+    types_offset: u64;
+    referents_offset: u64;
     machines_offset: u64;
     tail_offset: u64;
     total_length: u64;
@@ -255,10 +257,11 @@ machine put_populated_full_module(
 ) -> PopulatedModuleOffsets
     crashes? Trap
 {
-    let identity_text: @[u8] = "mainServiceA";
-    mutable live_identities: [|prefix|::IdentitySlot; 2];
+    let identity_text: @[u8] = "mainServiceAAddress";
+    mutable live_identities: [|prefix|::IdentitySlot; 3];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 };
     live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 };
+    live_identities[2] = |prefix|::IdentitySlot { start: 12, end: 19 };
     let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(
         target,
         |prefix|::CallableEntry::Machine { id: first_machine_id },
@@ -284,6 +287,7 @@ machine put_populated_full_module(
     put_zero_u32_list(@mutable writer, target, 8u64); // plan (5) + call_summaries + comp_count + pending
 
     // Stage 3: structural_types (2 valid types from structural_catalog_test.omg, 70 bytes)
+    let types_offset: u64 = writer.offset;
     put_bytes(
         @mutable writer,
         target,
@@ -291,6 +295,7 @@ machine put_populated_full_module(
     );
 
     // Stage 4: structural_referents (1 referent)
+    let referents_offset: u64 = writer.offset;
     put_u32(@mutable writer, target, 1u32);
     put_id(@mutable writer, target, 7u64);
     put_u32(@mutable writer, target, 1u32);
@@ -344,6 +349,8 @@ machine put_populated_full_module(
 
     PopulatedModuleOffsets {
         first_table_offset: first_table_offset,
+        types_offset: types_offset,
+        referents_offset: referents_offset,
         machines_offset: machines_offset,
         tail_offset: tail_offset,
         total_length: writer.offset
@@ -413,7 +420,7 @@ machine verify_populated_full_semantic_module(
             );
             require_true(decoded.status == |codec|::CODEC_OK);
             require_true(decoded.failed_section == |catalog|::SECTION_NONE);
-            require_true(decoded.identity_count == 3u64);
+            require_true(decoded.identity_count == 4u64);
             require_true(decoded.first_table_offset == offsets.first_table_offset);
             require_true(decoded.next == total_length);
             match decoded.entry {
@@ -476,7 +483,7 @@ machine verify_trailing_bytes_rejected_at_eof(
             let catalog_only: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..extended_length],
                 offsets.first_table_offset,
-                3u64,
+                4u64,
                 @mutable buffers.tables
             );
             require_true(catalog_only.status == |codec|::CODEC_ERR_TRAILING_BYTES);
@@ -524,7 +531,7 @@ machine verify_non_canonical_machine_id_order_rejected(
             let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..dec_length],
                 dec_offsets.first_table_offset,
-                3u64,
+                4u64,
                 @mutable buffers.tables
             );
             require_true(dec_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -581,7 +588,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             let tail_trunc: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..tail_cut],
                 offsets.first_table_offset,
-                3u64,
+                4u64,
                 @mutable buffers.tables
             );
             require_true(tail_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -601,6 +608,85 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             require_true(small_cap.next == machines_offset);
         }
     };
+}
+
+public machine test_structural_name_table_boundary(
+    buffers: @mutable ModuleCatalogTestBuffers
+)
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1, 2);
+    let length: u64 = offsets.total_length;
+    transition length <= 4096 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // The second structural type uses index 3. A table of length 3
+            // ends at index 2 because slot zero represents absence.
+            let short: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+                @buffers.encoded[..length],
+                offsets.first_table_offset,
+                3,
+                @mutable buffers.tables
+            );
+            require_true(short.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            require_true(short.failed_section == |catalog|::SECTION_STRUCTURAL_TYPES);
+            require_true(short.failed_offset == offsets.types_offset);
+            require_true(short.next == offsets.first_table_offset);
+            verify_zero_counts(short.counts);
+
+            // Names are 2, 3, 1 across types and referents. Reuse across
+            // the two lists must fail even when the duplicate is nonadjacent.
+            bad_name(buffers, offsets, true, 13, 0);
+            bad_name(buffers, offsets, true, 13, 3);
+            bad_name(buffers, offsets, true, 17, 4); // source declaration
+            bad_name(buffers, offsets, false, 12, 0);
+            bad_name(buffers, offsets, false, 12, 4);
+            bad_name(buffers, offsets, false, 12, 2);
+        }
+    }
+
+    machine bad_name(
+        buffers: @mutable ModuleCatalogTestBuffers,
+        offsets: PopulatedModuleOffsets,
+        in_types: bool,
+        relative: u64,
+        replacement: u8
+    )
+        crashes? Trap
+    {
+        let section: u8 = match in_types {
+            true -> |catalog|::SECTION_STRUCTURAL_TYPES,
+            false -> |catalog|::SECTION_STRUCTURAL_REFERENTS
+        };
+        let start: u64 = match in_types {
+            true -> offsets.types_offset,
+            false -> offsets.referents_offset
+        };
+        let length: u64 = offsets.total_length;
+        let position: u64 = start +% relative;
+        transition position >= start && position < length && position < 4096 && length <= 4096 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let saved: u8 = buffers.encoded[position];
+                buffers.encoded[position] = replacement;
+                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                    @buffers.encoded[..length],
+                    @mutable buffers.identity_slots[..],
+                    @mutable buffers.tables
+                );
+                buffers.encoded[position] = saved;
+                require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+                require_true(result.failed_section == section && result.failed_offset == start);
+                require_true(result.next == 0 && result.identity_count == 0);
+                verify_zero_counts(result.counts);
+            }
+        }
+    }
 }
 
 public machine test_module_catalog_end_to_end(
