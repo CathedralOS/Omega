@@ -201,6 +201,13 @@ public machine canonical_storage_region_shape_valid(
     }
 }
 
+// Each catalog slot has one bit per mask. A completed child is shared,
+// while revisiting an entered but unfinished child is a cycle.
+data VisitBlock [copy] {
+    entered: u64;
+    complete: u64;
+}
+
 /// 1:1 port of `calling_storage::foreign_storage_extent_dependencies` using an
 /// explicit 3-color DFS stack over 1-based structural type IDs.
 public machine foreign_storage_extent_dependencies(
@@ -211,72 +218,7 @@ public machine foreign_storage_extent_dependencies(
 ) -> ExtentResult
     requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && roots.length <= 64u64
 {
-    mutable visits: [u32; 64] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
+    mutable visits: VisitBlock = VisitBlock { entered: 0u64, complete: 0u64 };
     mutable stack_id: [u64; 128] = [
         0u64,
         0u64,
@@ -537,7 +479,7 @@ public machine foreign_storage_extent_dependencies(
         false,
         false
     ];
-    walk_roots(types, num_types, children, roots, @mutable visits[..], @mutable stack_id[..], @mutable stack_fin[..], 0u64, 0u64)
+    walk_roots(types, num_types, children, roots, @mutable visits, @mutable stack_id[..], @mutable stack_fin[..], 0u64, 0u64)
 
     machine push_children_rev(
         children: @[u64],
@@ -571,7 +513,7 @@ public machine foreign_storage_extent_dependencies(
         types: @[ForeignTypeDesc],
         num_types: u64,
         children: @[u64],
-        visits: @mutable [u32],
+        visits: @mutable VisitBlock,
         stack_id: @mutable [u64],
         stack_fin: @mutable [bool],
         sp: u64,
@@ -581,7 +523,6 @@ public machine foreign_storage_extent_dependencies(
         requires num_types <= MAX_TYPES
             && num_types <= types.length
             && children.length <= 256u64
-            && visits.length == MAX_TYPES
             && stack_id.length == 128u64
             && stack_fin.length == 128u64
             && sp <= 128u64
@@ -595,12 +536,7 @@ public machine foreign_storage_extent_dependencies(
                 let fin: bool = stack_fin[top];
                 match fin {
                     true -> {
-                        match id < MAX_TYPES {
-                            true -> {
-                                visits[id] = 2u32;
-                            },
-                            _ -> {}
-                        };
+                        visits.complete = visits.complete | bit_u64(id);
                         dfs(types, num_types, children, visits, stack_id, stack_fin, top, apps, rem_unvisited)
                     },
                     _ ->
@@ -611,18 +547,18 @@ public machine foreign_storage_extent_dependencies(
                                 match slot < num_types && slot < MAX_TYPES {
                                     false -> ExtentResult { status: EXTENT_ERR_MISSING, app_mask: 0u64 },
                                     _ -> {
-                                        let st: u32 = visits[slot];
-                                        match st == 2u32 {
+                                        let bit: u64 = bit_u64(slot);
+                                        match (visits.complete & bit) != 0u64 {
                                             true -> dfs(types, num_types, children, visits, stack_id, stack_fin, top, apps, rem_unvisited),
                                             _ ->
-                                                match st == 1u32 {
+                                                match (visits.entered & bit) != 0u64 {
                                                     true -> ExtentResult { status: EXTENT_ERR_CYCLE, app_mask: 0u64 },
                                                     _ ->
                                                         match rem_unvisited == 0u64 {
                                                             true -> ExtentResult { status: EXTENT_OK, app_mask: apps },
                                                             _ -> {
                                                                 let next_rem: u64 = rem_unvisited - 1u64;
-                                                                visits[slot] = 1u32;
+                                                                visits.entered = visits.entered | bit;
                                                                 stack_id[top] = slot;
                                                                 stack_fin[top] = true;
                                                                 let d: ForeignTypeDesc = types[slot];
@@ -778,7 +714,7 @@ public machine foreign_storage_extent_dependencies(
         num_types: u64,
         children: @[u64],
         roots: @[u64],
-        visits: @mutable [u32],
+        visits: @mutable VisitBlock,
         stack_id: @mutable [u64],
         stack_fin: @mutable [bool],
         r: u64,
@@ -788,7 +724,6 @@ public machine foreign_storage_extent_dependencies(
             && num_types <= types.length
             && children.length <= 256u64
             && roots.length <= 64u64
-            && visits.length == MAX_TYPES
             && stack_id.length == 128u64
             && stack_fin.length == 128u64
             && r <= roots.length
@@ -819,72 +754,7 @@ public machine callback_storage_has_slots(
 ) -> u32
     requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
 {
-    mutable visits: [u32; 64] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
+    mutable visits: VisitBlock = VisitBlock { entered: 0u64, complete: 0u64 };
     mutable stack_id: [u64; 128] = [
         0u64,
         0u64,
@@ -1147,7 +1017,7 @@ public machine callback_storage_has_slots(
     ];
     stack_id[0u64] = root_id;
     stack_fin[0u64] = false;
-    dfs(types, num_types, children, @mutable visits[..], @mutable stack_id[..], @mutable stack_fin[..], 1u64, num_types)
+    dfs(types, num_types, children, @mutable visits, @mutable stack_id[..], @mutable stack_fin[..], 1u64, num_types)
 
     machine push_rec_children(
         children: @[u64],
@@ -1181,7 +1051,7 @@ public machine callback_storage_has_slots(
         types: @[ForeignTypeDesc],
         num_types: u64,
         children: @[u64],
-        visits: @mutable [u32],
+        visits: @mutable VisitBlock,
         stack_id: @mutable [u64],
         stack_fin: @mutable [bool],
         sp: u64,
@@ -1190,7 +1060,6 @@ public machine callback_storage_has_slots(
         requires num_types <= MAX_TYPES
             && num_types <= types.length
             && children.length <= 256u64
-            && visits.length == MAX_TYPES
             && stack_id.length == 128u64
             && stack_fin.length == 128u64
             && sp <= 128u64
@@ -1204,12 +1073,7 @@ public machine callback_storage_has_slots(
                 let fin: bool = stack_fin[top];
                 match fin {
                     true -> {
-                        match id < MAX_TYPES {
-                            true -> {
-                                visits[id] = 2u32;
-                            },
-                            _ -> {}
-                        };
+                        visits.complete = visits.complete | bit_u64(id);
                         dfs(types, num_types, children, visits, stack_id, stack_fin, top, rem_unvisited)
                     },
                     _ ->
@@ -1220,11 +1084,11 @@ public machine callback_storage_has_slots(
                                 match slot < num_types && slot < MAX_TYPES {
                                     false -> SLOTS_ERR_MISSING,
                                     _ -> {
-                                        let st: u32 = visits[slot];
-                                        match st == 2u32 {
+                                        let bit: u64 = bit_u64(slot);
+                                        match (visits.complete & bit) != 0u64 {
                                             true -> dfs(types, num_types, children, visits, stack_id, stack_fin, top, rem_unvisited),
                                             _ ->
-                                                match st == 1u32 {
+                                                match (visits.entered & bit) != 0u64 {
                                                     true -> SLOTS_ERR_CYCLE,
                                                     _ -> {
                                                         let d: ForeignTypeDesc = types[slot];
@@ -1237,7 +1101,7 @@ public machine callback_storage_has_slots(
                                                                         match rem_unvisited == 0u64 {
                                                                             true -> SLOTS_FALSE,
                                                                             _ -> {
-                                                                                visits[slot] = 1u32;
+                                                                                visits.entered = visits.entered | bit;
                                                                                 stack_id[top] = slot;
                                                                                 stack_fin[top] = true;
                                                                                 let next_sp: u64 = match d.child_start <= 256u64 && d.child_len <= 256u64

@@ -71,6 +71,15 @@ pub fn find_structural_type(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
+    structural_type_position(types, id).map(|position| &types[position])
+}
+
+/// The catalog row for a structural type, including sparse identities in
+/// declarations under construction. Use this for tables parallel to `types`.
+pub fn structural_type_position(
+    types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<usize> {
     if let Some(slot) = usize::try_from(id.get())
         .ok()
         .and_then(|value| value.checked_sub(1))
@@ -78,9 +87,9 @@ pub fn find_structural_type(
         && declaration.id == id
         && (slot == 0 || types[slot - 1].id < id)
     {
-        return Some(declaration);
+        return Some(slot);
     }
-    crate::find_by_identity(types, id, |declaration| declaration.id)
+    crate::position_by_identity(types, id, |declaration| declaration.id)
 }
 
 pub fn structural_type_contains_reference(

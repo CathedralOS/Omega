@@ -64,6 +64,61 @@ fn finite_storage_depth_is_not_a_new_foreign_dependency_limit() {
 }
 
 #[test]
+fn sparse_foreign_extents_follow_catalog_rows_across_visit_blocks() {
+    let mut module = TerminalModule::declarations();
+    let type_id = |position: u64| (position + 1) * 1_000_003;
+    let array = |position, child| {
+        declaration(
+            type_id(position),
+            StructuralTypeShape::FixedArray {
+                element: identity(type_id(child)),
+                length: ArrayExtent::Application(ScalarApplicationId::new(position + 1).unwrap()),
+            },
+        )
+    };
+    let leaf = declaration(
+        type_id(0),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    );
+    module.types.structural_types.push(leaf);
+    for position in 1..=64 {
+        module
+            .types
+            .structural_types
+            .push(array(position, position - 1));
+    }
+    // An unfinished catalog can be out of order. The first and last
+    // physical slots share a bit index in different visit blocks.
+    module.types.structural_types.swap(0, 64);
+    let roots = [
+        identity(type_id(64)),
+        identity(type_id(63)),
+        identity(type_id(64)),
+    ];
+    let expected: Vec<_> = (2..=65)
+        .map(|value| ScalarApplicationId::new(value).unwrap())
+        .collect();
+    assert_eq!(
+        foreign_storage_extent_dependencies(&module, roots, "linux_x86_64").unwrap(),
+        expected
+    );
+    for child in [0, 64] {
+        module.types.structural_types[64] = array(0, child);
+        assert!(
+            foreign_storage_extent_dependencies(&module, roots, "linux_x86_64")
+                .unwrap_err()
+                .contains("recursive by-value")
+        );
+    }
+    module.types.structural_types[64] = array(0, 65);
+    assert!(
+        foreign_storage_extent_dependencies(&module, roots, "linux_x86_64")
+            .unwrap_err()
+            .contains("no canonical storage declaration")
+    );
+}
+
+#[test]
 fn selected_opaque_carrier_owes_its_actual_array_extent() {
     use application_identity::opaque_representations::*;
     let mut module = array_module();

@@ -8,70 +8,56 @@ pub(crate) fn foreign_storage_extent_dependencies(
     roots: impl IntoIterator<Item = StructuralTypeId>,
     target: &str,
 ) -> Result<Vec<ScalarApplicationId>, String> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Visit {
-        Unseen,
-        Active,
-        Complete,
+    // A row is active from entry until its finish frame runs. Completed
+    // rows stay marked across roots so shared children are visited once.
+    #[derive(Clone, Copy, Default)]
+    struct VisitBlock {
+        entered: u64,
+        complete: u64,
     }
-    #[derive(Clone, Copy)]
+
     enum Frame {
         Enter(StructuralTypeId),
-        Finish(StructuralTypeId),
+        Finish(usize),
     }
     let mut roots = roots.into_iter();
     let Some(first_root) = roots.next() else {
         return Ok(Vec::new());
     };
     let catalog = &module.types.structural_types;
-    let dense_slot = |id: StructuralTypeId| -> Option<usize> {
-        let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-        catalog
-            .get(slot)
-            .is_some_and(|row| row.id == id)
-            .then_some(slot)
+    let mut inline = [VisitBlock::default()];
+    let mut blocks;
+    let visits = if catalog.len() <= 64 {
+        &mut inline[..]
+    } else {
+        blocks = vec![VisitBlock::default(); catalog.len().div_ceil(64)];
+        &mut blocks[..]
     };
-    let mut dense_state = vec![Visit::Unseen; catalog.len()];
-    let mut sparse_state: Vec<(StructuralTypeId, Visit)> = Vec::new();
     let mut applications = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
     for root in std::iter::once(first_root).chain(roots) {
         stack.push(Frame::Enter(root));
         while let Some(frame) = stack.pop() {
             match frame {
-                Frame::Finish(subject) => {
-                    if let Some(slot) = dense_slot(subject) {
-                        dense_state[slot] = Visit::Complete;
-                    } else if let Some(pos) = find_sparse_visit(&sparse_state, subject) {
-                        sparse_state[pos].1 = Visit::Complete;
-                    }
+                Frame::Finish(slot) => {
+                    visits[slot / 64].complete |= 1u64 << (slot % 64);
                 }
                 Frame::Enter(subject) => {
-                    let state = if let Some(slot) = dense_slot(subject) {
-                        dense_state[slot]
-                    } else {
-                        find_sparse_visit(&sparse_state, subject)
-                            .map_or(Visit::Unseen, |pos| sparse_state[pos].1)
-                    };
-                    match state {
-                        Visit::Complete => continue,
-                        Visit::Active => {
-                            return Err(
-                                "recursive by-value Terminal data has no finite boundary shape"
-                                    .into(),
-                            );
-                        }
-                        Visit::Unseen => {}
-                    }
-                    let declaration = module
-                        .structural_type(subject)
+                    let slot = terminal_psi::types::structural_type_position(catalog, subject)
                         .ok_or("boundary value has no canonical storage declaration")?;
-                    if let Some(slot) = dense_slot(subject) {
-                        dense_state[slot] = Visit::Active;
-                    } else {
-                        insert_sparse_visit(&mut sparse_state, subject, Visit::Active);
+                    let block = &mut visits[slot / 64];
+                    let bit = 1u64 << (slot % 64);
+                    if block.complete & bit != 0 {
+                        continue;
                     }
-                    stack.push(Frame::Finish(subject));
+                    if block.entered & bit != 0 {
+                        return Err(
+                            "recursive by-value Terminal data has no finite boundary shape".into(),
+                        );
+                    }
+                    block.entered |= bit;
+                    let declaration = &catalog[slot];
+                    stack.push(Frame::Finish(slot));
                     let children_start = stack.len();
                     if let Some((_, selected)) = foreign_opaque_carrier(module, declaration)? {
                         stack.push(Frame::Enter(selected.carrier));
@@ -285,63 +271,6 @@ fn storage_has_slots(
         insert_unique_structural_type_id(clear_records, record);
     }
     result
-}
-
-fn find_sparse_visit<T>(
-    sorted: &[(StructuralTypeId, T)],
-    target: StructuralTypeId,
-) -> Option<usize> {
-    let &(first_id, _) = sorted.first()?;
-    if target <= first_id {
-        return (target == first_id).then_some(0);
-    }
-    let last_index = sorted.len() - 1;
-    let last_id = sorted[last_index].0;
-    if target >= last_id {
-        return (target == last_id).then_some(last_index);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    sorted[1..last_index]
-        .binary_search_by_key(&target, |(id, _)| *id)
-        .ok()
-        .map(|slot| 1 + slot)
-}
-
-fn insert_sparse_visit<T>(
-    sorted: &mut Vec<(StructuralTypeId, T)>,
-    target: StructuralTypeId,
-    value: T,
-) {
-    let Some(&(last_id, _)) = sorted.last() else {
-        sorted.push((target, value));
-        return;
-    };
-    match last_id.cmp(&target) {
-        std::cmp::Ordering::Less => {
-            sorted.push((target, value));
-            return;
-        }
-        std::cmp::Ordering::Equal => return,
-        std::cmp::Ordering::Greater => {}
-    }
-    match target.cmp(&sorted[0].0) {
-        std::cmp::Ordering::Less => {
-            sorted.insert(0, (target, value));
-            return;
-        }
-        std::cmp::Ordering::Equal => return,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = sorted.len() - 1;
-    if last_index <= 1 {
-        sorted.insert(1, (target, value));
-        return;
-    }
-    if let Err(pos) = sorted[1..last_index].binary_search_by_key(&target, |(id, _)| *id) {
-        sorted.insert(1 + pos, (target, value));
-    }
 }
 
 fn contains_structural_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
