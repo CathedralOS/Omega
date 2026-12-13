@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/rank_bindings.omg as ranks;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_layouts.omg as ilay;
 
@@ -6780,7 +6781,7 @@ public machine resolve_termination(
         transition ok_cg {
             true ->
                 match prog.term.edge_count > 0 || prog.term.dirty != 0 {
-                    true -> run_scc(prog),
+                    true -> run_scc(src, prog),
                     _ -> true
                 },
             _ -> false
@@ -6846,6 +6847,7 @@ public machine resolve_termination(
     }
 
     machine run_scc(
+        src: @[u8],
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         terminates?
@@ -6853,7 +6855,13 @@ public machine resolve_termination(
         compute_sccs(prog);
         mutable meta: |icor|::SccTermMeta;
         walk_mark(prog, @mutable meta, 1);
-        walk_check(prog, @meta, 1)
+        transition walk_check(prog, @meta, 1) {
+            true -> {
+                |ranks|::carry(src, prog);
+                true
+            },
+            _ -> false
+        }
     }
 
     machine walk_mark(

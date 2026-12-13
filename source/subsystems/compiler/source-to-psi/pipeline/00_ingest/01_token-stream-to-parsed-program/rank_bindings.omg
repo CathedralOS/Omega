@@ -1,0 +1,485 @@
+// Carry the private measure of a recursive component through direct calls.
+// A forwarded argument identifies a formal. It never supplies descent evidence.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/program_ops.omg as pops;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as tokens;
+
+public machine record_site(
+    ts: @|lex|::TokenStream,
+    base: u64,
+    first: u64,
+    length: u64,
+    site: @mutable |ptab|::CallArguments
+) {
+    transition {
+        site.end != 0 || first >= |lex|::TOK_CAP || first > ts.count || first < 3 || base > length -> {},
+        _ -> {
+            let before: u16 = |tokens|::tok_kind(ts, first - 3);
+            let start: u64 = ts.tokens[first].start;
+            match (first == 3 || before == |lex|::TOK_LBRACE || before == |lex|::TOK_SEMI || before == |lex|::TOK_ARROW) && start <= length - base {
+                true -> close(ts, base, start, first, length, site),
+                _ -> {}
+            };
+        }
+    }
+    // Nested calls get their own graph edges. This site can supply a
+    // forwarding map only if its arguments can be split at top-level commas.
+    machine close(
+        ts: @|lex|::TokenStream,
+        base: u64,
+        start: u64,
+        i: u64,
+        length: u64,
+        site: @mutable |ptab|::CallArguments
+    )
+        requires base <= length, i <= |lex|::TOK_CAP
+        terminates by |lex|::TOK_CAP - i
+    {
+        transition {
+            i >= |lex|::TOK_CAP || i > ts.count -> {},
+            ts.tokens[i].kind == |lex|::TOK_RPAREN -> {
+                let after: u16 = |tokens|::tok_kind(ts, i + 1);
+                let end: u64 = ts.tokens[i].start;
+                match start < end && end <= length - base && (after == |lex|::TOK_RBRACE || after == |lex|::TOK_COMMA || after == |lex|::TOK_EOF) {
+                    true -> {
+                        site.start = base + start;
+                        site.end = base + end;
+                    },
+                    _ -> {}
+                };
+            },
+            ts.tokens[i].kind == |lex|::TOK_LPAREN || ts.tokens[i].kind == |lex|::TOK_LBRACE || ts.tokens[i].kind == |lex|::TOK_LBRACKET -> {},
+            _ -> close(ts, base, start, i + 1, length, site)
+        }
+    }
+}
+
+data Pending {
+    members: [u16; 4096];
+    count: u64;
+}
+
+// Every member enters the queue at most once. Start from all declared
+// measures before propagating along edges in the same component.
+public machine carry(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena
+)
+    terminates?
+{
+    mutable pending: Pending;
+    pending.count = 0;
+    seed(prog, @mutable pending, 1);
+    visit(src, prog, @mutable pending, 0, 0)
+
+    machine seed(
+        prog: @mutable |pops|::ProgramArena,
+        pending: @mutable Pending,
+        d: u64
+    )
+        terminates?
+    {
+        transition d < |ptab|::MAX_DECLS && d <= prog.decl_count {
+            true -> {
+                let n: u64 = pending.count;
+                match prog.term.in_cycle[d] != 0 && prog.term.rank_arity[d] > 0 && n < pending.members.length {
+                    true -> {
+                        pending.members[n] = d as u16;
+                        pending.count = n + 1;
+                    },
+                    _ -> {}
+                };
+                seed(prog, pending, d + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    // Drain all direct forwards first. Only then try reconstructing a
+    // caller's measure from arguments to its already measured callee.
+    machine visit(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        pending: @mutable Pending,
+        direct: u64,
+        reverse: u64
+    )
+        terminates?
+    {
+        let forward: bool = direct < pending.count;
+        let i: u64 = match forward {
+            true -> direct,
+            _ -> reverse
+        };
+        transition i < pending.count && i < pending.members.length {
+            true -> {
+                let d: u64 = pending.members[i] as u64;
+                match d > 0 && d < |ptab|::MAX_DECLS {
+                    true -> {
+                        let head: u64 = match forward {
+                            true -> prog.term.cg_head[d] as u64,
+                            _ -> prog.term.caller_head[d] as u64
+                        };
+                        edges(src, prog, pending, d, head, forward)
+                    },
+                    _ -> {}
+                };
+                transition forward {
+                    true -> visit(src, prog, pending, direct + 1, reverse),
+                    _ -> visit(src, prog, pending, direct, reverse + 1)
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine edges(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        pending: @mutable Pending,
+        owner: u64,
+        edge: u64,
+        forward: bool
+    )
+        requires owner < |ptab|::MAX_DECLS
+        terminates?
+    {
+        transition edge > 0 && edge < |ptab|::MAX_CALL_EDGES {
+            true -> {
+                let member: u64 = match forward {
+                    true -> prog.term.edge_to[edge] as u64,
+                    _ -> prog.term.edge_from[edge] as u64
+                };
+                let next: u64 = match forward {
+                    true -> prog.term.edge_next[edge] as u64,
+                    _ -> prog.term.caller_next[edge] as u64
+                };
+                let site: |ptab|::CallArguments = prog.term.edge_arguments[edge];
+                let n: u64 = pending.count;
+                match member > 0 && member < |ptab|::MAX_DECLS && n < pending.members.length && prog.term.scc_id[owner] == prog.term.scc_id[member]
+                        && prog.term.rank_arity[member] == 0 && transfer(src, prog, owner, member, site, forward) {
+                    true -> {
+                        pending.members[n] = member as u16;
+                        pending.count = n + 1;
+                    },
+                    _ -> {}
+                };
+                edges(src, prog, pending, owner, next, forward)
+            },
+            _ -> {}
+        }
+    }
+}
+
+data Binding {
+    owner: |ptab|::Decl;
+    member: |ptab|::Decl;
+    forward: bool;
+    base: u64;
+    args: |lex|::SmallTokenStream;
+    first: [u64; 128];
+}
+
+// A candidate is visible only after every component can be expressed in
+// the member's own parameters. An ambiguous or missing input leaves the
+// member unbound, so another call site can supply the private measure.
+machine transfer(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    owner: u64,
+    member: u64,
+    site: |ptab|::CallArguments,
+    forward: bool
+) -> bool
+    requires owner < |ptab|::MAX_DECLS, member < |ptab|::MAX_DECLS
+    terminates?
+{
+    let arity: u64 = prog.term.rank_arity[owner] as u64;
+    let first: u64 = prog.term.rank_comp_first[owner] as u64;
+    let before: u64 = prog.term.rank_comp_count as u64;
+    let used: u16 = prog.term.rank_atom_count;
+    mutable b: Binding;
+    b.owner = prog.decls[owner];
+    b.member = prog.decls[member];
+    b.forward = forward;
+    b.base = site.start;
+    let count: u64 = match forward {
+        true -> b.member.param_count,
+        _ -> b.owner.param_count
+    };
+    transition {
+        site.start >= site.end || site.end > src.length || first == 0 || arity == 0 || arity > 4 -> false,
+        prog.term.rank_view[owner] != |ptab|::RANK_VIEW_DESC || (prog.term.has_terminates[member] & |ptab|::TERM_OPT_OUT) != 0 -> false,
+        before >= |ptab|::MAX_RANK_COMPS - 1 || before + arity >= |ptab|::MAX_RANK_COMPS || first + arity > |ptab|::MAX_RANK_COMPS -> false,
+        !|lex|::lex_slice_small(@src[site.start..site.end], @mutable b.args) -> false,
+        !split(@mutable b, count, 1, 0) -> false,
+        components(src, prog, @b, first, before + 1, arity) -> {
+            prog.term.rank_comp_count = (before + arity) as u16;
+            prog.term.rank_comp_first[member] = (before + 1) as u16;
+            prog.term.rank_arity[member] = arity as u8;
+            prog.term.rank_view[member] = |ptab|::RANK_VIEW_DESC;
+            true
+        },
+        _ -> {
+            prog.term.rank_atom_count = used;
+            false
+        }
+    }
+
+    machine split(
+        b: @mutable Binding,
+        count: u64,
+        i: u64,
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i > b.args.count -> {
+                pos == count
+            },
+            i >= b.args.tokens.length || pos >= b.first.length || pos >= count -> false,
+            _ -> {
+                let end: u64 = separator(@b.args, i);
+                b.first[pos] = i;
+                transition end > i && end <= b.args.tokens.length {
+                    true -> split(b, count, end + 1, pos + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+machine separator(
+    args: @|lex|::SmallTokenStream,
+    i: u64
+) -> u64
+    terminates?
+{
+    transition {
+        i >= args.tokens.length || i > args.count || args.tokens[i].kind == |lex|::TOK_COMMA -> i,
+        _ -> separator(args, i + 1)
+    }
+}
+
+machine components(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    b: @Binding,
+    from: u64,
+    to: u64,
+    remaining: u64
+) -> bool
+    terminates?
+{
+    transition {
+        remaining == 0 -> true,
+        from >= |ptab|::MAX_RANK_COMPS || to >= |ptab|::MAX_RANK_COMPS -> false,
+        _ -> {
+            let comp: |ptab|::RankCompSpan = prog.term.rank_comps[from];
+            let begin: u64 = prog.term.rank_atom_count as u64;
+            mutable expr: |lex|::SmallTokenStream;
+            let ready: bool = comp.atom_count != 0 || (comp.start <= src.length && comp.len <= src.length - comp.start && |lex|::lex_slice_small(
+                @src[comp.start..comp.start + comp.len],
+                @mutable expr
+            ));
+            transition ready && rewrite(src, prog, b, comp, @expr, 0) {
+                true -> {
+                    let end: u64 = prog.term.rank_atom_count as u64;
+                    transition end > begin && end - begin < expr.tokens.length {
+                        true -> {
+                            mutable result: |ptab|::RankCompSpan = |tokens|::empty_rank_comp();
+                            result.first_atom = begin as u16;
+                            result.atom_count = (end - begin) as u16;
+                            prog.term.rank_comps[to] = result;
+                            components(src, prog, b, from + 1, to + 1, remaining - 1)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine rewrite(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    b: @Binding,
+    comp: |ptab|::RankCompSpan,
+    expr: @|lex|::SmallTokenStream,
+    i: u64
+) -> bool
+    requires i <= 127
+    terminates?
+{
+    let private_count: u64 = comp.atom_count as u64;
+    let slot: u64 = (comp.first_atom as u64) + i;
+    transition {
+        private_count > 0 && i >= private_count -> true,
+        private_count == 0 && i >= expr.count -> true,
+        i >= 127 || slot >= prog.term.rank_atoms.length -> false,
+        _ -> {
+            let atom: |ptab|::RankAtom = match private_count > 0 {
+                true -> prog.term.rank_atoms[slot],
+                _ -> resolve(src, prog, b.owner, comp.start, expr.tokens[i + 1])
+            };
+            let ok: bool = match atom.kind == |lex|::TOK_IDENT {
+                true -> substitute(src, prog, b, atom),
+                _ -> append(prog, atom)
+            };
+            transition ok {
+                true -> rewrite(src, prog, b, comp, expr, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Identifiers are stored as formal slots. Operators and integer literals
+// retain their source spans, including when carried through several calls.
+machine resolve(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    d: |ptab|::Decl,
+    base: u64,
+    token: |lex|::Token
+) -> |ptab|::RankAtom {
+    let pos: u64 = match base <= src.length && token.start <= src.length - base {
+        true -> base + token.start,
+        _ -> src.length
+    };
+    let offset: u64 = match token.kind == |lex|::TOK_IDENT {
+        true -> |pops|::find_param_index(src, prog, d.first_param, d.param_count, pos, token.len),
+        _ -> 0
+    };
+    let slot: u64 = match offset > 0 && offset <= |ptab|::MAX_PARAMS && d.first_param < |ptab|::MAX_PARAMS {
+        true -> d.first_param + offset - 1,
+        _ -> 0
+    };
+    |ptab|::RankAtom {
+        kind: token.kind,
+        formal: slot as u16,
+        start: pos,
+        len: token.len
+    }
+}
+
+machine append(
+    prog: @mutable |pops|::ProgramArena,
+    atom: |ptab|::RankAtom
+) -> bool {
+    let i: u64 = prog.term.rank_atom_count as u64;
+    let k: u16 = atom.kind;
+    transition i < prog.term.rank_atoms.length && ((k == |lex|::TOK_IDENT && atom.formal != 0 && (atom.formal as u64) < |ptab|::MAX_PARAMS) || k == |lex|::TOK_INT
+            || k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_LPAREN || k == |lex|::TOK_RPAREN) {
+        true -> {
+            prog.term.rank_atoms[i] = atom;
+            prog.term.rank_atom_count = (i + 1) as u16;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine substitute(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    b: @Binding,
+    atom: |ptab|::RankAtom
+) -> bool
+    terminates?
+{
+    let formal: u64 = atom.formal as u64;
+    transition {
+        formal == 0 || formal >= |ptab|::MAX_PARAMS || formal < b.owner.first_param -> false,
+        b.forward -> {
+            let local: u64 = unique(src, prog, b, formal, 0, 0);
+            transition local > 0 && local < |ptab|::MAX_PARAMS {
+                true -> append(prog, |ptab|::RankAtom { kind: |lex|::TOK_IDENT, formal: local as u16, start: 0, len: 0 }),
+                _ -> false
+            }
+        },
+        _ -> {
+            let pos: u64 = formal - b.owner.first_param;
+            transition pos < b.owner.param_count && pos < b.first.length {
+                true -> {
+                    let start: u64 = b.first[pos];
+                    let end: u64 = separator(@b.args, start);
+                    let grouped: bool = end > start && end - start > 1;
+                    (!grouped || delimiter(prog, |lex|::TOK_LPAREN)) && actual(src, prog, b, start, end) && (!grouped || delimiter(prog, |lex|::TOK_RPAREN))
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine delimiter(
+        prog: @mutable |pops|::ProgramArena,
+        kind: u16
+    ) -> bool {
+        append(prog, |ptab|::RankAtom { kind: kind, formal: 0, start: 0, len: 0 })
+    }
+
+    machine actual(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        b: @Binding,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i == end -> true,
+            i >= b.args.tokens.length -> false,
+            _ -> {
+                let arg: |ptab|::RankAtom = resolve(src, prog, b.member, b.base, b.args.tokens[i]);
+                transition append(prog, arg) {
+                    true -> actual(src, prog, b, i + 1, end),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine unique(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        b: @Binding,
+        formal: u64,
+        pos: u64,
+        found: u64
+    ) -> u64
+        requires formal < |ptab|::MAX_PARAMS
+        terminates?
+    {
+        transition {
+            pos >= b.member.param_count -> found,
+            pos >= b.first.length || b.member.first_param >= |ptab|::MAX_PARAMS -> 0,
+            _ -> {
+                let target: u64 = b.member.first_param + pos;
+                let first: u64 = b.first[pos];
+                let end: u64 = separator(@b.args, first);
+                let name: u64 = match first < b.args.tokens.length && b.args.tokens[first].kind == |lex|::TOK_AT {
+                    true ->
+                        match first + 1 < b.args.tokens.length && b.args.tokens[first + 1].kind == |lex|::TOK_MUTABLE {
+                            true -> first + 2,
+                            _ -> first + 1
+                        },
+                    _ -> first
+                };
+                let same: bool = name < b.args.tokens.length && name + 1 == end && target < |ptab|::MAX_PARAMS && prog.params[formal].type_id == prog.params[target].type_id
+                    && (resolve(src, prog, b.owner, b.base, b.args.tokens[name]).formal as u64) == formal;
+                transition {
+                    same && found != 0 -> 0,
+                    same -> unique(src, prog, b, formal, pos + 1, target),
+                    _ -> unique(src, prog, b, formal, pos + 1, found)
+                }
+            }
+        }
+    }
+}

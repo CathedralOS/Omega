@@ -1245,6 +1245,8 @@ public data RankTupleRes [copy] {
 public machine empty_rank_comp(
 ) -> |ptab|::RankCompSpan {
     |ptab|::RankCompSpan {
+        first_atom: 0,
+        atom_count: 0,
         projection_decl: 0,
         start: 0,
         len: 0,

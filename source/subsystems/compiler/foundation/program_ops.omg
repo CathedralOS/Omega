@@ -1050,6 +1050,7 @@ public machine append_call_edge(
 )
     requires caller < |ptab|::MAX_DECLS, callee < |ptab|::MAX_DECLS, edge < |ptab|::MAX_CALL_EDGES
 {
+    term.edge_arguments[edge] = |ptab|::CallArguments { start: 0, end: 0 };
     term.edge_from[edge] = caller as u16;
     term.edge_to[edge] = callee as u16;
     term.edge_next[edge] = term.cg_head[caller];
@@ -1072,6 +1073,7 @@ public machine reset_term(
     term.dirty = 0;
     term.has_named_rank = false;
     term.rank_comp_count = 0;
+    term.rank_atom_count = 0;
     term.edge_count = 0;
     term.scc_count = 0;
     term.topo_count = 0;
