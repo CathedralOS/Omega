@@ -1509,7 +1509,7 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         }
     }
     machine call_callee(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(outer_fld, callee, crow, 0)
             _ -> return 0
         }

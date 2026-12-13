@@ -326,12 +326,19 @@ owned local storage or an exclusive input still requires a retained loan.
 A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
-and parameters. Up to 16,384 machines and 16,384 state labels can span a
+and parameters. Up to 16,384 machines and 32,768 state labels can span a
 construction request. Each file still parses at most 4,096 roots and
 4,096 states. The name index assigns disjoint link ranges from actual
 declaration counts. The demand queue tags each item with its declaration
 kind, so machine 4,096 cannot be mistaken for data declaration zero.
 [Product machine directory controls](../../../tests/bootstrap/independent/product_machine_rows.epsilon)
+
+Nested machines and explicit states share their owner's file and receive
+distinct program labels. [The state directory test](../../../tests/bootstrap/independent/product_state_rows.epsilon)
+checks parent and subtree links after replay at the last two labels.
+Only states returning a fixed array consume one of the 16,384 result
+shape slots. Assigning these slots independently keeps large state IDs
+out of the nested element range.
 
 When the pooled syntax arena fills, the directory can retain each file's
 leading imports. Reloading a file restores their syntax rows and resumes
@@ -678,7 +685,7 @@ transfers search the caller's children and then each enclosing declaration
 scope. Sibling branches may define different helpers with the same name.
 Parameters and locals belong to the individual invocation. A child receives
 an enclosing value through an explicit argument. The parser admits up to
-4,096 state bodies per file. Construction can address 16,384 states across files.
+4,096 state bodies per file. Construction can address 32,768 states across files.
 
 Terminal transfers can name a visible global machine. The destination receives
 the staged argument values and inherits the current return address. Its entry

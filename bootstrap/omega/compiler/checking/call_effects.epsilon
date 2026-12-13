@@ -15,7 +15,7 @@ data OmegaCallEffect {
 
 data OmegaCallEffects {
     count: i32;
-    latest: [i32; 16384];
+    latest: [i32; 32768];
     events: [OmegaCallEffect; 16384];
 }
 

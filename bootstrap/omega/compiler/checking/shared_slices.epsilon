@@ -1367,7 +1367,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         _ -> right_sum(self.immutable_value_source(right))
     }
     machine left_call(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) {
             true -> left_call_arg(origin, callee,
                 self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
@@ -1665,7 +1665,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     machine right_call(rhs: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) {
             true -> right_call_arg(rhs, callee,
                 self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
@@ -1830,7 +1830,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     machine rf_call(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> rf_scan(fld, callee, crow, 0)
             _ -> rf_right_entry()
         }
@@ -1895,7 +1895,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     machine rf_right_call(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> rf_right_left_field(rroot, rfld, callee, crow)
             _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
@@ -3238,7 +3238,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_call(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> rf_len_scan(origin, fld, callee, crow, 0)
             _ -> return 0
         }

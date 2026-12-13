@@ -225,9 +225,9 @@ data OmegaScalarCompiler {
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
     process_entry: OmegaRelativeSpan;
-    terminal_calls: [i32; 16384];
-    stdin_calls: [i32; 16384];
-    stdout_calls: [i32; 16384];
+    terminal_calls: [i32; 32768];
+    stdin_calls: [i32; 32768];
+    stdout_calls: [i32; 32768];
     slice_ranges: [OmegaSliceRange; 32768];
     slice_subranges: [OmegaSliceSubrange; 32768];
     construction: OmegaConstructionDirectory;
@@ -261,7 +261,7 @@ data OmegaScalarCompiler {
     // call as the last statement. state_targets
     // holds the row/expression/first-statement index; state_values is the
     // exclusive statement end for kind 5.
-    state_labels: [i32; 16384];
+    state_labels: [i32; 32768];
     state_terminal_kind: [i32; 4096];
     state_values: [i32; 4096];
     state_targets: [i32; 4096];
@@ -282,16 +282,16 @@ data OmegaScalarCompiler {
     // 32 plain u32, 33 plain i32, 64 plain u64, 288 Trapping u32, 320 Trapping u64,
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
-    state_types: [i32; 16384];
-    result_view_sources: [OmegaReturnedViewSource; 16384];
-    state_owners: [i32; 16384];
+    state_types: [i32; 32768];
+    result_view_sources: [OmegaReturnedViewSource; 32768];
+    state_owners: [i32; 32768];
     // Authored entry predicates retain exact formal/projected subjects. Bodies
     // may use these bounds only while the corresponding storage is unchanged;
     // every call discharges them against its captured actual arguments.
-    bound_first: [i32; 16384];
-    bound_count: [i32; 16384];
+    bound_first: [i32; 32768];
+    bound_count: [i32; 32768];
     // One inferred fixed-index interval per private nested state, never authored.
-    inferred_index_bound: [i32; 16384];
+    inferred_index_bound: [i32; 32768];
     bound_total: i32;
     equation_term_count: i32;
     equation_terms: [OmegaEquationTerm;16384];
@@ -308,17 +308,17 @@ data OmegaScalarCompiler {
     call_effects: OmegaCallEffects;
     param_write_start: [i32; 16384];
     param_write_end: [i32; 16384];
-    result_bound_min: [i32; 16384];
-    result_bound_max: [i32; 16384];
-    result_bound_flags: [i32; 16384];
-    result_word_max_low: [i32; 16384];
-    result_word_max_high: [i32; 16384];
-    result_param_upper: [i32; 16384];
-    result_param_strict: [i32; 16384];
-    result_param_lower: [i32; 16384];
-    result_param_lower_strict: [i32; 16384];
-    result_field_bound_first: [i32; 16384];
-    result_field_bound_count: [i32; 16384];
+    result_bound_min: [i32; 32768];
+    result_bound_max: [i32; 32768];
+    result_bound_flags: [i32; 32768];
+    result_word_max_low: [i32; 32768];
+    result_word_max_high: [i32; 32768];
+    result_param_upper: [i32; 32768];
+    result_param_strict: [i32; 32768];
+    result_param_lower: [i32; 32768];
+    result_param_lower_strict: [i32; 32768];
+    result_field_bound_first: [i32; 32768];
+    result_field_bound_count: [i32; 32768];
     result_field_bounds: [OmegaResultFieldBound; 4096];
     result_field_bound_total: i32;
     parameter_types: [i32; 16384];
@@ -410,38 +410,38 @@ data OmegaScalarCompiler {
     cast_policy_error: i32;
     cycles: OmegaInvocationCycles;
     // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
-    state_crash_ceilings: [i32; 16384];
-    rank_slots: [i32; 16384];
+    state_crash_ceilings: [i32; 32768];
+    rank_slots: [i32; 32768];
     // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
-    rank_kinds: [i32; 16384];
-    rank_limits: [i32; 16384];
-    rank_limit_offsets: [i32; 16384];
-    rank_limit_fields: [i32; 16384];
-    rank_scales: [i32; 16384];
-    rank_offsets: [i32; 16384];
+    rank_kinds: [i32; 32768];
+    rank_limits: [i32; 32768];
+    rank_limit_offsets: [i32; 32768];
+    rank_limit_fields: [i32; 32768];
+    rank_scales: [i32; 32768];
+    rank_offsets: [i32; 32768];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 16384];
     // Declared and inferred effects share the blocking, Trap and Abort bits.
-    state_effects: [i32; 16384];
-    state_incoming: [i32; 16384];
-    state_outgoing: [i32; 16384];
+    state_effects: [i32; 32768];
+    state_incoming: [i32; 32768];
+    state_outgoing: [i32; 32768];
     // 32,768 ordinary calls plus 16,384 transition arms.
     state_invocations: [OmegaStateInvocation; 49152];
     state_invocation_count: i32;
-    effect_work: [i32; 16384];
-    invocation_seen: [i32; 16384];
+    effect_work: [i32; 32768];
+    invocation_seen: [i32; 32768];
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
-    reach_clauses: [i32; 16384];
-    provider_reach_first: [i32; 16384];
-    provider_reach_end: [i32; 16384];
+    reach_clauses: [i32; 32768];
+    provider_reach_first: [i32; 32768];
+    provider_reach_end: [i32; 32768];
     service_parents: OmegaServiceParents;
     dependency_reach: ConstructionDependencyReach;
-    reach_counts: [i32; 16384];
+    reach_counts: [i32; 32768];
     reach_members: [i32; 16384];
     reach_member_count: i32;
     // For the current service each state is inferred (-1), forbidden (0) or published (1).
-    published_reach: [i32; 16384];
+    published_reach: [i32; 32768];
     call_walk: [i32; 4096];
     call_cursors: [i32; 4096];
     // Expression folding scratch. eval_order collects one terminal
@@ -4866,9 +4866,21 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine owned_result(index: i32, kind: i32, array: i32) {
         transition self.construction.active {
-            1 -> retained_result(index, kind, self.retain_array_shape(source, 57344 + index, array))
+            1 -> result_slot(index, kind, array, self.construction.result_shape_count)
             _ -> retain_result(index, kind)
         }
+    }
+    // Only array results consume a shape. A global state ID can exceed
+    // the handle space between constant arrays and nested elements.
+    machine result_slot(index: i32, kind: i32, array: i32, slot: i32) {
+        transition slot < 16384 {
+            true -> save_result_shape(index, kind, array, slot)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine save_result_shape(index: i32, kind: i32, array: i32, slot: i32) {
+        self.construction.result_shape_count = slot + 1;
+        transition true { true -> retained_result(index, kind, self.retain_array_shape(source, 57344 + slot, array)) }
     }
     machine retained_result(index: i32, kind: i32, array: i32) {
         transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 100000 - 2)) }
@@ -5048,6 +5060,7 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
 
 machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.construction.element_shape_count = 0;
+    self.construction.result_shape_count = 0;
     self.exit_service = -1;
     self.exit_primitive = -1;
     self.exit_primitive_start = 0;
@@ -7318,7 +7331,7 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
         transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
             ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
             (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 90112)) || ((row >= 65536) && (row < 73728)) ||
+            (row >= 16384) && (row < 73728 + self.construction.result_shape_count)) || ((row >= 65536) && (row < 73728)) ||
             ((row >= 90112) && (row - 90112 < self.construction.element_shape_count)) {
             true -> return row
             _ -> return -1
@@ -10379,7 +10392,7 @@ machine OmegaScalarCompiler::prove_call_arg_bound(
     @mutable self, source: @[u8], state_index: i32, before: i32, call_expr: i32,
     callee: i32, fld: i32, require_stable: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
-    transition (maximum >= 0) && (callee >= 0) && (callee < 16384) &&
+    transition (maximum >= 0) && (callee >= 0) && (callee < self.program_state_count()) &&
         ((fld >= 0) || (omega_unsigned_width(self.cell_types[49152 + call_expr]) > 0)) {
         true -> check_pure(self.parser.call_expressions[self.parser.expressions[call_expr].payload0])
         _ -> return 0

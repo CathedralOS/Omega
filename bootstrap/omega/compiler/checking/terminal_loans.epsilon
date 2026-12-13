@@ -3,7 +3,7 @@
 // compacted units are consumed before another unit reuses them.
 data OmegaTerminalLoanUses {
     first_invocation: i32;
-    unknown: [i32; 16384];
+    unknown: [i32; 32768];
     forwarded: [i32; 16384];
 }
 

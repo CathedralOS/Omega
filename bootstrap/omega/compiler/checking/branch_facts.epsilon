@@ -1112,7 +1112,7 @@ machine OmegaScalarCompiler::match_bound_eval(
         }
     }
     machine call_slice_len(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             ((self.immutable_slice_length_cell(state, slot, 8, -1) == 1) ||
              ((slot >= 16384) && (slot < 32768) &&
               (self.parser.local_data_statements[slot - 16384].is_mutable == 0) &&

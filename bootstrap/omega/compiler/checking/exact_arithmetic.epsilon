@@ -1435,7 +1435,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine call_upper(carrier: OmegaWordUpper, callee: i32) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_word_upper(carrier, callee)
             _ -> return carrier
         }
@@ -1577,7 +1577,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine local_field_call(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, best: OmegaWordUpper) {
-        transition (callee >= 0) && (callee < 16384) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> local_field_scan(index, fld, callee, crow, 0, best)
             _ -> return best
         }

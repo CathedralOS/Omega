@@ -2035,7 +2035,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         return ok;
     }
     machine call_lower(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < 16384) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
             (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
             (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
             true -> call_lower_arg(origin, callee, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])

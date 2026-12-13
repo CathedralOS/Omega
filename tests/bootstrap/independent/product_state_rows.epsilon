@@ -1,0 +1,47 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+// Append a root with one nested state at the end of a retained prefix.
+// Check the global links again after releasing and replaying local syntax.
+machine Main::main(@mutable self) {
+    let source: @[u8] = "machine last() -> u8 { answer() machine answer() -> u8 { 42 } }";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.entry_unit = 0;
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.state_count = 32766;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.program_state_count() == 32768;
+    assert self.compiler.construction.states[32767].name_start == 40;
+    self.compiler.release_unit_syntax();
+    self.compiler.parse_construction_unit(source, 0);
+    self.complete();
+    assert self.compiler.parser.machine_state_count == 2;
+    assert self.compiler.parser.machine_items[0].first_state == 32766;
+    assert self.compiler.parser.machine_states[0].subtree_end == 32768;
+    assert self.compiler.parser.machine_states[1].lexical_parent == 32766;
+    assert self.compiler.local_state_row(32767) == 1;
+
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.state_count = 32767;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 0;
+    assert self.compiler.construction.ineligible_coordinate == 0;
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}
