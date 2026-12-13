@@ -22,18 +22,6 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 
-// Contextual constructor and pattern names may refer to a concrete type or its template.
-machine matches_data_owner(
-    prog: @|pops|::ProgramArena,
-    named_did: u64,
-    concrete_did: u64
-) -> bool
-    terminates?
-{
-    named_did > 0 && named_did <= prog.decl_count && concrete_did > 0 && concrete_did <= prog.decl_count && concrete_did < |arena|::MAX_DECLS
-        && (named_did == concrete_did || prog.decls[concrete_did].mono_origin_decl == named_did)
-}
-
 // A match joins descriptors, so its result must use the same element
 // geometry and qualifications on every incoming edge.
 machine slice_arm_element(
@@ -402,7 +390,7 @@ machine resolve_sum_pattern(
     let v_s: u64 = |lcor|::tok_abs_start(ts, v_tok, base);
     let v_l: u64 = |lcor|::tok_len(ts, v_tok);
     let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, v_s, v_l);
-    match matches_data_owner(prog, named_did, sum_did) && vi.found {
+    match |lcor|::matches_data_owner(prog, named_did, sum_did) && vi.found {
         true -> SumPattern {
                 variant: vi,
                 name_start: v_s,
@@ -4984,7 +4972,7 @@ public machine lower_one_match_arm(
         let d_s: u64 = |lcor|::tok_abs_start(ts, cur + 2, base);
         let d_l: u64 = |lcor|::tok_len(ts, cur + 2);
         let named_did: u64 = |lcor|::lookup_data_decl(src, prog, c_s, c_l);
-        let ok_rec: bool = matches_data_owner(prog, named_did, rec_did);
+        let ok_rec: bool = |lcor|::matches_data_owner(prog, named_did, rec_did);
         let bit: u8 = match ok_rec && rec_did < 4096 {
             true -> |psi|::lookup_domain_bit(src, prog, |psi|::TY_DATA_BASE + (rec_did as u16), d_s, d_l),
             _ -> 0
@@ -5142,7 +5130,7 @@ public machine lower_one_match_arm(
             _ -> cur + 2
         };
         let saved_pc: u64 = ir.place_count;
-        let after_b: u64 = match matches_data_owner(prog, named_did, rec_did) {
+        let after_b: u64 = match |lcor|::matches_data_owner(prog, named_did, rec_did) {
             true -> |lidx|::bind_rec_pat_fields(src, prog, ts, f_start, subj_pid, rec_did, is_deref, base, ir),
             _ -> 0
         };
@@ -6461,10 +6449,8 @@ public machine sum_constructor_token(
         true -> i + 4,
         _ -> i
     };
-    transition head_i < 4091 && (is_q || |lcor|::tok_kind(ts, head_i) == |lex|::TOK_IDENT) && matches_data_owner(prog, named_did, did) && |lcor|::tok_kind(
-            ts,
-            head_i + 1
-        ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
+    transition head_i < 4091 && (is_q || |lcor|::tok_kind(ts, head_i) == |lex|::TOK_IDENT) && |lcor|::matches_data_owner(prog, named_did, did)
+            && |lcor|::tok_kind(ts, head_i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
         true -> (head_i + 2),
         _ -> 0
     }

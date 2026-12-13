@@ -7273,13 +7273,9 @@ public machine pratt_after_atom(
             _ -> carrier
         };
         let lhs_did: u64 = |psi|::data_decl_id(sb);
-        let subject_template: u64 = match |psi|::is_data_type(sb) && lhs_did > 0 && lhs_did < |arena|::MAX_DECLS {
-            true -> prog.decls[lhs_did].mono_origin_decl,
-            _ -> 0
-        };
         let is_rec_dom: bool = |psi|::is_data_type(sb) && lhs_did > 0 && lhs_did < |arena|::MAX_DECLS && !|lcor|::is_sum_decl(prog, lhs_did);
         transition {
-            (is_q || is_plain) && |psi|::is_data_type(sb) && did > 0 && (did == lhs_did || did == subject_template) && lhs_did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, lhs_did) ->
+            (is_q || is_plain) && |psi|::is_data_type(sb) && |lcor|::matches_data_owner(prog, did, lhs_did) && lhs_did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, lhs_did) ->
                 emit_in_cmp(src, prog, ts, st, lhs_did, v_tok, next_t, pos, base, ir),
             sb == carrier && (|lcor|::is_int_type(sb) || is_rec_dom) -> executable_membership(src, prog, ts, st, cur_fid, base, pos, ir),
             _ -> fail_st(ir, pos)
