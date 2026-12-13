@@ -313,8 +313,8 @@ public machine test_pe_exports_provider_and_unwind_decode()
     let make_code: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
     let host_code: [u8; 2] = [144u8, 195u8];
     mutable dll_buf: [u8; 2048];
-    let prov: |sc|::ProviderEmitResult = |sc|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable dll_buf[..]);
-    require_true(prov.ok && prov.written == 1536u64 && prov.text_raw_len == 512u64 && prov.rdata_len == 100u64);
+    let prov: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable dll_buf[..]);
+    require_true(prov.ok && prov.bytes_written == 1536u64 && prov.rdata_file_off == 1024u64);
     require_true(dll_buf[0u64] == 77u8 && dll_buf[1u64] == 90u8); // MZ
     require_true(dll_buf[128u64] == 80u8 && dll_buf[129u64] == 69u8); // PE
     require_true(read_u16_le(@dll_buf[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_AMD64);
@@ -412,6 +412,17 @@ public machine test_windows_internet_provider_dll_emission()
     require_true(out[1084u64] == 105u8 && out[1094u64] == 0u8);
     require_true(out[1095u64] == 105u8 && out[1108u64] == 0u8);
     require_true(out[1109u64] == 111u8 && out[1123u64] == 0u8);
+
+    // Combined .text of exactly 4096 B fits below .rdata at RVA 0x2000; 4097 B is refused.
+    mutable half_page: [u8; 2048];
+    mutable over_half: [u8; 2049];
+    mutable big_out: [u8; 6144];
+    let exact: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@half_page[..], @half_page[..], @mutable big_out[..]);
+    require_true(exact.ok && exact.bytes_written == 5120u64 && exact.rdata_file_off == 4608u64);
+    require_true(read_u32_le(@big_out[..], 4648u64) == 6144u32 && read_u32_le(@big_out[..], 4652u64) == 4096u32);
+
+    let overlap: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@half_page[..], @over_half[..], @mutable big_out[..]);
+    require_true(!overlap.ok && overlap.bytes_written == 0u64);
 }
 
 public machine test_emit_pe_executable_and_dll_end_to_end()
@@ -543,4 +554,62 @@ public machine test_pe_import_library_grouping_and_offsets()
     require_true(groups[1u64].member_count == 1u64 && groups[1u64].first_import == 2u64 && groups[1u64].last_import == 2u64);
     require_true(groups[1u64].ilt_offset == 96u64 && groups[1u64].dll_name_offset == 173u64);
     require_true(next_links[0u64] == 1u64 && next_links[1u64] == 3u64 && next_links[3u64] == |imp|::NO_NEXT_IMPORT && next_links[2u64] == |imp|::NO_NEXT_IMPORT);
+}
+
+public machine test_arm64_xdata_extended_header_and_cap()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    let step: |unw|::FrameProtocolStep = |unw|::FrameProtocolStep {
+        end_offset: 4u32,
+        effect_kind: |unw|::EFFECT_ADJUST_STACK,
+        bytes_or_offset: 65536u32, // alloc_l: 4 unwind code bytes
+        reg_class: 0u8,
+        reg_num: 0u8,
+        reg2_class: 0u8,
+        reg2_num: 0u8
+    };
+    // 70 * 4 = 280 bytes + 1 END = 281 bytes -> padded to 284 bytes = 71 code words (> 31, > 256 B).
+    mutable pro70: [|unw|::FrameProtocolStep; 70];
+    fill_steps(@mutable pro70[..], 0u64, step);
+    let empty_steps: [|unw|::FrameProtocolStep; 0] = [];
+    let empty_offs: [u32; 0] = [];
+    mutable out: [u8; 1088];
+    let ok70: |unw|::UnwindEmitResult = |unw|::arm64_append_xdata(4096u32, 4384u32, @pro70[..], @empty_steps[..], @empty_offs[..], @mutable out[..], 0u64);
+    // 4B header + 4B extended header + 284B codes = 292B.
+    require_true(ok70.ok && ok70.written == 292u64);
+    // Header has scaled_len = (4384 - 4096) / 4 = 72 and zeroed inline EpilogueCount/CodeWords.
+    require_true(read_u32_le(@out[..], 0u64) == 72u32);
+    // Extended header word: epilogue_count = 0, code_words = 71 in bits 16..23.
+    require_true(read_u32_le(@out[..], 4u64) == (71u32 << 16u32));
+    // First code byte is alloc_l (0xe0), byte 280 is END (0xe4), pad bytes 281..284 are NOP (0xe3).
+    require_true(out[8u64] == 224u8 && out[288u64] == 228u8 && out[289u64] == 227u8 && out[291u64] == 227u8);
+    let dec70: |ur|::Arm64DecodeResult = |ur|::decode_arm64_codes(@out[..], 8u64);
+    require_true(dec70.ok && dec70.frame_bytes == 4587520u64 && dec70.saved_count == 0u64);
+
+    // Negative twin: 255 * 4 = 1020 bytes + 1 END = 1021 bytes (256 code words > 255 max) is refused.
+    mutable pro255: [|unw|::FrameProtocolStep; 255];
+    fill_steps(@mutable pro255[..], 0u64, step);
+    let over: |unw|::UnwindEmitResult = |unw|::arm64_append_xdata(4096u32, 5120u32, @pro255[..], @empty_steps[..], @empty_offs[..], @mutable out[..], 0u64);
+    require_true(!over.ok && over.written == 0u64);
+
+    machine fill_steps(
+        dst: @mutable [|unw|::FrameProtocolStep],
+        idx: u64,
+        val: |unw|::FrameProtocolStep
+    )
+        requires idx <= dst.length
+        terminates by dst.length - idx
+    {
+        transition idx < dst.length {
+            true -> {
+                dst[idx] = val;
+                fill_steps(dst, idx + 1u64, val)
+            },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
 }
