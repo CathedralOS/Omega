@@ -568,12 +568,15 @@ pub(crate) fn lower(
     }
     let mut incoming = vec![Vec::new(); entries.len()];
     let mut outgoing = vec![Vec::new(); entries.len()];
+    let mut seen_target_stamp = vec![0usize; entries.len()];
     let mut entry_position = None;
     let mut add_edge = |position: usize, target_block| -> Result<(), LoweringError> {
         let target_position = entries
             .binary_search_by_key(&target_block, |candidate| candidate.block)
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
-        if !outgoing[position].contains(&target_position) {
+        let edge_stamp = position + 1;
+        if seen_target_stamp[target_position] != edge_stamp {
+            seen_target_stamp[target_position] = edge_stamp;
             outgoing[position].push(target_position);
             incoming[target_position].push(position);
         }
@@ -631,17 +634,20 @@ pub(crate) fn lower(
     let dom_tree = dominance::DominatorTree::compute(&incoming, &outgoing, entry_position)
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
     let mut reference_storage = vec![IdSet::new(); entries.len()];
+    let mut reference_storage_exit: Vec<Option<IdSet<PlaceId>>> = vec![None; entries.len()];
     for &(position, dominator) in &dom_tree.preorder {
         let mut storage = match dominator {
-            Some(dominator) => {
-                let mut storage = reference_storage[dominator].clone();
-                for operation in &entries[dominator].operations {
-                    if let Some((_, result)) = operation.structural_result() {
-                        storage.insert(result.place);
+            Some(dominator) => reference_storage_exit[dominator]
+                .get_or_insert_with(|| {
+                    let mut exit_storage = reference_storage[dominator].clone();
+                    for operation in &entries[dominator].operations {
+                        if let Some((_, result)) = operation.structural_result() {
+                            exit_storage.insert(result.place);
+                        }
                     }
-                }
-                storage
-            }
+                    exit_storage
+                })
+                .clone(),
             None => {
                 let mut storage = IdSet::new();
                 for parameter in &function.structural_parameters {

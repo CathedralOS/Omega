@@ -496,8 +496,10 @@ fn constant_aggregate_literals(
     let mut dep_edges: Vec<(usize, usize)> = Vec::new();
     let mut ready_queue: VecDeque<usize> = VecDeque::new();
     let mut seen_producers: Vec<usize> = Vec::new();
+    let mut seen_producer_stamp = vec![0usize; candidate_count];
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
         seen_producers.clear();
+        let producer_stamp = candidate_index + 1;
         let mut resolvable = true;
         match operation {
             Operation::EstablishScalarArray { .. } => {}
@@ -516,7 +518,8 @@ fn constant_aggregate_literals(
                             resolvable = false;
                             break;
                         }
-                        if !seen_producers.contains(&producer_index) {
+                        if seen_producer_stamp[producer_index] != producer_stamp {
+                            seen_producer_stamp[producer_index] = producer_stamp;
                             seen_producers.push(producer_index);
                         }
                     }
@@ -536,7 +539,8 @@ fn constant_aggregate_literals(
                         resolvable = false;
                         break;
                     }
-                    if !seen_producers.contains(&producer_index) {
+                    if seen_producer_stamp[producer_index] != producer_stamp {
+                        seen_producer_stamp[producer_index] = producer_stamp;
                         seen_producers.push(producer_index);
                     }
                 }
