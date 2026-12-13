@@ -11,6 +11,8 @@ pub(super) fn step_operation<'a>(
     arena: &mut TermArena,
     context: &mut Context,
     pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
+    inferred_types: &mut InferredTypes,
     current: Operation<'a>,
     budget: &mut Budget,
 ) -> Result<StepOutcome<'a>, CoreError> {
@@ -165,6 +167,105 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(first)));
             }
             Term::Apply { function, argument } => {
+                if matches!(arena.node(function), Term::Apply { .. }) {
+                    let start = spines.args.len();
+                    spines.args.push(argument);
+                    spines.prefixes.push(function);
+                    let mut head = function;
+                    let mut known_head_ty = None;
+                    loop {
+                        let head_scope = if arena.required_bindings(head) == Some(0) {
+                            InferenceScope(0)
+                        } else {
+                            inferred_types.scope(context)
+                        };
+                        if let Some(ty) = inferred_types.get(head_scope, head) {
+                            known_head_ty = Some(ty);
+                            break;
+                        }
+                        if let Term::Apply {
+                            function: next_fn,
+                            argument: next_arg,
+                        } = *arena.node(head)
+                        {
+                            spines.args.push(next_arg);
+                            spines.prefixes.push(next_fn);
+                            head = next_fn;
+                        } else {
+                            break;
+                        }
+                    }
+                    spines.args[start..].reverse();
+                    spines.prefixes[start..].reverse();
+                    let len = spines.args.len() - start;
+                    let state = ApplySpineState {
+                        args_start: u32::try_from(start).expect("spine stack overflow"),
+                        args_len: u32::try_from(len).expect("spine length overflow"),
+                        next_arg: 0,
+                        applied_base: u32::try_from(start).expect("spine stack overflow"),
+                    };
+                    if let Some(head_ty) =
+                        known_head_ty.or_else(|| try_infer_trivial_leaf(arena, context, head))
+                    {
+                        return advance_apply_spine(
+                            arena,
+                            context,
+                            pending,
+                            spines,
+                            inferred_types,
+                            state,
+                            head_ty,
+                            budget,
+                        );
+                    }
+                    pending.push(Pending::ApplySpineHead { state });
+                    return Ok(StepOutcome::Next(Operation::Infer(head)));
+                }
+                if let Some(fn_ty) = try_infer_trivial_leaf(arena, context, function)
+                    && let Term::Pi { domain, codomain } = *arena.node(fn_ty)
+                {
+                    if matches!(arena.node(argument), Term::Pair { .. }) {
+                        pending.push(Pending::ApplyPair { argument, codomain });
+                        return Ok(StepOutcome::Next(Operation::CheckFormed {
+                            term: argument,
+                            expected: domain,
+                            sort: None,
+                        }));
+                    }
+                    if context.has_checked_environment() {
+                        let known_arg_ty =
+                            if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
+                                Some(ty)
+                            } else {
+                                let arg_scope = if arena.required_bindings(argument) == Some(0) {
+                                    InferenceScope(0)
+                                } else {
+                                    inferred_types.scope(context)
+                                };
+                                inferred_types.get(arg_scope, argument)
+                            };
+                        if let Some(arg_ty) = known_arg_ty {
+                            if arg_ty == domain {
+                                return Ok(StepOutcome::Value(JudgmentValue::Inferred(
+                                    substitute(arena, codomain, argument),
+                                )));
+                            }
+                            pending.push(Pending::ApplyDomain {
+                                domain,
+                                codomain,
+                                argument,
+                                argument_type: arg_ty,
+                            });
+                            return Ok(StepOutcome::Next(Operation::Infer(domain)));
+                        }
+                    }
+                    pending.push(Pending::ApplyArgument {
+                        domain,
+                        codomain,
+                        argument,
+                    });
+                    return Ok(StepOutcome::Next(Operation::Infer(argument)));
+                }
                 pending.push(Pending::ApplyFunction { function, argument });
                 return Ok(StepOutcome::Next(Operation::Infer(function)));
             }

@@ -7,6 +7,8 @@ pub(super) fn resume_inferred_frame<'a>(
     arena: &mut TermArena,
     context: &mut Context,
     pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
+    inferred_types: &mut InferredTypes,
     frame: Pending<'a>,
     mut inferred: TermHandle,
     budget: &mut Budget,
@@ -154,6 +156,74 @@ pub(super) fn resume_inferred_frame<'a>(
                 domain,
                 codomain,
                 argument,
+                argument_type,
+            }));
+            return Ok(StepOutcome::Next(Operation::Convert(query)));
+        }
+        Pending::ApplySpineHead { state } => {
+            return advance_apply_spine(
+                arena,
+                context,
+                pending,
+                spines,
+                inferred_types,
+                state,
+                inferred,
+                budget,
+            );
+        }
+        Pending::ApplySpineArg {
+            mut state,
+            domain,
+            codomain,
+        } => {
+            if context.has_checked_environment() && inferred == domain {
+                state.next_arg += 1;
+                return advance_apply_spine(
+                    arena,
+                    context,
+                    pending,
+                    spines,
+                    inferred_types,
+                    state,
+                    codomain,
+                    budget,
+                );
+            }
+            pending.push(Pending::ApplySpineDomain {
+                state,
+                domain,
+                codomain,
+                argument_type: inferred,
+            });
+            return Ok(StepOutcome::Next(Operation::Infer(domain)));
+        }
+        Pending::ApplySpineDomain {
+            mut state,
+            domain,
+            codomain,
+            argument_type,
+        } => {
+            let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;
+            if argument_type == domain {
+                state.next_arg += 1;
+                return advance_apply_spine(
+                    arena,
+                    context,
+                    pending,
+                    spines,
+                    inferred_types,
+                    state,
+                    codomain,
+                    budget,
+                );
+            }
+            let shared_type = arena.insert(Term::Sort(domain_sort));
+            let query = comparison::Query::ordinary(argument_type, domain, shared_type);
+            pending.push(Pending::Compared(Compared::SpineArgument {
+                state,
+                domain,
+                codomain,
                 argument_type,
             }));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
@@ -466,6 +536,7 @@ pub(super) fn resume_inferred_frame<'a>(
         | Pending::CheckPairSecond { .. }
         | Pending::CheckLambdaAnnotation { .. }
         | Pending::ApplyPair { .. }
+        | Pending::ApplySpinePair { .. }
         | Pending::IdentityLeft { .. }
         | Pending::IdentityRight { .. }
         | Pending::ReflexivityValue { .. }

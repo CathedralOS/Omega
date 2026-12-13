@@ -184,6 +184,107 @@ impl Remapping<'_> {
     }
 
     #[inline]
+    fn leaf_small(
+        self,
+        arena: &mut TermArena,
+        term: TermHandle,
+        scope: u32,
+        shifted_argument: &mut [Option<TermHandle>; 8],
+    ) -> Result<TermHandle, u32> {
+        match (self, arena.node(term)) {
+            (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
+                let index = index.checked_add(amount).expect("variable shift overflow");
+                Ok(arena.insert(Term::Variable(index)))
+            }
+            (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
+                std::cmp::Ordering::Equal => {
+                    if scope == 0 || arena.required_bindings(argument) == Some(0) {
+                        return Ok(argument);
+                    }
+                    let depth = scope as usize;
+                    if let Some(&Some(shifted)) = shifted_argument.get(depth) {
+                        return Ok(shifted);
+                    }
+                    let shifted = shift(arena, argument, 0, scope);
+                    if let Some(slot) = shifted_argument.get_mut(depth) {
+                        *slot = Some(shifted);
+                    }
+                    Ok(shifted)
+                }
+                std::cmp::Ordering::Greater => {
+                    let index = index - 1;
+                    Ok(arena.insert(Term::Variable(index)))
+                }
+                std::cmp::Ordering::Less => Ok(term),
+            },
+            (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
+                let count = u32::try_from(arguments.len())
+                    .expect("a telescope fits the variable index width");
+                let free = *index - scope;
+                if free < count {
+                    let argument = arguments[(count - 1 - free) as usize];
+                    if scope == 0 || arena.required_bindings(argument) == Some(0) {
+                        Ok(argument)
+                    } else {
+                        Ok(shift(arena, argument, 0, scope))
+                    }
+                } else {
+                    Ok(arena.insert(Term::Variable(*index - count)))
+                }
+            }
+            (Self::Levels { arguments }, Term::Sort(sort)) => {
+                let old_level = sort.level_ref();
+                if old_level.parameter_arity() == 0 {
+                    return Ok(term);
+                }
+                let level = instantiate_level(old_level, arguments)?;
+                let sort = match sort {
+                    Sort::Type(_) => Sort::Type(level),
+                    Sort::Strict(_) => Sort::Strict(level),
+                };
+                Ok(arena.insert(Term::Sort(sort)))
+            }
+            (
+                Self::Levels { arguments },
+                Term::Constant {
+                    declaration,
+                    levels,
+                },
+            ) => {
+                if levels.iter().all(|level| level.parameter_arity() == 0) {
+                    return Ok(term);
+                }
+                let declaration = *declaration;
+                let levels = levels
+                    .iter()
+                    .map(|level| instantiate_level(level, arguments))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(arena.insert(Term::Constant {
+                    declaration,
+                    levels,
+                }))
+            }
+            (
+                Self::Constants { offset },
+                Term::Constant {
+                    declaration,
+                    levels,
+                },
+            ) => {
+                let declaration = declaration
+                    .checked_add(offset)
+                    .expect("declaration position overflow");
+                let levels = levels.clone();
+                Ok(arena.insert(Term::Constant {
+                    declaration,
+                    levels,
+                }))
+            }
+            _ => Ok(term),
+        }
+    }
+
+    #[inline]
     fn leaf(
         self,
         arena: &mut TermArena,
@@ -532,6 +633,10 @@ impl Drop for PooledScratch {
     }
 }
 
+const SMALL_REMAP_MEMO_CAP: usize = 16;
+const SMALL_REMAP_WORK_CAP: usize = 32;
+const SMALL_REMAP_VALUES_CAP: usize = 32;
+
 fn remap(
     arena: &mut TermArena,
     root: TermHandle,
@@ -541,24 +646,192 @@ fn remap(
     if operation.preserves(arena, root, scope) {
         return Ok(root);
     }
+    let root_slots = arena.node(root).subterms();
+    if root_slots.is_empty() {
+        #[cfg(test)]
+        REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+        let mut shifted_arg = [None; 8];
+        return operation.leaf_small(arena, root, scope, &mut shifted_arg);
+    }
+    // Small-tree fast path: stay in L1 stack buffers without acquiring the
+    // thread-local pool or touching the dense arena-sized stamp table.
+    // Spills seamlessly to `PooledScratch` if the DAG exceeds inline bounds.
+    let mut pending = [Work::Enter { term: root, scope }; SMALL_REMAP_WORK_CAP];
+    let mut values = [TermHandle::invalid(); SMALL_REMAP_VALUES_CAP];
+    let mut values_len = 0usize;
+    let mut memo = [(TermHandle::invalid(), 0u32, TermHandle::invalid()); SMALL_REMAP_MEMO_CAP];
+    let mut memo_len = 0usize;
+    let mut shifted_arg = [None; 8];
+
+    #[cfg(test)]
+    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+    pending[0] = Work::Finish { term: root, scope };
+    let mut pending_len = 1usize;
+    for (child, binders) in root_slots.iter().rev() {
+        pending[pending_len] = Work::Enter {
+            term: child,
+            scope: operation.child_scope(scope, binders),
+        };
+        pending_len += 1;
+    }
+
+    while pending_len > 0 {
+        pending_len -= 1;
+        let work = pending[pending_len];
+        match work {
+            Work::Enter { term, scope } => {
+                if operation.preserves(arena, term, scope) {
+                    if values_len >= SMALL_REMAP_VALUES_CAP {
+                        pending[pending_len] = work;
+                        pending_len += 1;
+                        return spill_remap_to_scratch(
+                            arena,
+                            operation,
+                            &pending[..pending_len],
+                            &values[..values_len],
+                            &memo[..memo_len],
+                            &shifted_arg,
+                        );
+                    }
+                    values[values_len] = term;
+                    values_len += 1;
+                    continue;
+                }
+                let mut found = None;
+                for &(t, s, r) in &memo[..memo_len] {
+                    if t == term && s == scope {
+                        found = Some(r);
+                        break;
+                    }
+                }
+                if let Some(result) = found {
+                    if values_len >= SMALL_REMAP_VALUES_CAP {
+                        pending[pending_len] = work;
+                        pending_len += 1;
+                        return spill_remap_to_scratch(
+                            arena,
+                            operation,
+                            &pending[..pending_len],
+                            &values[..values_len],
+                            &memo[..memo_len],
+                            &shifted_arg,
+                        );
+                    }
+                    values[values_len] = result;
+                    values_len += 1;
+                    continue;
+                }
+                let slots = arena.node(term).subterms();
+                if slots.is_empty() {
+                    if values_len >= SMALL_REMAP_VALUES_CAP {
+                        pending[pending_len] = work;
+                        pending_len += 1;
+                        return spill_remap_to_scratch(
+                            arena,
+                            operation,
+                            &pending[..pending_len],
+                            &values[..values_len],
+                            &memo[..memo_len],
+                            &shifted_arg,
+                        );
+                    }
+                    #[cfg(test)]
+                    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                    let result = operation.leaf_small(arena, term, scope, &mut shifted_arg)?;
+                    values[values_len] = result;
+                    values_len += 1;
+                } else {
+                    if pending_len + 1 + slots.len() > SMALL_REMAP_WORK_CAP
+                        || memo_len >= SMALL_REMAP_MEMO_CAP
+                    {
+                        pending[pending_len] = work;
+                        pending_len += 1;
+                        return spill_remap_to_scratch(
+                            arena,
+                            operation,
+                            &pending[..pending_len],
+                            &values[..values_len],
+                            &memo[..memo_len],
+                            &shifted_arg,
+                        );
+                    }
+                    #[cfg(test)]
+                    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                    pending[pending_len] = Work::Finish { term, scope };
+                    pending_len += 1;
+                    for (child, binders) in slots.iter().rev() {
+                        pending[pending_len] = Work::Enter {
+                            term: child,
+                            scope: operation.child_scope(scope, binders),
+                        };
+                        pending_len += 1;
+                    }
+                }
+            }
+            Work::Finish { term, scope } => {
+                let node = arena.node(term);
+                let slots = node.subterms();
+                let mut children = [term; MAX_SUBTERMS];
+                for index in (0..slots.len()).rev() {
+                    values_len -= 1;
+                    children[index] = values[values_len];
+                }
+                let changed = slots
+                    .iter()
+                    .zip(children)
+                    .any(|((child, _), new)| child != new);
+                let result = if changed {
+                    let rebuilt = node.with_children(&children[..slots.len()]);
+                    arena.insert(rebuilt)
+                } else {
+                    term
+                };
+                if memo_len < SMALL_REMAP_MEMO_CAP {
+                    memo[memo_len] = (term, scope, result);
+                    memo_len += 1;
+                }
+                values[values_len] = result;
+                values_len += 1;
+            }
+        }
+    }
+    debug_assert_eq!(values_len, 1);
+    Ok(values[0])
+}
+
+#[cold]
+fn spill_remap_to_scratch(
+    arena: &mut TermArena,
+    operation: Remapping<'_>,
+    pending: &[Work],
+    values: &[TermHandle],
+    memo: &[(TermHandle, u32, TermHandle)],
+    shifted_arg: &[Option<TermHandle>; 8],
+) -> Result<TermHandle, u32> {
     let mut pooled = PooledScratch::acquire();
     let scratch = pooled
         .scratch
         .as_mut()
         .expect("pooled scratch stays live until drop");
     scratch.begin();
-    remap_with_scratch(arena, root, scope, operation, scratch)
+    let dense_limit = arena.len().saturating_add(1);
+    scratch.pending.extend_from_slice(pending);
+    scratch.values.extend_from_slice(values);
+    for &(term, scope, result) in memo {
+        scratch.put(term, scope, result, dense_limit);
+    }
+    if shifted_arg.iter().any(Option::is_some) {
+        scratch.shifted_argument.extend_from_slice(shifted_arg);
+    }
+    remap_with_scratch_loop(arena, operation, scratch, dense_limit)
 }
 
-fn remap_with_scratch(
+fn remap_with_scratch_loop(
     arena: &mut TermArena,
-    root: TermHandle,
-    scope: u32,
     operation: Remapping<'_>,
     scratch: &mut RemapScratch,
+    dense_limit: usize,
 ) -> Result<TermHandle, u32> {
-    let dense_limit = arena.len().saturating_add(1);
-    scratch.pending.push(Work::Enter { term: root, scope });
     while let Some(work) = scratch.pending.pop() {
         match work {
             Work::Enter { term, scope } => {

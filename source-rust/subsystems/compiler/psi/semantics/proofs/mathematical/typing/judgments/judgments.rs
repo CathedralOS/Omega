@@ -10,9 +10,9 @@ use super::{
     Context, CoreError, box_body_type, infer_leaf_type, inferred_sort, inferred_sort_is_strict,
 };
 use crate::conversion::{Budget, weak_head_normalize};
-use crate::substitution::{shift, substitute};
+use crate::substitution::{instantiate, shift, substitute};
 use crate::term::{Sort, Term, TermArena, TermHandle};
-use driver::{drive_in_context, drive_in_mut_context};
+use driver::{advance_apply_spine, drive_in_context, drive_in_mut_context, try_infer_trivial_leaf};
 
 pub(super) fn infer(
     arena: &mut TermArena,
@@ -70,11 +70,42 @@ fn drive<'a>(
 }
 
 #[derive(Default)]
-pub(crate) struct JudgmentStack(Vec<Pending<'static>>);
+pub(super) struct SpineBuffers {
+    pub(super) args: Vec<TermHandle>,
+    pub(super) prefixes: Vec<TermHandle>,
+}
+
+impl SpineBuffers {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.args.clear();
+        self.prefixes.clear();
+    }
+
+    #[inline]
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.args.truncate(len);
+        self.prefixes.truncate(len);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ApplySpineState {
+    pub(super) args_start: u32,
+    pub(super) args_len: u32,
+    pub(super) next_arg: u32,
+    pub(super) applied_base: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct JudgmentStack {
+    pending: Vec<Pending<'static>>,
+    spines: SpineBuffers,
+}
 
 impl JudgmentStack {
     pub(crate) fn new() -> Self {
-        Self(Vec::new())
+        Self::default()
     }
 }
 
@@ -89,7 +120,8 @@ pub(crate) fn infer_sort_cached_in(
     let ty = drive_in_mut_context(
         arena,
         context,
-        &mut stack.0,
+        &mut stack.pending,
+        &mut stack.spines,
         Operation::Infer(term),
         budget,
         inferred,
@@ -111,7 +143,8 @@ pub(crate) fn check_formed_cached_in(
     drive_in_mut_context(
         arena,
         context,
-        &mut stack.0,
+        &mut stack.pending,
+        &mut stack.spines,
         Operation::CheckFormed {
             term,
             expected,
@@ -157,11 +190,13 @@ pub(crate) fn check_proof_evidence_context_with_cache(
     let checked_sig = context.signature().is_checked();
     context.set_checked_environment(checked_sig);
     let mut pending = Vec::new();
+    let mut spines = SpineBuffers::default();
     for &binding in bindings {
         let ty = drive_in_mut_context(
             arena,
             &mut context,
             &mut pending,
+            &mut spines,
             Operation::Infer(binding),
             budget,
             inferred,
@@ -174,6 +209,7 @@ pub(crate) fn check_proof_evidence_context_with_cache(
         arena,
         &mut context,
         &mut pending,
+        &mut spines,
         Operation::Check { term, expected },
         budget,
         inferred,
@@ -530,6 +566,102 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
     assert_eq!(inferred.get(reopened, handles[0]), Some(handles[1]));
 }
 
+#[test]
+fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
+    let mut arena = TermArena::new();
+    let two = arena.insert(Term::Two);
+    let zero = arena.insert(Term::TwoZero);
+    let one = arena.insert(Term::TwoOne);
+    let v0 = arena.insert(Term::Variable(0));
+    let v1 = arena.insert(Term::Variable(1));
+    let v2 = arena.insert(Term::Variable(2));
+    // Dependent 3-argument function type:
+    // Π (a : Two). Π (b : Two). Π (p : Id Two a b). Id Two b a
+    let ret = arena.insert(Term::Id {
+        ty: two,
+        left: v1,
+        right: v2,
+    });
+    let dom_p = arena.insert(Term::Id {
+        ty: two,
+        left: v1,
+        right: v0,
+    });
+    let pi2 = arena.insert(Term::Pi {
+        domain: dom_p,
+        codomain: ret,
+    });
+    let pi1 = arena.insert(Term::Pi {
+        domain: two,
+        codomain: pi2,
+    });
+    let fn_ty = arena.insert(Term::Pi {
+        domain: two,
+        codomain: pi1,
+    });
+    let refl_zero = arena.insert(Term::Refl {
+        ty: two,
+        value: zero,
+    });
+    let mut context = Context::empty().extend(fn_ty);
+    context.set_checked_environment(true);
+    let f = arena.insert(Term::Variable(0));
+    let app1 = arena.insert(Term::Apply {
+        function: f,
+        argument: zero,
+    });
+    let app2 = arena.insert(Term::Apply {
+        function: app1,
+        argument: zero,
+    });
+    let app3 = arena.insert(Term::Apply {
+        function: app2,
+        argument: refl_zero,
+    });
+    let expected = arena.insert(Term::Id {
+        ty: two,
+        left: zero,
+        right: zero,
+    });
+    let inferred = infer(&mut arena, &context, app3, &mut Budget::default()).unwrap();
+    assert_eq!(inferred, expected);
+
+    // Negative twin 1: mismatched dependent third argument refuses with exact domain.
+    let bad_app2 = arena.insert(Term::Apply {
+        function: app1,
+        argument: one,
+    });
+    let bad_app3 = arena.insert(Term::Apply {
+        function: bad_app2,
+        argument: refl_zero,
+    });
+    let expected_bad_dom = arena.insert(Term::Id {
+        ty: two,
+        left: zero,
+        right: one,
+    });
+    assert_eq!(
+        infer(&mut arena, &context, bad_app3, &mut Budget::default()),
+        Err(CoreError::ArgumentTypeMismatch {
+            expected: expected_bad_dom,
+            actual: expected,
+        })
+    );
+
+    // Negative twin 2: over-applied spine reports exact intermediate prefix handle.
+    let over_applied = arena.insert(Term::Apply {
+        function: app3,
+        argument: zero,
+    });
+    assert_eq!(
+        infer(&mut arena, &context, over_applied, &mut Budget::default()),
+        Err(CoreError::NotAFunction {
+            function: app3,
+            actual_type: expected,
+        })
+    );
+}
+
 enum Formation {
     Pi,
     Sigma,
@@ -591,6 +723,12 @@ enum Compared {
         domain: TermHandle,
         codomain: TermHandle,
         argument: TermHandle,
+        argument_type: TermHandle,
+    },
+    SpineArgument {
+        state: ApplySpineState,
+        domain: TermHandle,
+        codomain: TermHandle,
         argument_type: TermHandle,
     },
     Annotation {
@@ -762,6 +900,10 @@ enum Pending<'a> {
         argument: TermHandle,
         codomain: TermHandle,
     },
+    ApplySpinePair {
+        state: ApplySpineState,
+        codomain: TermHandle,
+    },
 
     FormationDomain {
         formation: Formation,
@@ -805,6 +947,20 @@ enum Pending<'a> {
         domain: TermHandle,
         codomain: TermHandle,
         argument: TermHandle,
+        argument_type: TermHandle,
+    },
+    ApplySpineHead {
+        state: ApplySpineState,
+    },
+    ApplySpineArg {
+        state: ApplySpineState,
+        domain: TermHandle,
+        codomain: TermHandle,
+    },
+    ApplySpineDomain {
+        state: ApplySpineState,
+        domain: TermHandle,
+        codomain: TermHandle,
         argument_type: TermHandle,
     },
     Projection {
