@@ -163,8 +163,7 @@ machine scan_trait(
                 true -> {
                     prog.effects.next_boundary_bit = prog.effects.next_boundary_bit + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -1155,8 +1154,7 @@ machine resolve_layouts_ex(
         let is_arr_ret: bool = !is_template && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
         match is_arr_ret {
             true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
-            _ -> {
-            }
+            _ -> {}
         };
         // A native requirement needs the same resolved type IDs as a callable
         // alias. Keep the original lifetime links for retained arguments.
@@ -1180,8 +1178,7 @@ machine resolve_layouts_ex(
         let rtid: u16 = |ilay|::resolve_field_tid(src, prog, rs, rl, |arena|::MAX_DECLS - 1);
         transition rtid > 0 && (rtid as u64) < |arena|::MAX_TYPES {
             true -> write_sz(prog, did, rtid as u64),
-            _ -> {
-            }
+            _ -> {}
         }
         machine write_sz(
             prog: @mutable |pops|::ProgramArena,
@@ -1196,8 +1193,7 @@ machine resolve_layouts_ex(
                 true -> {
                     prog.decls[did].align = bsz;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -1221,8 +1217,7 @@ machine resolve_layouts_ex(
                 prog.callables.dirty = 1;
                 prog.callables.ret_ty[did] = rty;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok_p: bool = match d.first_param <= |arena|::MAX_PARAMS && d.param_count <= 1024 && d.first_param + d.param_count <= |arena|::MAX_PARAMS {
             true -> walk_ca_params(src, prog, did, d.first_param, d.param_count, 0),
@@ -1270,8 +1265,7 @@ machine resolve_layouts_ex(
                 true -> {
                     prog.params[slot].type_id = pty;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_ca_params(src, prog, did, fp, pc, k + 1)
@@ -1402,6 +1396,15 @@ machine loop_items_stream(
     }
 }
 
+// Only an empty delimiter stack can enter a nested machine, so all
+// windows and all nested machines share one pending-closer buffer.
+data MachineWindows {
+    resume: [u64; 8];
+    end: [u64; 8];
+    parent: [u64; 8];
+    delimiters: |icor|::BodyDelimiters;
+}
+
 // Stream-lex and index a single machine (top-level or nested) whose body exceeds 4095 tokens,
 // using only O(1) TokenStream windows and an explicit 8-frame stack (pure tail recursion)
 // while preserving exact body spans and nested machine decls.
@@ -1416,10 +1419,10 @@ machine index_large_machine_span(
     requires item_s < item_e, item_e <= src.length
     terminates?
 {
-    mutable stk_cur: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    mutable stk_end: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    mutable stk_parent: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    enter_large(src, item_s, item_e, parent_did, 0, @mutable stk_cur, @mutable stk_end, @mutable stk_parent, ts, prog)
+    mutable windows: MachineWindows;
+    windows.delimiters.count = 0;
+    windows.delimiters.braces = 0;
+    enter_large(src, item_s, item_e, parent_did, 0, @mutable windows, ts, prog)
 
     machine enter_large(
         src: @[u8],
@@ -1427,9 +1430,7 @@ machine index_large_machine_span(
         item_e: u64,
         parent_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1439,7 +1440,7 @@ machine index_large_machine_span(
         |lex|::reset_tokens(ts);
         let body_open: u64 = |icor|::find_first_top_lbrace(src, item_s, item_e);
         transition body_open > item_s && body_open < item_e && item_e - body_open >= 2 && src[item_e - 1] == 125 {
-            true -> lex_hdr(src, item_s, body_open, item_e, parent_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> lex_hdr(src, item_s, body_open, item_e, parent_did, sp, windows, ts, prog),
             _ -> |arena|::fail_program(prog, item_s)
         }
     }
@@ -1451,9 +1452,7 @@ machine index_large_machine_span(
         item_e: u64,
         parent_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1462,7 +1461,7 @@ machine index_large_machine_span(
     {
         let hdr_ok: bool = |lex|::lex_slice(@src[item_s..body_open], ts);
         transition hdr_ok && ts.count < 4093 {
-            true -> parse_hdr(src, item_s, body_open, item_e, parent_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> parse_hdr(src, item_s, body_open, item_e, parent_did, sp, windows, ts, prog),
             _ -> |icor|::fail_lex_at(ts, prog, item_s)
         }
     }
@@ -1474,9 +1473,7 @@ machine index_large_machine_span(
         item_e: u64,
         parent_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1503,7 +1500,7 @@ machine index_large_machine_span(
         let bs: u64 = body_open + 1;
         let be: u64 = item_e - 1;
         transition parsed_ok && outer_did > old_dc && outer_did < |arena|::MAX_DECLS && bs <= be && be <= src.length {
-            true -> finish_hdr(src, bs, be, outer_did, parent_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> finish_hdr(src, bs, be, outer_did, parent_did, sp, windows, ts, prog),
             _ -> false
         }
     }
@@ -1515,9 +1512,7 @@ machine index_large_machine_span(
         outer_did: u64,
         parent_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1526,23 +1521,19 @@ machine index_large_machine_span(
     {
         match parent_did > 0 {
             true -> |arena|::set_decl_parent(prog, outer_did, parent_did),
-            _ -> {
-            }
+            _ -> {}
         };
-        stream_body_loop(src, body_s, body_e, 1, false, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
+        stream_body_loop(src, body_s, body_e, false, outer_did, sp, windows, ts, prog)
     }
 
     machine stream_body_loop(
         src: @[u8],
         cur: u64,
         body_e: u64,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1550,8 +1541,9 @@ machine index_large_machine_span(
         terminates?
     {
         transition {
-            cur < body_e -> lex_win(src, cur, body_e, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
-            sp > 0 -> pop_large(src, sp - 1, stk_cur, stk_end, stk_parent, ts, prog),
+            cur < body_e -> lex_win(src, cur, body_e, seen_nested, outer_did, sp, windows, ts, prog),
+            windows.delimiters.count != 0 -> |arena|::fail_program(prog, body_e),
+            sp > 0 -> pop_large(src, sp - 1, windows, ts, prog),
             _ -> true
         }
     }
@@ -1559,20 +1551,18 @@ machine index_large_machine_span(
     machine pop_large(
         src: @[u8],
         p: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         requires p < 8
         terminates?
     {
-        let rc: u64 = stk_cur[p];
-        let re: u64 = stk_end[p];
-        let rp: u64 = stk_parent[p];
+        let rc: u64 = windows.resume[p];
+        let re: u64 = windows.end[p];
+        let rp: u64 = windows.parent[p];
         transition rc <= re && re <= src.length {
-            true -> stream_body_loop(src, rc, re, 1, true, rp, p, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> stream_body_loop(src, rc, re, true, rp, p, windows, ts, prog),
             _ -> false
         }
     }
@@ -1581,13 +1571,10 @@ machine index_large_machine_span(
         src: @[u8],
         cur: u64,
         body_e: u64,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1603,7 +1590,7 @@ machine index_large_machine_span(
         };
         let can_scan: bool = ok || hit_cap;
         transition can_scan {
-            true -> chk_win_bounds(src, cur, win_e, body_e, hit_cap, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> chk_win_bounds(src, cur, win_e, body_e, hit_cap, seen_nested, outer_did, sp, windows, ts, prog),
             _ -> |icor|::fail_lex_at(ts, prog, cur)
         }
     }
@@ -1614,13 +1601,10 @@ machine index_large_machine_span(
         win_e: u64,
         body_e: u64,
         hit_cap: bool,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1628,7 +1612,7 @@ machine index_large_machine_span(
         terminates?
     {
         transition cur < win_e && win_e <= body_e {
-            true -> scan_win(src, cur, win_e, body_e, hit_cap, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> scan_win(src, cur, win_e, body_e, hit_cap, seen_nested, outer_did, sp, windows, ts, prog),
             _ -> |icor|::fail_lex_at(ts, prog, cur)
         }
     }
@@ -1639,13 +1623,10 @@ machine index_large_machine_span(
         win_e: u64,
         body_e: u64,
         hit_cap: bool,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1655,7 +1636,7 @@ machine index_large_machine_span(
         |icor|::shift_tokens(ts, cur);
         let chk_ok: bool = |icor|::check_no_carry_tokens(src, ts, prog) && |ityp|::check_m18_retired_tokens(src, ts, prog);
         transition chk_ok {
-            true -> walk_toks(src, 1, win_e, body_e, hit_cap, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> walk_toks(src, 1, win_e, body_e, hit_cap, seen_nested, outer_did, sp, windows, ts, prog),
             _ -> {
                 |lex|::reset_tokens(ts);
                 false
@@ -1669,13 +1650,10 @@ machine index_large_machine_span(
         win_e: u64,
         body_e: u64,
         hit_cap: bool,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1683,10 +1661,10 @@ machine index_large_machine_span(
         terminates?
     {
         transition i <= ts.count && i < |lex|::TOK_CAP {
-            true -> step_tok(src, i, win_e, body_e, hit_cap, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> step_tok(src, i, win_e, body_e, hit_cap, seen_nested, outer_did, sp, windows, ts, prog),
             _ -> {
                 |lex|::reset_tokens(ts);
-                stream_body_loop(src, win_e, body_e, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
+                stream_body_loop(src, win_e, body_e, seen_nested, outer_did, sp, windows, ts, prog)
             }
         }
     }
@@ -1697,13 +1675,10 @@ machine index_large_machine_span(
         win_e: u64,
         body_e: u64,
         hit_cap: bool,
-        depth: u64,
         seen_nested: bool,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1714,31 +1689,31 @@ machine index_large_machine_span(
         let t_start: u64 = ts.tokens[i].start;
         let near_edge_call: bool = hit_cap && i + 64 >= ts.count && k == |lex|::TOK_MACHINE && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_LT;
         let at_win_edge: bool = hit_cap && (i + 2 >= ts.count || near_edge_call) && k == |lex|::TOK_MACHINE && t_start < body_e;
-        let is_inline_call: bool = depth >= 1 && |icor|::is_inline_callable_type(ts, i);
+        let is_inline_call: bool = |icor|::is_inline_callable_type(ts, i);
         transition {
             at_win_edge -> {
                 |lex|::reset_tokens(ts);
-                stream_body_loop(src, t_start, body_e, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
+                stream_body_loop(src, t_start, body_e, seen_nested, outer_did, sp, windows, ts, prog)
             },
             is_inline_call -> {
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, t_start)
             },
-            depth == 1 && k == |lex|::TOK_PUBLIC -> {
+            windows.delimiters.count == 0 && k == |lex|::TOK_PUBLIC -> {
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program(prog, t_start)
             },
-            depth == 1 && k == |lex|::TOK_MACHINE && i < 4094 && starts_nested_machine(ts, i) && t_start < body_e ->
-                do_nested(src, t_start, body_e, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
-            depth == 1 && seen_nested && k != |lex|::TOK_RBRACE -> {
+            windows.delimiters.count == 0 && k == |lex|::TOK_MACHINE && i < 4094 && starts_nested_machine(ts, i) && t_start < body_e ->
+                do_nested(src, t_start, body_e, outer_did, sp, windows, ts, prog),
+            windows.delimiters.count == 0 && seen_nested && k != |lex|::TOK_RBRACE -> {
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program(prog, t_start)
             },
-            k == |lex|::TOK_LBRACE && depth < 64 ->
-                walk_toks(src, i + 1, win_e, body_e, hit_cap, depth + 1, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
-            k == |lex|::TOK_RBRACE && depth > 0 ->
-                walk_toks(src, i + 1, win_e, body_e, hit_cap, depth - 1, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
-            _ -> walk_toks(src, i + 1, win_e, body_e, hit_cap, depth, seen_nested, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
+            !|icor|::accept_body_token(@mutable windows.delimiters, k) -> {
+                |lex|::reset_tokens(ts);
+                |arena|::fail_program(prog, t_start)
+            },
+            _ -> walk_toks(src, i + 1, win_e, body_e, hit_cap, seen_nested, outer_did, sp, windows, ts, prog)
         }
     }
 
@@ -1748,9 +1723,7 @@ machine index_large_machine_span(
         body_e: u64,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1760,7 +1733,7 @@ machine index_large_machine_span(
         |lex|::reset_tokens(ts);
         let nm_e: u64 = |icor|::find_top_item_end(src, nm_s, body_e);
         transition nm_e > nm_s && nm_e <= body_e {
-            true -> scan_one_nested(src, nm_s, nm_e, body_e, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            true -> scan_one_nested(src, nm_s, nm_e, body_e, outer_did, sp, windows, ts, prog),
             _ -> |arena|::fail_program(prog, nm_s)
         }
     }
@@ -1772,9 +1745,7 @@ machine index_large_machine_span(
         body_e: u64,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1784,8 +1755,8 @@ machine index_large_machine_span(
         let old_dc: u64 = prog.decl_count;
         let lex_ok: bool = |lex|::lex_slice(@src[nm_s..nm_e], ts);
         transition {
-            lex_ok -> finish_small_nested(src, nm_s, nm_e, body_e, old_dc, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
-            ts.count == 4095 && sp < 8 -> push_large_nested(src, nm_s, nm_e, body_e, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog),
+            lex_ok -> finish_small_nested(src, nm_s, nm_e, body_e, old_dc, outer_did, sp, windows, ts, prog),
+            ts.count == 4095 && sp < 8 -> push_large_nested(src, nm_s, nm_e, body_e, outer_did, sp, windows, ts, prog),
             _ -> |icor|::fail_lex_at(ts, prog, nm_s)
         }
     }
@@ -1798,9 +1769,7 @@ machine index_large_machine_span(
         old_dc: u64,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
@@ -1821,7 +1790,7 @@ machine index_large_machine_span(
         transition next_i > 1 && new_did > 0 && new_did <= prog.decl_count && new_did < |arena|::MAX_DECLS {
             true -> {
                 |arena|::set_decl_parent(prog, new_did, outer_did);
-                stream_body_loop(src, nm_e, body_e, 1, true, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
+                stream_body_loop(src, nm_e, body_e, true, outer_did, sp, windows, ts, prog)
             },
             _ -> false
         }
@@ -1834,19 +1803,17 @@ machine index_large_machine_span(
         body_e: u64,
         outer_did: u64,
         sp: u64,
-        stk_cur: @mutable [u64; 8],
-        stk_end: @mutable [u64; 8],
-        stk_parent: @mutable [u64; 8],
+        windows: @mutable MachineWindows,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
         requires nm_s < nm_e, nm_e <= body_e, body_e <= src.length, sp < 8
         terminates?
     {
-        stk_cur[sp] = nm_e;
-        stk_end[sp] = body_e;
-        stk_parent[sp] = outer_did;
-        enter_large(src, nm_s, nm_e, outer_did, sp + 1, stk_cur, stk_end, stk_parent, ts, prog)
+        windows.resume[sp] = nm_e;
+        windows.end[sp] = body_e;
+        windows.parent[sp] = outer_did;
+        enter_large(src, nm_s, nm_e, outer_did, sp + 1, windows, ts, prog)
     }
 }
 
@@ -2240,8 +2207,7 @@ machine scan_file_in_pkg_ex(
     {
         match start > 0 {
             true -> |icor|::shift_tokens(ts, start),
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = scan_declarations(src, ts, prog);
         let res: bool = match ok {
