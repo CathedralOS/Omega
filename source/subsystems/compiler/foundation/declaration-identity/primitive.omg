@@ -73,10 +73,9 @@ public machine prim_from_builtin_atom(
 ) -> PrimResult
     reaches none
 {
-    transition {
-        atom.tag == |bi|::ATOM_BOOL -> PrimResult { found: true, prim: prim_simple(PRIM_BOOL) },
-        atom.tag == |bi|::ATOM_INTEGER ->
-            PrimResult {
+    match atom.tag {
+        0u8 -> PrimResult { found: true, prim: prim_simple(PRIM_BOOL) },
+        1u8 -> PrimResult {
                 found: true,
                 prim: PrimitiveType {
                     tag: PRIM_INTEGER,
@@ -84,10 +83,10 @@ public machine prim_from_builtin_atom(
                     int_signed: atom.int_signed
                 }
             },
-        atom.tag == |bi|::ATOM_UNBOUNDED_INTEGER -> PrimResult { found: true, prim: prim_unbounded_integer(atom.int_signed) },
-        atom.tag == |bi|::ATOM_ADDRESS -> PrimResult { found: true, prim: prim_simple(PRIM_ADDR) },
-        atom.tag == |bi|::ATOM_F32 -> PrimResult { found: true, prim: prim_simple(PRIM_F32) },
-        atom.tag == |bi|::ATOM_F64 -> PrimResult { found: true, prim: prim_simple(PRIM_F64) },
+        2u8 -> PrimResult { found: true, prim: prim_simple(PRIM_ADDR) },
+        3u8 -> PrimResult { found: true, prim: prim_simple(PRIM_F32) },
+        4u8 -> PrimResult { found: true, prim: prim_simple(PRIM_F64) },
+        20u8 -> PrimResult { found: true, prim: prim_unbounded_integer(atom.int_signed) },
         _ -> PrimResult { found: false, prim: prim_simple(PRIM_BOOL) }
     }
 }
@@ -179,11 +178,13 @@ public machine prim_scalar_byte_size(
 ) -> u64
     reaches none
 {
-    transition {
-        ty.tag == PRIM_BOOL -> 1u64,
-        ty.tag == PRIM_INTEGER -> |bi|::fixed_int_native_scalar_bytes(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }),
-        ty.tag == PRIM_F32 -> 4u64,
-        ty.tag == PRIM_F64 || ty.tag == PRIM_ADDR || ty.tag == PRIM_SELECTOR -> 8u64,
+    match ty.tag {
+        0u8 -> 1u64,
+        1u8 -> 4u64,
+        2u8 -> 8u64,
+        3u8 -> |bi|::fixed_int_native_scalar_bytes(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }),
+        4u8 -> 8u64,
+        5u8 -> 8u64,
         _ -> 0u64
     }
 }
@@ -194,14 +195,14 @@ public machine prim_format_name(
 ) -> u64
     reaches none
 {
-    transition {
-        ty.tag == PRIM_BOOL -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_BOOL), out),
-        ty.tag == PRIM_F32 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F32), out),
-        ty.tag == PRIM_F64 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F64), out),
-        ty.tag == PRIM_INTEGER -> |bi|::fixed_int_format_spelling(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }, out),
-        ty.tag == PRIM_ADDR -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_ADDRESS), out),
-        ty.tag == PRIM_UNBOUNDED_INTEGER -> |bi|::atom_identity(|bi|::atom_unbounded_integer(ty.int_signed), out),
-        ty.tag == PRIM_SELECTOR -> copy_sel(out),
+    match ty.tag {
+        0u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_BOOL), out),
+        1u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F32), out),
+        2u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F64), out),
+        3u8 -> |bi|::fixed_int_format_spelling(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }, out),
+        4u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_ADDRESS), out),
+        5u8 -> copy_sel(out),
+        6u8 -> |bi|::atom_identity(|bi|::atom_unbounded_integer(ty.int_signed), out),
         _ -> 0u64
     }
     machine copy_sel(

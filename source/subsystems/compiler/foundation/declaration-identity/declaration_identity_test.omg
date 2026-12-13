@@ -16,8 +16,7 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let zero: u64 = 0u64;
             let _trap: u64 = 1u64 /! zero;
@@ -114,8 +113,16 @@ machine decl_id_builtin_roster_and_integer_carriers()
         |bi|::atom_simple(|bi|::ATOM_F64)
     );
 
+    // Fixed-int spelling boundary tests: 1-digit, 2-digit, 5-digit max, leading zero, overflow, >6 bytes.
+    let p_u1: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling("u1");
+    let p_i65535: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling("i65535");
+    let i65535_len: u64 = |bi|::fixed_int_format_spelling(|bi|::fixed_int_signed(65535u16), @mutable s_buf[..]);
+    let fixed_bounds_ok: bool = p_u1.found && !p_u1.carrier.signed && p_u1.carrier.width == 1u16 && p_i65535.found && p_i65535.carrier.signed
+        && p_i65535.carrier.width == 65535u16 && i65535_len == 6u64 && slice_eq(@s_buf[0..6], "i65535") && !|bi|::fixed_int_from_decimal_spelling("u0").found
+        && !|bi|::fixed_int_from_decimal_spelling("u08").found && !|bi|::fixed_int_from_decimal_spelling("u65536").found && !|bi|::fixed_int_from_decimal_spelling("u100000").found;
+
     require_true(installed_ints == 8u64 && u64_ok && u8_ok && |bi|::atom_is_fixed_integer(odd) && !odd_ord.found && odd_sym_ok && odd_id_ok && ord_i32.found
-        && ord_u32.found && ord_i32.ordinal != ord_u32.ordinal && non_fixed_ok && spell_ok && atomic_ok && !oob.found && same_ok);
+        && ord_u32.found && ord_i32.ordinal != ord_u32.ordinal && non_fixed_ok && spell_ok && atomic_ok && !oob.found && same_ok && fixed_bounds_ok);
 
     machine walk_roster(
         roster_ordinal: u64,
@@ -144,8 +151,7 @@ machine decl_id_builtin_roster_and_integer_carriers()
                                 let parsed: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling(@b1[0..l1]);
                                 require_true(parsed.found && parsed.carrier.width == fi.carrier.width && parsed.carrier.signed == fi.carrier.signed);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         walk_roster(roster_ordinal + 1u64, int_cnt + 1u64)
                     },
