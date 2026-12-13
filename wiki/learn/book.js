@@ -5,9 +5,8 @@
 // 1. Note alignment + leader curves: each wired note is positioned so its key
 //    sits level with the code row it annotates (absolute positioning in the
 //    notes column with collision clamping), and an SVG Bezier curve bridges
-//    the gutter between the code card and the note key. Staves are measured
-//    lazily as they approach the viewport (content-visibility leaves
-//    below-fold staves unlaid-out).
+//    the gutter between the code card and the note key. Measure all
+//    notes together so scrolling never changes earlier chapter heights.
 // 2. Hover + click-pin pairing: hovering or clicking a note, its code line, or
 //    its key chip lights all three plus the connecting leader wire.
 // 3. Scrollspy: marks the current chapter on the rail.
@@ -29,19 +28,9 @@ function resetStaff(grid) {
   if (wires) wires.replaceChildren();
 }
 
-function placeStaff(grid) {
+function measureStaff(grid) {
   const figure = grid.querySelector(".figure");
   const notesEl = grid.querySelector(".notes");
-  if (!figure || !notesEl) return;
-
-  // Always reset before measuring so notes are measured in normal flow at their
-  // current column width, not from stale absolute coordinates left by an
-  // earlier pass.
-  resetStaff(grid);
-
-  // stacked layout: notes flow normally under the card
-  if (window.matchMedia(STACKED).matches) return;
-
   const notes = [...grid.querySelectorAll(".note")];
   const nTop = notesEl.getBoundingClientRect().top;
 
@@ -64,6 +53,10 @@ function placeStaff(grid) {
     };
   });
 
+  return { grid, figure, notesEl, items };
+}
+
+function placeStaff({ notesEl, items }) {
   // place every note — wired ones at their line, unwired continue the stack
   // in document order; never overlap
   let prevBottom = -6;
@@ -77,7 +70,9 @@ function placeStaff(grid) {
     prevBottom = top + it.height;
   });
   notesEl.style.height = `${Math.max(prevBottom, 0)}px`;
+}
 
+function prepareWires({ grid, figure, items }) {
   // draw SVG leader wires across the gutter between the code card's right edge
   // and each wired note's numeral badge
   const wires = grid.querySelector(".wires");
@@ -85,10 +80,8 @@ function placeStaff(grid) {
   const gr = grid.getBoundingClientRect();
   const fr = figure.getBoundingClientRect();
   const w = Math.max(gr.width, 1);
-  const h = Math.max(gr.height, prevBottom, 1);
-  wires.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  wires.style.width = `${w}px`;
-  wires.style.height = `${h}px`;
+  const h = Math.max(gr.height, 1);
+  const paths = document.createDocumentFragment();
 
   const x1 = fr.right - gr.left + 1;
   items.forEach((it) => {
@@ -117,33 +110,53 @@ function placeStaff(grid) {
     dot.setAttribute("cx", x1.toFixed(1));
     dot.setAttribute("cy", y1.toFixed(1));
     dot.setAttribute("r", "2.4");
-    wires.append(base, draw, dot);
+    paths.append(base, draw, dot);
   });
-}
-
-const placeAll = () => staves.forEach(placeStaff);
-const nearView = new IntersectionObserver(
-  (es) => es.forEach((e) => e.isIntersecting && placeStaff(e.target)),
-  { rootMargin: "300px 0px" }
-);
-staves.forEach((g) => nearView.observe(g));
-
-placeAll();
-if (document.fonts?.ready) document.fonts.ready.then(placeAll);
-new ResizeObserver(placeAll).observe(document.querySelector(".book"));
-
-// content-visibility placeholders shift anchor targets as staves lay out —
-// re-settle the initial hash position once the page has real geometry.
-if (location.hash.length > 1) {
-  const settle = () => {
-    try {
-      document.getElementById(location.hash.slice(1))
-        ?.scrollIntoView({ behavior: "instant", block: "start" });
-    } catch {}
+  return () => {
+    wires.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    wires.style.width = `${w}px`;
+    wires.style.height = `${h}px`;
+    wires.append(paths);
   };
-  requestAnimationFrame(settle);
-  if (document.fonts?.ready) document.fonts.ready.then(() => requestAnimationFrame(settle));
 }
+
+// Resolve every chapter's height before following links. Batch reads and writes
+// so positioning one column never forces measurement of the next.
+function placeAll() {
+  staves.forEach(resetStaff);
+  if (window.matchMedia(STACKED).matches) return;
+  const layouts = staves.map(measureStaff);
+  layouts.forEach(placeStaff);
+  layouts.map(prepareWires).forEach(draw => draw?.());
+}
+
+const book = document.querySelector(".book");
+let bookWidth = book.clientWidth;
+placeAll();
+new ResizeObserver(() => {
+  if (book.clientWidth === bookWidth) return;
+  bookWidth = book.clientWidth;
+  placeAll();
+}).observe(book);
+
+// Fonts and the Counter module can arrive after the initial fragment jump.
+// Respect a reader who has already started scrolling.
+let pendingHash = location.hash;
+const startup = new AbortController();
+const options = { signal: startup.signal, passive: true };
+function cancelJump() { pendingHash = ""; }
+for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+  window.addEventListener(event, cancelJump, options);
+}
+window.addEventListener("hashchange", () => { pendingHash = location.hash; }, options);
+window.addEventListener("load", async () => {
+  await document.fonts.ready;
+  startup.abort();
+  placeAll();
+  if (pendingHash && pendingHash === location.hash) {
+    document.getElementById(pendingHash.slice(1))?.scrollIntoView({ block: "start" });
+  }
+}, { once: true });
 
 // ---- hover + click-pin pairing: note <-> code line <-> leader wire ----
 

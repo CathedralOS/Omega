@@ -260,7 +260,7 @@ ${rail()}
       <h2 class="ch-title">${esc(c.title)}</h2>
       <p class="standfirst">${pro(c.standfirst)}</p>
     </header>
-${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div><script type="module" src="assets/counter-lesson.js"></script>\n' : ""}    ${c.staves.map(staff).join("\n    ")}
+${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div><script type="module" async src="assets/counter-lesson.js"></script>\n' : ""}    ${c.staves.map(staff).join("\n    ")}
   </article>`
     ))).join("\n  ")}
   <section class="endmatter" id="glossary">
