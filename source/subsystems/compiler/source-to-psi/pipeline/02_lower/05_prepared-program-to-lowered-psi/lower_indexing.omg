@@ -5014,7 +5014,7 @@ public machine lower_address_of_place_call(
             true -> |psi|::OP_REBORROW,
             _ -> |psi|::OP_BORROW_FIELD
         };
-        let ok_f: bool = fp.ok && fp.byte_off <= 4194304 && fp.next_tok < 4095 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_RPAREN;
+        let ok_f: bool = fp.ok && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET && fp.next_tok < 4095 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_RPAREN;
         let bv: u64 = match ok_f {
             true -> |lcor|::emit_val_inst_local(op, |psi|::TY_BORROW, pid, fp.leaf_slot, (|psi|::ACCESS_SHARED << 32) | fp.byte_off, pos, ir),
             _ -> 0

@@ -3142,7 +3142,7 @@ public machine lower_borrow_expr(
                 _ -> |arena|::COPY_COPY
             };
             let cur_ic: u64 = ir.inst_count;
-            let bvid: u64 = match case_ok && rp_i > 0 && rp_i < 4090 && |lcor|::tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= 4194304
+            let bvid: u64 = match case_ok && rp_i > 0 && rp_i < 4090 && |lcor|::tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
                     && access <= 3 && cur_ic < 1023 {
                 true -> |lcor|::emit_val_inst_local(op, borrow_ty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
                 _ -> 0
@@ -3661,7 +3661,7 @@ public machine lower_borrow_expr(
                 let mutable_field: bool = member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_SLICE
                     && (prog.types[member_type_index].flags & |arena|::TYF_MUT) != 0;
                 transition access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field) {
-                    true if (is_rb || is_sl_rng) && cur_ic < 1023 && fp.byte_off <= 4194304 -> {
+                    true if (is_rb || is_sl_rng) && cur_ic < 1023 && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET -> {
                         let loan: |lcor|::ExprResult = emit_op(
                             fp.next_tok,
                             op,
@@ -3750,11 +3750,11 @@ public machine lower_borrow_expr(
                     _ -> |lcor|::err_expr_d(ir, 125, pos)
                 }
             },
-            fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
+            fp.next_tok < 4092 && is_sl_full && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET && access <= 3 && cur_ic < 1023 ->
                 emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
-            fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
+            fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET && access <= 3 && cur_ic < 1023 ->
                 emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
-            fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 -> {
+            fp.ok && fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET && access <= 3 && cur_ic < 1023 -> {
                 // The selector is relative to one element. Its field number is
                 // not a root slot. Keep the array loan's entire footprint.
                 let coverage: u64 = match indexed {
@@ -4131,7 +4131,7 @@ public machine lower_borrow_expr(
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires lo_i < 4091, access <= 3, fp.byte_off <= 4194304
+        requires lo_i < 4091, access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
         terminates?
     {
         let tid: u64 = fp.array_type_entry;
@@ -4355,7 +4355,7 @@ public machine lower_borrow_expr(
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires access <= 3, fp.byte_off <= 4194304
+        requires access <= 3, fp.byte_off <= |psi|::MAX_BORROW_FIELD_OFFSET
         terminates?
     {
         let tid: u64 = fp.array_type_entry;
