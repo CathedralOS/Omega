@@ -285,21 +285,14 @@ impl ScalarSlots {
         self.lease = None;
     }
 
-    pub(crate) fn take(&mut self) -> Self {
-        let empty = Self::new(self.account.as_ref());
-        std::mem::replace(self, empty)
-    }
-
-    pub(crate) fn take_with_slab(&mut self, slab: Vec<Option<TerminalScalarValue>>) -> Self {
-        let empty = Self::with_recycled_slab(self.account.as_ref(), slab);
-        std::mem::replace(self, empty)
-    }
-
-    pub(crate) fn validate_append(&self, other: &Self) -> Result<(), TerminalInterpretError> {
-        if other.live_count == 0 {
+    pub(crate) fn append_sparse(
+        &mut self,
+        incoming: &mut SparseScalarBindings,
+    ) -> Result<(), TerminalInterpretError> {
+        if incoming.pairs.is_empty() {
             return Ok(());
         }
-        let compatible = match (&self.account, &other.account) {
+        let compatible = match (&self.account, &incoming.account) {
             (Some(left), Some(right)) => left.same_invocation(right),
             (None, None) => true,
             _ => false,
@@ -309,99 +302,40 @@ impl ScalarSlots {
                 EvaluationAccountingError::LeaseAccountMismatch,
             ));
         }
-        Ok(())
-    }
-
-    pub(crate) fn append(&mut self, other: &mut Self) -> Result<(), TerminalInterpretError> {
-        self.validate_append(other)?;
-        if other.live_count == 0 {
-            return Ok(());
-        }
-        match (&mut self.lease, &mut other.lease) {
+        match (&mut self.lease, &mut incoming.lease) {
             (Some(destination), Some(source)) => destination
                 .absorb(source)
                 .map_err(TerminalInterpretError::Storage)?,
-            (None, _) => self.lease = other.lease.take(),
+            (None, _) => self.lease = incoming.lease.take(),
             _ => {}
         }
-        if self.live_count == 0 {
-            std::mem::swap(&mut self.slots, &mut other.slots);
-            std::mem::swap(&mut self.overflow, &mut other.overflow);
-            self.live_count = other.live_count;
-            other.slots.clear();
-            other.overflow.clear();
-            other.live_count = 0;
-            self.retire_removed_rows();
-            return Ok(());
-        }
-        if other.slots.len() > self.slots.len() {
-            self.slots.resize(other.slots.len(), None);
-        }
-        for (idx, entry) in other.slots.iter_mut().enumerate() {
-            if let Some(value) = entry.take()
-                && self.slots[idx].replace(value).is_none()
-            {
-                self.live_count += 1;
-            }
-        }
-        if !other.overflow.is_empty() {
-            if self.overflow.is_empty() {
-                self.live_count += other.overflow.len();
-                std::mem::swap(&mut self.overflow, &mut other.overflow);
-            } else if self
-                .overflow
-                .last()
-                .is_some_and(|(last, _)| *last < other.overflow[0].0)
-            {
-                self.live_count += other.overflow.len();
-                self.overflow.append(&mut other.overflow);
-            } else {
-                let existing = std::mem::take(&mut self.overflow);
-                let incoming = std::mem::take(&mut other.overflow);
-                let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-                let mut existing_iter = existing.into_iter().peekable();
-                let mut incoming_iter = incoming.into_iter().peekable();
-                while let (Some((existing_key, _)), Some((incoming_key, _))) =
-                    (existing_iter.peek(), incoming_iter.peek())
-                {
-                    match existing_key.cmp(incoming_key) {
-                        std::cmp::Ordering::Less => merged.push(existing_iter.next().unwrap()),
-                        std::cmp::Ordering::Greater => {
-                            merged.push(incoming_iter.next().unwrap());
-                            self.live_count += 1;
-                        }
-                        std::cmp::Ordering::Equal => {
-                            let _ = existing_iter.next();
-                            merged.push(incoming_iter.next().unwrap());
-                        }
-                    }
+        for (key, value) in incoming.pairs.drain(..) {
+            if let Some(slot_index) = Self::dense_index(key) {
+                if slot_index >= self.slots.len() {
+                    self.slots.resize(slot_index + 1, None);
                 }
-                merged.extend(existing_iter);
-                for entry in incoming_iter {
-                    merged.push(entry);
+                if self.slots[slot_index].replace(value).is_none() {
                     self.live_count += 1;
                 }
-                self.overflow = merged;
+            } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+                self.overflow.push((key, value));
+                self.live_count += 1;
+            } else if let Some((last_key, last_value)) = self.overflow.last_mut()
+                && *last_key == key
+            {
+                *last_value = value;
+            } else {
+                match self.search_overflow_below_last(key) {
+                    Ok(position) => self.overflow[position].1 = value,
+                    Err(position) => {
+                        self.overflow.insert(position, (key, value));
+                        self.live_count += 1;
+                    }
+                }
             }
         }
-        other.live_count = 0;
         self.retire_removed_rows();
         Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn len(&self) -> usize {
-        self.live_count
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.live_count == 0
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn contains_key(&self, key: &ValueId) -> bool {
-        self.get(key).is_some()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (ValueId, &TerminalScalarValue)> + '_ {
@@ -412,5 +346,50 @@ impl ScalarSlots {
         });
         let overflow = self.overflow.iter().map(|(k, v)| (*k, v));
         dense.chain(overflow)
+    }
+}
+
+/// Sparse scalar argument list for block transitions. Unlike `ScalarSlots`,
+/// staging a few block parameters whose `ValueId`s sit high in a large machine
+/// allocates only `O(parameters.len())` space instead of resizing a dense slab
+/// up to the maximum `ValueId`, while preserving exact `EvaluationStorageLease`
+/// pre-reservation before transactional commit.
+#[derive(Debug, Default)]
+pub(crate) struct SparseScalarBindings {
+    pairs: Vec<(ValueId, TerminalScalarValue)>,
+    lease: Option<EvaluationStorageLease>,
+    account: Option<EvaluationInvocationAccount>,
+}
+
+impl SparseScalarBindings {
+    pub(crate) fn with_capacity(
+        capacity: usize,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Self {
+        Self {
+            pairs: Vec::with_capacity(capacity),
+            lease: None,
+            account: account.cloned(),
+        }
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        key: ValueId,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if let Some((_, existing)) = self
+            .pairs
+            .iter_mut()
+            .find(|(existing_key, _)| *existing_key == key)
+        {
+            *existing = value;
+            return Ok(());
+        }
+        if self.account.is_some() {
+            reserve_row(&mut self.lease, self.account.as_ref())?;
+        }
+        self.pairs.push((key, value));
+        Ok(())
     }
 }

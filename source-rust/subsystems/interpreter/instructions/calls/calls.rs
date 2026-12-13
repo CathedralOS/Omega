@@ -28,8 +28,8 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::TerminalExecutionStatus;
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::custody::{
-    bind_active_structural_arguments, bind_arguments, bind_boundary_arguments, complete_claims,
-    remove_affine_root, validate_boundary_requirements,
+    bind_active_structural_arguments, bind_arguments_with_slab, bind_boundary_arguments,
+    complete_claims, remove_affine_root, validate_boundary_requirements,
 };
 use crate::engine::execution::{
     OperationFlow, SuspendedCall, SuspendedCallResult, TerminalExecution, dispatched_operation,
@@ -1107,13 +1107,19 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .map(|argument| self.scalar_value(*argument))
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let values = bind_arguments(&callee.parameters, &arguments, self.account.as_ref())?;
-        let caller = self.suspend_with(
+        let recycled_slab = self.free_scalar_slabs.pop();
+        let values = bind_arguments_with_slab(
+            &callee.parameters,
+            &arguments,
+            self.account.as_ref(),
+            recycled_slab,
+        )?;
+        let caller = self.suspend_with_values(
             SuspendedCallResult::Scalar(operation.result.expect_scalar().id),
             Vec::new(),
+            values,
         )?;
         caller.next_operation += 1;
-        self.values = values;
         self.structural_values = RuntimeRows::new(self.account.as_ref());
         self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();

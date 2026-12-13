@@ -5,13 +5,25 @@ pub(crate) fn bind_arguments(
     arguments: &[TerminalScalarValue],
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<crate::storage::scalar_slots::ScalarSlots, TerminalInterpretError> {
+    bind_arguments_with_slab(parameters, arguments, account, None)
+}
+
+pub(crate) fn bind_arguments_with_slab(
+    parameters: &[terminal_psi::ValueDeclaration],
+    arguments: &[TerminalScalarValue],
+    account: Option<&EvaluationInvocationAccount>,
+    recycled_slab: Option<Vec<Option<TerminalScalarValue>>>,
+) -> Result<crate::storage::scalar_slots::ScalarSlots, TerminalInterpretError> {
     if arguments.len() != parameters.len() {
         return Err(TerminalInterpretError::ArgumentCount {
             expected: parameters.len(),
             actual: arguments.len(),
         });
     }
-    let mut values = crate::storage::scalar_slots::ScalarSlots::new(account);
+    let mut values = match recycled_slab {
+        Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab(account, slab),
+        None => crate::storage::scalar_slots::ScalarSlots::new(account),
+    };
     for (parameter, argument) in parameters.iter().zip(arguments) {
         if parameter.scalar_type != argument.scalar_type() {
             return Err(TerminalInterpretError::ArgumentType {
@@ -28,6 +40,41 @@ pub(crate) fn bind_arguments(
             });
         }
         values.insert(parameter.id, argument.clone())?;
+    }
+    Ok(values)
+}
+
+pub(crate) fn bind_sparse_arguments(
+    parameters: &[terminal_psi::ValueDeclaration],
+    arguments: &[TerminalScalarValue],
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<crate::storage::scalar_slots::SparseScalarBindings, TerminalInterpretError> {
+    if arguments.len() != parameters.len() {
+        return Err(TerminalInterpretError::ArgumentCount {
+            expected: parameters.len(),
+            actual: arguments.len(),
+        });
+    }
+    let mut values = crate::storage::scalar_slots::SparseScalarBindings::with_capacity(
+        parameters.len(),
+        account,
+    );
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        if parameter.scalar_type != argument.scalar_type() {
+            return Err(TerminalInterpretError::ArgumentType {
+                value: parameter.id,
+                expected: parameter.scalar_type,
+                actual: argument.scalar_type(),
+            });
+        }
+        if let TerminalScalarValue::Integer { scalar_type, value } = argument
+            && !scalar_type.admits(*value)
+        {
+            return Err(TerminalInterpretError::ArgumentIntegerOutsideType {
+                value: parameter.id,
+            });
+        }
+        values.push(parameter.id, argument.clone())?;
     }
     Ok(values)
 }

@@ -34,6 +34,9 @@ pub(crate) mod windows {
             operation: semantic_vocabulary::OperationId,
         ) -> Result<Vec<terminal_psi::LoanCompletion>, TerminalInterpretError> {
             let machine = self.program.verified_machine(self.current_machine)?;
+            if machine.loan_completions.is_empty() {
+                return Ok(Vec::new());
+            }
             Ok(machine
                 .loan_completions
                 .iter()
@@ -45,6 +48,9 @@ pub(crate) mod windows {
             &mut self,
             completions: &[terminal_psi::LoanCompletion],
         ) -> Result<(), TerminalInterpretError> {
+            if completions.is_empty() {
+                return Ok(());
+            }
             let mut claims = self.live_claims.clone();
             let mut frontier = self.live_affine_frontier.clone();
             for completion in completions {

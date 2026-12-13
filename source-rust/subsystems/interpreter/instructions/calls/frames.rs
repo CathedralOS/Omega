@@ -1,7 +1,7 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
 use crate::engine::calls::arguments::StructuralCallArguments;
-use crate::engine::custody::bind_arguments;
+use crate::engine::custody::bind_arguments_with_slab;
 use crate::engine::custody::transfer_claims;
 use crate::engine::execution::SuspendedCall;
 use crate::engine::execution::SuspendedCallResult;
@@ -120,10 +120,37 @@ impl TerminalExecution<'_> {
         self.call_stack.last_mut().ok_or(malformed())
     }
 
+    pub(crate) fn suspend_with_values(
+        &mut self,
+        result: SuspendedCallResult,
+        loan_completions: Vec<terminal_psi::LoanCompletion>,
+        callee_values: crate::storage::scalar_slots::ScalarSlots,
+    ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
+        let caller = self.take_frame_with_values(result, loan_completions, callee_values)?;
+        self.call_stack.push(caller);
+        self.call_stack.last_mut().ok_or(malformed())
+    }
+
     pub(crate) fn take_frame(
         &mut self,
         result: SuspendedCallResult,
         loan_completions: Vec<terminal_psi::LoanCompletion>,
+    ) -> Result<SuspendedCall, TerminalInterpretError> {
+        let next_values = match self.free_scalar_slabs.pop() {
+            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab(
+                self.account.as_ref(),
+                slab,
+            ),
+            None => crate::storage::scalar_slots::ScalarSlots::new(self.account.as_ref()),
+        };
+        self.take_frame_with_values(result, loan_completions, next_values)
+    }
+
+    fn take_frame_with_values(
+        &mut self,
+        result: SuspendedCallResult,
+        loan_completions: Vec<terminal_psi::LoanCompletion>,
+        callee_values: crate::storage::scalar_slots::ScalarSlots,
     ) -> Result<SuspendedCall, TerminalInterpretError> {
         let frame_storage = match self
             .account
@@ -137,15 +164,12 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::Storage(error));
             }
         };
-        let callee_values = match self.free_scalar_slabs.pop() {
-            Some(slab) => self.values.take_with_slab(slab),
-            None => self.values.take(),
-        };
+        let caller_values = std::mem::replace(&mut self.values, callee_values);
         Ok(SuspendedCall {
             retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
             access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
             loan_completions,
-            values: callee_values,
+            values: caller_values,
             structural_values: self.structural_values.take(),
             linear_homes: self.linear_homes.take(),
             aggregate_argument_backings: self.aggregate_argument_backings.take(),
@@ -354,8 +378,14 @@ impl TerminalExecution<'_> {
         claim_transfers: &[ClaimTransfer],
         mut result: SuspendedCallResult,
     ) -> Result<(), TerminalInterpretError> {
-        let values = bind_arguments(&callee.parameters, scalar_arguments, self.account.as_ref())
-            .map_err(|error| error.in_argument_preparation("bind scalar call parameters"))?;
+        let recycled_slab = self.free_scalar_slabs.pop();
+        let values = bind_arguments_with_slab(
+            &callee.parameters,
+            scalar_arguments,
+            self.account.as_ref(),
+            recycled_slab,
+        )
+        .map_err(|error| error.in_argument_preparation("bind scalar call parameters"))?;
         prepared_arguments
             .validate_carrier_partition(&callee.structural_parameters)
             .map_err(|error| error.in_argument_preparation("join callee carrier partition"))?;
@@ -471,7 +501,7 @@ impl TerminalExecution<'_> {
                 .map_err(|error| error.in_argument_preparation("retain call loan completions"))?;
             (completions, self.next_operation + 1)
         };
-        let caller = self.suspend_with(result, loan_completions)?;
+        let caller = self.suspend_with_values(result, loan_completions, values)?;
         caller.next_operation = resume_operation;
         retire_transferred_call_sources(
             structural_arguments,
@@ -483,7 +513,6 @@ impl TerminalExecution<'_> {
         }
         caller.live_claims = remaining_claims;
         self.access_view_occurrences = access_view_occurrences;
-        self.values = values;
         self.structural_values = structural_values;
         self.aggregate_argument_backings = prepared_arguments.aggregate_backings;
         self.byte_sequence_values = byte_sequence_values;

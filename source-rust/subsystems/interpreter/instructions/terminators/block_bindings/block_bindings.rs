@@ -8,7 +8,7 @@ use crate::boundary::structural_inputs::case_membership::{
 };
 use crate::engine::custody::{
     AffineFrontier, StructuralHomes, bind_active_retained_arguments,
-    bind_active_structural_arguments, bind_affine_frontier, bind_arguments,
+    bind_active_structural_arguments, bind_affine_frontier, bind_sparse_arguments,
     projected_ownership_claims, resolve_single_structural_argument, verified_structural_place,
     whole_path_discard,
 };
@@ -61,7 +61,7 @@ pub(super) enum CleanupExit<'a> {
 }
 
 pub(crate) struct BlockBindings {
-    scalars: crate::storage::scalar_slots::ScalarSlots,
+    scalars: crate::storage::scalar_slots::SparseScalarBindings,
     structural: RuntimeRows<PlaceId, TerminalStructuralValue>,
     aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
     byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
@@ -78,7 +78,7 @@ pub(crate) struct BlockBindings {
 impl Default for BlockBindings {
     fn default() -> Self {
         Self {
-            scalars: crate::storage::scalar_slots::ScalarSlots::new(None),
+            scalars: crate::storage::scalar_slots::SparseScalarBindings::default(),
             structural: RuntimeRows::new(None),
             aggregate_backings: RuntimeRows::new(None),
             byte_sequences: RuntimeRows::new(None),
@@ -96,7 +96,7 @@ impl Default for BlockBindings {
 
 impl BlockBindings {
     fn with_scalars(
-        scalars: crate::storage::scalar_slots::ScalarSlots,
+        scalars: crate::storage::scalar_slots::SparseScalarBindings,
         account: Option<&build_model::accounting::EvaluationInvocationAccount>,
         identity_cursor: Option<u64>,
     ) -> Self {
@@ -207,7 +207,7 @@ impl BlockBindings {
         if !self.claims.is_empty() {
             execution.live_claims.extend(self.claims);
         }
-        execution.values.append(&mut self.scalars)?;
+        execution.values.append_sparse(&mut self.scalars)?;
         execution.structural_values.append(&mut self.structural)?;
         execution
             .aggregate_argument_backings
@@ -619,7 +619,8 @@ impl TerminalExecution<'_> {
         let block = machine
             .block(&target)
             .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
-        let scalars = bind_arguments(&block.parameters, scalar_arguments, self.account.as_ref())?;
+        let scalars =
+            bind_sparse_arguments(&block.parameters, scalar_arguments, self.account.as_ref())?;
         if block.structural_parameters.len() != structural_arguments.len() {
             return Err(TerminalInterpretError::StructuralArgumentCount {
                 expected: block.structural_parameters.len(),
