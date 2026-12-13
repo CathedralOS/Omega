@@ -5482,7 +5482,7 @@ public machine emit_decl_contracts_imm_sub(
             _ -> true
         };
         let after: u64 = ir.inst_count;
-        match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS) {
+        match ok && c.kind == want_kind && (emit_op == |psi|::OP_ASSERT_REQ || emit_op == |psi|::OP_ASSERT_ENS || emit_op == |psi|::OP_ASSUME) {
             true -> attribute(ir, before, after, slot, emit_op),
             _ -> {}
         };
@@ -5507,7 +5507,7 @@ public machine emit_decl_contracts_imm_sub(
         }
     }
 
-    // One source clause can expand into several assertions. Keep its slot on
+    // One source clause can expand into several assertions or assumptions. Keep its slot on
     // each one, preserving any inner obligation already attributed by lowering.
     machine attribute(
         ir: @mutable |psi|::TerminalMachine,

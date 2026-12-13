@@ -681,17 +681,19 @@ public machine checked_message(
     let carrier: u16 = check_error_carrier(prog, ir, cs);
     let owner: u64 = ir.decl_id;
     let index: u64 = cs.err_inst;
-    let contract: bool = code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_POSTCOND;
+    let standing: bool = code == |cst|::CHK_DATA_INVARIANT_UNPROVED;
+    let contract: bool = standing || code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_POSTCOND;
     let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count;
     transition {
         site && code == |cst|::CHK_INDEX_OOB && index < |psi|::MAX_INSTS -> index_message(ir, index, ir.insts[index], code, carrier),
         contract && site && index < |psi|::MAX_INSTS && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE -> {
             let op: |psi|::Inst = ir.insts[index];
             let declared: u64 = ir.inst_contract[index];
+            let requirement: bool = (op.op == |psi|::OP_ASSERT_REQ && code == |cst|::CHK_CALL_PRECOND) || (standing && op.op == |psi|::OP_ASSUME);
             let target: u64 = match {
                 op.op == |psi|::OP_CALL && declared == 0 -> op.arg0,
                 op.op == |psi|::OP_CALL -> declared,
-                op.op == |psi|::OP_ASSERT_REQ && declared > 0 && declared <= prog.contract_count && declared < |arena|::MAX_CONTRACTS ->
+                requirement && declared > 0 && declared <= prog.contract_count && declared < |arena|::MAX_CONTRACTS ->
                     contract_owner(prog, declared, prog.decl_count),
                 _ -> 0
             };
@@ -707,8 +709,8 @@ public machine checked_message(
             match declared > 0 && declared <= prog.contract_count && declared < |arena|::MAX_CONTRACTS {
                 true -> {
                     let kind: u8 = prog.contracts[declared].kind;
-                    match (op.op == |psi|::OP_ASSERT_REQ && code == |cst|::CHK_CALL_PRECOND && kind == |arena|::CONTRACT_REQUIRES) || (op.op == |psi|::OP_ASSERT_ENS
-                            && code == |cst|::CHK_POSTCOND && kind == |arena|::CONTRACT_ENSURES) {
+                    match (requirement && kind == |arena|::CONTRACT_REQUIRES) || (op.op == |psi|::OP_ASSERT_ENS && code == |cst|::CHK_POSTCOND
+                            && kind == |arena|::CONTRACT_ENSURES) {
                         true -> {
                             message.predicate_start = prog.contracts[declared].start;
                             message.predicate_length = prog.contracts[declared].len;
@@ -724,7 +726,7 @@ public machine checked_message(
                     message.target_length = prog.decls[target].name_len;
                     message.target_kind = prog.decls[target].kind;
                     let first: u64 = prog.decls[target].first_contract;
-                    match op.op == |psi|::OP_ASSERT_REQ && declared >= first && declared < |arena|::MAX_CONTRACTS {
+                    match requirement && declared >= first && declared < |arena|::MAX_CONTRACTS {
                         true -> {
                             message.clause = declared - first + 1;
                         },
@@ -824,14 +826,11 @@ machine append_check_message(
         caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_MACHINE ->
             diag_push_slice(out, "cannot prove requires contract for call ") && diag_push_subslice(out, src, message.target_start, message.target_length)
                 && diag_push_slice(out, " from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
-        caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_DATA && message.clause > 0 ->
+        caller && target && (code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_DATA_INVARIANT_UNPROVED) && message.target_kind == |arena|::DECL_DATA && message.clause > 0 ->
             diag_push_slice(out, "cannot prove requires clause ") && diag_push_u64(out, message.clause) && diag_push_slice(out, " of a data type in machine `")
-                && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "` (type `") && diag_push_subslice(
-                out,
-                src,
-                message.target_start,
-                message.target_length
-            ) && diag_push_slice(out, "`)"),
+                && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "`") && (code != |cst|::CHK_DATA_INVARIANT_UNPROVED
+                || diag_push_slice(out, " state `entry` inside an open default-domain invariant window: a prior write left the clause unproved"))
+                && diag_push_slice(out, " (type `") && diag_push_subslice(out, src, message.target_start, message.target_length) && diag_push_slice(out, "`)"),
         _ -> append_simple_message(code, message.carrier, out)
     };
     let start: u64 = message.predicate_start;
