@@ -905,45 +905,98 @@ machine outgoing_span_lt(
         || (left_slot.invocation_site == right_slot.invocation_site && left_slot.start_byte == right_slot.start_byte && left_slot.end_byte < right_slot.end_byte)
 }
 
-machine insert_outgoing_by_id_step(
+machine sift_down_outgoing_by_id(
     entries: @mutable [OutgoingArgumentSpan],
-    pos_index: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos_index < entries.length
+    requires heap_len <= entries.length && root_index < heap_len
     reaches none
-    terminates by pos_index
+    terminates by steps_remaining
 {
-    transition (pos_index == 0u64) {
-        true -> {},
-        false -> {
-            let prev_entry: OutgoingArgumentSpan = entries[pos_index - 1u64];
-            let cur_entry: OutgoingArgumentSpan = entries[pos_index];
-            match outgoing_slot_id_lt(cur_entry, prev_entry) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < entries.length {
                 true -> {
-                    entries[pos_index - 1u64] = cur_entry;
-                    entries[pos_index] = prev_entry;
-                    insert_outgoing_by_id_step(entries, pos_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && outgoing_slot_id_lt(
+                            entries[left_child],
+                            entries[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < entries.length && outgoing_slot_id_lt(entries[root_index], entries[largest_child]) {
+                        true -> {
+                            let tmp: OutgoingArgumentSpan = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = tmp;
+                            sift_down_outgoing_by_id(entries, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
                 false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_outgoing_by_id_loop(
+machine build_outgoing_by_id_heap(
     entries: @mutable [OutgoingArgumentSpan],
     entry_count: u64,
-    cursor_index: u64
+    remaining: u64
 )
-    requires entry_count <= entries.length && cursor_index <= entry_count
+    requires entry_count <= entries.length && remaining <= entry_count
     reaches none
-    terminates by entry_count - cursor_index
+    terminates by remaining
 {
-    transition (cursor_index >= entry_count) {
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_outgoing_by_id(entries, entry_count, node_index, entry_count);
+            build_outgoing_by_id_heap(entries, entry_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_outgoing_by_id_heap(
+    entries: @mutable [OutgoingArgumentSpan],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    reaches none
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: OutgoingArgumentSpan = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_outgoing_by_id(entries, last_index, 0u64, last_index);
+            extract_outgoing_by_id_heap(entries, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_outgoing_by_id_heapsort(
+    entries: @mutable [OutgoingArgumentSpan],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+    reaches none
+{
+    match entry_count <= 1u64 {
         true -> {},
         false -> {
-            insert_outgoing_by_id_step(entries, cursor_index);
-            sort_outgoing_by_id_loop(entries, entry_count, cursor_index + 1u64)
+            build_outgoing_by_id_heap(entries, entry_count, entry_count / 2u64);
+            extract_outgoing_by_id_heap(entries, entry_count)
         }
     }
 }
@@ -968,45 +1021,98 @@ machine has_duplicate_outgoing_id_loop(
     }
 }
 
-machine insert_outgoing_by_span_step(
+machine sift_down_outgoing_by_span(
     entries: @mutable [OutgoingArgumentSpan],
-    pos_index: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos_index < entries.length
+    requires heap_len <= entries.length && root_index < heap_len
     reaches none
-    terminates by pos_index
+    terminates by steps_remaining
 {
-    transition (pos_index == 0u64) {
-        true -> {},
-        false -> {
-            let prev_entry: OutgoingArgumentSpan = entries[pos_index - 1u64];
-            let cur_entry: OutgoingArgumentSpan = entries[pos_index];
-            match outgoing_span_lt(cur_entry, prev_entry) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < entries.length {
                 true -> {
-                    entries[pos_index - 1u64] = cur_entry;
-                    entries[pos_index] = prev_entry;
-                    insert_outgoing_by_span_step(entries, pos_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && outgoing_span_lt(
+                            entries[left_child],
+                            entries[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < entries.length && outgoing_span_lt(entries[root_index], entries[largest_child]) {
+                        true -> {
+                            let tmp: OutgoingArgumentSpan = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = tmp;
+                            sift_down_outgoing_by_span(entries, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
                 false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_outgoing_by_span_loop(
+machine build_outgoing_by_span_heap(
     entries: @mutable [OutgoingArgumentSpan],
     entry_count: u64,
-    cursor_index: u64
+    remaining: u64
 )
-    requires entry_count <= entries.length && cursor_index <= entry_count
+    requires entry_count <= entries.length && remaining <= entry_count
     reaches none
-    terminates by entry_count - cursor_index
+    terminates by remaining
 {
-    transition (cursor_index >= entry_count) {
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_outgoing_by_span(entries, entry_count, node_index, entry_count);
+            build_outgoing_by_span_heap(entries, entry_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_outgoing_by_span_heap(
+    entries: @mutable [OutgoingArgumentSpan],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    reaches none
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: OutgoingArgumentSpan = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_outgoing_by_span(entries, last_index, 0u64, last_index);
+            extract_outgoing_by_span_heap(entries, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_outgoing_by_span_heapsort(
+    entries: @mutable [OutgoingArgumentSpan],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+    reaches none
+{
+    match entry_count <= 1u64 {
         true -> {},
         false -> {
-            insert_outgoing_by_span_step(entries, cursor_index);
-            sort_outgoing_by_span_loop(entries, entry_count, cursor_index + 1u64)
+            build_outgoing_by_span_heap(entries, entry_count, entry_count / 2u64);
+            extract_outgoing_by_span_heap(entries, entry_count)
         }
     }
 }
@@ -1044,11 +1150,11 @@ public machine outgoing_arguments_are_disjoint_and_unique(
     match entry_count <= 1u64 {
         true -> true,
         false -> {
-            sort_outgoing_by_id_loop(entries, entry_count, 1u64);
+            sort_outgoing_by_id_heapsort(entries, entry_count);
             match has_duplicate_outgoing_id_loop(entries, entry_count, 1u64) {
                 true -> false,
                 false -> {
-                    sort_outgoing_by_span_loop(entries, entry_count, 1u64);
+                    sort_outgoing_by_span_heapsort(entries, entry_count);
                     !has_overlapping_outgoing_span_loop(entries, entry_count, 1u64)
                 }
             }

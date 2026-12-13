@@ -181,6 +181,51 @@ impl DeclarationSelection {
     }
 }
 
+const SUPPLIED_METHOD_INLINE_LIMIT: usize = 8;
+
+enum SuppliedMethodIndex<'a> {
+    Inline(&'a [(SymbolHandle, SymbolHandle)]),
+    Sorted(Vec<((u32, u32), (u32, u32))>),
+}
+
+impl<'a> SuppliedMethodIndex<'a> {
+    fn new(supplied_methods: &'a [(SymbolHandle, SymbolHandle)]) -> Self {
+        if supplied_methods.len() <= SUPPLIED_METHOD_INLINE_LIMIT {
+            return Self::Inline(supplied_methods);
+        }
+        let mut by_member: Vec<((u32, u32), (u32, u32))> = supplied_methods
+            .iter()
+            .map(|&(requirement, member)| (constant_key(member), constant_key(requirement)))
+            .collect();
+        if !by_member.is_sorted() {
+            by_member.sort_unstable();
+        }
+        by_member.dedup();
+        Self::Sorted(by_member)
+    }
+
+    fn has_member(&self, member: SymbolHandle) -> bool {
+        match self {
+            Self::Inline(rows) => rows.iter().any(|&(_, candidate)| candidate == member),
+            Self::Sorted(rows) => {
+                let target = constant_key(member);
+                let position = rows.partition_point(|&(candidate, _)| candidate < target);
+                rows.get(position)
+                    .is_some_and(|&(candidate, _)| candidate == target)
+            }
+        }
+    }
+
+    fn contains_pair(&self, requirement: SymbolHandle, member: SymbolHandle) -> bool {
+        match self {
+            Self::Inline(rows) => rows.contains(&(requirement, member)),
+            Self::Sorted(rows) => rows
+                .binary_search(&(constant_key(member), constant_key(requirement)))
+                .is_ok(),
+        }
+    }
+}
+
 fn collect_supplied_method_calls(
     program: &TypedTrees,
     supplied_methods: &[(SymbolHandle, SymbolHandle)],
@@ -188,12 +233,10 @@ fn collect_supplied_method_calls(
     if supplied_methods.is_empty() {
         return Ok(Vec::new());
     }
+    let method_index = SuppliedMethodIndex::new(supplied_methods);
     let mut calls = Vec::new();
     for receipt in program.machine_specializations.iter() {
-        if !supplied_methods
-            .iter()
-            .any(|(_, member)| *member == receipt.template)
-        {
+        if !method_index.has_member(receipt.template) {
             continue;
         }
         program.specialization_binding_declaration(receipt)?;
@@ -202,7 +245,7 @@ fn collect_supplied_method_calls(
             .static_machine_application(receipt.binding_application);
         if let Some(requirement) =
             program.closed_requirement_application(application.registration_operation)
-            && supplied_methods.contains(&(requirement.template, receipt.template))
+            && method_index.contains_pair(requirement.template, receipt.template)
         {
             calls.push((requirement.signature.symbol, receipt.instance));
         }
@@ -839,5 +882,37 @@ mod tests {
         assert!(excluded.contains(s(4, 1)));
         excluded.include(s(3, 1));
         assert!(excluded.contains(s(3, 1)));
+    }
+
+    #[test]
+    fn supplied_method_index_matches_linear_lookup_past_inline_limit() {
+        let s = |index, generation| SymbolHandle::from_parts(index, generation);
+        let small = vec![(s(10, 1), s(20, 1)), (s(11, 1), s(20, 1))];
+        let small_index = SuppliedMethodIndex::new(&small);
+        assert!(small_index.has_member(s(20, 1)));
+        assert!(!small_index.has_member(s(21, 1)));
+        assert!(small_index.contains_pair(s(10, 1), s(20, 1)));
+        assert!(!small_index.contains_pair(s(12, 1), s(20, 1)));
+
+        let mut large = Vec::new();
+        for pair_index in (0u32..32u32).rev() {
+            let requirement = s(100 + pair_index, 1);
+            let member = s(200 + (pair_index % 12), 1);
+            large.push((requirement, member));
+            large.push((requirement, member));
+        }
+        let large_index = SuppliedMethodIndex::new(&large);
+        for member_offset in 0u32..16u32 {
+            let member = s(200 + member_offset, 1);
+            assert_eq!(large_index.has_member(member), member_offset < 12);
+        }
+        for pair_index in 0u32..32u32 {
+            let requirement = s(100 + pair_index, 1);
+            let matching_member = s(200 + (pair_index % 12), 1);
+            let other_member = s(200 + ((pair_index + 1) % 12), 1);
+            assert!(large_index.contains_pair(requirement, matching_member));
+            assert!(!large_index.contains_pair(requirement, other_member));
+        }
+        assert!(!large_index.contains_pair(s(999, 1), s(200, 1)));
     }
 }
