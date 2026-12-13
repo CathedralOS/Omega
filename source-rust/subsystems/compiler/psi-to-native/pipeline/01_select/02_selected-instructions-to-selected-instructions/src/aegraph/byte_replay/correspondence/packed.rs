@@ -1,6 +1,7 @@
-//! Single-instruction 128-bit value proofs. Both 64-bit lanes of a packed
+//! 128-bit value proofs. Both 64-bit lanes of a packed
 //! XOR independently apply XOR at every bit. No carry can cross a lane.
 //! Check the graph, instruction and ordered register bindings separately.
+mod regions;
 use super::{Check, Invalid, Unsupported, graph, rows};
 
 pub(super) fn verify(
@@ -10,9 +11,15 @@ pub(super) fn verify(
     observation: &str,
 ) -> Check<[usize; 3]> {
     let fields = witness.split('!').collect::<Vec<_>>();
-    let [_, live, constants, incoming, external, emitted] = fields.as_slice() else {
+    let [scalar, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing packed fields"));
     };
+    if *scalar != "0" {
+        return Err(Invalid("invalid scalar bank"));
+    }
+    if width > 1 {
+        return regions::verify(vector_class, witness, width, observation);
+    }
     if width != 1 || !constants.is_empty() {
         return Err(Unsupported);
     }
@@ -43,6 +50,11 @@ pub(super) fn verify(
         ("PackedMaterializeZero", []) => ("VecZero", &[]),
         ("PackedCopy128Reg", [_]) => ("vector", &[]),
         ("PackedBitOrU32x4Reg", [first, second]) if first == second => ("vector", &[]),
+        ("PackedBitOrU32x4Reg", [_, _]) => ("VecOrU32x4(_,_)", &[1, 2]),
+        ("PackedAddU32x4Reg", [first, second]) => (
+            "VecAddU32x4(_,_)",
+            if first == second { &[1, 1] } else { &[1, 2] },
+        ),
         ("PackedBitXorU64x2Reg", [first, second]) if first != second => {
             ("VecXorU64x2(_,_)", &[1, 2])
         }
@@ -65,7 +77,7 @@ pub(super) fn verify(
         return Err(Invalid("missing packed observation"));
     };
     let cost = row.bytes.ok_or(Unsupported)?;
-    if cost == 0 || before != after || super::bytes(before) != Some(cost) {
+    if cost != 4 || before != after || super::bytes(before) != Some(cost) {
         return Err(Invalid("packed byte total"));
     }
     match (*mode, *emitted) {
@@ -79,6 +91,8 @@ pub(super) fn verify(
                 || (operation == "vector"
                     && output.kind == "PackedCopy128Reg"
                     && output.reads == distinct))
+                || output.uses != 0
+                || incoming.split('~').next() != text.split('~').next()
                 || output.destination != row.destination
                 || output.bytes != row.bytes
             {
@@ -90,14 +104,15 @@ pub(super) fn verify(
     let (proposal, key) = payload
         .split_once(' ')
         .ok_or(Invalid("missing packed graph"))?;
-    let (_, cutoffs) = proposal
+    let (picks, cutoffs) = proposal
         .split_once('/')
         .ok_or(Invalid("missing packed cutoffs"))?;
     if cutoffs != ",0".repeat(inputs.len()) {
         return Err(Invalid("packed input cutoff"));
     }
     let region = graph(key);
-    if region.roots != [0]
+    if picks.split(',').ne(region.classes.iter().map(|_| "0"))
+        || region.roots != [0]
         || region.classes.len() != 1 + children.iter().max().copied().unwrap_or(0)
     {
         return Err(Invalid("packed graph shape"));
@@ -106,10 +121,19 @@ pub(super) fn verify(
         let [choice] = choices.as_slice() else {
             return Err(Unsupported);
         };
-        let (name, _) = choice.name.split_once('~').unwrap();
+        let (name, latency) = choice
+            .name
+            .split_once('~')
+            .ok_or(Invalid("missing packed latency"))?;
         let expected = if index == 0 { operation } else { "vector" };
         let edges = if index == 0 { children } else { &[] };
-        if name != expected
+        let weight = match expected {
+            "vector" => "0",
+            "VecZero" => "1",
+            _ => "2",
+        };
+        if latency != weight
+            || name != expected
             || choice.children != edges
             || choice.bytes != Some(if expected == "vector" { 0 } else { cost })
         {

@@ -302,14 +302,21 @@ impl Input {
         };
         let start = self.blocks[span.block] + span.start;
         let region = &self.rows[start..start + span.width];
-        if let [site] = region
-            && site.kind.starts_with("Packed")
+        if let Some(site) = region.iter().find(|site| site.kind.starts_with("Packed"))
             && let [destination] = site.writes.as_slice()
         {
             let class = self.registers[*destination].class;
-            if site.reads.iter().chain(&site.writes).all(|&index| {
-                self.registers[index].class == class && self.registers[index].unsigned_vector
-            }) {
+            if region
+                .iter()
+                .filter(|row| row.kind.starts_with("Packed"))
+                .all(|row| {
+                    row.writes.len() == 1
+                        && row.reads.iter().chain(&row.writes).all(|&index| {
+                            self.registers[index].class == class
+                                && self.registers[index].unsigned_vector
+                        })
+                })
+            {
                 premises.vector_class = Some(class);
             }
         }
