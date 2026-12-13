@@ -323,7 +323,7 @@ impl Carry<'_> {
             ));
         };
         match verdicts.get(obligation) {
-            Some(Ok(Discharged::ProofEvidence(evidence))) => Ok(evidence),
+            Some(Ok(Discharged::ProofEvidence(evidence))) => Ok(evidence.as_ref()),
             // Nothing was proved for the generic body, so leave this unproved without searching.
             _ => Err(self.refuse(
                 RefusalReason::Unproved(UnprovedCause::NoDerivation),

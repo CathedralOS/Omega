@@ -61,6 +61,13 @@ impl record_storage::Record for DiagnosticNameText {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedNameText<'a> {
+    Missing,
+    Static(&'static str),
+    Shared(&'a Arc<str>),
+}
+
 impl DiagnosticName {
     pub fn new(text: impl Into<String>, source_span: SourceSpan) -> Self {
         let text = text.into();
@@ -102,6 +109,14 @@ impl DiagnosticName {
             DiagnosticNameText::Missing => "",
             DiagnosticNameText::Static(text) => text,
             DiagnosticNameText::Generated(text) => text.as_ref(),
+        }
+    }
+
+    pub fn shared_text(&self) -> SharedNameText<'_> {
+        match &self.text {
+            DiagnosticNameText::Missing => SharedNameText::Missing,
+            DiagnosticNameText::Static(text) => SharedNameText::Static(text),
+            DiagnosticNameText::Generated(text) => SharedNameText::Shared(text),
         }
     }
 

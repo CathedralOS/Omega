@@ -699,7 +699,7 @@ pub(crate) fn settle_comparisons(
                     TerminalNaturalRankComparison::Preserving;
             }
             for (obligation, _, evidence) in weak_updates {
-                decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(evidence)));
+                decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(Box::new(evidence))));
             }
             continue;
         }

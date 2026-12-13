@@ -269,7 +269,10 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
             let syntax_trees::item::Item::Data(data) = forest.trees.root_item(*root) else {
                 panic!("expected data in {}", record.path.display());
             };
-            assert_eq!(data.name.as_str(&forest.trees), format!("File{index}"));
+            assert_eq!(
+                data.name.as_str(forest.trees.as_ref()),
+                format!("File{index}")
+            );
         }
         // When the fresh files form one run, their pages are exactly the
         // pages a fresh parse of that run would append.

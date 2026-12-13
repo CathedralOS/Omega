@@ -11,31 +11,17 @@ use semantic_vocabulary::{
 };
 use std::cmp::Reverse;
 use std::collections::VecDeque;
-use terminal_check_tables::compilation::TerminalCompilation;
 use terminal_check_tables::edges::{Actual, Callee};
 use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{MachineTables, ProgramPoint};
 use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Terminator};
 
-pub(super) fn apply(
-    mut program: TerminalCompilation,
+pub(super) fn apply_closure(
+    mut closure: Elaboration,
     selections: &PsiOptimizationSelections,
-) -> Result<TerminalCompilation, Vec<Diagnostic>> {
-    let TerminalCompilation::Prepared(prepared) = &mut program else {
-        return Err(vec![
-            Diagnostic::error(
-                "internal compiler error: accepted Psi is missing its compilation unit",
-            )
-            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-        ]);
-    };
-    let closure = prepared.closure.as_mut().map_err(|_| {
-        vec![
-            Diagnostic::error("compiler defect: accepted Psi has no executable closure")
-                .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-        ]
-    })?;
+) -> Result<Elaboration, Vec<Diagnostic>> {
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
     for &pass in selections.as_slice() {
         for machine in &mut closure.module.machines {
@@ -86,7 +72,7 @@ pub(super) fn apply(
             }
         }
     }
-    Ok(program)
+    Ok(closure)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

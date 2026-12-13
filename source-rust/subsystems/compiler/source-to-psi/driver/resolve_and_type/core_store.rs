@@ -1585,7 +1585,7 @@ mod tests {
             )
             .unwrap();
         let frontier = resolution::resolve(resolution::ResolutionRequest {
-            syntax: req.syntax.trees,
+            syntax: Arc::unwrap_or_clone(req.syntax.trees),
             sources: Some(Arc::clone(&sources)),
             top_level_bindings: Vec::new(),
             retained_base: None,

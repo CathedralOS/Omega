@@ -109,7 +109,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
             .is_some_and(|name| name == "memory/extent.omg")
         {
             // Equality alone would miss both paths dropping mathematical roots.
-            for forest in [&fresh.trees, &adopted.trees] {
+            for forest in [fresh.trees.as_ref(), adopted.trees.as_ref()] {
                 let handle = forest
                     .root_mathematical_definition_handles()
                     .iter()

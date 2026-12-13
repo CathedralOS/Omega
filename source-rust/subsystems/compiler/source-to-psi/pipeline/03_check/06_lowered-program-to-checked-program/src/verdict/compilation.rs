@@ -6,7 +6,8 @@ use terminal_check_tables::{Checked, Refusal, RefusalReason};
 use super::diagnostics::reject_formations;
 use super::examination::{JudgmentSubject, conclude, examine_with_retention};
 use super::witnesses::{
-    GenericForm, WitnessExamination, carried, examine_generic_forms, examine_witnesses, witnesses,
+    CheckedForm, CheckedPart, GenericForm, WitnessExamination, carried, carried_from_parts,
+    examine_generic_forms, examine_witnesses, witnesses, witnesses_from_parts,
 };
 use super::{AppliedContracts, RouteVerdict, judge, judge_owing_with_activity};
 
@@ -37,6 +38,23 @@ impl CompilationJudgment {
     }
 }
 
+/// Invariant compilation-wide metadata from Pass 1 reused by Pass 2 when
+/// re-checking only the optimized root closure.
+pub(crate) struct PassOneReuse {
+    pub(crate) root_purpose: terminal_check_tables::RootPurpose,
+    pub(crate) synchronization_providers: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        semantic_vocabulary::MachineId,
+    )>,
+    pub(crate) specializations:
+        arena::IdTable<semantic_vocabulary::MachineId, Option<symbols::SymbolHandle>>,
+    pub(crate) selection_witnesses: Vec<(usize, usize)>,
+    pub(crate) form_templates: Vec<symbols::SymbolHandle>,
+    pub(crate) laws: Vec<crate::laws::LawJudgment>,
+    pub(crate) signature: Option<Box<crate::laws::SignatureJudgment>>,
+    pub(crate) post_forms_exhausted_steps: usize,
+}
+
 /// Judges the complete prepared Terminal compilation without consulting typed
 /// source or invoking a preceding stage. Forms are discharged before reuse by
 /// their concrete instances; every demanded conformance still gets a verdict.
@@ -50,7 +68,9 @@ pub fn judge_compilation(
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
         true,
+        false,
     )
+    .0
     .verdicts
 }
 
@@ -61,22 +81,193 @@ pub fn judge_compilation_with_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    judge_compilation_judgment_with_policy(input, policy).verdicts
+    judge_compilation_with_activity_and_policy(
+        input,
+        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
+        policy,
+        true,
+        false,
+    )
+    .0
+    .verdicts
 }
 
 /// Judges the complete prepared Terminal compilation and retains the witness
 /// range within `verdicts` so publication can distinguish witness-only failures
-/// from root, form, arrival, or law failures.
-pub(crate) fn judge_compilation_judgment_with_policy(
+/// from root, form, arrival, or law failures. When `retain_reuse` is true, also
+/// returns the Pass 1 metadata needed to re-check an optimized root closure
+/// without cloning or re-checking forms, witnesses, arrivals, or laws.
+pub(crate) fn judge_compilation_judgment_with_policy_and_reuse(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
-) -> CompilationJudgment {
+    retain_reuse: bool,
+) -> (CompilationJudgment, Option<PassOneReuse>) {
     judge_compilation_with_activity_and_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
         false,
+        retain_reuse,
     )
+}
+
+/// Re-judges only the optimized root closure in Pass 2 against the already-checked
+/// generic forms, conformance witnesses, and laws retained from Pass 1.
+pub(crate) fn rejudge_optimized_closure(
+    optimized: Elaboration,
+    additional: &mut [Box<super::AcceptedClosure>],
+    reuse: &PassOneReuse,
+    policy: crate::ProofWorkPolicy,
+) -> CompilationJudgment {
+    let form_count = reuse.form_templates.len();
+    if additional.len() < form_count {
+        return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+            crate::refusal(
+                RefusalReason::ForeignIdentity,
+                semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                terminal_check_tables::Construct::Machine,
+                "accepted compilation lost its generic forms before optimization recheck",
+            ),
+        ))]);
+    }
+    let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
+    activity.set_index_expansion_terms(policy.index_expansion_terms);
+    activity.set_exhausted_steps(reuse.post_forms_exhausted_steps);
+    let mut further = Vec::new();
+
+    // Pass 1 checked the root closure while forms and witnesses still had their
+    // opaque storage shapes hidden (before `conclude` restored them). Hide them
+    // again while Pass 2 examines the optimized root so `Carry` sees identical
+    // module shapes, then restore them right after `conclude` and before
+    // `check_root_callees`.
+    let mut hidden_opaque_storage = Vec::new();
+    for (index, part) in additional.iter_mut().enumerate() {
+        if !part
+            .elaboration
+            .module
+            .types
+            .opaque_representations
+            .is_empty()
+        {
+            match part.elaboration.module.take_opaque_storage_shapes() {
+                Ok(opaque_storage) => hidden_opaque_storage.push((index, opaque_storage)),
+                Err(reason) => {
+                    for (restore_index, storage) in hidden_opaque_storage {
+                        let _ = storage.restore(&mut additional[restore_index].elaboration.module);
+                    }
+                    return CompilationJudgment::non_witness(vec![Err(
+                        CompilationRefusal::Elaboration(crate::refusal(
+                            RefusalReason::ForeignIdentity,
+                            semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                            terminal_check_tables::Construct::Machine,
+                            reason,
+                        )),
+                    )]);
+                }
+            }
+        }
+    }
+
+    let examined = {
+        let (form_closures, witness_closures) = additional.split_at(form_count);
+        let checked_forms: Vec<CheckedForm<'_>> = reuse
+            .form_templates
+            .iter()
+            .zip(form_closures)
+            .map(|(&template, form)| CheckedForm {
+                template,
+                part: CheckedPart {
+                    elaboration: &form.elaboration,
+                    discharged: &form.discharge,
+                },
+            })
+            .collect();
+        let checked_witnesses: Vec<Option<CheckedPart<'_>>> = witness_closures
+            .iter()
+            .map(|witness| {
+                Some(CheckedPart {
+                    elaboration: &witness.elaboration,
+                    discharged: &witness.discharge,
+                })
+            })
+            .collect();
+        let witness_list = witnesses_from_parts(
+            &optimized,
+            &checked_forms,
+            &reuse.specializations,
+            &reuse.selection_witnesses,
+            &checked_witnesses,
+        );
+        let carried_list = carried_from_parts(
+            &optimized,
+            &checked_forms,
+            &witness_list,
+            &reuse.specializations,
+        );
+        let retention = crate::discharge::DischargeRetention::ReleaseProofEvidence {
+            seal_operations: optimized.generic_binders.is_empty(),
+            retain_branch_warnings: false,
+        };
+        examine_with_retention(
+            Ok(optimized),
+            &carried_list,
+            &reuse.laws,
+            None,
+            retention,
+            &mut activity,
+            &mut further,
+        )
+    };
+    let closure_verdict = match examined {
+        Ok(examined) => conclude(
+            examined,
+            AppliedContracts::Undecided,
+            JudgmentSubject::SelectedClosure(reuse.root_purpose, &reuse.synchronization_providers),
+            &mut further,
+        ),
+        Err(decided) => decided,
+    };
+
+    for (index, opaque_storage) in hidden_opaque_storage {
+        if let Err(reason) = opaque_storage.restore(&mut additional[index].elaboration.module) {
+            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                crate::refusal(
+                    RefusalReason::ForeignIdentity,
+                    semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                    terminal_check_tables::Construct::Machine,
+                    reason,
+                ),
+            ))]);
+        }
+    }
+
+    if let Ok(RouteVerdict::Accepted(ref root)) = closure_verdict {
+        if !root.elaboration().root_witness_callees.is_empty() {
+            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Program,
+                    "the root cannot import its own witness helpers",
+                ),
+            ))]);
+        }
+        for witness in additional.iter() {
+            if let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration()) {
+                return CompilationJudgment::non_witness(vec![Err(
+                    CompilationRefusal::Elaboration(refused),
+                )]);
+            }
+        }
+    }
+
+    let mut verdicts = Vec::with_capacity(1 + further.len());
+    verdicts.push(closure_verdict.map_err(CompilationRefusal::Elaboration));
+    verdicts.extend(
+        further
+            .into_iter()
+            .map(|refused| Ok(RouteVerdict::FallBack(refused))),
+    );
+    CompilationJudgment::non_witness(verdicts)
 }
 
 #[cfg(test)]
@@ -89,7 +280,9 @@ pub(crate) fn judge_compilation_with_activity(
         activity,
         crate::ProofWorkPolicy::default(),
         true,
+        false,
     )
+    .0
     .verdicts
 }
 
@@ -98,23 +291,28 @@ fn judge_compilation_with_activity_and_policy(
     activity: &mut crate::ProofSearchActivity,
     policy: crate::ProofWorkPolicy,
     retain_all: bool,
-) -> CompilationJudgment {
+    retain_reuse: bool,
+) -> (CompilationJudgment, Option<PassOneReuse>) {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
-            return CompilationJudgment::non_witness(vec![Ok(reject_formations(formations))]);
+            return (
+                CompilationJudgment::non_witness(vec![Ok(reject_formations(formations))]),
+                None,
+            );
         }
         TerminalCompilation::FormationDefect(defect) => {
-            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Binding(
-                defect,
-            ))]);
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Binding(defect))]),
+                None,
+            );
         }
         TerminalCompilation::Prepared(prepared) => prepared,
     };
     if let Some(verdict) = check_compilation_arrivals(prepared.arrivals, activity) {
-        return CompilationJudgment::non_witness(vec![verdict]);
+        return (CompilationJudgment::non_witness(vec![verdict]), None);
     }
 
     // Judge the compilation-wide laws before checking machines that cite them.
@@ -129,11 +327,14 @@ fn judge_compilation_with_activity_and_policy(
     let (forms, examined_witnesses) = examine_forms_and_witnesses(
         prepared.forms,
         prepared.witnesses,
+        &prepared.selection_witnesses,
         laws,
         &identities,
+        retain_all,
         activity,
         &mut further,
     );
+    let post_forms_exhausted_steps = activity.exhausted_steps();
 
     // The application can reuse the checked forms and witnesses above.
     let closure_verdict = match prepared.closure {
@@ -151,6 +352,7 @@ fn judge_compilation_with_activity_and_policy(
             } else {
                 crate::discharge::DischargeRetention::ReleaseProofEvidence {
                     seal_operations: closure.generic_binders.is_empty(),
+                    retain_branch_warnings: true,
                 }
             };
             match examine_with_retention(
@@ -178,6 +380,17 @@ fn judge_compilation_with_activity_and_policy(
             judge_owing_with_activity(Err(refused), AppliedContracts::Undecided, activity)
         }
     };
+    let form_templates = if retain_reuse {
+        forms
+            .iter()
+            .filter_map(|form| match form {
+                GenericForm::Examined { template, .. } => Some(*template),
+                GenericForm::Decided(_) => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let witness_start = 1 + forms.len();
     let witness_count = examined_witnesses.len();
     let mut verdicts = Vec::with_capacity(witness_start + witness_count);
@@ -188,21 +401,27 @@ fn judge_compilation_with_activity_and_policy(
     // Join the verdicts only after every adapter and the root have been judged.
     if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
         if !root.elaboration().root_witness_callees.is_empty() {
-            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                Refusal::at(
-                    RefusalReason::ForeignIdentity,
-                    terminal_check_tables::RefusalSite::Program,
-                    "the root cannot import its own witness helpers",
-                ),
-            ))]);
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                    Refusal::at(
+                        RefusalReason::ForeignIdentity,
+                        terminal_check_tables::RefusalSite::Program,
+                        "the root cannot import its own witness helpers",
+                    ),
+                ))]),
+                None,
+            );
         }
         for verdict in others {
             if let Ok(RouteVerdict::Accepted(witness)) = verdict
                 && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
             {
-                return CompilationJudgment::non_witness(vec![Err(
-                    CompilationRefusal::Elaboration(refused),
-                )]);
+                return (
+                    CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                        refused,
+                    ))]),
+                    None,
+                );
             }
         }
     }
@@ -220,17 +439,34 @@ fn judge_compilation_with_activity_and_policy(
             .into_iter()
             .map(|refused| Ok(RouteVerdict::FallBack(refused))),
     );
+    let mut reuse_laws = Vec::new();
     if let Some(signature) = signature {
+        if retain_reuse {
+            reuse_laws = signature.theorems;
+        }
         verdicts.push(Ok(match signature.verdict {
             Ok(judged) => RouteVerdict::Laws(Box::new(judged)),
             Err(unproved) => RouteVerdict::UnprovedLaws(unproved),
         }));
     }
-    CompilationJudgment {
-        verdicts,
-        witness_start,
-        witness_count,
-    }
+    let reuse = retain_reuse.then_some(PassOneReuse {
+        root_purpose: prepared.root_purpose,
+        synchronization_providers: prepared.synchronization_providers,
+        specializations: prepared.specializations,
+        selection_witnesses: prepared.selection_witnesses,
+        form_templates,
+        laws: reuse_laws,
+        signature: None,
+        post_forms_exhausted_steps,
+    });
+    (
+        CompilationJudgment {
+            verdicts,
+            witness_start,
+            witness_count,
+        },
+        reuse,
+    )
 }
 
 fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
@@ -327,16 +563,26 @@ fn check_compilation_arrivals(
 /// inside provider witnesses can carry already-checked generic proofs (such as
 /// `RecordIndexCompatibility`) instead of re-searching without the generic
 /// check form's Identity table.
+#[allow(clippy::too_many_arguments)]
 fn examine_forms_and_witnesses(
     forms: Vec<terminal_check_tables::compilation::GenericForms>,
     witnesses: Vec<Checked<Elaboration>>,
+    selection_witnesses: &[(usize, usize)],
     laws: &[crate::laws::LawJudgment],
     identities: &[terminal_check_tables::mathematics::IdentityTable],
+    retain_all: bool,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> (Vec<GenericForm>, Vec<WitnessExamination>) {
     let forms = examine_generic_forms(forms, laws, identities, activity, further);
-    let examined = examine_witnesses(witnesses, &forms, laws, activity);
+    let examined = examine_witnesses(
+        witnesses,
+        &forms,
+        selection_witnesses,
+        laws,
+        retain_all,
+        activity,
+    );
     let mut examined_witnesses = Vec::with_capacity(examined.len());
     for (examined, local_further) in examined {
         further.extend(local_further);

@@ -5,7 +5,7 @@ use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 
 use super::diagnostics::Roster;
-use super::examination::{Examined, examine};
+use super::examination::{Examined, examine, examine_with_retention};
 use super::{AppliedContracts, RouteVerdict, judge_owing_with_activity};
 use crate::refusal;
 
@@ -18,16 +18,57 @@ pub(super) type ExaminedWitness = (WitnessExamination, Vec<Refusal>);
 pub(super) fn examine_witnesses(
     witnesses: Vec<Checked<Elaboration>>,
     forms: &[GenericForm],
+    selection_witnesses: &[(usize, usize)],
     laws: &[crate::laws::LawJudgment],
+    retain_all: bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
-    schedule_witnesses(witnesses, activity, |witness, local| {
+    let selection_witness_mask =
+        if !retain_all && !forms.is_empty() && !selection_witnesses.is_empty() {
+            let mut mask = vec![false; witnesses.len()];
+            for &(_, witness_index) in selection_witnesses {
+                if let Some(slot) = mask.get_mut(witness_index) {
+                    *slot = true;
+                }
+            }
+            mask
+        } else {
+            Vec::new()
+        };
+    let entry_machine = MachineId::new(1).expect("1 is nonzero");
+    schedule_witnesses(witnesses, activity, |index, witness, local| {
         let mut further = Vec::new();
         let witness_carried = witness
             .as_ref()
             .map(|elaboration| carried_for_witness(elaboration, forms))
             .unwrap_or_default();
-        let examined = examine(witness, &witness_carried, laws, None, local, &mut further);
+        let retain_proofs = retain_all
+            || (!forms.is_empty()
+                && selection_witness_mask.get(index).copied().unwrap_or(false)
+                && witness.as_ref().is_ok_and(|elaboration| {
+                    elaboration
+                        .tables
+                        .machines
+                        .get(entry_machine)
+                        .is_some_and(|tables| tables.invocations.len() == 1)
+                }));
+        let retention = if retain_proofs {
+            crate::discharge::DischargeRetention::RetainAll
+        } else {
+            crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                seal_operations: false,
+                retain_branch_warnings: true,
+            }
+        };
+        let examined = examine_with_retention(
+            witness,
+            &witness_carried,
+            laws,
+            None,
+            retention,
+            local,
+            &mut further,
+        );
         (examined, further)
     })
 }
@@ -35,18 +76,19 @@ pub(super) fn examine_witnesses(
 fn schedule_witnesses<T: Send>(
     witnesses: Vec<Checked<Elaboration>>,
     activity: &mut crate::ProofSearchActivity,
-    examine: impl Fn(Checked<Elaboration>, &mut crate::ProofSearchActivity) -> T + Sync,
+    examine: impl Fn(usize, Checked<Elaboration>, &mut crate::ProofSearchActivity) -> T + Sync,
 ) -> Vec<T> {
-    let examine_one = |witness, parent: &crate::ProofSearchActivity| {
+    let examine_one = |index, witness, parent: &crate::ProofSearchActivity| {
         let mut local = parent.independent_scope();
-        let result = examine(witness, &mut local);
+        let result = examine(index, witness, &mut local);
         (result, local)
     };
     if worker_budget::current_workers() == 1 || witnesses.len() < 2 {
         return witnesses
             .into_iter()
-            .map(|witness| {
-                let (result, local) = examine_one(witness, activity);
+            .enumerate()
+            .map(|(index, witness)| {
+                let (result, local) = examine_one(index, witness, activity);
                 activity.merge(local);
                 result
             })
@@ -83,20 +125,20 @@ fn schedule_witnesses<T: Send>(
     let mut results: Vec<_> = if small.len() < 2 {
         small
             .into_iter()
-            .map(|(index, _, witness)| (index, examine_one(witness, activity)))
+            .map(|(index, _, witness)| (index, examine_one(index, witness, activity)))
             .collect()
     } else {
         small
             .into_par_iter()
             .with_max_len(1)
-            .map(|(index, _, witness)| (index, examine_one(witness, activity)))
+            .map(|(index, _, witness)| (index, examine_one(index, witness, activity)))
             .collect()
     };
     if large.len() > 1 && !large.is_sorted_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks)) {
         large.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
     }
     for (index, _, witness) in large {
-        results.push((index, examine_one(witness, activity)));
+        results.push((index, examine_one(index, witness, activity)));
     }
     if results.len() > 1 && !results.is_sorted_by_key(|(index, _)| *index) {
         results.sort_unstable_by_key(|(index, _)| *index);
@@ -227,12 +269,26 @@ pub(super) enum GenericForm {
     Decided(Checked<RouteVerdict>),
 }
 
+/// Borrowed checked elaboration and proof verdicts reused across Pass 1 and Pass 2.
+#[derive(Clone, Copy)]
+pub(super) struct CheckedPart<'a> {
+    pub(super) elaboration: &'a Elaboration,
+    pub(super) discharged: &'a crate::Discharge,
+}
+
+/// Borrowed checked generic form paired with its template symbol.
+#[derive(Clone, Copy)]
+pub(super) struct CheckedForm<'a> {
+    pub(super) template: symbols::SymbolHandle,
+    pub(super) part: CheckedPart<'a>,
+}
+
 /// A closure selection at `selection` paired with its checked conformance
 /// proof showing the implementation refines the requirement
 /// (`crate::lowering::elaborate_witness`).
 pub(super) struct Witnessed<'a> {
     selection: usize,
-    examined: &'a Examined,
+    part: CheckedPart<'a>,
 }
 
 /// Collects checked conformance proofs for selections made by specializations
@@ -248,19 +304,53 @@ pub(super) fn witnesses<'a>(
     if forms.is_empty() || selections.is_empty() {
         return Vec::new();
     }
+    let checked_forms: Vec<CheckedForm<'_>> = forms
+        .iter()
+        .filter_map(|form| match form {
+            GenericForm::Examined { template, examined } => Some(CheckedForm {
+                template: *template,
+                part: CheckedPart {
+                    elaboration: &examined.elaboration,
+                    discharged: &examined.discharged,
+                },
+            }),
+            GenericForm::Decided(_) => None,
+        })
+        .collect();
+    let checked_witnesses: Vec<Option<CheckedPart<'a>>> = examined
+        .iter()
+        .map(|entry| match entry {
+            Ok(examined) => Some(CheckedPart {
+                elaboration: &examined.elaboration,
+                discharged: &examined.discharged,
+            }),
+            Err(_) => None,
+        })
+        .collect();
+    witnesses_from_parts(
+        closure,
+        &checked_forms,
+        specializations,
+        selections,
+        &checked_witnesses,
+    )
+}
+
+pub(super) fn witnesses_from_parts<'a>(
+    closure: &Elaboration,
+    forms: &[CheckedForm<'_>],
+    specializations: &arena::IdTable<MachineId, Option<symbols::SymbolHandle>>,
+    selections: &[(usize, usize)],
+    examined: &[Option<CheckedPart<'a>>],
+) -> Vec<Witnessed<'a>> {
+    if forms.is_empty() || selections.is_empty() {
+        return Vec::new();
+    }
     let sorted_templates: Option<Vec<(u32, u32)>> = if forms.len() > 8 {
         let mut templates: Vec<_> = forms
             .iter()
-            .filter_map(|form| match form {
-                GenericForm::Examined { template, .. } => {
-                    Some((template.arena_index(), template.generation()))
-                }
-                GenericForm::Decided(_) => None,
-            })
+            .map(|form| (form.template.arena_index(), form.template.generation()))
             .collect();
-        if templates.is_empty() {
-            return Vec::new();
-        }
         if templates.len() > 1 && !templates.windows(2).all(|w| w[0] < w[1]) {
             templates.sort_unstable();
             templates.dedup();
@@ -282,26 +372,21 @@ pub(super) fn witnesses<'a>(
                 Some(templates) => templates
                     .binary_search(&(template.arena_index(), template.generation()))
                     .is_ok(),
-                None => has_form(forms, template),
+                None => has_checked_form(forms, template),
             })
         {
             continue;
         }
-        let Some(Ok(examined)) = examined.get(witness) else {
+        let Some(Some(part)) = examined.get(witness).copied() else {
             continue;
         };
-        witnessed.push(Witnessed {
-            selection,
-            examined,
-        });
+        witnessed.push(Witnessed { selection, part });
     }
     witnessed
 }
 
-fn has_form(forms: &[GenericForm], template: symbols::SymbolHandle) -> bool {
-    forms.iter().any(|form| {
-        matches!(form, GenericForm::Examined { template: declared, .. } if *declared == template)
-    })
+fn has_checked_form(forms: &[CheckedForm<'_>], template: symbols::SymbolHandle) -> bool {
+    forms.iter().any(|form| form.template == template)
 }
 
 /// Maps each specialized machine in `closure` to the proved generic forms it
@@ -316,14 +401,37 @@ pub(super) fn carried<'a>(
     if forms.is_empty() {
         return Vec::new();
     }
+    let checked_forms: Vec<CheckedForm<'a>> = forms
+        .iter()
+        .filter_map(|form| match form {
+            GenericForm::Examined { template, examined } => Some(CheckedForm {
+                template: *template,
+                part: CheckedPart {
+                    elaboration: &examined.elaboration,
+                    discharged: &examined.discharged,
+                },
+            }),
+            GenericForm::Decided(_) => None,
+        })
+        .collect();
+    carried_from_parts(closure, &checked_forms, witnesses, specializations)
+}
+
+pub(super) fn carried_from_parts<'a>(
+    closure: &Elaboration,
+    forms: &[CheckedForm<'a>],
+    witnesses: &'a [Witnessed<'a>],
+    specializations: &arena::IdTable<MachineId, Option<symbols::SymbolHandle>>,
+) -> Vec<crate::Carried<'a>> {
+    if forms.is_empty() {
+        return Vec::new();
+    }
     // Build the record-binding lookup once per check form; only instance IDs are copied.
     let forms: Vec<_> = forms
         .iter()
-        .filter_map(|form| {
-            let GenericForm::Examined { template, examined } = form else {
-                return None;
-            };
-            let mut bindings: Vec<_> = examined
+        .map(|form| {
+            let mut bindings: Vec<_> = form
+                .part
                 .elaboration
                 .static_schemas
                 .iter()
@@ -354,7 +462,7 @@ pub(super) fn carried<'a>(
                 record_instances.sort_unstable();
                 record_instances.dedup();
             }
-            Some((template, examined, bindings, record_instances))
+            (form.template, form.part, bindings, record_instances)
         })
         .collect();
     if forms.is_empty() {
@@ -400,17 +508,17 @@ pub(super) fn carried<'a>(
             let end = start
                 + forms[start..]
                     .iter()
-                    .take_while(|(declared, _, _, _)| *declared == template)
+                    .take_while(|(declared, _, _, _)| *declared == *template)
                     .count();
             &forms[start..end]
         } else {
             &forms[..]
         };
-        for (declared, examined, bindings, record_instances) in matching_forms {
-            if !indexed_forms && *declared != template {
+        for (declared, part, bindings, record_instances) in matching_forms {
+            if !indexed_forms && *declared != *template {
                 continue;
             }
-            let generic = &examined.elaboration;
+            let generic = part.elaboration;
             let mut selections = Vec::new();
             for &(_, selected, witnessed) in witnesses_by_caller[witness_start..]
                 .iter()
@@ -467,14 +575,14 @@ pub(super) fn carried<'a>(
                 if let Some(requirement) = requirement {
                     selections.push(crate::Selection {
                         requirement,
-                        witness: &witnessed.examined.elaboration,
-                        refinement: &witnessed.examined.discharged,
+                        witness: witnessed.part.elaboration,
+                        refinement: witnessed.part.discharged,
                     });
                 }
             }
             candidates.push(crate::CarriedForm {
                 generic,
-                found: &examined.discharged,
+                found: part.discharged,
                 selections,
             });
         }
@@ -549,11 +657,13 @@ pub(super) fn examine_generic_forms(
         examined
     };
     if count < 2 || worker_budget::current_workers() == 1 {
-        return forms
-            .into_iter()
-            .enumerate()
-            .flat_map(|(declaration, form)| examine_one(declaration, form, activity, further))
-            .collect();
+        let mut examined = Vec::new();
+        for (declaration, form) in forms.into_iter().enumerate() {
+            let mut local = activity.independent_scope();
+            examined.extend(examine_one(declaration, form, &mut local, further));
+            activity.merge(local);
+        }
+        return examined;
     }
     // Start the largest generic forms first across one work-stealing pass so
     // heavy templates overlap instead of stalling behind batch barriers, then
@@ -573,30 +683,18 @@ pub(super) fn examine_generic_forms(
         .into_par_iter()
         .with_max_len(1)
         .map(|(declaration, form)| {
-            let retry = (declaration != 0).then(|| form.clone());
-            let mut search = activity.continuation();
+            let mut local = activity.independent_scope();
             let mut refusals = Vec::new();
-            let result = examine_one(declaration, form, &mut search, &mut refusals);
-            (declaration, retry, result, search, refusals)
+            let result = examine_one(declaration, form, &mut local, &mut refusals);
+            (declaration, result, local, refusals)
         })
         .collect();
     results.sort_unstable_by_key(|(declaration, ..)| *declaration);
     let mut examined = Vec::new();
-    let mut stale = false;
-    for (declaration, retry, result, mut search, refusals) in results {
-        activity.record_continuation_work(&mut search);
-        if stale {
-            examined.extend(examine_one(
-                declaration,
-                retry.expect("later declaration in generic forms"),
-                activity,
-                further,
-            ));
-        } else {
-            stale = activity.finish_continuation(search);
-            further.extend(refusals);
-            examined.extend(result);
-        }
+    for (_, result, local, refusals) in results {
+        activity.merge(local);
+        further.extend(refusals);
+        examined.extend(result);
     }
     examined
 }
@@ -629,7 +727,7 @@ mod scheduling_tests {
                     let results = schedule_witnesses(
                         vec![witness.clone(), witness],
                         &mut activity,
-                        |_, local| {
+                        |_, _, local| {
                             let start = (local.started(), local.index_expansion_terms());
                             start_search(local);
                             start

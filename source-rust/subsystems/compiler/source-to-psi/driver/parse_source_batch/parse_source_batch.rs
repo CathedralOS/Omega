@@ -78,7 +78,11 @@ impl SourceInput {
         syntax: &mut SourceSyntax,
         timings: &mut CompileTimings,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
-        let parsed = self.append_pages(&mut syntax.trees, Layout::Shared, timings)?;
+        let parsed = self.append_pages(
+            std::sync::Arc::make_mut(&mut syntax.trees),
+            Layout::Shared,
+            timings,
+        )?;
         Ok(syntax.retain_batch(parsed))
     }
 
@@ -178,7 +182,8 @@ impl SourceInput {
         } else {
             Layout::Shared
         };
-        let parsed = self.append_pages(&mut syntax.trees, layout, timings)?;
+        let parsed =
+            self.append_pages(std::sync::Arc::make_mut(&mut syntax.trees), layout, timings)?;
         Ok(syntax.retain_batch(parsed))
     }
 
@@ -201,7 +206,11 @@ impl SourceInput {
                     .is_some_and(|arc| arc.source() == &file.source)
         });
         if !has_deferrable {
-            let parsed = self.append_reusing_arcs_eager(&mut syntax.trees, timings, units)?;
+            let parsed = self.append_reusing_arcs_eager(
+                std::sync::Arc::make_mut(&mut syntax.trees),
+                timings,
+                units,
+            )?;
             return Ok(syntax.retain_batch(parsed));
         }
 
@@ -227,7 +236,7 @@ impl SourceInput {
         }
         if !eager_files.is_empty() {
             let parsed = SourceInput(eager_files.into_iter().collect()).append_reusing_arcs_eager(
-                &mut syntax.trees,
+                std::sync::Arc::make_mut(&mut syntax.trees),
                 timings,
                 eager_units,
             )?;

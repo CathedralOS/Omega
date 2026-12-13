@@ -79,10 +79,12 @@ impl Carried<'_> {
                 {
                     return None;
                 }
-                Some(Discharged::SpecializedIndex {
-                    generic: Box::new(proof.clone()),
-                    goal: goal.clone(),
-                })
+                Some(Discharged::SpecializedIndex(Box::new(
+                    crate::SpecializedIndex {
+                        generic: proof.as_ref().clone(),
+                        goal: goal.clone(),
+                    },
+                )))
             })
         })
     }

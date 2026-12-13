@@ -195,6 +195,15 @@ pub mod name {
             Self { text }
         }
 
+        pub fn from_shared(text: Arc<str>) -> Self {
+            let text = if text.is_empty() {
+                IdentifierText::Missing
+            } else {
+                IdentifierText::Generated(text)
+            };
+            Self { text }
+        }
+
         #[inline]
         pub fn as_str(&self) -> &str {
             match &self.text {
@@ -247,7 +256,9 @@ pub mod name {
     impl PartialEq for Identifier {
         #[inline]
         fn eq(&self, other: &Self) -> bool {
-            self.as_str() == other.as_str()
+            let lhs = self.as_str();
+            let rhs = other.as_str();
+            (lhs.len() == rhs.len() && std::ptr::eq(lhs.as_ptr(), rhs.as_ptr())) || lhs == rhs
         }
     }
 

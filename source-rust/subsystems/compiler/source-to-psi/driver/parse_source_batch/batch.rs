@@ -322,7 +322,8 @@ fn parse_page(
                     Err(error) => {
                         let position =
                             SourcePosition::of(&source.source, error.source_span.span.start);
-                        page.parse_error = Some(error.with_location(path, position).into_diagnostic());
+                        page.parse_error =
+                            Some(error.with_location(path, position).into_diagnostic());
                     }
                 }
             }

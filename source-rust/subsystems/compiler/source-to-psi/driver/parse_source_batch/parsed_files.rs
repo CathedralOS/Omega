@@ -40,7 +40,7 @@ pub(crate) struct DeferredParsedUnit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourceSyntax {
-    pub(crate) trees: SyntaxTrees,
+    pub(crate) trees: Arc<SyntaxTrees>,
     files: Vec<ParsedFile>,
     pub(crate) deferred: Vec<DeferredParsedUnit>,
 }
@@ -52,14 +52,14 @@ impl record_storage::Record for SourceSyntax {
     ) -> Result<(), record_storage::RecordError> {
         output.extend(SOURCE_SYNTAX_FORMAT)?;
         if self.deferred.is_empty() {
-            self.trees.write(output)?;
+            (*self.trees).write(output)?;
             self.files.write(output)
         } else {
             let mut materialized = self.clone();
             materialized
                 .materialize_all_deferred(&mut artifacts::compile_timings::CompileTimings::default())
                 .map_err(|_| output.error("deferred syntax materialization failed"))?;
-            materialized.trees.write(output)?;
+            (*materialized.trees).write(output)?;
             materialized.files.write(output)
         }
     }
@@ -71,7 +71,7 @@ impl record_storage::Record for SourceSyntax {
         if format != SOURCE_SYNTAX_FORMAT {
             return Err(input.error("unsupported SourceSyntax record format"));
         }
-        let trees = SyntaxTrees::read(input)?;
+        let trees = Arc::new(SyntaxTrees::read(input)?);
         let files = Vec::<ParsedFile>::read(input)?;
         Ok(Self {
             trees,
@@ -96,7 +96,7 @@ impl SourceSyntax {
     #[cfg(feature = "test-support")]
     pub fn record_bytes(&self) -> Result<Vec<u8>, record_storage::RecordError> {
         if self.deferred.is_empty() {
-            record_storage::encode(&self.trees, record_storage::RecordLimits::default())
+            record_storage::encode(self.trees.as_ref(), record_storage::RecordLimits::default())
         } else {
             let trees = self.clone().into_trees();
             record_storage::encode(&trees, record_storage::RecordLimits::default())
@@ -120,11 +120,11 @@ impl SourceSyntax {
                 &mut artifacts::compile_timings::CompileTimings::default(),
             );
         }
-        self.trees
+        Arc::unwrap_or_clone(self.trees)
     }
     pub fn new(source: SourceId) -> Self {
         Self {
-            trees: SyntaxTrees::new(source),
+            trees: Arc::new(SyntaxTrees::new(source)),
             files: Vec::new(),
             deferred: Vec::new(),
         }
@@ -133,10 +133,14 @@ impl SourceSyntax {
         self.trees.source_id
     }
     pub fn set_primary_source(&mut self, source: SourceId) {
-        self.trees.source_id = source;
+        if self.trees.source_id != source {
+            Arc::make_mut(&mut self.trees).source_id = source;
+        }
     }
     pub fn share_pages(&mut self) {
-        self.trees.share_pages();
+        if let Some(trees) = Arc::get_mut(&mut self.trees) {
+            trees.share_pages();
+        }
     }
     pub(super) fn retain_deferred(
         &mut self,
@@ -223,7 +227,7 @@ impl SourceSyntax {
             units.push(Some(entry.unit));
         }
         let mut parsed = super::SourceInput(loaded.into_iter().collect())
-            .append_reusing_arcs_eager(&mut self.trees, timings, units)?;
+            .append_reusing_arcs_eager(Arc::make_mut(&mut self.trees), timings, units)?;
         let relocated: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed
             .sources
             .span_mut_or_empty(parsed.batch)
@@ -425,16 +429,53 @@ impl SourceSyntax {
         if item_ranks.len() > 1 && !item_ranks.is_sorted() {
             item_ranks.sort_unstable();
         }
-        let roots = &mut self.trees.roots;
-        if roots.items.len() > 1 {
-            roots.items.sort_by_cached_key(|handle| {
-                item_ranks
-                    .binary_search_by_key(&(handle.generation(), handle.arena_index()), |row| row.0)
-                    .map_or(usize::MAX, |found| item_ranks[found].1)
-            });
+        let item_rank = |handle: &syntax_trees::item::ItemHandle| {
+            item_ranks
+                .binary_search_by_key(&(handle.generation(), handle.arena_index()), |row| row.0)
+                .map_or(usize::MAX, |found| item_ranks[found].1)
+        };
+        let items_need_sort =
+            self.trees.roots.items.len() > 1 && !self.trees.roots.items.is_sorted_by_key(item_rank);
+        let math_need_sort = self.trees.roots.mathematical_definitions.len() > 1
+            && !self
+                .trees
+                .roots
+                .mathematical_definitions
+                .is_sorted_by_key(|handle| {
+                    rank_of(
+                        self.trees
+                            .tables
+                            .items
+                            .mathematical_definition(*handle)
+                            .name
+                            .source_span()
+                            .source_id,
+                    )
+                });
+        let probes_need_sort = self.trees.roots.constant_extent_probes.len() > 1
+            && !self
+                .trees
+                .roots
+                .constant_extent_probes
+                .is_sorted_by_key(|(expression, _)| {
+                    rank_of(
+                        self.trees
+                            .tables
+                            .expressions
+                            .source_span(*expression)
+                            .source_id,
+                    )
+                });
+        if !items_need_sort && !math_need_sort && !probes_need_sort {
+            return Ok(());
         }
-        let tables = &self.trees.tables;
-        if roots.mathematical_definitions.len() > 1 {
+        let trees = Arc::make_mut(&mut self.trees);
+        let roots = &mut trees.roots;
+        if items_need_sort {
+            roots.items.sort_by_cached_key(item_rank);
+        }
+        let tables = &trees.tables;
+        if math_need_sort {
             roots.mathematical_definitions.sort_by_cached_key(|handle| {
                 rank_of(
                     tables
@@ -446,7 +487,7 @@ impl SourceSyntax {
                 )
             });
         }
-        if roots.constant_extent_probes.len() > 1 {
+        if probes_need_sort {
             roots
                 .constant_extent_probes
                 .sort_by_cached_key(|(expression, _)| {

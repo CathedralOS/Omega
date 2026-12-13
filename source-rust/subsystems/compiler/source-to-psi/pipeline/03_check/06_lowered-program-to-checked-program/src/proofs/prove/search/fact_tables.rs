@@ -629,6 +629,14 @@ impl ProofSearchActivity {
         self.index_expansion_terms = Some(limit);
     }
 
+    pub(crate) const fn exhausted_steps(&self) -> usize {
+        self.exhausted_steps
+    }
+
+    pub(crate) fn set_exhausted_steps(&mut self, exhausted_steps: usize) {
+        self.exhausted_steps = exhausted_steps;
+    }
+
     /// True whenever every independent search in a parallel batch sees the same
     /// per-goal step budget: either no goal has exhausted yet (full budget) or
     /// the scope allowance is already spent (reduced budget for all further
