@@ -95,24 +95,56 @@ machine test_restore_store_frontier_overlap_and_collapse()
     let table: |af|::FrontierTable = |af|::FrontierTable { count: 1u64, entries: [e0, z, z, z, z, z, z, z] };
 
     // Ancestor already present -> skip
-    let r_anc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f0_0, 2u64);
+    let r_anc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f0_0, 2u64);
     assert_true(r_anc.outcome == |fs|::STORE_RESTORE_SKIP && r_anc.resulting_count == 1u64);
 
     // Descendant already present -> mismatch
-    let r_desc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_empty, 2u64);
+    let r_desc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_empty, 2u64);
     assert_true(r_desc.outcome == |fs|::STORE_RESTORE_MISMATCH);
 
     // Sibling completes 2-field parent -> collapses back to 1 entry
-    let r_col: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f1, 2u64);
+    let r_col: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f1, 2u64);
     assert_true(r_col.outcome == |fs|::STORE_RESTORE_COLLAPSED && r_col.resulting_count == 1u64);
 
     // Sibling of 3-field parent -> inserted (2 entries)
-    let r_ins: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f1, 3u64);
+    let r_ins: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f1, 3u64);
     assert_true(r_ins.outcome == |fs|::STORE_RESTORE_INSERTED && r_ins.resulting_count == 2u64);
 
     // Referent in path -> skip
-    let r_ref: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, true, true, p_f1, 2u64);
+    let r_ref: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, true, true, p_f1, 2u64);
     assert_true(r_ref.outcome == |fs|::STORE_RESTORE_SKIP);
+}
+
+machine test_store_counts_only_active_direct_siblings_at_destination()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    let left: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
+    let right: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let nested: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 2u64, seg1: 0u64 };
+    let before: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: right, structural_type: 10u64 };
+    let sibling: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: left, structural_type: 10u64 };
+    let deep: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: nested, structural_type: 10u64 };
+    let after: |af|::FrontierEntry = |af|::FrontierEntry { place: 3u64, path: right, structural_type: 10u64 };
+    let table: |af|::FrontierTable = |af|::FrontierTable {
+        count: 4u64,
+        entries: [
+            before,
+            sibling,
+            deep,
+            after,
+            sibling,
+            sibling,
+            sibling,
+            sibling
+        ]
+    };
+    let restored: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, right, 2u64);
+    assert_true(restored.outcome == |fs|::STORE_RESTORE_COLLAPSED && restored.resulting_count == 4u64);
+    let exact: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, left, 2u64);
+    assert_true(exact.outcome == |fs|::STORE_RESTORE_SKIP && exact.resulting_count == 4u64);
+    let absent: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 4u64, false, true, left, 2u64);
+    assert_true(absent.outcome == |fs|::STORE_RESTORE_INSERTED && absent.resulting_count == 5u64);
 }
 
 machine test_complete_value_component_prefix()
