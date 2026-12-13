@@ -208,7 +208,7 @@ fn canonical_regions(
 }
 
 #[derive(Default)]
-struct SeenMachineSet {
+pub(crate) struct SeenMachineSet {
     inline_words: [u64; 4],
     overflow_slots: Option<Box<[Option<u64>]>>,
     overflow_count: usize,
@@ -216,7 +216,7 @@ struct SeenMachineSet {
 
 impl SeenMachineSet {
     #[inline]
-    fn insert(&mut self, machine: MachineId) -> bool {
+    pub(crate) fn insert(&mut self, machine: MachineId) -> bool {
         let machine_raw = machine.get();
         if machine_raw < 256 {
             let word_index = (machine_raw >> 6) as usize;
