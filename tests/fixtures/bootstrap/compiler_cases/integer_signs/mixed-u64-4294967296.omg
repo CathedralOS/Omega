@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    _ = accept(0);
+    _ = accept(4294967296);
+    accept(1)
+}
+
+machine accept(n: u64) -> u8 { 42 }

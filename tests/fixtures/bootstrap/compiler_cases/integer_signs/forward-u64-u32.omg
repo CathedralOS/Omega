@@ -1,0 +1,5 @@
+machine main() -> u8 { accept(read()) }
+
+machine accept(n: u64) -> u8 { 42 }
+
+machine read() -> u32 { 1 }
