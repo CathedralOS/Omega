@@ -149,6 +149,54 @@ machine test_shared_work_extends_local_without_enabling_disabled(
     |ct|::timings_init_disabled(@mutable bufs.c);
     |ct|::timings_extend(@mutable bufs.c, @bufs.a);
     require_true(|ct|::timings_phase_count(@bufs.c) == 0u64);
+
+    // Extending an empty enabled collector preserves stage_id and counts, and
+    // subsequent stage updates merge in place without duplicating the phase.
+    |ct|::timings_init_enabled(@mutable bufs.c);
+    |ct|::timings_extend(@mutable bufs.c, @bufs.a);
+    require_true(|ct|::timings_phase_count(@bufs.c) == 1u64);
+    require_true(bufs.c.phases[0].stage_id == |ms|::STAGE_LOAD_FILES);
+    require_true(bufs.c.phases[0].microseconds == 10u64);
+    |ct|::timings_add_completed(@mutable bufs.c, |ms|::STAGE_LOAD_FILES, 5u64);
+    require_true(|ct|::timings_phase_count(@bufs.c) == 1u64);
+    require_true(bufs.c.phases[0].microseconds == 15u64);
+    require_true(bufs.c.phases[0].measurements == 3u64);
+
+    // Extending a non-empty collector with mixed overlapping and disjoint stages
+    // preserves first-seen order and aggregates shared phases.
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_PARSE_FILES, 11u64);
+    |ct|::timings_extend(@mutable bufs.c, @bufs.a);
+    require_true(|ct|::timings_phase_count(@bufs.c) == 2u64);
+    require_true(bufs.c.phases[0].stage_id == |ms|::STAGE_LOAD_FILES);
+    require_true(bufs.c.phases[0].microseconds == 25u64);
+    require_true(bufs.c.phases[1].stage_id == |ms|::STAGE_PARSE_FILES);
+    require_true(bufs.c.phases[1].microseconds == 11u64);
+
+    // A phase initially added via raw label slice still merges with stage_id updates.
+    let empty: [u8; 1] = [0u8];
+    |ct|::timings_init_enabled(@mutable bufs.c);
+    |ct|::timings_add_phase_slice(
+        @mutable bufs.c,
+        @LABEL_PARSE[..],
+        0u64,
+        35u64,
+        4u64,
+        1u64,
+        false,
+        0u64,
+        @empty[..],
+        0u64,
+        0u64,
+        false,
+        0u64,
+        @empty[..],
+        0u64,
+        0u64
+    );
+    |ct|::timings_add_completed(@mutable bufs.c, |ms|::STAGE_PARSE_FILES, 6u64);
+    require_true(|ct|::timings_phase_count(@bufs.c) == 1u64);
+    require_true(bufs.c.phases[0].microseconds == 10u64);
+    require_true(bufs.c.phases[0].measurements == 2u64);
 }
 
 machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched_kinds(

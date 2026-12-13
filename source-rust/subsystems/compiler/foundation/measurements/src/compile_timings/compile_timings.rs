@@ -253,31 +253,44 @@ impl CompileTimings {
     }
 
     pub fn extend(&mut self, shared: &Self) {
-        if self.enabled {
-            for timing in &shared.phases {
-                self.add_phase_str(
-                    &timing.phase,
-                    timing.microseconds,
-                    timing.measurements,
-                    BoundaryCounts {
-                        input_units: timing.input_units,
-                        input_kind: timing.input_kind,
-                        output_units: timing.output_units,
-                        output_kind: timing.output_kind,
-                    },
-                );
-            }
+        if !self.enabled || shared.phases.is_empty() {
+            return;
+        }
+        if self.phases.is_empty() {
+            self.phases.clone_from(&shared.phases);
+            return;
+        }
+        // `shared.phases` already holds distinct phase labels, so entries pushed
+        // during this loop cannot match later items in `shared.phases`.
+        let initial_phase_count = self.phases.len();
+        for timing in &shared.phases {
+            self.add_phase_str_within(
+                initial_phase_count,
+                &timing.phase,
+                timing.microseconds,
+                timing.measurements,
+                BoundaryCounts {
+                    input_units: timing.input_units,
+                    input_kind: timing.input_kind,
+                    output_units: timing.output_units,
+                    output_kind: timing.output_kind,
+                },
+            );
         }
     }
 
-    fn add_phase_str(
+    fn add_phase_str_within(
         &mut self,
+        search_limit: usize,
         phase: &str,
         microseconds: u128,
         measurements: u64,
         counts: BoundaryCounts,
     ) {
-        if let Some(existing) = self.phases.iter_mut().find(|timing| timing.phase == phase) {
+        if let Some(existing) = self.phases[..search_limit]
+            .iter_mut()
+            .find(|timing| timing.phase == phase)
+        {
             update_phase(existing, microseconds, measurements, counts);
         } else {
             self.phases.push(PhaseTiming {
@@ -441,5 +454,33 @@ mod tests {
         assert_eq!(timings.phases()[0].input_kind, None);
         assert_eq!(timings.phases()[0].output_units, Some(40));
         assert_eq!(timings.phases()[0].output_kind, Some("tokens"));
+    }
+
+    #[test]
+    fn extend_empty_and_mixed_phases_preserves_order_and_merges_overlaps() {
+        let mut shared = CompileTimings::enabled();
+        shared.add_completed(LOAD_FILES, 10);
+        shared.add_completed(PARSE_FILES, 11);
+
+        let mut empty_target = CompileTimings::enabled();
+        empty_target.extend(&shared);
+        assert_eq!(empty_target.phases().len(), 2);
+        assert_eq!(empty_target.phases()[0].phase, LOAD_FILES.label());
+        assert_eq!(empty_target.phases()[0].microseconds, 10);
+        assert_eq!(empty_target.phases()[1].phase, PARSE_FILES.label());
+        assert_eq!(empty_target.phases()[1].microseconds, 11);
+
+        let mut mixed_target = CompileTimings::enabled();
+        mixed_target.add_completed(LEX_FILES, 4);
+        mixed_target.add_completed(LOAD_FILES, 5);
+        mixed_target.extend(&shared);
+        assert_eq!(mixed_target.phases().len(), 3);
+        assert_eq!(mixed_target.phases()[0].phase, LEX_FILES.label());
+        assert_eq!(mixed_target.phases()[0].microseconds, 4);
+        assert_eq!(mixed_target.phases()[1].phase, LOAD_FILES.label());
+        assert_eq!(mixed_target.phases()[1].microseconds, 15);
+        assert_eq!(mixed_target.phases()[1].measurements, 2);
+        assert_eq!(mixed_target.phases()[2].phase, PARSE_FILES.label());
+        assert_eq!(mixed_target.phases()[2].microseconds, 11);
     }
 }
