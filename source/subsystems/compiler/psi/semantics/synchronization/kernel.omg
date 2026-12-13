@@ -71,8 +71,11 @@ public machine check_lock_order_acyclic(
     requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length
 {
     mutable targets: [u64; 64];
+    // A computed mask always includes the requested lock. Zero means
+    // this request has not yet needed a reverse conflict scan.
+    mutable holders_by_request: [u64; 64];
     let valid: u64 = node_mask(node_count, 0);
-    let result: u32 = expand_edges(node_count, conflict_masks, edges, edge_count, @mutable targets[..], valid);
+    let result: u32 = expand_edges(node_count, conflict_masks, edges, edge_count, @mutable targets[..], @mutable holders_by_request[..], valid);
     transition result == RES_OK {
         true ->
             match |mc|::successor_masks_are_acyclic(@targets[..], node_count, valid) {
@@ -123,9 +126,10 @@ public machine check_lock_order_acyclic(
         edges: @[LockEdge],
         remaining: u64,
         targets: @mutable [u64],
+        holders_by_request: @mutable [u64],
         valid: u64
     ) -> u32
-        requires count <= conflicts.length && count <= targets.length && remaining <= edges.length
+        requires count <= conflicts.length && count <= targets.length && count <= holders_by_request.length && remaining <= edges.length
         terminates by remaining
     {
         transition remaining > 0 {
@@ -135,14 +139,20 @@ public machine check_lock_order_acyclic(
                 let after: u64 = edge.after;
                 transition before < count && after < count && before < targets.length && after < conflicts.length {
                     true -> {
-                        let requested: u64 = |mc|::bit_u64(after);
-                        let holders: u64 = possible_holders(conflicts, count, requested, conflicts[after] | requested);
+                        match holders_by_request[after] == 0 {
+                            true -> {
+                                let requested: u64 = |mc|::bit_u64(after);
+                                holders_by_request[after] = possible_holders(conflicts, count, requested, conflicts[after] | requested);
+                            },
+                            _ -> {}
+                        };
+                        let holders: u64 = holders_by_request[after];
                         transition {
                             (holders & (~valid)) != 0 -> RES_UNPROVED,
                             (holders & |mc|::bit_u64(before)) != 0 -> RES_DEADLOCK,
                             _ -> {
                                 targets[before] = targets[before] | holders;
-                                expand_edges(count, conflicts, edges, remaining - 1, targets, valid)
+                                expand_edges(count, conflicts, edges, remaining - 1, targets, holders_by_request, valid)
                             }
                         }
                     },

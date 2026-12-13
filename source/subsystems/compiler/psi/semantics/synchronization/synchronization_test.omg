@@ -597,6 +597,33 @@ public machine test_predicates_soundness_and_meet()
     }
 }
 
+public machine test_shared_lock_holders()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // Requests for 1 must also visit 2, even when only 2 lists the overlap.
+    let conflicts: [u64; 4] = [0, 0, 2, 0];
+    let requests: [|kr|::LockEdge; 5] = [
+        |kr|::LockEdge { before: 0, after: 1 },
+        |kr|::LockEdge { before: 3, after: 1 },
+        |kr|::LockEdge { before: 0, after: 3 },
+        |kr|::LockEdge { before: 3, after: 1 },
+        |kr|::LockEdge { before: 2, after: 0 }
+    ];
+    require_true(|kr|::check_lock_order_acyclic(4, @conflicts[..], @requests[..], 4) == |kr|::RES_OK);
+    require_true(|kr|::check_lock_order_acyclic(4, @conflicts[..], @requests[..], 5) == |kr|::RES_LOCK_ORDER_CYCLE);
+
+    // The requested lock itself is always a possible holder. Check each
+    // source against the shared row, including hits after the first scan.
+    let repeated: [|kr|::LockEdge; 2] = [
+        |kr|::LockEdge { before: 2, after: 1 },
+        |kr|::LockEdge { before: 0, after: 1 }
+    ];
+    require_true(|kr|::check_lock_order_acyclic(4, @conflicts[..], @repeated[..], 2) == |kr|::RES_DEADLOCK);
+    let invalid: [u64; 4] = [0, 16, 2, 0];
+    require_true(|kr|::check_lock_order_acyclic(4, @invalid[..], @repeated[..], 2) == |kr|::RES_UNPROVED);
+}
+
 public machine test_sync_kernel_lock_order_waits_and_composition()
     satisfies SynchronizationTests::run
     crashes? Trap
