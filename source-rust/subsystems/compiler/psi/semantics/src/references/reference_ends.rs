@@ -2604,20 +2604,20 @@ fn machine_candidates(
             dead_entries.sort_unstable_by_key(|(at, _)| *at);
         }
     }
-    type ResolvedSegmentEntries = Vec<(
-        Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
-        Option<Vec<terminal_psi::StructuralPathSegment>>,
-    )>;
-    let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentEntries> =
+    let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentTable> =
         StructuralTypeTable::new();
     let mut candidates = Candidates::new();
     let mut selected = Vec::new();
     let mut release_order = live_parents.into_release_order();
     for (at, locations) in dead_entries {
-        let live_at = live.get(at, &predecessors).map(Vec::as_slice);
+        let live_slice = live.get(at, &predecessors).map_or(&[][..], Vec::as_slice);
+        let mut live_cursor = 0usize;
         selected.clear();
         'locations: for location in locations {
-            if live_at.is_some_and(|locations| locations.binary_search(&location).is_ok()) {
+            while live_cursor < live_slice.len() && live_slice[live_cursor] < location {
+                live_cursor += 1;
+            }
+            if live_slice.get(live_cursor) == Some(&location) {
                 continue;
             }
             let root_type = prepared
@@ -2632,12 +2632,10 @@ fn machine_candidates(
                         "reference disposition lost its root type",
                     )
                 })?;
-            let segment_entries = resolved_segments_by_type.get_or_insert_with(root_type, Vec::new);
-            let segment_entry_index = match segment_entries
-                .binary_search_by(|(key, _)| key.as_slice().cmp(&location.path))
-            {
-                Ok(existing_index) => existing_index,
-                Err(insert_index) => {
+            let segment_table = resolved_segments_by_type
+                .get_or_insert_with(root_type, ResolvedSegmentTable::default);
+            let Some(resolved_segments) =
+                segment_table.get_or_try_insert_with(&location.path, || {
                     let (resolved_seq, _) = type_index
                         .resolved_path(root_type, &location.path, |_, view, _| {
                             match type_index.find(view)?.shape {
@@ -2655,32 +2653,26 @@ fn machine_candidates(
                                 "reference disposition has no exact owned path",
                             )
                         })?;
-                    let resolved = if !crate::projection_stays_in_inline_storage(
+                    if !crate::projection_stays_in_inline_storage(
                         type_index,
                         root_type,
                         &resolved_seq,
                     ) {
-                        None
-                    } else {
-                        let Some(tip) = crate::runtime_structural_path_tip(
-                            type_index,
-                            root_type,
-                            &resolved_seq,
-                        ) else {
-                            return Err(Error::at_position(
-                                machine,
-                                at,
-                                None,
-                                "reference disposition lost its leaf type",
-                            ));
-                        };
-                        tip.shape.is_borrowed_descriptor().then_some(resolved_seq)
+                        return Ok(None);
+                    }
+                    let Some(tip) =
+                        crate::runtime_structural_path_tip(type_index, root_type, &resolved_seq)
+                    else {
+                        return Err(Error::at_position(
+                            machine,
+                            at,
+                            None,
+                            "reference disposition lost its leaf type",
+                        ));
                     };
-                    segment_entries.insert(insert_index, (location.path.clone(), resolved));
-                    insert_index
-                }
-            };
-            let Some(resolved_segments) = segment_entries[segment_entry_index].1.as_deref() else {
+                    Ok(tip.shape.is_borrowed_descriptor().then_some(resolved_seq))
+                })?
+            else {
                 continue;
             };
             for (position, segment) in location.path.iter().enumerate() {
@@ -2847,6 +2839,88 @@ impl ReleaseOrder {
             return false;
         }
         true
+    }
+}
+
+/// Inline-first open-addressed lookup table mapping descriptor segment
+/// sequences to their resolved structural segment sequences per root type.
+#[derive(Default)]
+struct ResolvedSegmentTable {
+    entries: Vec<(
+        u64,
+        Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
+        Option<Vec<terminal_psi::StructuralPathSegment>>,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl ResolvedSegmentTable {
+    const INLINE_LIMIT: usize = 16;
+
+    fn hash_segments(segments: &[crate::descriptor_lifetimes::DescriptorPathSegment]) -> u64 {
+        use std::hash::BuildHasher as _;
+        arena::BuildIndexHasher.hash_one(segments)
+    }
+
+    fn get_or_try_insert_with<E>(
+        &mut self,
+        segments: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+        build: impl FnOnce() -> Result<Option<Vec<terminal_psi::StructuralPathSegment>>, E>,
+    ) -> Result<Option<&[terminal_psi::StructuralPathSegment]>, E> {
+        let hash = Self::hash_segments(segments);
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (hash as usize) & mask;
+            while let Some(entry_index) = slots[slot_position] {
+                let (entry_hash, entry_segments, _) = &self.entries[entry_index];
+                if *entry_hash == hash && entry_segments.as_slice() == segments {
+                    return Ok(self.entries[entry_index].2.as_deref());
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else if let Some(entry_index) =
+            self.entries
+                .iter()
+                .position(|(entry_hash, entry_segments, _)| {
+                    *entry_hash == hash && entry_segments.as_slice() == segments
+                })
+        {
+            return Ok(self.entries[entry_index].2.as_deref());
+        }
+
+        let resolved = build()?;
+        let entry_index = self.entries.len();
+        self.entries.push((hash, segments.to_vec(), resolved));
+        if self.slots.is_none() {
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+        } else if let Some(slots) = &self.slots
+            && self.entries.len() * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        } else if let Some(slots) = &mut self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        Ok(self.entries[entry_index].2.as_deref())
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
     }
 }
 
@@ -4368,5 +4442,40 @@ mod tests {
             assert!(open_owners.insert(owner));
             assert!(!open_owners.insert(owner));
         }
+
+        let mut segments_table = ResolvedSegmentTable::default();
+        for field_ordinal in (0..24usize).rev() {
+            let key = [
+                crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(
+                    field_ordinal as u64,
+                ),
+            ];
+            let expected = [terminal_psi::StructuralPathSegment::FixedIndex(
+                field_ordinal as u64,
+            )];
+            let mut built = 0usize;
+            let inserted = segments_table
+                .get_or_try_insert_with::<()>(&key, || {
+                    built += 1;
+                    Ok(Some(expected.to_vec()))
+                })
+                .unwrap();
+            assert_eq!(built, 1);
+            assert_eq!(inserted, Some(expected.as_slice()));
+            let reused = segments_table
+                .get_or_try_insert_with::<()>(&key, || {
+                    built += 1;
+                    Ok(None)
+                })
+                .unwrap();
+            assert_eq!(built, 1);
+            assert_eq!(reused, Some(expected.as_slice()));
+        }
+        assert!(segments_table.slots.is_some());
+        let missing_key = [crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(999)];
+        let missing = segments_table
+            .get_or_try_insert_with::<()>(&missing_key, || Ok(None))
+            .unwrap();
+        assert_eq!(missing, None);
     }
 }
