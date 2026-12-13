@@ -157,11 +157,8 @@ impl RecordedSourceInvocation {
             };
         }
         if let Some(source) = self.constant_input {
-            upsert_sorted(
-                Arc::make_mut(&mut accounting.constant_inputs),
-                Arc::as_ptr(&source) as usize,
-                source,
-            );
+            Arc::make_mut(&mut accounting.constant_inputs)
+                .upsert(Arc::as_ptr(&source) as usize, source);
         }
         Arc::make_mut(&mut accounting.receipts)
             .push(PureEvaluationRecord::Invocation(Arc::new(self.receipt)));
@@ -276,78 +273,149 @@ pub struct SourcePreparationFailure {
     pub accounting: SourceCompletionAccounting,
 }
 
+const ACCOUNTING_MAP_INLINE_LIMIT: usize = 16;
+
+trait AccountingKeyHash: Copy + Eq {
+    fn key_hash(self) -> u64;
+}
+
+fn mix_u64(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+impl AccountingKeyHash for usize {
+    fn key_hash(self) -> u64 {
+        mix_u64(self as u64)
+    }
+}
+
+impl AccountingKeyHash for (u32, u32) {
+    fn key_hash(self) -> u64 {
+        mix_u64((u64::from(self.0) << 32) | u64::from(self.1))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct OpenAccountingMap<K, V> {
+    entries: Vec<(K, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<K, V> Default for OpenAccountingMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn get(&self, key: K) -> Option<&V> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_key, _)| *entry_key == key)
+                .map(|(_, value)| value);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (key.key_hash() as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_key, value) = &self.entries[entry_index];
+            if *entry_key == key {
+                return Some(value);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn upsert(&mut self, key: K, value: V) {
+        if self.slots.is_none() {
+            if let Some((_, existing)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_key, _)| *entry_key == key)
+            {
+                *existing = value;
+                return;
+            }
+            self.entries.push((key, value));
+            if self.entries.len() > ACCOUNTING_MAP_INLINE_LIMIT {
+                self.rebuild_slots((ACCOUNTING_MAP_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (key.key_hash() as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == key => {
+                    self.entries[entry_index].1 = value;
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, value));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn merge_owned(&mut self, other: Self) {
+        for (key, value) in other.entries {
+            self.upsert(key, value);
+        }
+    }
+
+    fn merge_cloned(&mut self, other: &Self)
+    where
+        V: Clone,
+    {
+        for (key, value) in &other.entries {
+            self.upsert(*key, value.clone());
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_key.key_hash() as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SourceCompletionAccounting {
     receipts: Arc<Vec<PureEvaluationRecord>>,
     // Materializing a named constant must also check the original expressions.
     // Keep those inputs only until the source preparation finishes.
-    constant_inputs: Arc<Vec<(usize, Arc<source_state::TypedTrees>)>>,
-    constant_reaches: Arc<Vec<((u32, u32), Vec<symbols::SymbolHandle>)>>,
-}
-
-fn lookup_sorted<'a, K: Ord, V>(table: &'a [(K, V)], key: &K) -> Option<&'a V> {
-    table
-        .binary_search_by(|(existing, _)| existing.cmp(key))
-        .ok()
-        .map(|index| &table[index].1)
-}
-
-fn upsert_sorted<K: Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
-    if let Some((last_key, last_value)) = table.last_mut() {
-        match (*last_key).cmp(&key) {
-            std::cmp::Ordering::Less => {
-                table.push((key, value));
-                return;
-            }
-            std::cmp::Ordering::Equal => {
-                *last_value = value;
-                return;
-            }
-            std::cmp::Ordering::Greater => {}
-        }
-    }
-    match table.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-        Ok(index) => table[index].1 = value,
-        Err(index) => table.insert(index, (key, value)),
-    }
-}
-
-fn merge_sorted_owned<K: Ord, V>(dst: &mut Vec<(K, V)>, other: Vec<(K, V)>) {
-    let mut left = std::mem::take(dst).into_iter().peekable();
-    let mut right = other.into_iter().peekable();
-    let mut merged = Vec::with_capacity(left.len() + right.len());
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        match lk.cmp(rk) {
-            std::cmp::Ordering::Less => merged.push(left.next().expect("checked peek")),
-            std::cmp::Ordering::Greater => merged.push(right.next().expect("checked peek")),
-            std::cmp::Ordering::Equal => {
-                let _ = left.next();
-                merged.push(right.next().expect("checked peek"));
-            }
-        }
-    }
-    merged.extend(left);
-    merged.extend(right);
-    *dst = merged;
-}
-
-fn merge_sorted_cloned<K: Ord + Clone, V: Clone>(dst: &mut Vec<(K, V)>, other: &[(K, V)]) {
-    let mut left = std::mem::take(dst).into_iter().peekable();
-    let mut right = other.iter().peekable();
-    let mut merged = Vec::with_capacity(left.len() + right.len());
-    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
-        match lk.cmp(rk) {
-            std::cmp::Ordering::Less => merged.push(left.next().expect("checked peek")),
-            std::cmp::Ordering::Greater => merged.push(right.next().expect("checked peek").clone()),
-            std::cmp::Ordering::Equal => {
-                let _ = left.next();
-                merged.push(right.next().expect("checked peek").clone());
-            }
-        }
-    }
-    merged.extend(left);
-    merged.extend(right.cloned());
-    *dst = merged;
+    constant_inputs: Arc<OpenAccountingMap<usize, Arc<source_state::TypedTrees>>>,
+    constant_reaches: Arc<OpenAccountingMap<(u32, u32), Vec<symbols::SymbolHandle>>>,
 }
 
 impl SourceCompletionAccounting {
@@ -361,7 +429,8 @@ impl SourceCompletionAccounting {
             return Ok(None);
         }
         let key = receipt.site.requesting_source().as_ptr() as usize;
-        lookup_sorted(&self.constant_inputs, &key)
+        self.constant_inputs
+            .get(key)
             .map(Some)
             .ok_or_else(|| "constant validation requires its original source input".into())
     }
@@ -374,11 +443,7 @@ impl SourceCompletionAccounting {
         if iter.peek().is_some() {
             let reaches = Arc::make_mut(&mut self.constant_reaches);
             for (symbol, reached) in iter {
-                upsert_sorted(
-                    reaches,
-                    (symbol.arena_index(), symbol.generation()),
-                    reached,
-                );
+                reaches.upsert((symbol.arena_index(), symbol.generation()), reached);
             }
         }
     }
@@ -387,11 +452,9 @@ impl SourceCompletionAccounting {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&[symbols::SymbolHandle]> {
-        lookup_sorted(
-            &self.constant_reaches,
-            &(symbol.arena_index(), symbol.generation()),
-        )
-        .map(Vec::as_slice)
+        self.constant_reaches
+            .get((symbol.arena_index(), symbol.generation()))
+            .map(Vec::as_slice)
     }
 
     /// Once preparation returns its result or diagnostics, only the charges travel on.
@@ -442,8 +505,8 @@ impl SourceCompletionAccounting {
         {
             let dst = Arc::make_mut(&mut self.constant_inputs);
             match Arc::try_unwrap(other.constant_inputs) {
-                Ok(owned) => merge_sorted_owned(dst, owned),
-                Err(shared) => merge_sorted_cloned(dst, &shared),
+                Ok(owned) => dst.merge_owned(owned),
+                Err(shared) => dst.merge_cloned(&shared),
             }
         }
         if self.constant_reaches.is_empty() {
@@ -453,8 +516,8 @@ impl SourceCompletionAccounting {
         {
             let dst = Arc::make_mut(&mut self.constant_reaches);
             match Arc::try_unwrap(other.constant_reaches) {
-                Ok(owned) => merge_sorted_owned(dst, owned),
-                Err(shared) => merge_sorted_cloned(dst, &shared),
+                Ok(owned) => dst.merge_owned(owned),
+                Err(shared) => dst.merge_cloned(&shared),
             }
         }
         if self.receipts.is_empty() {
@@ -571,16 +634,27 @@ mod tests {
     }
 
     #[test]
-    fn merge_sorted_owned_and_cloned_agree_on_order_and_overwrites() {
-        let mut owned_dst = vec![(1_u32, "a"), (3, "b"), (5, "c")];
-        merge_sorted_owned(&mut owned_dst, vec![(2, "x"), (3, "b2"), (6, "y")]);
-        assert_eq!(
-            owned_dst,
-            vec![(1, "a"), (2, "x"), (3, "b2"), (5, "c"), (6, "y")]
-        );
+    fn open_accounting_map_promotes_and_merges_owned_and_cloned() {
+        let mut owned_dst: OpenAccountingMap<usize, &'static str> = OpenAccountingMap::default();
+        for key in (1..=24usize).rev() {
+            owned_dst.upsert(key, "a");
+        }
+        assert!(owned_dst.slots.is_some());
+        let mut cloned_dst = owned_dst.clone();
 
-        let mut cloned_dst = vec![(1_u32, "a"), (3, "b"), (5, "c")];
-        merge_sorted_cloned(&mut cloned_dst, &[(2, "x"), (3, "b2"), (6, "y")]);
-        assert_eq!(cloned_dst, owned_dst);
+        let mut incoming: OpenAccountingMap<usize, &'static str> = OpenAccountingMap::default();
+        incoming.upsert(3, "b2");
+        incoming.upsert(25, "x");
+        incoming.upsert(26, "y");
+
+        cloned_dst.merge_cloned(&incoming);
+        owned_dst.merge_owned(incoming);
+        for key in 1..=26usize {
+            assert_eq!(owned_dst.get(key), cloned_dst.get(key));
+        }
+        assert_eq!(owned_dst.get(3), Some(&"b2"));
+        assert_eq!(owned_dst.get(25), Some(&"x"));
+        assert_eq!(owned_dst.get(26), Some(&"y"));
+        assert_eq!(owned_dst.get(99), None);
     }
 }
