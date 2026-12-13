@@ -1,0 +1,15 @@
+data Cell { value: u8; }
+
+machine run(cell: @mutable Cell) -> u8 {
+    both(cell, cell)
+}
+
+machine both(first: @Cell, second: @Cell) -> u8 {
+    second.value
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    run(@mutable cell)
+}
