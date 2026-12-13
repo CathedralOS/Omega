@@ -920,8 +920,7 @@ public machine psi_act_step(
                 pool.state [act_id] = |pw_cod|::ACT_STATE_DONE;
                 pool.result_val[act_id] = res.exit_code;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         res
     }
@@ -1626,6 +1625,14 @@ public machine ieee_f64_fma(
     |pw_evl|::ieee_f64_fma(a, b, c)
 }
 
+public machine ieee_f32_fma(
+    a: u64,
+    b: u64,
+    c: u64
+) -> u64 {
+    |pw_evl|::ieee_f32_fma(a, b, c)
+}
+
 public machine ieee_f64_mul(
     a: u64,
     b: u64
@@ -1652,6 +1659,13 @@ public machine ieee_int_to_f64(
     is_signed: bool
 ) -> u64 {
     |pw_evl|::ieee_int_to_f64(v, is_signed)
+}
+
+public machine ieee_int_to_f32(
+    v: u64,
+    is_signed: bool
+) -> u64 {
+    |pw_evl|::ieee_int_to_f32(v, is_signed)
 }
 
 public machine import_summary_into_program_view(

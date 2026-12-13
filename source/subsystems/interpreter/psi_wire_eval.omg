@@ -783,12 +783,10 @@ public machine append_checked_ir_to_psi(
                             |psi|::FIELD_INFO_IS_ERASED -> {
                                 m.op_imm[emitted] = 4;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     !ok -> false,
@@ -2625,8 +2623,7 @@ public machine reserve_frame(
                     let end: u64 = st.frame_mem_end[f] as u64;
                     clear_frame_bytes(st, mem_base, end);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             allocated
         },
@@ -2645,8 +2642,7 @@ public machine reserve_frame(
                 st.mem[pos] = 0;
                 clear_frame_bytes(st, pos + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine alloc_places(
@@ -2717,8 +2713,7 @@ public machine reserve_frame(
     ) {
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS {
             true -> do_w(st, slot_p, off, sz),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_w(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2762,8 +2757,7 @@ public machine mem_copy_safe(
     n: u64
 ) {
     transition {
-        n == 0 || dst_addr == src_addr -> {
-        },
+        n == 0 || dst_addr == src_addr -> {},
         dst_addr < src_addr -> |pw_cod|::mem_copy_n(st, dst_addr, src_addr, n),
         _ -> mem_copy_rev(st, dst_addr, src_addr, n)
     }
@@ -2775,8 +2769,7 @@ public machine mem_copy_safe(
     ) {
         match dst_addr <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - dst_addr && n <= |pw_cod|::PSI_MAX_MEM - src_addr {
             true -> walk(st, dst_addr, src_addr, n),
-            _ -> {
-            }
+            _ -> {}
         };
         machine walk(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2793,8 +2786,7 @@ public machine mem_copy_safe(
                     st.mem[d + idx] = st.mem[s + idx];
                     walk(st, d, s, idx)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2838,8 +2830,7 @@ public machine copy_call_params(
     {
         transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < cnt && k < 64 && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2863,8 +2854,7 @@ public machine copy_call_params(
             true -> {
                 st.places_hi[param] = hi;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_agg != 0 {
             true -> {
@@ -3176,10 +3166,31 @@ public machine ieee_f64_div(
 }
 
 // Single-rounding IEEE 754 f64 FMA (a * b + c) using exact 106-bit product!
-public machine ieee_f64_fma(
+data NormSig64 [copy] {
+    sig: u64;
+    exp: i64;
+}
+
+machine norm_sig64(
+    v: u64,
+    e: i64,
+    steps: u64
+) -> NormSig64
+    requires steps <= 64, e >= -10000, e <= 10000
+    ensures result.exp >= -11000, result.exp <= 10000
+    terminates by 64 - steps
+{
+    transition v != 0 && (v & 9223372036854775808u64) == 0 && steps < 64 && e > - 10000 {
+        true -> norm_sig64(|pw_cod|::shl_w(v, 1), e - 1, steps + 1),
+        _ -> NormSig64 { sig: v, exp: e }
+    }
+}
+
+machine ieee_fma_core(
     a: u64,
     b: u64,
-    c: u64
+    c: u64,
+    is_f32: bool
 ) -> u64 {
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
@@ -3189,10 +3200,19 @@ public machine ieee_f64_fma(
     let eb_r: u64 = (b >> 52) & 2047;
     let ec_r: u64 = (c >> 52) & 2047;
     transition {
-        |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) || |pw_cod|::f64_is_nan(c) -> |pw_cod|::F64_QNAN,
-        ea_r == 2047 || eb_r == 2047 || ec_r == 2047 || |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) || |pw_cod|::f64_is_zero(c) ->
-            ieee_f64_add(ieee_f64_mul(a, b), c),
-        _ -> fma_fin(sp, ea_r, a & 4503599627370495u64, eb_r, b & 4503599627370495u64, sc, ec_r, c & 4503599627370495u64)
+        |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) || |pw_cod|::f64_is_nan(c) ->
+            match is_f32 {
+                true -> |pw_cod|::F32_QNAN,
+                _ -> |pw_cod|::F64_QNAN
+            },
+        ea_r == 2047 || eb_r == 2047 || ec_r == 2047 || |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) || |pw_cod|::f64_is_zero(c) -> {
+            let special64: u64 = ieee_f64_add(ieee_f64_mul(a, b), c);
+            match is_f32 {
+                true -> |pw_cod|::ieee_f64_to_f32(special64),
+                _ -> special64
+            }
+        },
+        _ -> fma_fin(sp, ea_r, a & 4503599627370495u64, eb_r, b & 4503599627370495u64, sc, ec_r, c & 4503599627370495u64, is_f32)
     }
     machine fma_fin(
         sp: u64,
@@ -3202,7 +3222,8 @@ public machine ieee_f64_fma(
         fb: u64,
         sc: u64,
         ec_r: u64,
-        fc: u64
+        fc: u64,
+        is_f32: bool
     ) -> u64
         requires ea_r <= 2047, eb_r <= 2047, ec_r <= 2047
     {
@@ -3213,24 +3234,37 @@ public machine ieee_f64_fma(
             true -> fa,
             _ -> (4503599627370496u64 | fa)
         };
-        let ma: u64 = |pw_cod|::shl_w(ma_raw, 10);
         let mb_raw: u64 = match eb_r == 0 {
             true -> fb,
             _ -> (4503599627370496u64 | fb)
         };
-        let mb: u64 = |pw_cod|::shl_w(mb_raw, 10);
-        let prod: |pw_cod|::U128 = |pw_cod|::mul_u64_full(ma, mb);
-        let ep: i64 = ea + eb + 3;
         let mc_raw: u64 = match ec_r == 0 {
             true -> fc,
             _ -> (4503599627370496u64 | fc)
         };
-        let mc_hi: u64 = |pw_cod|::shl_w(mc_raw, 10);
-        let ec_adj: i64 = ec + 1;
-        let p_bigger: bool = ep > ec_adj || (ep == ec_adj && prod.hi >= mc_hi);
+        // Normalize all three significands to bit 63 before multiplying/comparing
+        // so both normal and subnormal operands have exact comparable exponents.
+        let na: NormSig64 = norm_sig64(ma_raw, ea + 11, 0);
+        let nb: NormSig64 = norm_sig64(mb_raw, eb + 11, 0);
+        let nc: NormSig64 = norm_sig64(mc_raw, ec + 11, 0);
+        let prod: |pw_cod|::U128 = |pw_cod|::mul_u64_full(na.sig, nb.sig);
+        let prod_top: bool = (prod.hi & 9223372036854775808u64) != 0;
+        let p_hi: u64 = match prod_top {
+            true -> prod.hi,
+            _ -> (|pw_cod|::shl_w(prod.hi, 1) | (prod.lo >> 63))
+        };
+        let p_lo: u64 = match prod_top {
+            true -> prod.lo,
+            _ -> |pw_cod|::shl_w(prod.lo, 1)
+        };
+        let ep: i64 = match prod_top {
+            true -> na.exp + nb.exp + 1,
+            _ -> na.exp + nb.exp
+        };
+        let p_bigger: bool = ep > nc.exp || (ep == nc.exp && p_hi >= nc.sig);
         transition p_bigger {
-            true -> add128(sp, ep, prod.hi, prod.lo, sc, ec_adj, mc_hi, 0),
-            _ -> add128(sc, ec_adj, mc_hi, 0, sp, ep, prod.hi, prod.lo)
+            true -> add128(sp, ep, p_hi, p_lo, sc, nc.exp, nc.sig, 0, is_f32),
+            _ -> add128(sc, nc.exp, nc.sig, 0, sp, ep, p_hi, p_lo, is_f32)
         }
     }
     machine add128(
@@ -3241,7 +3275,8 @@ public machine ieee_f64_fma(
         s2: u64,
         e2: i64,
         h2: u64,
-        l2: u64
+        l2: u64,
+        is_f32: bool
     ) -> u64 {
         let diff: i64 = match e1 >= -10000 && e1 <= 10000 && e2 >= -10000 && e2 <= 10000 && e1 >= e2 {
             true -> e1 - e2,
@@ -3270,8 +3305,21 @@ public machine ieee_f64_fma(
         let st: bool = (diff >= 128 && (h2 != 0 || l2 != 0)) || (diff >= 64 && diff < 128 && (l2 != 0 || (diff > 64 && |pw_cod|::shl_w(h2, (128 - diff) as u64) != 0)))
             || (diff > 0 && diff < 64 && |pw_cod|::shl_w(l2, (64 - diff) as u64) != 0);
         transition s1 == s2 {
-            true -> same128(s1, e1, h1, l1, sh_h2, sh_l2, st),
-            _ -> diff128(s1, e1, h1, l1, sh_h2, sh_l2, st)
+            true -> same128(s1, e1, h1, l1, sh_h2, sh_l2, st, is_f32),
+            _ -> diff128(s1, e1, h1, l1, sh_h2, sh_l2, st, is_f32)
+        }
+    }
+    machine pack_fma(
+        s: u64,
+        e: i64,
+        h: u64,
+        l: u64,
+        st: bool,
+        is_f32: bool
+    ) -> u64 {
+        transition is_f32 {
+            true -> |pw_cod|::pack_f32_rne(s, e, h, l, st),
+            _ -> |pw_cod|::pack_f64_rne(s, e, h, l, st)
         }
     }
     machine same128(
@@ -3281,7 +3329,8 @@ public machine ieee_f64_fma(
         l1: u64,
         h2: u64,
         l2: u64,
-        st: bool
+        st: bool,
+        is_f32: bool
     ) -> u64 {
         let lsum: u64 = |pw_cod|::add_w(l1, l2);
         let carry: u64 = match lsum < l1 {
@@ -3295,8 +3344,8 @@ public machine ieee_f64_fma(
             _ -> e
         };
         transition ovf {
-            true -> |pw_cod|::pack_f64_rne(s, e_next, 9223372036854775808u64 | (hsum >> 1), |pw_cod|::shl_w(hsum, 63) | (lsum >> 1), st || ((lsum & 1) != 0)),
-            _ -> |pw_cod|::pack_f64_rne(s, e, hsum, lsum, st)
+            true -> pack_fma(s, e_next, 9223372036854775808u64 | (hsum >> 1), |pw_cod|::shl_w(hsum, 63) | (lsum >> 1), st || ((lsum & 1) != 0), is_f32),
+            _ -> pack_fma(s, e, hsum, lsum, st, is_f32)
         }
     }
     machine diff128(
@@ -3306,7 +3355,8 @@ public machine ieee_f64_fma(
         l1: u64,
         h2: u64,
         l2: u64,
-        st: bool
+        st: bool,
+        is_f32: bool
     ) -> u64 {
         let b0: u64 = match st {
             true -> 1,
@@ -3320,9 +3370,25 @@ public machine ieee_f64_fma(
         let hsub: u64 = |pw_cod|::sub_w(|pw_cod|::sub_w(h1, h2), borrow);
         transition hsub == 0 && lsub == 0 && !st {
             true -> 0u64,
-            _ -> |pw_cod|::pack_f64_rne(s, e, hsub, lsub, st)
+            _ -> pack_fma(s, e, hsub, lsub, st, is_f32)
         }
     }
+}
+
+public machine ieee_f64_fma(
+    a: u64,
+    b: u64,
+    c: u64
+) -> u64 {
+    ieee_fma_core(a, b, c, false)
+}
+
+public machine ieee_f32_fma(
+    a: u64,
+    b: u64,
+    c: u64
+) -> u64 {
+    ieee_fma_core(|pw_cod|::ieee_f32_to_f64(a), |pw_cod|::ieee_f32_to_f64(b), |pw_cod|::ieee_f32_to_f64(c), true)
 }
 
 public machine ieee_int_to_f64(
@@ -3345,6 +3411,26 @@ public machine ieee_int_to_f64(
     }
 }
 
+public machine ieee_int_to_f32(
+    v: u64,
+    is_signed: bool
+) -> u64 {
+    let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
+    let mag_w: u64 in |numeric_policy|::Wrapping = match neg {
+        true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping),
+        _ -> (v as + |numeric_policy|::Wrapping)
+    };
+    let mag: u64 = mag_w as - |numeric_policy|::Wrapping;
+    let sign: u64 = match neg {
+        true -> 1,
+        _ -> 0
+    };
+    transition mag == 0 {
+        true -> 0u64,
+        _ -> |pw_cod|::pack_f32_rne(sign, 63, mag, 0, false)
+    }
+}
+
 public machine reset_psi_summary(
     s: @mutable |pw_cod|::PsiInterfaceSummary
 ) {
@@ -3363,8 +3449,7 @@ public machine reset_psi_summary(
     {
         transition i < 32 {
             true -> step_z(s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_z(
@@ -3531,8 +3616,7 @@ public machine exec_build_host_call(
     {
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
         |pw_cod|::StepRes { status: 0, exit_code: 0 }
     }
@@ -3803,8 +3887,7 @@ public machine psi_host_write_ret(
 ) {
     transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_wr(m, st, f, oidx, rval),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_wr(
         m: @|pw_cod|::PsiModule,
@@ -3818,8 +3901,7 @@ public machine psi_host_write_ret(
         let dst: u64 = m.op_dst[oidx];
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }

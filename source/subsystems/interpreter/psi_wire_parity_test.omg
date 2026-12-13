@@ -3439,3 +3439,54 @@ machine reflected_field_number_survives_neighbor_write(
         require_true(restored.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && restored.exit_code == number);
     }
 }
+
+machine ieee754_fma_f32_cvt_and_slice_bounds_regression(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    // 1. f64 FMA magnitude comparison across normal & subnormal operands:
+    // fma(1.0, 1.0, -1.5) == -0.5 (previously underflowed and returned +15.5).
+    require_true(|psi_wire|::ieee_f64_fma(0x3FF0000000000000u64, 0x3FF0000000000000u64, 0xBFF8000000000000u64) == 0xBFE0000000000000u64);
+    // fma(1.0 + 2^-52, 1.0 + 2^-52, -(1.0 + 2^-51)) == 2^-104 (full 106-bit cancellation).
+    require_true(|psi_wire|::ieee_f64_fma(0x3FF0000000000001u64, 0x3FF0000000000001u64, 0xBFF0000000000002u64) == 0x3970000000000000u64);
+    // fma(2^-1074, 2^1023, -1.0) == -(1.0 - 2^-51) = 0xBFEFFFFFFFFFFFFCu64 (subnormal * huge + normal).
+    require_true(|psi_wire|::ieee_f64_fma(0x0000000000000001u64, 0x7FE0000000000000u64, 0xBFF0000000000000u64) == 0xBFEFFFFFFFFFFFFCu64);
+
+    // 2. Single-rounded f32 FMA vs double-rounding via f64:
+    // a = 1.0 - 2^-23 (0x3F7FFFFE), b = (1.0 + 2^-23) * 2^-24 (0x33800001), c = 1.0 + 2^-23 (0x3F800001).
+    // Exact a*b + c = 1.0 + 2^-23 + 2^-24 - 2^-70 < midpoint -> single-rounded f32 is 0x3F800001
+    // (double-rounding via f64 rounds up to midpoint then ties-to-even up to 0x3F800002).
+    require_true(|psi_wire|::ieee_f32_fma(0x3F7FFFFEu64, 0x33800001u64, 0x3F800001u64) == 0x3F800001u64);
+    mutable env: |phost|::PsiHostEnv;
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_NUMERIC);
+    mutable host_out: u32 = 0u32;
+    require_true(|phost|::host_f32_fma(@env, 0x3F7FFFFEu32, 0x33800001u32, 0x3F800001u32, @mutable host_out) == |phost|::CHK_HOST_OK && host_out == 0x3F800001u32);
+
+    // 3. Single-rounded 64-bit int -> f32 vs double-rounding via f64:
+    // u64 0x8000_017f_ffff_ffff < midpoint -> 0x5F000001 (via f64 gave 0x5F000002).
+    require_true(|psi_wire|::ieee_int_to_f32(0x8000017FFFFFFFFFu64, false) == 0x5F000001u64);
+    // i64 0x4000_00bf_ffff_ffff < midpoint -> 0x5E800001 (via f64 gave 0x5E800002).
+    require_true(|psi_wire|::ieee_int_to_f32(0x400000BFFFFFFFFFu64, true) == 0x5E800001u64);
+
+    // 4. Slice read on an uninitialized/empty slice descriptor (data_address == 0) must fault, not bypass bounds.
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
+    let empty_slice: u64 = claim_test_place(ir, |psi|::TY_SLICE, 16);
+    let idx0: u64 = add_c(ir, |psi|::TY_U64, 0);
+    let elem: u64 = add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_READ, type_id: |psi|::TY_U64, dst: elem, arg0: empty_slice, arg1: idx0, imm: 0, src_tok: 0 }, 0);
+    let ret_inst: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: elem, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret_inst, term_inst: ret_inst }, 0);
+    m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    prog.ok = true;
+    require_true(|psi_wire|::prepare_execution(prog, m));
+    let faulted: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
+    require_true(faulted.outcome == |pw_cod|::PSI_OUTCOME_FAULTED);
+}

@@ -703,8 +703,7 @@ machine eval_simple_inner(
             let eq: bool = (prior & wmask) == (exp & wmask);
             match eq {
                 true -> |pw_cod|::mem_write_le(st, addr, width, des),
-                _ -> {
-                }
+                _ -> {}
             };
             do_set(
                 st,
@@ -1057,8 +1056,7 @@ machine eval_simple_inner(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, src_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1106,8 +1104,7 @@ machine eval_simple_inner(
     {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step_cf(m, st, f, base, first_ca, fc, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cf(
@@ -2377,10 +2374,7 @@ machine eval_simple_inner(
         let header: u64 = |pw_evl|::get_place(state, frame, place);
         let data_address: u64 = |pw_cod|::mem_read_le(state, header, 8);
         let valid_header: bool = header >= 64 && header <= |pw_cod|::PSI_MAX_MEM - 16 && (header & 7) == 0 && data_address >= 64;
-        let in_bounds: bool = match valid_header {
-            true -> index < |pw_cod|::mem_read_le(state, |pw_cod|::add_addr(header, 8), 8),
-            _ -> !indirect
-        };
+        let in_bounds: bool = valid_header && index < |pw_cod|::mem_read_le(state, |pw_cod|::add_addr(header, 8), 8);
         let offset: u64 = projection & 16777215;
         let element_size: u64 = (projection >> 24) & 65535;
         let stride: u64 = match element_size > 0 {
@@ -2531,23 +2525,9 @@ machine eval_simple_inner(
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let is_f32: bool = rty == |psi|::TY_F32;
-        let fa: u64 = match is_f32 {
-            true -> |pw_cod|::ieee_f32_to_f64(a),
-            _ -> a
-        };
-        let fb: u64 = match is_f32 {
-            true -> |pw_cod|::ieee_f32_to_f64(b),
-            _ -> b
-        };
-        let fc: u64 = match is_f32 {
-            true -> |pw_cod|::ieee_f32_to_f64(c),
-            _ -> c
-        };
-        let res64: u64 = |pw_evl|::ieee_f64_fma(fa, fb, fc);
-        let res: u64 = match is_f32 {
-            true -> |pw_cod|::ieee_f64_to_f32(res64),
-            _ -> res64
+        let res: u64 = match rty == |psi|::TY_F32 {
+            true -> |pw_evl|::ieee_f32_fma(a, b, c),
+            _ -> |pw_evl|::ieee_f64_fma(a, b, c)
         };
         do_set(st, f, dst, res)
     }
@@ -2709,14 +2689,13 @@ machine eval_simple_inner(
                 1 -> {
                     let signed: bool = |psi|::is_signed_type(src_ty);
                     let integer: u64 = |integers|::extend(a, |psi|::int_bit_width(src_ty), signed);
-                    let converted: u64 = |pw_evl|::ieee_int_to_f64(integer, signed);
                     do_set(
                         st,
                         f,
                         dst,
                         match dst_ty == |psi|::TY_F64 {
-                            true -> converted,
-                            _ -> |pw_cod|::ieee_f64_to_f32(converted)
+                            true -> |pw_evl|::ieee_int_to_f64(integer, signed),
+                            _ -> |pw_evl|::ieee_int_to_f32(integer, signed)
                         }
                     )
                 },
@@ -2850,8 +2829,7 @@ machine eval_simple_inner(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, vec_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
