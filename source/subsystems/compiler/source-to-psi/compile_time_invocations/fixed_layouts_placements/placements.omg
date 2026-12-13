@@ -156,48 +156,95 @@ machine collect_emitted_callbacks_loop(
     }
 }
 
-machine insert_emitted_loop(
-    arr: @mutable [EmittedCallRow],
-    row: EmittedCallRow,
-    pos: u64
+machine sift_down_emitted(
+    rows: @mutable [EmittedCallRow],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: EmittedCallRow = arr[pos - 1u64];
-            match site_key_lt(row.caller, row.site, prev.caller, prev.site) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_emitted_loop(arr, row, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = row;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match site_key_lt(rows[left_child].caller, rows[left_child].site, rows[right_child].caller, rows[right_child].site) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match site_key_lt(rows[root_index].caller, rows[root_index].site, rows[best_child].caller, rows[best_child].site) {
+                        false -> {},
+                        true -> {
+                            let saved_root: EmittedCallRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_emitted(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_emitted_loop(
-    arr: @mutable [EmittedCallRow],
-    len: u64,
-    idx: u64
+machine build_emitted_heap(
+    rows: @mutable [EmittedCallRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: EmittedCallRow = arr[idx];
-            insert_emitted_loop(arr, cur, idx);
-            sort_emitted_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_emitted(rows, root_index, row_count, 64u64);
+            build_emitted_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_emitted_heap(
+    rows: @mutable [EmittedCallRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: EmittedCallRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_emitted(rows, 0u64, last_index, 64u64);
+            drain_emitted_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_emitted_heapsort(
+    rows: @mutable [EmittedCallRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_emitted_heap(rows, row_count / 2u64, row_count);
+            drain_emitted_heap(rows, row_count)
         }
     }
 }
@@ -236,48 +283,95 @@ machine bsearch_emitted_loop(
     }
 }
 
-machine insert_site_loop(
-    arr: @mutable [MatchedSiteRow],
-    row: MatchedSiteRow,
-    pos: u64
+machine sift_down_sites(
+    rows: @mutable [MatchedSiteRow],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: MatchedSiteRow = arr[pos - 1u64];
-            match site_key_lt(row.caller, row.site, prev.caller, prev.site) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_site_loop(arr, row, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = row;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match site_key_lt(rows[left_child].caller, rows[left_child].site, rows[right_child].caller, rows[right_child].site) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match site_key_lt(rows[root_index].caller, rows[root_index].site, rows[best_child].caller, rows[best_child].site) {
+                        false -> {},
+                        true -> {
+                            let saved_root: MatchedSiteRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_sites(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_sites_loop(
-    arr: @mutable [MatchedSiteRow],
-    len: u64,
-    idx: u64
+machine build_sites_heap(
+    rows: @mutable [MatchedSiteRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: MatchedSiteRow = arr[idx];
-            insert_site_loop(arr, cur, idx);
-            sort_sites_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_sites(rows, root_index, row_count, 64u64);
+            build_sites_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_sites_heap(
+    rows: @mutable [MatchedSiteRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: MatchedSiteRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_sites(rows, 0u64, last_index, 64u64);
+            drain_sites_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_sites_heapsort(
+    rows: @mutable [MatchedSiteRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_sites_heap(rows, row_count / 2u64, row_count);
+            drain_sites_heap(rows, row_count)
         }
     }
 }
@@ -416,10 +510,9 @@ public machine match_executed_sites(
                 false -> {
                     match !ce.already_sorted {
                         true -> {
-                            sort_emitted_loop(@mutable filtered[..], ce.count, 0u64);
+                            sort_emitted_heapsort(@mutable filtered[..], ce.count);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let ms: MatchSourceLoopResult = match_source_calls_loop(
                         source_calls,
@@ -438,10 +531,9 @@ public machine match_executed_sites(
                         false -> {
                             match !ms.already_sorted {
                                 true -> {
-                                    sort_sites_loop(out_sites, ms.count, 0u64);
+                                    sort_sites_heapsort(out_sites, ms.count);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match has_dup_site_loop(@out_sites[..], ms.count, 0u64) {
                                 true -> MatchSitesOutcome { error: CALLBACK_ERR_DUPLICATE_SITE, site_count: 0u64 },
@@ -549,94 +641,188 @@ machine receipt_key_lt(
     a.slot_symbol < b.slot_symbol || (a.slot_symbol == b.slot_symbol && a.slot_generation < b.slot_generation)
 }
 
-machine insert_receipt_loop(
-    arr: @mutable [ReceiptRow],
-    row: ReceiptRow,
-    pos: u64
+machine sift_down_receipts(
+    rows: @mutable [ReceiptRow],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: ReceiptRow = arr[pos - 1u64];
-            match receipt_key_lt(row, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_receipt_loop(arr, row, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = row;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match receipt_key_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match receipt_key_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: ReceiptRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_receipts(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_receipts_loop(
-    arr: @mutable [ReceiptRow],
-    len: u64,
-    idx: u64
+machine build_receipts_heap(
+    rows: @mutable [ReceiptRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: ReceiptRow = arr[idx];
-            insert_receipt_loop(arr, cur, idx);
-            sort_receipts_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_receipts(rows, root_index, row_count, 64u64);
+            build_receipts_heap(rows, root_index, row_count)
         }
     }
 }
 
-machine insert_plan_loop(
-    arr: @mutable [FieldLayoutPlan],
-    row: FieldLayoutPlan,
-    pos: u64
+machine drain_receipts_heap(
+    rows: @mutable [ReceiptRow],
+    heap_count: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= rows.length
+    terminates by heap_count
 {
-    match pos == 0u64 {
-        true -> {
-            arr[0u64] = row;
-        },
+    match heap_count <= 1u64 {
+        true -> {},
         false -> {
-            let prev: FieldLayoutPlan = arr[pos - 1u64];
-            match plan_lt(row, prev) {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: ReceiptRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_receipts(rows, 0u64, last_index, 64u64);
+            drain_receipts_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_receipts_heapsort(
+    rows: @mutable [ReceiptRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_receipts_heap(rows, row_count / 2u64, row_count);
+            drain_receipts_heap(rows, row_count)
+        }
+    }
+}
+
+machine sift_down_plans(
+    rows: @mutable [FieldLayoutPlan],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_plan_loop(arr, row, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = row;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match plan_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match plan_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: FieldLayoutPlan = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_plans(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_plans_loop(
-    arr: @mutable [FieldLayoutPlan],
-    len: u64,
-    idx: u64
+machine build_plans_heap(
+    rows: @mutable [FieldLayoutPlan],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: FieldLayoutPlan = arr[idx];
-            insert_plan_loop(arr, cur, idx);
-            sort_plans_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_plans(rows, root_index, row_count, 64u64);
+            build_plans_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_plans_heap(
+    rows: @mutable [FieldLayoutPlan],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: FieldLayoutPlan = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_plans(rows, 0u64, last_index, 64u64);
+            drain_plans_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_plans_heapsort(
+    rows: @mutable [FieldLayoutPlan],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_plans_heap(rows, row_count / 2u64, row_count);
+            drain_plans_heap(rows, row_count)
         }
     }
 }
@@ -650,8 +836,7 @@ machine copy_receipts_loop(
     terminates by src.length - idx
 {
     match idx < src.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_receipts_loop(src, dst, idx + 1u64)
@@ -716,7 +901,7 @@ machine close_chunk_loop(
                                             },
                                         true -> {
                                             let count: u64 = next_plen - plen;
-                                            sort_plans_loop(@mutable out_plans[plen..next_plen], count, 0u64);
+                                            sort_plans_heapsort(@mutable out_plans[plen..next_plen], count);
                                             out_groups[glen] = ClosedSlotGroup {
                                                 slot_symbol: head.slot_symbol,
                                                 plan_start: plen,
@@ -830,7 +1015,7 @@ public machine group_and_close_receipts(
                 false -> {
                     mutable sorted: [ReceiptRow; 64];
                     copy_receipts_loop(receipts, @mutable sorted[..], 0u64);
-                    sort_receipts_loop(@mutable sorted[..], receipts.length, 0u64);
+                    sort_receipts_heapsort(@mutable sorted[..], receipts.length);
                     close_chunk_loop(@sorted[..], receipts.length, 0u64, expected_layout, expected_semantic, out_groups, 0u64, out_plans, 0u64)
                 }
             }
@@ -864,48 +1049,95 @@ machine span_lt(
     a.start_bit < b.start_bit || (a.start_bit == b.start_bit && a.end_bit < b.end_bit)
 }
 
-machine insert_span_loop(
-    arr: @mutable [BitSpanRow],
-    row: BitSpanRow,
-    pos: u64
+machine sift_down_spans(
+    rows: @mutable [BitSpanRow],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: BitSpanRow = arr[pos - 1u64];
-            match span_lt(row, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_span_loop(arr, row, pos - 1u64)
-                },
-                false -> {
-                    arr[pos] = row;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match span_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match span_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: BitSpanRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_spans(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_spans_loop(
-    arr: @mutable [BitSpanRow],
-    len: u64,
-    idx: u64
+machine build_spans_heap(
+    rows: @mutable [BitSpanRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    match idx < len {
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let cur: BitSpanRow = arr[idx];
-            insert_span_loop(arr, cur, idx);
-            sort_spans_loop(arr, len, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_spans(rows, root_index, row_count, 64u64);
+            build_spans_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_spans_heap(
+    rows: @mutable [BitSpanRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: BitSpanRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_spans(rows, 0u64, last_index, 64u64);
+            drain_spans_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_spans_heapsort(
+    rows: @mutable [BitSpanRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_spans_heap(rows, row_count / 2u64, row_count);
+            drain_spans_heap(rows, row_count)
         }
     }
 }
@@ -966,10 +1198,9 @@ public machine validate_bit_span_disjointness(
         false -> {
             match !is_spans_sorted_loop(@spans[..], len, 0u64) {
                 true -> {
-                    sort_spans_loop(spans, len, 0u64);
+                    sort_spans_heapsort(spans, len);
                 },
-                false -> {
-                }
+                false -> {}
             };
             check_disjoint_sorted_spans_loop(@spans[..], len, 0u64)
         }

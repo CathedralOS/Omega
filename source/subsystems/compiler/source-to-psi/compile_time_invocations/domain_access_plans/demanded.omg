@@ -1208,51 +1208,99 @@ machine candidate_index_entry_less(
     }
 }
 
-machine insert_candidate_index_sorted_step(
+machine sift_down_candidate_index(
     candidate_index: @mutable [CandidateIndexEntry],
-    candidate: CandidateIndexEntry,
-    scan_index: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
     reaches none
-    requires scan_index < candidate_index.length
-    terminates by scan_index
+    requires heap_count <= candidate_index.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition scan_index > 0u64 {
-        false -> {
-            candidate_index[0u64] = candidate;
-        },
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let previous: CandidateIndexEntry = candidate_index[scan_index - 1u64];
-            match candidate_index_entry_less(candidate, previous) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < candidate_index.length {
+                false -> {},
                 true -> {
-                    candidate_index[scan_index] = previous;
-                    insert_candidate_index_sorted_step(candidate_index, candidate, scan_index - 1u64)
-                },
-                false -> {
-                    candidate_index[scan_index] = candidate;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < candidate_index.length {
+                        true ->
+                            match candidate_index_entry_less(candidate_index[left_child], candidate_index[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match candidate_index_entry_less(candidate_index[root_index], candidate_index[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: CandidateIndexEntry = candidate_index[root_index];
+                            candidate_index[root_index] = candidate_index[best_child];
+                            candidate_index[best_child] = saved_root;
+                            sift_down_candidate_index(candidate_index, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_candidate_index_loop(
+machine build_candidate_index_heap(
     candidate_index: @mutable [CandidateIndexEntry],
-    entry_count: u64,
-    current_index: u64
+    remaining_roots: u64,
+    entry_count: u64
+)
+    reaches none
+    requires entry_count <= candidate_index.length && remaining_roots <= entry_count
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_candidate_index(candidate_index, root_index, entry_count, 64u64);
+            build_candidate_index_heap(candidate_index, root_index, entry_count)
+        }
+    }
+}
+
+machine drain_candidate_index_heap(
+    candidate_index: @mutable [CandidateIndexEntry],
+    heap_count: u64
+)
+    reaches none
+    requires heap_count <= candidate_index.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_entry: CandidateIndexEntry = candidate_index[0u64];
+            candidate_index[0u64] = candidate_index[last_index];
+            candidate_index[last_index] = top_entry;
+            sift_down_candidate_index(candidate_index, 0u64, last_index, 64u64);
+            drain_candidate_index_heap(candidate_index, last_index)
+        }
+    }
+}
+
+machine sort_candidate_index_heapsort(
+    candidate_index: @mutable [CandidateIndexEntry],
+    entry_count: u64
 )
     reaches none
     requires entry_count <= candidate_index.length
-    requires current_index <= entry_count
-    terminates by entry_count - current_index
 {
-    transition current_index < entry_count {
+    match entry_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let candidate: CandidateIndexEntry = candidate_index[current_index];
-            insert_candidate_index_sorted_step(candidate_index, candidate, current_index);
-            sort_candidate_index_loop(candidate_index, entry_count, current_index + 1u64)
+            build_candidate_index_heap(candidate_index, entry_count / 2u64, entry_count);
+            drain_candidate_index_heap(candidate_index, entry_count)
         }
     }
 }
@@ -1485,8 +1533,7 @@ machine push_pending_root(
             pending_roots[slot] = symbol;
             $pending_count = slot + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1503,8 +1550,7 @@ machine extend_pending_roots_loop(
     terminates by source_count - entry_index
 {
     transition entry_index < source_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             push_pending_root(pending_roots, pending_count, source_symbols[entry_index]);
             extend_pending_roots_loop(source_symbols, source_count, entry_index + 1u64, pending_roots, pending_count)
@@ -1534,12 +1580,10 @@ machine demand_domain_range_loop(
     terminates by candidate_count - scan_index
 {
     transition scan_index < candidate_count {
-        false -> {
-        },
+        false -> {},
         true ->
             match !|reflection|::symbol_key_equal(candidate_index[scan_index].symbol, target_symbol) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let position: u64 = candidate_index[scan_index].candidate_position;
                     match position < candidate_count && position < candidates.length && !candidates[position].demanded {
@@ -1568,16 +1612,13 @@ machine demand_domain_range_loop(
                                             );
                                             extend_pending_roots_loop(scratch_policy_roots, roots_count, 0u64, pending_roots, pending_count);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     demand_domain_range_loop(
                         symbol_metas,
@@ -1617,8 +1658,7 @@ public machine demand_domain(
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
 {
     match !|reflection|::symbol_key_is_valid(target_symbol) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let start_index: u64 = lower_bound_candidate_index_loop(candidate_index, target_symbol, 0u64, candidate_count, candidate_count);
             demand_domain_range_loop(
@@ -1664,8 +1704,7 @@ machine demand_proof_facts_loop(
     terminates by facts_length - fact_offset
 {
     transition fact_offset < facts_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let fact: ProofFactRecord = proof_facts[facts_start + fact_offset];
             match fact.kind == PROOF_FACT_MEMBERSHIP {
@@ -1685,8 +1724,7 @@ machine demand_proof_facts_loop(
                         scratch_policy_roots
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             demand_proof_facts_loop(
                 symbol_metas,
@@ -1747,8 +1785,7 @@ machine demand_proof_facts(
                 scratch_arg_stack,
                 scratch_policy_roots
             ),
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1786,8 +1823,7 @@ machine demand_constraints_loop(
     terminates by constraints_length - constraint_offset
 {
     transition constraint_offset < constraints_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let domain_symbol: |reflection|::SymbolKey = constraint_domains[constraints_start + constraint_offset];
             let should_demand: bool = match !only_scalar_or_layout || layout_storage {
@@ -1814,8 +1850,7 @@ machine demand_constraints_loop(
                         scratch_policy_roots
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             demand_constraints_loop(
                 symbol_metas,
@@ -1956,8 +1991,7 @@ machine scan_type_domains_loop(
     terminates by remaining_steps
 {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
             let frame: TypeScanFrame = pending_frames[popped_stack];
@@ -2073,8 +2107,7 @@ machine scan_type_domains_loop(
                                                 scratch_policy_roots
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match next_stack < pending_frames.length {
                                         true -> {
@@ -2084,8 +2117,7 @@ machine scan_type_domains_loop(
                                             };
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 2u8 -> { // TYPE_KIND_REFERENCE
@@ -2097,8 +2129,7 @@ machine scan_type_domains_loop(
                                             };
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 3u8 -> { // TYPE_KIND_NAMED
@@ -2119,8 +2150,7 @@ machine scan_type_domains_loop(
                                                 scratch_policy_roots
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let alias_target: u32 = find_type_alias_loop(type_aliases, node.symbol, 0u64);
                                     match alias_target != INVALID_HANDLE && next_stack < pending_frames.length {
@@ -2131,8 +2161,7 @@ machine scan_type_domains_loop(
                                             };
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 4u8 -> { // TYPE_KIND_GENERIC
@@ -2164,8 +2193,7 @@ machine scan_type_domains_loop(
                                                         next_stack
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         false -> {
@@ -2185,8 +2213,7 @@ machine scan_type_domains_loop(
                                                         next_stack
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
@@ -2197,8 +2224,7 @@ machine scan_type_domains_loop(
                                             pending_frames[next_stack] = TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 6u8 -> { // TYPE_KIND_SLICE
@@ -2207,12 +2233,10 @@ machine scan_type_domains_loop(
                                             pending_frames[next_stack] = TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let clamped_stack: u64 = clamp_u64(next_stack, pending_frames.length);
                             scan_type_domains_loop(
@@ -2277,8 +2301,7 @@ public machine scan_type_domains(
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
 {
     match root_type == INVALID_HANDLE || scratch_type_frames.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             $next_epoch = $next_epoch +% 1u32;
             scratch_type_frames[0u64] = TypeScanFrame {
@@ -2350,8 +2373,7 @@ machine scan_static_bindings_for_app_loop(
     terminates by static_type_bindings.length - binding_index
 {
     transition binding_index < static_type_bindings.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let binding: StaticTypeBindingRecord = static_type_bindings[binding_index];
             match binding.is_valid_application && binding.application_handle == application_handle {
@@ -2382,8 +2404,7 @@ machine scan_static_bindings_for_app_loop(
                         scratch_type_frames
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_static_bindings_for_app_loop(
                 symbol_metas,
@@ -2470,8 +2491,7 @@ machine scan_call_static_bindings(
                 scratch_type_frames
             );
         },
-        false -> {
-        }
+        false -> {}
     };
     let meta_index: u64 = find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
     match |reflection|::symbol_key_is_valid(target_symbol) && meta_index < symbol_metas.length && symbol_metas[meta_index].instantiation_binding_application != INVALID_HANDLE {
@@ -2502,8 +2522,7 @@ machine scan_call_static_bindings(
                 scratch_type_frames
             );
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -2605,8 +2624,7 @@ machine scan_zeroed_type_domains_loop(
     terminates by remaining_steps
 {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
             let current_type: u32 = pending_zero_types[popped_stack];
@@ -2725,8 +2743,7 @@ machine scan_zeroed_type_domains_loop(
                                             pending_zero_types[next_stack] = node.base_type;
                                             next_stack = next_stack + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false ->
@@ -2738,8 +2755,7 @@ machine scan_zeroed_type_domains_loop(
                                                     pending_zero_types[next_stack] = alias_target;
                                                     next_stack = next_stack + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             let data_index: u64 = find_data_definition_loop(data_defs, node.symbol, 0u64);
                                             match data_index < data_defs.length && data_index < visited_zero_data_epochs.length && visited_zero_data_epochs[data_index] != zero_epoch {
@@ -2759,16 +2775,13 @@ machine scan_zeroed_type_domains_loop(
                                                                 next_stack
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                             };
                             let clamped_zero_stack: u64 = clamp_u64(next_stack, pending_zero_types.length);
@@ -2842,8 +2855,7 @@ machine scan_zeroed_type_domains(
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
 {
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             $zero_epoch_counter = $zero_epoch_counter +% 1u32;
             scratch_zero_types[0u64] = root_type;
@@ -2923,8 +2935,7 @@ machine scan_logical_input_type_loop(
     terminates by remaining_steps
 {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
             let current_type: u32 = pending_logical_types[popped_stack];
@@ -3068,16 +3079,13 @@ machine scan_logical_input_type_loop(
                                                                 next_stack
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                             };
                             let clamped_logical_stack: u64 = clamp_u64(next_stack, pending_logical_types.length);
@@ -3153,8 +3161,7 @@ machine scan_logical_input_type(
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
 {
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             $zero_epoch_counter = $zero_epoch_counter +% 1u32;
             scratch_zero_types[0u64] = root_type;
@@ -3342,8 +3349,7 @@ machine scan_matching_locals_loop(
     terminates by local_count - local_index
 {
     transition local_index < local_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             match |reflection|::symbol_key_equal(locals[local_index].symbol, target_symbol) {
                 true -> {
@@ -3373,8 +3379,7 @@ machine scan_matching_locals_loop(
                         scratch_type_frames
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_matching_locals_loop(
                 symbol_metas,
@@ -3440,8 +3445,7 @@ machine scan_matching_params_loop(
     terminates by params_length - param_offset
 {
     transition param_offset < params_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let param: ParameterRecord = params[params_start + param_offset];
             match |reflection|::symbol_key_equal(param.symbol, target_symbol) {
@@ -3472,8 +3476,7 @@ machine scan_matching_params_loop(
                         scratch_type_frames
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_matching_params_loop(
                 symbol_metas,
@@ -3539,8 +3542,7 @@ machine scan_machine_states_return_types_loop(
     terminates by states_length - state_offset
 {
     transition state_offset < states_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_type_domains(
                 symbol_metas,
@@ -3647,8 +3649,7 @@ machine scan_expr_type_domains(
 {
     let position: u64 = expr_handle as u64;
     transition depth <= 16u64 && expr_handle != INVALID_HANDLE && position < expr_nodes.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let node: ExpressionNodeRecord = expr_nodes[position];
             scan_type_domains(
@@ -3787,12 +3788,10 @@ machine scan_expr_type_domains(
                                         scratch_type_frames
                                     );
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 2u8 -> { // EXPR_KIND_CAST
@@ -3902,12 +3901,10 @@ machine scan_expr_type_domains(
                                         scratch_type_frames
                                     );
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     scan_expr_type_domains(
                         symbol_metas,
@@ -4106,8 +4103,7 @@ machine scan_expr_type_domains(
                                 scratch_type_frames
                             );
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     scan_type_domains(
                         symbol_metas,
@@ -4169,8 +4165,7 @@ machine scan_expr_type_domains(
                                                 scratch_type_frames
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false -> {
@@ -4203,14 +4198,12 @@ machine scan_expr_type_domains(
                                                 scratch_type_frames
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 7u8 -> { // EXPR_KIND_STRUCT_LITERAL
@@ -4271,8 +4264,7 @@ machine scan_expr_type_domains(
                         scratch_zero_types
                     );
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -4294,8 +4286,7 @@ machine push_work_item(
             worklist[slot] = WorkItem { kind: kind, handle: handle };
             $work_count = slot + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -4314,8 +4305,7 @@ machine push_work_slice_reverse_loop(
     terminates by remaining_items
 {
     transition remaining_items > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let index: u64 = remaining_items - 1u64;
             let element_pos: u64 = range_start + index;
@@ -4323,8 +4313,7 @@ machine push_work_slice_reverse_loop(
                 true -> {
                     push_work_item(worklist, work_count, kind, handles[element_pos]);
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_work_slice_reverse_loop(handles, range_start, range_length, remaining_items - 1u64, kind, worklist, work_count)
         }
@@ -4355,8 +4344,7 @@ machine demand_symbol_slice_loop(
     terminates by range_length - offset
 {
     transition offset < range_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             demand_domain(
                 symbol_metas,
@@ -4445,8 +4433,7 @@ machine scan_expr_list_types_loop(
     terminates by range_length - offset
 {
     transition offset < range_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_expr_type_domains(
                 symbol_metas,
@@ -4569,8 +4556,7 @@ machine scan_type_list_full_loop(
     terminates by range_length - offset
 {
     transition offset < range_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_type_domains(
                 symbol_metas,
@@ -4682,8 +4668,7 @@ machine scan_match_arms_loop(
     terminates by arms_length - arm_offset
 {
     transition arm_offset < arms_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let arm: MatchArmRecord = match_arms[arms_start + arm_offset];
             match arm.value_patterns_start <= expression_arg_pool.length && arm.value_patterns_length <= expression_arg_pool.length - arm.value_patterns_start {
@@ -4741,8 +4726,7 @@ machine scan_match_arms_loop(
                         work_count
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             match arm.destructure_patterns_start <= expression_arg_pool.length && arm.destructure_patterns_length <= expression_arg_pool.length - arm.destructure_patterns_start {
                 true -> {
@@ -4756,8 +4740,7 @@ machine scan_match_arms_loop(
                         work_count
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, arm.guard_expr);
             push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, arm.value_expr);
@@ -4865,8 +4848,7 @@ machine scan_transition_patterns_loop(
     terminates by patterns_length - pattern_offset
 {
     transition pattern_offset < patterns_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let pattern_entry: TransitionPatternRecord = transition_patterns[patterns_start + pattern_offset];
             scan_expr_type_domains(
@@ -4977,8 +4959,7 @@ machine scan_transition_targets_loop(
     terminates by targets_length - target_offset
 {
     transition target_offset < targets_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let target_entry: TransitionTargetRecord = transition_targets[targets_start + target_offset];
             match target_entry.kind {
@@ -4998,12 +4979,10 @@ machine scan_transition_targets_loop(
                                 work_count
                             );
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             scan_transition_targets_loop(transition_targets, targets_start, targets_length, target_offset + 1u64, statement_arg_pool, worklist, work_count)
         }
@@ -5070,14 +5049,12 @@ machine run_body_worklist_loop(
     terminates by remaining_steps
 {
     transition $work_count > 0u64 && remaining_steps > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let popped_index: u64 = $work_count - 1u64;
             $work_count = popped_index;
             match popped_index < worklist.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let item: WorkItem = worklist[popped_index];
                     let current_local_count: u64 = match $local_count <= locals.length {
@@ -5088,8 +5065,7 @@ machine run_body_worklist_loop(
                         1u8 -> { // WORK_KIND_EXPRESSION
                             let expr_position: u64 = item.handle as u64;
                             match expr_position < expr_nodes.length && expr_position < seen_expr_epochs.length && seen_expr_epochs[expr_position] != seen_expr_epoch {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     seen_expr_epochs[expr_position] = seen_expr_epoch;
                                     let node: ExpressionNodeRecord = expr_nodes[expr_position];
@@ -5113,8 +5089,7 @@ machine run_body_worklist_loop(
                                                 scratch_policy_roots
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match node.executable_test_domains_start <= expr_side_domains.length && node.executable_test_domains_length <= expr_side_domains.length - node.executable_test_domains_start {
                                         true -> {
@@ -5136,8 +5111,7 @@ machine run_body_worklist_loop(
                                                 scratch_policy_roots
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     scan_type_domains(
                                         symbol_metas,
@@ -5205,8 +5179,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         10u8 -> { // EXPR_KIND_MATCH
@@ -5265,8 +5238,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match node.match_arms_start <= match_arms.length && node.match_arms_length <= match_arms.length - node.match_arms_start {
                                                 true -> {
@@ -5317,8 +5289,7 @@ machine run_body_worklist_loop(
                                                         scratch_zero_types
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         11u8 -> { // EXPR_KIND_SAVED_SUBJECT
@@ -5338,8 +5309,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         13u8 -> { // EXPR_KIND_ATOMIC
@@ -5398,8 +5368,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             scan_expr_type_domains(
                                                 symbol_metas,
@@ -5781,12 +5750,10 @@ machine run_body_worklist_loop(
                                                                 scratch_zero_types
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
                                                 true -> {
@@ -5800,8 +5767,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
@@ -6047,8 +6013,7 @@ machine run_body_worklist_loop(
                                                         scratch_type_frames
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
                                                 true -> {
@@ -6062,8 +6027,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         8u8 -> { // EXPR_KIND_ZERO_VALUE
@@ -6124,8 +6088,7 @@ machine run_body_worklist_loop(
                                                 scratch_type_frames
                                             );
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 }
                             };
@@ -6133,8 +6096,7 @@ machine run_body_worklist_loop(
                         3u8 -> { // WORK_KIND_DESTRUCTURE
                             let pattern_position: u64 = item.handle as u64;
                             match pattern_position < destructure_patterns.length {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     let destructure: DestructurePatternRecord = destructure_patterns[pattern_position];
                                     let opens_value: bool = destructure.has_fields || destructure.head_expr != INVALID_HANDLE || destructure.guard_expr != INVALID_HANDLE
@@ -6167,8 +6129,7 @@ machine run_body_worklist_loop(
                                                 scratch_type_frames
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, destructure.condition_expr);
                                     push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, destructure.guard_expr);
@@ -6228,8 +6189,7 @@ machine run_body_worklist_loop(
                                                 work_count
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
@@ -6237,8 +6197,7 @@ machine run_body_worklist_loop(
                         2u8 -> { // WORK_KIND_STATEMENT
                             let stmt_position: u64 = item.handle as u64;
                             match stmt_position < statement_nodes.length {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     let stmt: StatementNodeRecord = statement_nodes[stmt_position];
                                     match stmt.kind {
@@ -6248,8 +6207,7 @@ machine run_body_worklist_loop(
                                                     locals[current_local_count] = LocalBinding { symbol: stmt.local_symbol, type_reference: stmt.local_type };
                                                     $local_count = current_local_count + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match stmt.local_type != INVALID_HANDLE {
                                                 true ->
@@ -6314,8 +6272,7 @@ machine run_body_worklist_loop(
                                                             );
                                                         }
                                                     },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match stmt.primary_expr != INVALID_HANDLE {
                                                 true -> {
@@ -6367,13 +6324,11 @@ machine run_body_worklist_loop(
                                                                 scratch_zero_types
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, stmt.primary_expr);
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         2u8 -> { // STMT_KIND_ASSIGNMENT
@@ -6497,12 +6452,10 @@ machine run_body_worklist_loop(
                                                                 scratch_zero_types
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match stmt.stmt_args_start <= statement_arg_pool.length && stmt.stmt_args_length <= statement_arg_pool.length - stmt.stmt_args_start {
                                                 true -> {
@@ -6516,8 +6469,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         4u8 -> { // STMT_KIND_TRANSITION
@@ -6570,8 +6522,7 @@ machine run_body_worklist_loop(
                                                         scratch_zero_types
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             match stmt.transition_targets_start <= transition_targets.length && stmt.transition_targets_length <= transition_targets.length - stmt.transition_targets_start {
                                                 true -> {
@@ -6585,8 +6536,7 @@ machine run_body_worklist_loop(
                                                         work_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         5u8 -> { // STMT_KIND_ASSEMBLY_FACT
@@ -6609,8 +6559,7 @@ machine run_body_worklist_loop(
                                                         scratch_policy_roots
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         6u8 -> { // STMT_KIND_EXPRESSION
@@ -6619,14 +6568,12 @@ machine run_body_worklist_loop(
                                         7u8 -> { // STMT_KIND_EVALUATE
                                             push_work_item(worklist, work_count, WORK_KIND_EXPRESSION, stmt.primary_expr);
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 }
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
@@ -6713,8 +6660,7 @@ machine demand_contracts_loop(
     terminates by contracts_length - contract_offset
 {
     transition contract_offset < contracts_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let contract: SignatureContractRecord = contracts[contracts_start + contract_offset];
             demand_proof_facts(
@@ -6788,8 +6734,7 @@ machine scan_params_signature_only_loop(
     terminates by params_length - param_offset
 {
     transition param_offset < params_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_type_domains(
                 symbol_metas,
@@ -6872,13 +6817,11 @@ machine scan_trait_signature_contracts_loop(
     terminates by signature.contracts_length - contract_offset
 {
     transition contract_offset < signature.contracts_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let contract: SignatureContractRecord = contracts[signature.contracts_start + contract_offset];
             match is_synthesized_parameter_domain_contract(expr_nodes, proof_facts, params, signature, contract) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     demand_proof_facts(
                         symbol_metas,
@@ -6973,8 +6916,7 @@ machine scan_trait_signature(
                 scratch_policy_roots
             );
         },
-        false -> {
-        }
+        false -> {}
     };
     match signature.params_start <= params.length && signature.params_length <= params.length - signature.params_start {
         true -> {
@@ -7005,8 +6947,7 @@ machine scan_trait_signature(
                 scratch_type_frames
             );
         },
-        false -> {
-        }
+        false -> {}
     };
     scan_type_domains(
         symbol_metas,
@@ -7096,8 +7037,7 @@ machine scan_machine_states_loop(
     terminates by states_length - state_offset
 {
     transition state_offset < states_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let state: StateRecord = states[states_start + state_offset];
             match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
@@ -7129,8 +7069,7 @@ machine scan_machine_states_loop(
                         scratch_type_frames
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_type_domains(
                 symbol_metas,
@@ -7178,8 +7117,7 @@ machine scan_machine_states_loop(
                         scratch_policy_roots
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             $work_count = 0u64;
             match state.statements_start <= statement_arg_pool.length && state.statements_length <= statement_arg_pool.length - state.statements_start {
@@ -7194,8 +7132,7 @@ machine scan_machine_states_loop(
                         work_count
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             let max_work_steps: u64 = saturating_add_u64(
                 saturating_add_u64(expr_nodes.length, statement_nodes.length),
@@ -7270,8 +7207,7 @@ machine scan_machine_states_loop(
                         max_work_steps
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_machine_states_loop(
                 symbol_metas,
@@ -7364,8 +7300,7 @@ machine scan_data_fields_signature_only_loop(
     terminates by fields_length - field_offset
 {
     transition field_offset < fields_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_type_domains(
                 symbol_metas,
@@ -7519,8 +7454,7 @@ machine scan_trait_signatures_loop(
     terminates by sigs_length - sig_offset
 {
     transition sig_offset < sigs_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             scan_trait_signature(
                 symbol_metas,
@@ -7666,8 +7600,7 @@ machine scan_declaration(
                         scratch_policy_roots
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             mutable local_count: u64 = 0u64;
             mutable work_count: u64 = 0u64;
@@ -7729,8 +7662,7 @@ machine scan_declaration(
                         scratch_zero_types
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
         false -> {
@@ -7893,8 +7825,7 @@ machine scan_declaration(
                                         scratch_type_frames
                                     );
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
                         false -> {
@@ -7951,8 +7882,7 @@ machine scan_declaration(
                                                 scratch_type_frames
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match trait_entry.fields_start <= data_fields.length && trait_entry.fields_length <= data_fields.length - trait_entry.fields_start {
                                         true -> {
@@ -7983,8 +7913,7 @@ machine scan_declaration(
                                                 scratch_type_frames
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false -> {
@@ -8099,8 +8028,7 @@ machine scan_declaration(
                                                                         scratch_type_frames
                                                                     );
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             scan_type_domains(
                                                                 symbol_metas,
@@ -8142,8 +8070,7 @@ machine scan_declaration(
                                                                         @mutable work_count
                                                                     );
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             let max_work_steps: u64 = saturating_add_u64(
                                                                 saturating_add_u64(expr_nodes.length, statement_nodes.length),
@@ -8229,8 +8156,7 @@ machine scan_declaration(
                                                                                 scratch_policy_roots
                                                                             );
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     match operator_entry.params_start <= params.length && operator_entry.params_length <= params.length - operator_entry.params_start {
                                                                         true -> {
@@ -8261,8 +8187,7 @@ machine scan_declaration(
                                                                                 scratch_type_frames
                                                                             );
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     };
                                                                     scan_type_domains(
                                                                         symbol_metas,
@@ -8290,8 +8215,7 @@ machine scan_declaration(
                                                                         scratch_type_frames
                                                                     );
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                         }
                                                     };
@@ -8396,8 +8320,7 @@ machine declaration_metadata_closure_loop(
                                         next_stack
                                     );
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             match domain.inherited_start <= domain_relation_symbols.length && domain.inherited_length <= domain_relation_symbols.length - domain.inherited_start
                                     && next_stack <= described_stack.length {
@@ -8411,8 +8334,7 @@ machine declaration_metadata_closure_loop(
                                         next_stack
                                     );
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let clamped_meta_stack: u64 = clamp_u64(next_stack, described_stack.length);
                             declaration_metadata_closure_loop(
@@ -8541,8 +8463,7 @@ machine scan_binding_sig_params_loop(
     terminates by params_length - param_offset
 {
     transition param_offset < params_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let param: ParameterRecord = params[params_start + param_offset];
             let include_param: bool = scan_all || visible_params_match_loop(visible_params, visible_start, visible_length, 0u64, param_offset, param.symbol);
@@ -8579,8 +8500,7 @@ machine scan_binding_sig_params_loop(
                         scratch_zero_types
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_binding_sig_params_loop(
                 symbol_metas,
@@ -8671,8 +8591,7 @@ machine scan_binding_fallback_sigs_loop(
     terminates by sigs_length - sig_offset
 {
     transition sig_offset < sigs_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let signature: TraitSignatureRecord = trait_sigs[sigs_start + sig_offset];
             let scan_all: bool = signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
@@ -8680,8 +8599,7 @@ machine scan_binding_fallback_sigs_loop(
                 true -> {
                     $scan_binding_trait = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             match signature.params_start <= params.length && signature.params_length <= params.length - signature.params_start {
                 true -> {
@@ -8723,8 +8641,7 @@ machine scan_binding_fallback_sigs_loop(
                         scratch_zero_types
                     );
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_binding_fallback_sigs_loop(
                 symbol_metas,
@@ -8815,8 +8732,7 @@ machine scan_bindings_loop(
     terminates by bindings.length - binding_index
 {
     transition binding_index < bindings.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let binding: BoundaryEntryBinding = bindings[binding_index];
             push_pending_root(pending_roots, pending_count, binding.implementation);
@@ -8866,12 +8782,10 @@ machine scan_bindings_loop(
                                 scratch_zero_types
                             );
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             let safe_visible_start: u64 = match binding.visible_params_start <= visible_params.length && binding.visible_params_length <= visible_params.length - binding.visible_params_start {
                 true -> binding.visible_params_start,
@@ -8890,8 +8804,7 @@ machine scan_bindings_loop(
                         true -> {
                             scan_binding_trait = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match signature.params_start <= params.length && signature.params_length <= params.length - signature.params_start {
                         true -> {
@@ -8933,8 +8846,7 @@ machine scan_bindings_loop(
                                 scratch_zero_types
                             );
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
                 false -> {
@@ -8982,8 +8894,7 @@ machine scan_bindings_loop(
                                 scratch_zero_types
                             );
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 }
             };
@@ -8992,8 +8903,7 @@ machine scan_bindings_loop(
                     push_pending_root(pending_roots, pending_count, binding.semantic_schema_symbol);
                     push_pending_root(pending_roots, pending_count, binding.requirement_symbol);
                 },
-                false -> {
-                }
+                false -> {}
             };
             scan_bindings_loop(
                 symbol_metas,
@@ -9059,8 +8969,7 @@ machine scan_subject_roots_loop(
                         true -> {
                             push_pending_root(pending_roots, pending_count, meta.symbol);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     scan_subject_roots_loop(symbol_metas, entry_index + 1u64, pending_roots, pending_count)
                 }
@@ -9105,8 +9014,7 @@ machine validate_specializations_loop(
                                     };
                                     $specialized_count = slot + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             validate_specializations_loop(generic_supplied_methods, specializations, receipt_index + 1u64, specialized_calls, specialized_count)
                         }
@@ -9171,15 +9079,13 @@ machine push_matching_pairs_loop(
     terminates by pair_count - entry_index
 {
     transition entry_index < pair_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             match |reflection|::symbol_key_equal(pairs[entry_index].key_symbol, trigger_symbol) {
                 true -> {
                     push_pending_root(pending_roots, pending_count, pairs[entry_index].target_symbol);
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_matching_pairs_loop(pairs, pair_count, trigger_symbol, entry_index + 1u64, pending_roots, pending_count)
         }
@@ -9245,8 +9151,7 @@ machine push_non_described_edges_loop(
     terminates by edges_length - edge_offset
 {
     transition edge_offset < edges_length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let edge_symbol: |reflection|::SymbolKey = dependency_edge_pool[edges_start + edge_offset];
             match |reflection|::symbol_key_is_valid(edge_symbol) {
@@ -9263,12 +9168,10 @@ machine push_non_described_edges_loop(
                         true -> {
                             push_pending_root(pending_roots, pending_count, edge_symbol);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             push_non_described_edges_loop(
                 dependency_edge_pool,
@@ -9353,20 +9256,17 @@ machine transitive_reachability_loop(
     terminates by remaining_steps
 {
     transition $pending_count > 0u64 && remaining_steps > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let popped_index: u64 = $pending_count - 1u64;
             $pending_count = popped_index;
             match popped_index < pending_roots.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let raw_symbol: |reflection|::SymbolKey = pending_roots[popped_index];
                     let raw_meta_index: u64 = find_symbol_meta_loop(symbol_metas, raw_symbol, 0u64);
                     match |reflection|::symbol_key_is_valid(raw_symbol) && raw_meta_index < symbol_metas.length {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             let remapped: |reflection|::SymbolKey = symbol_metas[raw_meta_index].refusal_declaration;
                             let symbol: |reflection|::SymbolKey = match |reflection|::symbol_key_is_valid(remapped) {
@@ -9375,8 +9275,7 @@ machine transitive_reachability_loop(
                             };
                             let resolved_meta_index: u64 = find_symbol_meta_loop(symbol_metas, symbol, 0u64);
                             match resolved_meta_index < symbol_metas.length {
-                                false -> {
-                                },
+                                false -> {},
                                 true -> {
                                     let row_index: u64 = find_dependency_row_loop(dependency_rows, symbol, 0u64);
                                     mutable should_visit: bool = false;
@@ -9411,12 +9310,10 @@ machine transitive_reachability_loop(
                                                                 pending_count
                                                             );
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         false -> {
@@ -9429,8 +9326,7 @@ machine transitive_reachability_loop(
                                                     $seen_unindexed_count = push_unique_symbol(seen_unindexed, current_unindexed, symbol);
                                                     should_visit = true;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
@@ -9456,8 +9352,7 @@ machine transitive_reachability_loop(
                                                         pending_count
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             push_matching_pairs_loop(
                                                 direct_supply_targets,
@@ -9523,8 +9418,7 @@ machine transitive_reachability_loop(
                                                 scratch_zero_types
                                             );
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 }
                             };
@@ -9722,7 +9616,7 @@ public machine demanded_policy_domains(
     match admission.status != DEMAND_OK || candidate_count == 0u64 {
         true -> DemandOutcome { status: admission.status, demanded_count: 0u64 },
         false -> {
-            sort_candidate_index_loop(candidate_index, candidate_count, 0u64);
+            sort_candidate_index_heapsort(candidate_index, candidate_count);
             mutable pending_count: u64 = 0u64;
             let meta_stack_len: u64 = push_symbol_slice_to_stack_loop(
                 declaration_metadata,
