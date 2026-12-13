@@ -9,6 +9,38 @@ use terminal_psi::{
     StructuralPlaceDeclaration, TerminalIdentityIndex,
 };
 
+#[test]
+fn carrier_overlap_preserves_referents_after_a_split_and_uncertain_prefixes() {
+    let field = |identity| PathSegment::Field(TerminalIdentityIndex(identity));
+    let runtime_index = || PathSegment::RuntimeIndex {
+        index: ValueId::new(1).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let check = |left: &[PathSegment], right: &[PathSegment], expected| {
+        assert_eq!(carrier_paths_may_overlap(left, right), expected);
+        assert_eq!(carrier_paths_may_overlap(right, left), expected);
+    };
+
+    let fixed = [PathSegment::FixedIndex(0), field(2)];
+    let dynamic = [runtime_index(), field(1), PathSegment::Referent];
+    check(&fixed, &dynamic[..2], false);
+    check(&fixed, &dynamic, true);
+    check(&fixed, &fixed[..1], true);
+    check(&fixed, &[], true);
+    check(&[runtime_index(), field(2)], &dynamic[..2], true);
+    check(&fixed, &[PathSegment::FixedIndex(1)], false);
+    check(
+        &fixed,
+        &[PathSegment::FixedIndex(1), PathSegment::Referent],
+        true,
+    );
+    check(
+        &[PathSegment::Referent, field(1)],
+        &[PathSegment::Referent, field(2)],
+        true,
+    );
+}
+
 fn declaration() -> StructuralTypeDeclaration {
     StructuralTypeDeclaration {
         declaration_identity: Default::default(),
