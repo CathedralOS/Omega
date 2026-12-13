@@ -235,14 +235,15 @@ machine bucket(
     }
 }
 
-// One bit per seal-index slot in the inspector. Track only the existence
-// of candidate operands. Repeated occurrences cannot cover another key,
-// and no occurrence here implies a well-typed site or a matching goal.
+// One bit per indexed seal. Two execution operands claiming the same
+// machine and obligation leave no unique owner for that seal. An operand
+// without a seal does not participate in this check.
 // The caller consumes this summary only after a successful module decode.
 public data SiteMatches {
     owner: u64;
     matched: u64;
     seen: [u64; 128];
+    ambiguous: bool;
     work: |loading|::LoadAccount;
     exhausted: bool;
 }
@@ -271,7 +272,10 @@ public machine observe(
                     let bit: u64 = 1u64 << (index % 64);
                     let previous: u64 = sites.seen[word];
                     transition {
-                        (previous & bit) == 0 && sites.matched < keys.length -> {
+                        (previous & bit) != 0 -> {
+                            sites.ambiguous = true;
+                        },
+                        sites.matched < keys.length -> {
                             sites.seen[word] = previous | bit;
                             sites.matched = sites.matched + 1;
                         },

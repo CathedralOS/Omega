@@ -195,7 +195,8 @@ public machine test_rust_scalar_machine_stops_at_contract_boundary()
 // ============================================================================
 
 machine build_rich_structural_machine(
-    buffer: @mutable [u8]
+    buffer: @mutable [u8],
+    window_obligation: u64
 ) -> u64
     crashes? Trap
 {
@@ -477,7 +478,7 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_id(@mutable writer, buffer, 3u64)); // byte_offset
     require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // window_end
     require_ok(|wire|::write_id(@mutable writer, buffer, 4u64));
-    require_ok(|wire|::write_id(@mutable writer, buffer, 104u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, window_obligation));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
 
     // Op 7: Unit result, ReleaseReference projected (tag 108)
@@ -678,7 +679,7 @@ public machine test_operation_obligation_candidates()
     crashes? Trap
 {
     mutable buffer: [u8; 2048];
-    let length: u64 = build_rich_structural_machine(@mutable buffer[..]);
+    let length: u64 = build_rich_structural_machine(@mutable buffer[..], 104);
     match length <= buffer.length {
         true -> {
             check_candidates(@buffer[0u64..length]);
@@ -687,6 +688,12 @@ public machine test_operation_obligation_candidates()
             crash Trap;
         }
     };
+    // The window and the exact sum now both claim obligation 101. The
+    // reused operand matters only when a seal names that particular key.
+    let reused: u64 = build_rich_structural_machine(@mutable buffer[..], 101);
+    require_true(reused == length && reused <= buffer.length);
+    check_candidate_match(@buffer[..reused], 7, 101, 1, true);
+    check_candidate(@buffer[..reused], 7, 4294967397, 1);
 }
 
 machine check_candidates(
@@ -711,7 +718,7 @@ machine check_candidates(
     require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
     require_true(sites.exhausted && sites.matched == 0);
 
-    // Two mentions of the same key cannot account for two distinct seals.
+    // Equal obligation IDs in different machines belong to distinct seals.
     mutable index: [|prefix|::IdentitySlot; 2];
     index[0] = keys[0];
     index[1] = |prefix|::IdentitySlot { start: 8, end: 101 };
@@ -719,11 +726,12 @@ machine check_candidates(
     repeated.work.limit = 16;
     repeated.owner = 7;
     |evidence|::observe(@index[..], @mutable repeated, 101);
-    |evidence|::observe(@index[..], @mutable repeated, 101);
-    require_true(repeated.matched == 1 && !repeated.exhausted);
+    require_true(repeated.matched == 1 && !repeated.ambiguous && !repeated.exhausted);
     repeated.owner = 8;
     |evidence|::observe(@index[..], @mutable repeated, 101);
-    require_true(repeated.matched == 2 && !repeated.exhausted);
+    require_true(repeated.matched == 2 && !repeated.ambiguous && !repeated.exhausted);
+    |evidence|::observe(@index[..], @mutable repeated, 101);
+    require_true(repeated.matched == 2 && repeated.ambiguous && !repeated.exhausted);
 }
 
 machine check_candidate(
@@ -734,6 +742,18 @@ machine check_candidate(
 )
     crashes? Trap
 {
+    check_candidate_match(body, owner, obligation, expected, false)
+}
+
+machine check_candidate_match(
+    body: @[u8],
+    owner: u64,
+    obligation: u64,
+    expected: u64,
+    ambiguous: bool
+)
+    crashes? Trap
+{
     mutable sites: |evidence|::SiteMatches;
     sites.work.limit = 128;
     mutable keys: [|prefix|::IdentitySlot; 1];
@@ -741,7 +761,7 @@ machine check_candidate(
     mutable reader: |wire|::WireReader;
     mutable row: |catalog|::MachineBodyRow;
     require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites));
-    require_true(reader.offset == body.length && !sites.exhausted && sites.matched == expected);
+    require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
 }
 
 public machine test_rich_structural_machine_and_all_truncations()
@@ -749,7 +769,7 @@ public machine test_rich_structural_machine_and_all_truncations()
     crashes? Trap
 {
     mutable buffer: [u8; 2048];
-    let body_length: u64 = build_rich_structural_machine(@mutable buffer[..]);
+    let body_length: u64 = build_rich_structural_machine(@mutable buffer[..], 104);
     match body_length > 400u64 && body_length < 2040u64 {
         false -> {
             crash Trap;
