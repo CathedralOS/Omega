@@ -1,0 +1,6 @@
+machine walk(pos: u64, end: u64) -> u8
+    terminates by 18446744073709551615u64 - pos
+{
+    transition pos < end { true -> walk(pos + 1, end), _ -> 42 }
+}
+machine main() -> u8 { walk(18446744073709551613, 18446744073709551615) }

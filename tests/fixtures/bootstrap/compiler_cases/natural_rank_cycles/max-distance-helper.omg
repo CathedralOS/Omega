@@ -1,0 +1,7 @@
+machine walk(pos: u32, end: u32) -> u8
+    terminates by 4294967295u32 - pos
+{
+    transition pos < end { true -> next(pos + 1, end), _ -> 42 }
+    machine next(n: u32, stop: u32) -> u8 { walk(n, stop) }
+}
+machine main() -> u8 { walk(4294967293, 4294967295) }

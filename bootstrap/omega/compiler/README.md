@@ -927,6 +927,13 @@ must contain a strict decrease. The checker detects cycles made entirely of
 equal transfers, including a smaller cycle within a larger component. A
 transfer that needs to retain its caller's frame cannot close a ranked cycle.
 
+For a distance such as `4294967295u32 - pos`, the maximum comes from the
+carrier itself. The checker requires both words of the written literal or
+resolved constant to match the unsigned maximum. It compares distances
+at the same width and uses the checked increase of the entry counter to
+prove a strict decrease. Forwarding an unchanged counter contributes no
+progress. Scaled or shifted full-width distances remain outside this subset.
+
 Other ranking views and ranked ordinary calls currently return `Incomplete`.
 Every member of an unranked cycle must declare `terminates?`, including
 states that transfer control within a single machine. Reusing a stack frame

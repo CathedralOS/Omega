@@ -1,0 +1,8 @@
+machine walk(pos: u32, end: u32) -> u8
+    terminates by 4294967295u32 - pos
+{
+    mutable n: u32 = pos;
+    n = 0;
+    transition n < end { true -> walk(n + 1, end), _ -> 42 }
+}
+machine main() -> u8 { walk(4294967293, 4294967295) }

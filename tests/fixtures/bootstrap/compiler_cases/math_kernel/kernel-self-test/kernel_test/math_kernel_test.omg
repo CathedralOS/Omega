@@ -11,6 +11,7 @@ use {kernel}/inductive.omg as ind;
 use {kernel}/signature.omg as sig;
 use {kernel}/quotient.omg as quot;
 use {kernel}/proof_evidence.omg as evidence;
+use {kernel}/decl_expr.omg as dexpr;
 
 machine check_sig_n(ks: @mutable |evidence|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes terminates? {
     transition n <= 64 {
@@ -548,8 +549,8 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathK
     // 141..142 "Q"
     // 143..146 "Two"
     // 147..159 "id_two(true)"
-    mutable aliases: [|evidence|::MathImport; 1];
-    mutable parameters: [|evidence|::MathParameter; 1];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable parameters: [|dexpr|::MathParameter; 1];
     mutable d_pos: [|evidence|::MathDeclDesc; 7];
     d_pos[0] = |evidence|::math_decl_axiom(0, 1, 2, 6);
     d_pos[1] = |evidence|::math_decl_theorem(9, 6, 16, 16, 33, 11);
@@ -629,10 +630,10 @@ machine identity_verdict(ks: @mutable |evidence|::MathKernelState, body: u32, im
     definition.file_id = 1;
     definition.parameter_count = 2;
     let decls: [|evidence|::MathDeclDesc; 1] = [definition];
-    let aliases: [|evidence|::MathImport; 1] = [|evidence|::MathImport { file_id: import_file, name_start: 0, name_len: 10, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
-    let params: [|evidence|::MathParameter; 2] = [
-        |evidence|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
-        |evidence|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
+    let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: import_file, name_start: 0, name_len: 10, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
+    let params: [|dexpr|::MathParameter; 2] = [
+        |dexpr|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
+        |dexpr|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
     ];
     mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
     let result: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
@@ -664,8 +665,8 @@ machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bo
                 definition.authored = true;
                 definition.file_id = 1;
                 let declarations: [|evidence|::MathDeclDesc; 1] = [definition];
-                let aliases: [|evidence|::MathImport; 1] = [|evidence|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
-                mutable unused: [|evidence|::MathParameter; 1];
+                let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
+                mutable unused: [|dexpr|::MathParameter; 1];
                 mutable budget: |lvl|::Budget = |lvl|::budget_default();
                 let result: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, source, @declarations[..], @aliases[..], @unused[0..0], @mutable budget);
                 result.err
