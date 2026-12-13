@@ -68,7 +68,7 @@ public machine ieee_float_arithmetic_size(
     cmp_op: u8
 ) -> u16 {
     let is_f32: bool = format == FLOAT_FMT_BINARY32;
-    transition op_kind {
+    match op_kind {
         0u8 -> 16u16,
         1u8 -> 16u16,
         2u8 -> 16u16,
@@ -78,12 +78,14 @@ public machine ieee_float_arithmetic_size(
         6u8 -> 12u16,
         7u8 -> 12u16,
         8u8 -> 12u16,
-        9u8 -> {
-            match int_carrier == INT_CARRIER_I32 || int_carrier == INT_CARRIER_I64 || int_carrier == INT_CARRIER_U32 || int_carrier == INT_CARRIER_U64 {
-                true -> 8u16,
+        9u8 ->
+            match int_carrier {
+                2u8 -> 8u16,
+                3u8 -> 8u16,
+                6u8 -> 8u16,
+                7u8 -> 8u16,
                 _ -> 12u16
-            }
-        },
+            },
         10u8 -> trunc_size(is_f32, int_carrier, trunc_domain),
         11u8 -> 24u16,
         12u8 -> 20u16,
@@ -93,12 +95,13 @@ public machine ieee_float_arithmetic_size(
         16u8 -> 80u16,
         17u8 -> 80u16,
         18u8 -> 112u16,
-        19u8 -> {
-            match cmp_op == CMP_OP_EQUAL || cmp_op == CMP_OP_LESS || cmp_op == CMP_OP_GREATER {
-                true -> 20u16,
+        19u8 ->
+            match cmp_op {
+                0u8 -> 20u16,
+                2u8 -> 20u16,
+                4u8 -> 20u16,
                 _ -> 28u16
-            }
-        },
+            },
         20u8 -> 40u16,
         21u8 -> 36u16,
         _ -> 44u16
@@ -109,54 +112,29 @@ public machine ieee_float_arithmetic_size(
         c: u8,
         dom: u8
     ) -> u16 {
-        transition dom == TRUNC_DOMAIN_TRAPPING {
-            true -> {
-                transition c == INT_CARRIER_I8 || c == INT_CARRIER_I16 || c == INT_CARRIER_I32 {
-                    true ->
-                        match is_f32 {
-                            true -> 68u16,
-                            _ -> 64u16
-                        },
-                    _ -> {
-                        transition c == INT_CARRIER_I64 {
-                            true ->
-                                match is_f32 {
-                                    true -> 64u16,
-                                    _ -> 60u16
-                                },
-                            _ ->
-                                match is_f32 {
-                                    true -> 60u16,
-                                    _ -> 56u16
-                                }
-                        }
-                    }
+        let f32_extra: u16 = match is_f32 {
+            true -> 4u16,
+            _ -> 0u16
+        };
+        match dom {
+            1u8 ->
+                match c {
+                    0u8 -> 64u16 + f32_extra,
+                    1u8 -> 64u16 + f32_extra,
+                    2u8 -> 64u16 + f32_extra,
+                    3u8 -> 60u16 + f32_extra,
+                    _ -> 56u16 + f32_extra
+                },
+            _ ->
+                match c {
+                    0u8 -> 40u16 + f32_extra,
+                    1u8 -> 40u16 + f32_extra,
+                    2u8 -> 12u16,
+                    3u8 -> 8u16,
+                    6u8 -> 8u16,
+                    7u8 -> 8u16,
+                    _ -> 36u16 + f32_extra
                 }
-            },
-            _ -> {
-                transition c == INT_CARRIER_I32 {
-                    true -> 12u16,
-                    _ -> {
-                        transition c == INT_CARRIER_I64 || c == INT_CARRIER_U32 || c == INT_CARRIER_U64 {
-                            true -> 8u16,
-                            _ -> {
-                                transition c == INT_CARRIER_I8 || c == INT_CARRIER_I16 {
-                                    true ->
-                                        match is_f32 {
-                                            true -> 44u16,
-                                            _ -> 40u16
-                                        },
-                                    _ ->
-                                        match is_f32 {
-                                            true -> 40u16,
-                                            _ -> 36u16
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
