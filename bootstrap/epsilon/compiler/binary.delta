@@ -22,7 +22,7 @@
     (EpsilonRemainder "EpsilonRemainder")))
 
 (def epsilon_emit_guarded_boolean ((coordinate Int)) Bytes
-  (let scalar Bytes (epsilon_emit_generated "scalar" coordinate)
+  (let scalar Bytes (epsilon_emit_scalar_name coordinate)
     (epsilon_emit_if (epsilon_emit_if
       (epsilon_emit_call "eq" (epsilon_emit_spaced scalar "0")) "1"
       (epsilon_emit_call "eq" (epsilon_emit_spaced scalar "1")))
@@ -55,15 +55,15 @@
 ; reverses evaluation. Delta comparisons produce canonical 0 and 1.
 (def epsilon_delta_comparison_text ((predicate Bytes) (reverse Int) (invert Int)
   (left Int) (right Int)) Bytes
-  (let first Bytes (epsilon_emit_generated "scalar" (if reverse right left))
-    (let second Bytes (epsilon_emit_generated "scalar" (if reverse left right))
+  (let first Bytes (epsilon_emit_scalar_name (if reverse right left))
+    (let second Bytes (epsilon_emit_scalar_name (if reverse left right))
       (let comparison Bytes (epsilon_emit_call predicate (epsilon_emit_spaced first second))
         (if invert (epsilon_emit_if comparison "0" "1") comparison)))))
 
 (def epsilon_delta_checked_binary_result ((operator EpsilonBinaryOperator)
   (left Int) (right Int)) Bytes
   (let operands Bytes (epsilon_emit_spaced
-    (epsilon_emit_generated "scalar" left) (epsilon_emit_generated "scalar" right))
+    (epsilon_emit_scalar_name left) (epsilon_emit_scalar_name right))
     (epsilon_emit_call "epsilon_compiled_finish_scalar"
       (epsilon_emit_call "epsilon_evaluate_core_binary_values"
         (epsilon_emit_spaced (epsilon_delta_operator_name operator) operands)))))
@@ -83,7 +83,7 @@
 ; the ordinary target boolean value, not an operation identity.
 (def epsilon_delta_logical_after_left ((coordinate Int)
   (stopValue Bytes) (rightText Bytes)) Bytes
-  (let scalar Bytes (epsilon_emit_generated "scalar" coordinate)
+  (let scalar Bytes (epsilon_emit_scalar_name coordinate)
     (let shortCircuit Bytes (epsilon_emit_call "eq" (epsilon_emit_spaced scalar stopValue))
       (let boolean Bytes (epsilon_emit_if
         (epsilon_emit_call "eq" (epsilon_emit_spaced scalar "0")) "1"

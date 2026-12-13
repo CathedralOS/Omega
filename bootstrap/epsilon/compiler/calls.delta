@@ -42,8 +42,8 @@
     ((EpsilonParameterSyntax start end name typeValue)
       (match typeValue
         ((EpsilonNamedType typeStart typeEnd owner) (epsilon_emit_generated "enum" coordinate))
-        ((EpsilonI32Type typeStart typeEnd) (epsilon_emit_generated "scalar" coordinate))
-        ((EpsilonU8Type typeStart typeEnd) (epsilon_emit_generated "scalar" coordinate))
+        ((EpsilonI32Type typeStart typeEnd) (epsilon_emit_scalar_name coordinate))
+        ((EpsilonU8Type typeStart typeEnd) (epsilon_emit_scalar_name coordinate))
         ((EpsilonNeverType typeStart typeEnd) (epsilon_emit_generated "argument" coordinate))
         ((EpsilonArrayType typeStart typeEnd element extent) (epsilon_emit_generated "argument" coordinate))
         ((EpsilonViewType typeStart typeEnd element) (epsilon_emit_generated "argument" coordinate))))))

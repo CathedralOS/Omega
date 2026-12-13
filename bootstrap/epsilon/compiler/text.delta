@@ -28,7 +28,7 @@
 (def epsilon_emit_scalar_continuation ((coordinate Int)
   (expression Bytes) (continuation Bytes)) Bytes
   (let success Bytes (epsilon_emit_case
-    (epsilon_emit_call "EpsilonCompiledScalar" (epsilon_emit_generated "scalar" coordinate))
+    (epsilon_emit_call "EpsilonCompiledScalar" (epsilon_emit_scalar_name coordinate))
     continuation)
     (let resultless Bytes (epsilon_emit_case "EpsilonCompiledResultless"
       (epsilon_emit_internal_at coordinate))

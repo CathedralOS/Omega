@@ -21,7 +21,7 @@ def byte_class_source(root):
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
     machine read_byte() -> i32;
-    machine write_line(text: &[u8]);
+    machine write_line(text: @[u8]);
 }
 data Main { console: Console; }
 '''
@@ -65,7 +65,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
     work = Path(work)
     support = (work.parent / 'support.bin').read_bytes()
     closure = vm.pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'enum-evaluator.delta')
-    empty_main = b'machine Main::main(&mut self) {}\n'
+    empty_main = b'machine Main::main(@mutable self) {}\n'
 
     def identity(data):
         return {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
@@ -115,10 +115,14 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
     spec.loader.exec_module(construction)
     predecessor = root / 'build/independent-native-reference'
     cold = json.loads((predecessor / 'report.json').read_text())
-    alpha = predecessor / 'alpha-compiler'
+    artifact = predecessor / ('alpha-compiler' + vm.native_extension())
     assert cold['mode'] == 'reference'
     assert cold['alpha_customer_source'] == identity(construction.source(False))
-    assert cold['alpha_customer_elf'] == identity(alpha.read_bytes())
+    # The cold receipt identifies the emitted image. Realization can add a
+    # platform signature, so run a fresh copy of that verified image.
+    assert cold['alpha_customer_elf'] == identity(artifact.read_bytes())
+    alpha = work / 'enum-alpha-compiler'
+    realize(artifact, alpha)
 
     class AlphaCompiler:
         def __init__(self, subject):
@@ -165,6 +169,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
               'source': identity(source), 'generated': identity(generated), 'target': identity(target),
               'image': identity(executable.read_bytes()), 'receipt': identity(receipt), 'output': identity(result),
               'alpha_compiler_source': cold['alpha_customer_source'], 'alpha_compiler_image': cold['alpha_customer_elf'],
+              'alpha_compiler_runner': identity(alpha.read_bytes()),
               'alpha_tape': identity((work / 'enum-alpha.tape').read_bytes()),
               'byte_values': 256, 'bases': 4, 'forwarded_cases': 1024, 'eof_controls': 2, 'nominal_rejections': len(invalid_controls),
               'unsupported_controls': len(unsupported_controls),

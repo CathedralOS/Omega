@@ -32,7 +32,7 @@
   (operand EpsilonExpression)) EpsilonDeltaCompilation
   (let coordinate Int (epsilon_expression_start operand)
     (let negative Bytes (epsilon_emit_call "-"
-      (epsilon_emit_spaced "0" (epsilon_emit_generated "scalar" coordinate)))
+      (epsilon_emit_spaced "0" (epsilon_emit_scalar_name coordinate)))
       (epsilon_delta_scalar_then context operand
         (epsilon_emit_call "epsilon_compiled_finish_scalar"
           (epsilon_emit_call "epsilon_evaluator_i32_outcome" negative))))))
@@ -89,7 +89,7 @@
     ((EpsilonDeltaInternal offset) compilation)))
 
 (def epsilon_emit_scalar_binding ((coordinate Int) (value Bytes) (continuation Bytes)) Bytes
-  (epsilon_emit_call "let" (epsilon_emit_spaced (epsilon_emit_generated "scalar" coordinate)
+  (epsilon_emit_call "let" (epsilon_emit_spaced (epsilon_emit_scalar_name coordinate)
     (epsilon_emit_spaced "Int" (epsilon_emit_spaced value continuation)))))
 
 (def epsilon_delta_scalar_then ((context EpsilonDeltaContext)

@@ -60,7 +60,7 @@
 (def epsilon_delta_scalar_transition ((context EpsilonDeltaContext)
   (subject EpsilonExpression) (arms EpsilonArmList)) EpsilonDeltaCompilation
   (let coordinate Int (epsilon_expression_start subject)
-    (match (epsilon_delta_arms context arms (epsilon_emit_generated "scalar" coordinate))
+    (match (epsilon_delta_arms context arms (epsilon_emit_scalar_name coordinate))
       ((EpsilonDeltaCompiled armText) (epsilon_delta_scalar_then context subject armText))
       ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))

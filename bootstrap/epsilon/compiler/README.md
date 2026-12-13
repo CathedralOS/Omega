@@ -11,6 +11,21 @@ callable and control facts from the bucket for each source start. The lookup
 still checks the expression kind and both span endpoints. A field and its
 receiver can start at the same byte. [Reference lookup](../interpreter/execution/references/lookup.delta)
 
+Generated Delta repeats local names at every use. The bootstrap compiler
+keeps those names short so a construction request can carry both compiler
+code and the approved deployment within Delta's source budget. A local's
+declaration start identifies it even when a nested state has a parameter
+with the same spelling. The encoder writes that byte offset in base 62
+(`0–9`, `A–Z`, `a–z`) after a role prefix. Source spans, diagnostic
+positions and integer literals keep their decimal encoding.
+
+For example, a parameter declared at byte 62 becomes `a10` and its storage
+home is `ha10`. The same offset can name an expression value (`v10`),
+place (`p10`), scalar (`x10`), store (`s10`) and output (`o10`).
+Statement stores and outputs use `u` and `w`. The terminal pattern binds
+`z` only in its own arm. All these names are private to the emitted code.
+[Name encoder](emission.delta) · [Stored expression templates](pool.delta)
+
 ## Assemble and run a program
 
 `compiler.parts` lists the complete compiler source in order. Paths are relative

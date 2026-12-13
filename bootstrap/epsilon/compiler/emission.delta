@@ -16,6 +16,21 @@
     (bytes_concat "-" (epsilon_emit_negative_digits value))
     (epsilon_emit_negative_digits (- 0 value))))
 
+; A generated binder is a lowercase role letter followed by the lexical
+; coordinate in base 62. All digits are Delta identifier continuations.
+; Keep numeric source spans and diagnostic positions in decimal.
+(def epsilon_emit_coordinate ((coordinate Int)) Bytes
+  (let digit Int (% coordinate 62)
+    (let suffix Bytes (bytes_single
+      (if (lt digit 10) (+ 48 digit)
+        (if (lt digit 36) (+ 55 digit) (+ 61 digit))))
+      (if (lt coordinate 62) suffix
+        (bytes_concat (epsilon_emit_coordinate (/ coordinate 62)) suffix)))))
+
+; Both pure operations and stored continuations refer to these scalars.
+(def epsilon_emit_scalar_name ((coordinate Int)) Bytes
+  (bytes_concat "x" (epsilon_emit_coordinate coordinate)))
+
 (def epsilon_emit_source_bytes ((source EpsilonSourceView) (index Int) (end Int)
    (output Bytes)) Bytes
   (if (eq index end)
@@ -54,8 +69,7 @@
 (def epsilon_compiled_parameter_name ((source EpsilonSourceView) (name EpsilonName)) Bytes
   (match name
     ((EpsilonNameSpan start end)
-      (bytes_concat "ep_local_" (bytes_concat (epsilon_emit_decimal start)
-        (bytes_concat "_" (epsilon_emit_name source name)))))))
+      (bytes_concat "a" (epsilon_emit_coordinate start)))))
 
 (def epsilon_emit_parameter ((source EpsilonSourceView) (parameter EpsilonParameter)) Bytes
   (match parameter
