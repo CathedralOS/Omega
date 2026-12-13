@@ -1585,6 +1585,23 @@ machine OmegaLexScan::validated_import_extent(
     machine check_identifier(cursor: i32, byte: i32, extent: i32) {
         transition (byte != 'r') && (omega_is_identifier_start(byte) == 1) {
             true -> identifier(cursor, byte, omega_identifier_end(source, cursor + 1), extent)
+            _ -> delimiter(cursor, byte, extent)
+        }
+    }
+    // These delimiters always occupy one byte. They cannot start a
+    // comment, string, number, longer punctuation token or use keyword.
+    // Token queries still retain the exact punctuation kind.
+    machine delimiter(cursor: i32, byte: i32, extent: i32) {
+        transition byte {
+            '(' -> scan(cursor + 1, extent)
+            ')' -> scan(cursor + 1, extent)
+            ',' -> scan(cursor + 1, extent)
+            ';' -> scan(cursor + 1, extent)
+            '{' -> scan(cursor + 1, extent)
+            '}' -> scan(cursor + 1, extent)
+            '[' -> scan(cursor + 1, extent)
+            ']' -> scan(cursor + 1, extent)
+            '@' -> scan(cursor + 1, extent)
             _ -> token(cursor, extent)
         }
     }
