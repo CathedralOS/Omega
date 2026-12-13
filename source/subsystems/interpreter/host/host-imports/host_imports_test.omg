@@ -28,8 +28,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -323,6 +322,7 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     let references_by_offset: [|nps|::OffsetReferenceEntry; 1] = [|nps|::OffsetReferenceEntry { byte_offset: 16u64, field_id: 3u64 }];
     require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_OK);
     require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 32u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH);
+    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 2u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT);
 
     // Provider lease lifecycle & retirement gate.
     mutable ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {

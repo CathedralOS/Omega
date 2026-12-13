@@ -19,12 +19,12 @@ public data PathStepSpec [copy] {
     kind: u64;
     source_owner: u64;
     dest_owner: u64;
-    identity_absent: bool;
     mapped_id: u64;
-    is_erased: bool;
     element_index: u64;
     source_array_len: u64;
     dest_array_len: u64;
+    identity_absent: bool;
+    is_erased: bool;
 }
 
 public data RehomeResult [copy] {

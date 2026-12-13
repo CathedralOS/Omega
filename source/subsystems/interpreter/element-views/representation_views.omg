@@ -18,10 +18,10 @@ public const U64_MAX_REP: u64 = 18446744073709551615u64;
 public data RepLeaf [copy] {
     path_tag: u64;
     scalar_type_tag: u64;
-    closed_kind: u8;
     closed_bits: u64;
-    closed_is_address: bool;
     offset: u64;
+    closed_kind: u8;
+    closed_is_address: bool;
 }
 
 public data RepresentationViewMeta [copy] {

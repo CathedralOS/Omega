@@ -8,6 +8,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/arena_slab.omg as slab;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_memory.omg as pmem;
@@ -2326,4 +2327,103 @@ machine check_live_progress_spans(
     require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
     m.machine_first_blk[1] = 1;
     require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+}
+
+machine link_psi_packages_sorted_and_unsorted_exports(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    require_true(st.steps <= 18446744073709551615u64);
+    // Upstream blob of 16 bytes; downstream blob of 16 bytes with 3 call rel32 sites at local offsets 1, 6, 11.
+    let pkg_a: [u8; 16] = [
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        195
+    ];
+    let pkg_b: [u8; 16] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 195];
+    let fix_pos: [u64; 3] = [1u64, 6u64, 11u64];
+
+    // 1. Strictly sorted exports (binary search path): hit first (100->0), middle (300->4), last (500->8).
+    let sorted_hashes: [u64; 5] = [100u64, 200u64, 300u64, 400u64, 500u64];
+    let sorted_offsets: [u64; 5] = [0u64, 2u64, 4u64, 6u64, 8u64];
+    let fix_targets: [u64; 3] = [500u64, 100u64, 300u64];
+    mutable sorted_out: [u8; 64];
+    mutable sorted_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let sorted_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @sorted_hashes[..],
+        @sorted_offsets[..],
+        5u64,
+        @fix_pos[..],
+        @fix_targets[..],
+        3u64,
+        @mutable sorted_view,
+        @mutable sorted_out[..]
+    );
+    // Site 0: patch_pos=17, next_pc=21, target=8  => rel=-13 = 0xFFFFFFF3 -> 243
+    // Site 1: patch_pos=22, next_pc=26, target=0  => rel=-26 = 0xFFFFFFE6 -> 230
+    // Site 2: patch_pos=27, next_pc=31, target=4  => rel=-27 = 0xFFFFFFE5 -> 229
+    require_true(sorted_rc == 0 && sorted_view.len == 32);
+    require_true(sorted_out[17] == 243 && sorted_out[18] == 255 && sorted_out[19] == 255 && sorted_out[20] == 255);
+    require_true(sorted_out[22] == 230 && sorted_out[23] == 255 && sorted_out[24] == 255 && sorted_out[25] == 255);
+    require_true(sorted_out[27] == 229 && sorted_out[28] == 255 && sorted_out[29] == 255 && sorted_out[30] == 255);
+
+    // 2. Sorted exports missing target -> CHK_PSI_LINK_UNRESOLVED.
+    let missing_targets: [u64; 1] = [350u64];
+    mutable missing_out: [u8; 64];
+    mutable missing_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let missing_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @sorted_hashes[..],
+        @sorted_offsets[..],
+        5u64,
+        @fix_pos[..],
+        @missing_targets[..],
+        1u64,
+        @mutable missing_view,
+        @mutable missing_out[..]
+    );
+    require_true(missing_rc == |arena|::CHK_PSI_LINK_UNRESOLVED);
+
+    // 3. Unsorted exports with duplicate key (linear fallback preserves first-match offset 4 over 12).
+    let unsorted_hashes: [u64; 4] = [300u64, 100u64, 300u64, 500u64];
+    let unsorted_offsets: [u64; 4] = [4u64, 0u64, 12u64, 8u64];
+    mutable unsorted_out: [u8; 64];
+    mutable unsorted_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let unsorted_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @unsorted_hashes[..],
+        @unsorted_offsets[..],
+        4u64,
+        @fix_pos[..],
+        @fix_targets[..],
+        3u64,
+        @mutable unsorted_view,
+        @mutable unsorted_out[..]
+    );
+    require_true(unsorted_rc == 0 && unsorted_view.len == 32);
+    require_true(unsorted_out[17] == 243 && unsorted_out[22] == 230 && unsorted_out[27] == 229);
 }

@@ -47,8 +47,8 @@ public const RESULT_SCALAR_U64: u8 = 2u8;
 public const RESULT_SCALAR_I64: u8 = 3u8;
 
 public data StructuralLayoutRequirement [copy] {
-    access: u8;
     minimum_byte_size: u64;
+    access: u8;
     requires_exact_size: bool;
 }
 
@@ -58,9 +58,9 @@ public data StructuralArgumentObservation [copy] {
 }
 
 public data WindowsContractShape [copy] {
-    is_valid: bool;
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
+    is_valid: bool;
     result_scalar_kind: u8;
 }
 

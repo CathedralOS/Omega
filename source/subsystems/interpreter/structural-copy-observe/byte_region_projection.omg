@@ -8,18 +8,18 @@ public const PROJ_MALFORMED: u8 = 2u8;
 public const PROJ_UNSUPPORTED_GEOMETRY: u8 = 3u8;
 
 public data ByteRegionAnchor [copy] {
-    has_byte_region: bool;
     opaque_identity: u64;
     anchor_path_len: u64;
     endpoint_id: u64;
     region_byte_length: u64;
-    resolved_view_type_matches: bool;
-    geometry_is_contiguous: bool;
     geometry_byte_offset: u64;
     geometry_byte_length: u64;
-    has_scalar_geometry: bool;
     logical_scalar_kind: u64;
     stored_scalar_kind: u64;
+    has_byte_region: bool;
+    resolved_view_type_matches: bool;
+    geometry_is_contiguous: bool;
+    has_scalar_geometry: bool;
 }
 
 public data ProjectedByteRegion [copy] {

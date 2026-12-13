@@ -16,11 +16,11 @@ public const ROUTE_AGGREGATE_VIEW: u64 = 3u64;
 public const ROUTE_REFERENT_PATH: u64 = 4u64;
 
 public data OwnerStorageRow [copy] {
-    present: bool;
     opaque_identity: u64;
     depth: u64;
     stored_type: u64;
     remapped_field: u64;
+    present: bool;
     ambiguous: bool;
 }
 

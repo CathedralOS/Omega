@@ -21,8 +21,8 @@ public const FRAME_DEST_OCCUPIED: u64 = 3u64;
 public data CallArgBinding [copy] {
     source_place: u64;
     arg_access: u64;
-    path_empty: bool;
     param_multiplicity: u64;
+    path_empty: bool;
     source_live: bool;
 }
 

@@ -165,8 +165,8 @@ machine insert_addr_loop(
 }
 
 public data LeafDestinationLookup [copy] {
-    matched: bool;
     slot: u64;
+    matched: bool;
     aligned_fast_hit: bool;
 }
 
