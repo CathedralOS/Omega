@@ -836,7 +836,8 @@ public machine target_rows(
     }
 }
 
-// Machine selection checks refinement against the callable alias. A
+// Selection and call checking establish the permitted services. A closed
+// reach ceiling may include services without suspending or blocking. A
 // local descriptor can use that contract only when the call names the
 // very same alias and argument window. Never use it as progress evidence
 // for a product that needs a replay of the actual call graph.
@@ -860,8 +861,7 @@ machine local_call(
             let open: u8 = |ptab|::CALLF_OPEN_REACHES | |ptab|::CALLF_OPEN_CRASHES;
             let effects: u8 = prog.effects.decl_op_flags[alias_id];
             |psi|::callable_decl_id(ir.vals[value].type_id) == alias_id && prog.decls[alias_id].kind == |ptab|::DECL_CALLABLE_ALIAS && (flags & (required | open)) == required
-                && (effects & (|ptab|::EFF_SUSPENDS | |ptab|::EFF_BLOCKS)) == 0 && prog.effects.decl_reaches[alias_id] == 0 && prog.decls[alias_id].param_count == count
-                && first + count <= ir.call_arg_count + 1
+                && (effects & (|ptab|::EFF_SUSPENDS | |ptab|::EFF_BLOCKS)) == 0 && prog.decls[alias_id].param_count == count && first + count <= ir.call_arg_count + 1
         }
     }
 }

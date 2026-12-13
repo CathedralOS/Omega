@@ -322,10 +322,15 @@ machine local_call_evidence()
     body.vals[1].type_id = |psi|::TY_CALLABLE_BASE + 2;
     require_true(!|evidence|::target_rows(@prog, @body));
     body.vals[1].type_id = |psi|::TY_CALLABLE_BASE + 1;
+    // A service ceiling is independent of the operational effects.
+    prog.effects.decl_reaches[1] = 5;
+    require_true(|evidence|::target_publishable(@prog, @body, @state));
     prog.callables.flags[1] = prog.callables.flags[1] | |ptab|::CALLF_OPEN_REACHES;
     require_true(!|evidence|::target_rows(@prog, @body));
     prog.callables.flags[1] = |ptab|::CALLF_IS_CALLABLE | |ptab|::CALLF_TERMINATES;
     prog.effects.decl_op_flags[1] = |ptab|::EFF_BLOCKS;
+    require_true(!|evidence|::target_rows(@prog, @body));
+    prog.effects.decl_op_flags[1] = |ptab|::EFF_SUSPENDS;
     require_true(!|evidence|::target_rows(@prog, @body));
     prog.effects.decl_op_flags[1] = 0;
     prog.has_atomic_types = true;
