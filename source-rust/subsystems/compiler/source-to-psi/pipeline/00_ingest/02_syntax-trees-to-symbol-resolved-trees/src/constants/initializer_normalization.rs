@@ -22,10 +22,224 @@ use crate::tables::body_expressions;
 use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
+use std::hash::Hash;
 use symbols::SymbolKind;
 use syntax_trees::identifier::JoinedSyntaxPath;
 use syntax_trees::item::ConstInitializerCustody;
 use syntax_trees::{SyntaxTrees, item::ConstDefinition, types::ConstArgumentOrigin};
+
+const CUSTODY_INLINE_LIMIT: usize = 16;
+
+fn custody_key_hash<K: Hash + ?Sized>(key: &K) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key)
+}
+
+fn origin_key_hash(origin: &ConstArgumentOrigin) -> u64 {
+    custody_key_hash(&(origin.reference, origin.declaration, origin.initializer))
+}
+
+fn custody_slot_capacity(entry_count: usize) -> usize {
+    entry_count
+        .saturating_mul(2)
+        .max(CUSTODY_INLINE_LIMIT * 2)
+        .next_power_of_two()
+}
+
+fn insert_custody_slot(slots: &mut [Option<usize>], key_hash: u64, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = (key_hash as usize) & mask;
+    while slots[slot_position].is_some() {
+        slot_position = (slot_position + 1) & mask;
+    }
+    slots[slot_position] = Some(entry_index);
+}
+
+/// Insertion-order-preserving unique vector that scans inline up to 16 entries
+/// and promotes to an open-addressed slot table above that threshold.
+struct OrderedUniqueVec<T> {
+    items: Vec<T>,
+    hashes: Vec<u64>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<T> Default for OrderedUniqueVec<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> OrderedUniqueVec<T> {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            hashes: Vec::new(),
+            slots: None,
+        }
+    }
+
+    fn from_existing(items: Vec<T>) -> Self {
+        Self {
+            items,
+            hashes: Vec::new(),
+            slots: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+        self.hashes.clear();
+        self.slots = None;
+    }
+
+    fn as_slice(&self) -> &[T] {
+        &self.items
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        self.items
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize, hash_fn: impl Fn(&T) -> u64) {
+        if self.hashes.len() != self.items.len() {
+            self.hashes.clear();
+            self.hashes.reserve(self.items.len());
+            for item in &self.items {
+                self.hashes.push(hash_fn(item));
+            }
+        }
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            insert_custody_slot(&mut slots, entry_hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn push_unique(&mut self, value: T, hash_fn: impl Fn(&T) -> u64) -> bool
+    where
+        T: PartialEq,
+    {
+        if self.slots.is_none() && self.items.len() > CUSTODY_INLINE_LIMIT {
+            let slot_count = custody_slot_capacity(self.items.len());
+            self.rebuild_slots(slot_count, &hash_fn);
+        }
+        if let Some(slots) = &self.slots {
+            let key_hash = hash_fn(&value);
+            let mask = slots.len() - 1;
+            let mut slot_position = (key_hash as usize) & mask;
+            while let Some(entry_index) = slots[slot_position] {
+                if self.hashes[entry_index] == key_hash && self.items[entry_index] == value {
+                    return false;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            let entry_index = self.items.len();
+            self.items.push(value);
+            self.hashes.push(key_hash);
+            if let Some(slots) = &mut self.slots {
+                if self.items.len() * 2 >= slots.len() {
+                    let next_count = slots.len() * 2;
+                    self.rebuild_slots(next_count, &hash_fn);
+                } else {
+                    insert_custody_slot(slots, key_hash, entry_index);
+                }
+            }
+            true
+        } else {
+            if self.items.contains(&value) {
+                return false;
+            }
+            self.items.push(value);
+            if self.items.len() > CUSTODY_INLINE_LIMIT {
+                let slot_count = custody_slot_capacity(self.items.len());
+                self.rebuild_slots(slot_count, &hash_fn);
+            }
+            true
+        }
+    }
+}
+
+fn slice_has_duplicates<T: PartialEq>(items: &[T], hash_fn: impl Fn(&T) -> u64) -> bool {
+    if items.len() <= 1 {
+        return false;
+    }
+    if items.len() <= CUSTODY_INLINE_LIMIT {
+        return items
+            .iter()
+            .enumerate()
+            .any(|(index, value)| items[..index].contains(value));
+    }
+    let mut slots = vec![None; custody_slot_capacity(items.len())].into_boxed_slice();
+    let mut hashes = Vec::with_capacity(items.len());
+    let mask = slots.len() - 1;
+    for (index, value) in items.iter().enumerate() {
+        let key_hash = hash_fn(value);
+        let mut slot_position = (key_hash as usize) & mask;
+        while let Some(existing_index) = slots[slot_position] {
+            if hashes[existing_index] == key_hash && items[existing_index] == *value {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(index);
+        hashes.push(key_hash);
+    }
+    false
+}
+
+fn slice_is_subset_of<T: PartialEq>(
+    required: &[T],
+    available: &[T],
+    hash_fn: impl Fn(&T) -> u64,
+) -> bool {
+    if required.is_empty() {
+        return true;
+    }
+    if available.is_empty() {
+        return false;
+    }
+    if required.len() <= CUSTODY_INLINE_LIMIT || available.len() <= CUSTODY_INLINE_LIMIT {
+        return required.iter().all(|value| available.contains(value));
+    }
+    let mut slots = vec![None; custody_slot_capacity(available.len())].into_boxed_slice();
+    let mut hashes = Vec::with_capacity(available.len());
+    for (index, value) in available.iter().enumerate() {
+        let key_hash = hash_fn(value);
+        hashes.push(key_hash);
+        insert_custody_slot(&mut slots, key_hash, index);
+    }
+    let mask = slots.len() - 1;
+    for value in required {
+        let key_hash = hash_fn(value);
+        let mut slot_position = (key_hash as usize) & mask;
+        let mut found = false;
+        while let Some(existing_index) = slots[slot_position] {
+            if hashes[existing_index] == key_hash && available[existing_index] == *value {
+                found = true;
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+fn slices_same_custody_set<T: PartialEq>(
+    expected: &[T],
+    actual: &[T],
+    hash_fn: impl Fn(&T) -> u64,
+) -> bool {
+    if expected.len() != actual.len() {
+        return false;
+    }
+    if expected == actual {
+        return true;
+    }
+    slice_is_subset_of(expected, actual, hash_fn)
+}
 
 mod resolved_payload {
     /*
@@ -801,6 +1015,7 @@ pub(crate) fn retained_constant_custody(
     }
     custody.builtin_operators = dependencies.initializer_operators;
     custody.call_selections = dependencies.calls;
+    let mut selections = OrderedUniqueVec::from_existing(std::mem::take(&mut custody.selections));
     for (reference, declaration_source) in dependencies.constants {
         let declaration = program
             .const_declaration_at_source_span(declaration_source)
@@ -829,10 +1044,9 @@ pub(crate) fn retained_constant_custody(
                 .clone()
                 .ok_or_else(|| error(reference, "retained dependency has no completed value"))?,
         };
-        if !custody.selections.contains(&origin) {
-            custody.selections.push(origin);
-        }
+        selections.push_unique(origin, origin_key_hash);
     }
+    custody.selections = selections.into_vec();
     Ok(custody)
 }
 
@@ -1151,11 +1365,11 @@ fn reconstruct(
     ),
     Diagnostic,
 > {
-    let mut origins = Vec::new();
-    let mut operators = Vec::new();
+    let mut origins = OrderedUniqueVec::new();
+    let mut operators = OrderedUniqueVec::new();
     let mut pending = vec![root];
     let mut visited = vec![false; records.len()];
-    let mut dependencies = Vec::new();
+    let mut dependencies = OrderedUniqueVec::new();
     let mut root_closure = None;
     while let Some(ordinal) = pending.pop() {
         if visited[ordinal] {
@@ -1163,10 +1377,8 @@ fn reconstruct(
         }
         visited[ordinal] = true;
         let record = &records[ordinal];
-        for operator in &record.operators {
-            if !operators.contains(operator) {
-                operators.push(*operator);
-            }
+        for &operator in &record.operators {
+            operators.push_unique(operator, custody_key_hash);
         }
         dependencies.clear();
         for (reference, name) in &record.references {
@@ -1180,13 +1392,11 @@ fn reconstruct(
                 .ok_or_else(|| {
                     error(*reference, "dependency no longer selects an exact constant")
                 })?;
-            dependencies.push((*reference, selected));
+            dependencies.push_unique((*reference, selected), custody_key_hash);
         }
         let closure = declaration_custody(program, indexes, record, purpose)?;
-        for operator in &closure.initializer_operators {
-            if !operators.contains(operator) {
-                operators.push(*operator);
-            }
+        for &operator in &closure.initializer_operators {
+            operators.push_unique(operator, custody_key_hash);
         }
 
         for &(reference, declaration) in &closure.constants {
@@ -1195,14 +1405,12 @@ fn reconstruct(
                 .next()
                 .map(|ordinal| program.const_declarations[ordinal].symbol)
                 .ok_or_else(|| error(reference, "closure dependency lost its exact declaration"))?;
-            if !dependencies.contains(&(reference, selected)) {
-                dependencies.push((reference, selected));
-            }
+            dependencies.push_unique((reference, selected), custody_key_hash);
         }
         if ordinal == root {
             root_closure = Some(closure);
         }
-        for &(reference, selected) in &dependencies {
+        for &(reference, selected) in dependencies.as_slice() {
             let declaration = program
                 .const_declaration(selected)
                 .ok_or_else(|| error(reference, "selected dependency lost its declaration"))?;
@@ -1224,9 +1432,7 @@ fn reconstruct(
                     error(reference, "dependency has no completed canonical value")
                 })?,
             };
-            if !origins.contains(&origin) {
-                origins.push(origin);
-            }
+            origins.push_unique(origin, origin_key_hash);
             if let Some(dependency) = indexes.first_record_ordinal(source) {
                 if dependency == root {
                     return Err(error(reference, "normalized initializer dependency cycle"));
@@ -1242,14 +1448,10 @@ fn reconstruct(
                     purpose,
                 )?;
                 for origin in retained.selections {
-                    if !origins.contains(&origin) {
-                        origins.push(origin);
-                    }
+                    origins.push_unique(origin, origin_key_hash);
                 }
                 for operator in retained.builtin_operators {
-                    if !operators.contains(&operator) {
-                        operators.push(operator);
-                    }
+                    operators.push_unique(operator, custody_key_hash);
                 }
             }
         }
@@ -1260,7 +1462,7 @@ fn reconstruct(
             "normalization lost its root declaration closure",
         )
     })?;
-    Ok((origins, operators, root_closure))
+    Ok((origins.into_vec(), operators.into_vec(), root_closure))
 }
 
 /*
@@ -1276,97 +1478,104 @@ fn append_retained_custody(
     purpose: DependencyPurpose,
 ) -> Result<(), Diagnostic> {
     let owner_source = program.symbols.symbol_source_span(owner.symbol);
-    for occurrence in body_expressions(program).authored_selection_occurrences(
-        if purpose == DependencyPurpose::Authored && owner.authored_initializer.is_valid() {
-            owner.authored_initializer
-        } else {
-            owner.initializer
-        },
-    ) {
-        let selection = program
-            .authored_declaration_selections()
-            .get(occurrence)
-            .ok_or_else(|| error(root, "retained initializer lost its exact selection"))?;
-        let reference = selection.source_span();
-        match (selection.kind(), selection.target()) {
-            (Kind::Call, Target::Resolved(selected))
-                if matches!(
-                    program.symbols.get(selected.selected_symbol()).kind,
-                    SymbolKind::Machine | SymbolKind::State | SymbolKind::Operator
-                ) =>
-            {
-                let declaration = selected_declaration_source(program, selected.selected_symbol())
-                    .map_err(|reason| error(reference, &reason))?;
-                if !custody.call_selections.contains(&(reference, declaration)) {
-                    custody.call_selections.push((reference, declaration));
-                }
-            }
-            (Kind::Operator, Target::Intrinsic(Intrinsic::BuiltinOperator)) => {
-                if !custody.builtin_operators.contains(&reference) {
-                    custody.builtin_operators.push(reference);
-                }
-            }
-            (Kind::StaticPathSegment, Target::Resolved(selected))
-                if matches!(
-                    program.symbols.get(selected.selected_symbol()).kind,
-                    SymbolKind::Module | SymbolKind::Data | SymbolKind::Variant
-                ) => {}
-            (Kind::StaticPathSegment, Target::Resolved(selected)) => {
-                let declaration = program
-                    .const_declaration(selected.selected_symbol())
-                    .ok_or_else(|| {
-                        error(
-                            reference,
-                            "retained initializer dependency is not a constant",
-                        )
-                    })?;
-                let source = program
-                    .symbols
-                    .symbol_source_span(declaration.symbol)
-                    .ok_or_else(|| {
-                        error(reference, "retained initializer dependency lost its source")
-                    })?;
-                if source == root || Some(source) == owner_source {
-                    return Err(error(reference, "normalized initializer dependency cycle"));
-                }
-                if !declaration.is_public && !program.symbols.same_source_package(reference, source)
+    let mut call_selections =
+        OrderedUniqueVec::from_existing(std::mem::take(&mut custody.call_selections));
+    let mut builtin_operators =
+        OrderedUniqueVec::from_existing(std::mem::take(&mut custody.builtin_operators));
+    let mut selections = OrderedUniqueVec::from_existing(std::mem::take(&mut custody.selections));
+    let result = (|| {
+        for occurrence in body_expressions(program).authored_selection_occurrences(
+            if purpose == DependencyPurpose::Authored && owner.authored_initializer.is_valid() {
+                owner.authored_initializer
+            } else {
+                owner.initializer
+            },
+        ) {
+            let selection = program
+                .authored_declaration_selections()
+                .get(occurrence)
+                .ok_or_else(|| error(root, "retained initializer lost its exact selection"))?;
+            let reference = selection.source_span();
+            match (selection.kind(), selection.target()) {
+                (Kind::Call, Target::Resolved(selected))
+                    if matches!(
+                        program.symbols.get(selected.selected_symbol()).kind,
+                        SymbolKind::Machine | SymbolKind::State | SymbolKind::Operator
+                    ) =>
                 {
+                    let declaration =
+                        selected_declaration_source(program, selected.selected_symbol())
+                            .map_err(|reason| error(reference, &reason))?;
+                    call_selections.push_unique((reference, declaration), custody_key_hash);
+                }
+                (Kind::Operator, Target::Intrinsic(Intrinsic::BuiltinOperator)) => {
+                    builtin_operators.push_unique(reference, custody_key_hash);
+                }
+                (Kind::StaticPathSegment, Target::Resolved(selected))
+                    if matches!(
+                        program.symbols.get(selected.selected_symbol()).kind,
+                        SymbolKind::Module | SymbolKind::Data | SymbolKind::Variant
+                    ) => {}
+                (Kind::StaticPathSegment, Target::Resolved(selected)) => {
+                    let declaration = program
+                        .const_declaration(selected.selected_symbol())
+                        .ok_or_else(|| {
+                            error(
+                                reference,
+                                "retained initializer dependency is not a constant",
+                            )
+                        })?;
+                    let source = program
+                        .symbols
+                        .symbol_source_span(declaration.symbol)
+                        .ok_or_else(|| {
+                            error(reference, "retained initializer dependency lost its source")
+                        })?;
+                    if source == root || Some(source) == owner_source {
+                        return Err(error(reference, "normalized initializer dependency cycle"));
+                    }
+                    if !declaration.is_public
+                        && !program.symbols.same_source_package(reference, source)
+                    {
+                        return Err(error(
+                            reference,
+                            "retained initializer selects a private foreign declaration",
+                        ));
+                    }
+                    let origin = ConstArgumentOrigin {
+                        reference,
+                        declaration: source,
+                        initializer: declaration.initializer_source_span,
+                        evaluated_value: declaration.evaluated_value.clone().ok_or_else(|| {
+                            error(
+                                reference,
+                                "retained dependency has no completed canonical value",
+                            )
+                        })?,
+                    };
+                    selections.push_unique(origin, origin_key_hash);
+                }
+                (
+                    Kind::StructLiteralType
+                    | Kind::StructLiteralCase
+                    | Kind::StructLiteralField
+                    | Kind::CaseReference,
+                    Target::Resolved(_),
+                ) => {}
+                _ => {
                     return Err(error(
                         reference,
-                        "retained initializer selects a private foreign declaration",
+                        "retained initializer selection has no checked scalar meaning",
                     ));
                 }
-                let origin = ConstArgumentOrigin {
-                    reference,
-                    declaration: source,
-                    initializer: declaration.initializer_source_span,
-                    evaluated_value: declaration.evaluated_value.clone().ok_or_else(|| {
-                        error(
-                            reference,
-                            "retained dependency has no completed canonical value",
-                        )
-                    })?,
-                };
-                if !custody.selections.contains(&origin) {
-                    custody.selections.push(origin);
-                }
-            }
-            (
-                Kind::StructLiteralType
-                | Kind::StructLiteralCase
-                | Kind::StructLiteralField
-                | Kind::CaseReference,
-                Target::Resolved(_),
-            ) => {}
-            _ => {
-                return Err(error(
-                    reference,
-                    "retained initializer selection has no checked scalar meaning",
-                ));
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    custody.call_selections = call_selections.into_vec();
+    custody.builtin_operators = builtin_operators.into_vec();
+    custody.selections = selections.into_vec();
+    result
 }
 
 /*
@@ -1616,21 +1825,17 @@ fn replace_initializer_lanes(
 }
 
 fn same_custody(expected: &CustodyView<'_>, actual: &CustodyView<'_>) -> bool {
-    expected.selections.len() == actual.selections.len()
-        && expected
-            .selections
-            .iter()
-            .all(|value| actual.selections.contains(value))
-        && expected.builtin_operators.len() == actual.builtin_operators.len()
-        && expected
-            .builtin_operators
-            .iter()
-            .all(|value| actual.builtin_operators.contains(value))
-        && expected.call_selections.len() == actual.call_selections.len()
-        && expected
-            .call_selections
-            .iter()
-            .all(|value| actual.call_selections.contains(value))
+    slices_same_custody_set(expected.selections, actual.selections, origin_key_hash)
+        && slices_same_custody_set(
+            expected.builtin_operators,
+            actual.builtin_operators,
+            custody_key_hash,
+        )
+        && slices_same_custody_set(
+            expected.call_selections,
+            actual.call_selections,
+            custody_key_hash,
+        )
 }
 
 /*
@@ -1738,39 +1943,26 @@ pub(crate) fn finalize(
             builtin_operators: &record.receipt.builtin_operators,
             call_selections: &record.receipt.call_selections,
         };
-        if realized
-            .selections
-            .iter()
-            .enumerate()
-            .any(|(index, value)| realized.selections[..index].contains(value))
-            || realized
-                .builtin_operators
-                .iter()
-                .enumerate()
-                .any(|(index, value)| realized.builtin_operators[..index].contains(value))
-            || realized
-                .call_selections
-                .iter()
-                .enumerate()
-                .any(|(index, value)| realized.call_selections[..index].contains(value))
+        if slice_has_duplicates(realized.selections, origin_key_hash)
+            || slice_has_duplicates(realized.builtin_operators, custody_key_hash)
+            || slice_has_duplicates(realized.call_selections, custody_key_hash)
         {
             return Err(error(
                 record.declaration,
                 "realized custody contains duplicate occurrences",
             ));
         }
-        if realized
-            .selections
-            .iter()
-            .any(|value| !preparation.selections.contains(value))
-            || realized
-                .builtin_operators
-                .iter()
-                .any(|value| !preparation.builtin_operators.contains(value))
-            || realized
-                .call_selections
-                .iter()
-                .any(|value| !preparation.call_selections.contains(value))
+        if !slice_is_subset_of(realized.selections, preparation.selections, origin_key_hash)
+            || !slice_is_subset_of(
+                realized.builtin_operators,
+                preparation.builtin_operators,
+                custody_key_hash,
+            )
+            || !slice_is_subset_of(
+                realized.call_selections,
+                preparation.call_selections,
+                custody_key_hash,
+            )
         {
             let missing_selections =
                 missing_dependency_prefix(realized.selections, preparation.selections, |origin| {
@@ -1837,4 +2029,49 @@ pub(crate) fn constant_initializer_owns_selection(
                         .any(|selection| selection.0 == reference)
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        OrderedUniqueVec, custody_key_hash, slice_has_duplicates, slice_is_subset_of,
+        slices_same_custody_set,
+    };
+
+    #[test]
+    fn ordered_unique_vec_preserves_order_across_inline_and_open_addressed_spill() {
+        let mut unique = OrderedUniqueVec::new();
+        for value in (0u32..30).rev() {
+            assert!(unique.push_unique(value, custody_key_hash));
+        }
+        assert!(unique.slots.is_some());
+        for value in 0u32..30 {
+            assert!(!unique.push_unique(value, custody_key_hash));
+        }
+        let collected = unique.into_vec();
+        let expected: Vec<u32> = (0u32..30).rev().collect();
+        assert_eq!(collected, expected);
+    }
+
+    #[test]
+    fn slice_duplicate_subset_and_equality_checks_match_past_inline_limit() {
+        let items: Vec<u32> = (0u32..24).collect();
+        let mut with_dup = items.clone();
+        with_dup.push(13);
+        assert!(!slice_has_duplicates(&items, custody_key_hash));
+        assert!(slice_has_duplicates(&with_dup, custody_key_hash));
+
+        let reversed: Vec<u32> = (0u32..24).rev().collect();
+        assert!(slices_same_custody_set(&items, &reversed, custody_key_hash));
+        assert!(slice_is_subset_of(
+            &reversed[..18],
+            &items,
+            custody_key_hash
+        ));
+        assert!(!slice_is_subset_of(
+            &[0u32, 99u32],
+            &items,
+            custody_key_hash
+        ));
+    }
 }
