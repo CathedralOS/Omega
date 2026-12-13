@@ -4,29 +4,13 @@
   (store Bytes) (output Bytes)) Bytes
   (epsilon_pool_spaced pool (epsilon_pool_spaced pool value place) (epsilon_pool_spaced pool store output)))
 
-(def epsilon_emit_stored_alias_effects_text ((pool EpsilonDeltaPool) (coord Bytes) (store Bytes)
-  (output Bytes) (continuation Bytes)) Bytes
-  (match pool
-    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-      (match atoms
-        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
-          (match steps2
-            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
-              (bytes_concat let_store (bytes_concat coord (bytes_concat store_let_out
-                (bytes_concat store (bytes_concat let_out (bytes_concat coord (bytes_concat bytes_sp
-                  (bytes_concat output (bytes_concat sp (bytes_concat continuation (bytes_concat rp rp))))))))))))))))))
-
-(def epsilon_emit_stored_alias_effects ((pool EpsilonDeltaPool) (coordinate Int) (store Bytes)
-  (output Bytes) (continuation Bytes)) Bytes
-  (epsilon_emit_stored_alias_effects_text pool (epsilon_emit_coordinate coordinate) store output continuation))
-
 (def epsilon_emit_stored_integer ((pool EpsilonDeltaPool) (value Bytes) (store Bytes) (output Bytes)) Bytes
   (match pool
     ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
       (match atoms
         ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
           (match steps2
-            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
               (bytes_concat eval_int (bytes_concat value (bytes_concat sp
                 (bytes_concat store (bytes_concat sp (bytes_concat output rp)))))))))))))
 
@@ -45,7 +29,7 @@
       (match atoms
         ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
           (match steps2
-            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
               (bytes_concat eval_internal (bytes_concat (epsilon_pool_decimal pool offset) rp)))))))))
 
 (def epsilon_emit_stored_trap ((pool EpsilonDeltaPool) (kind Int) (output Bytes)) Bytes
@@ -62,7 +46,7 @@
         (match atoms
           ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
             (match steps2
-              ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+              ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                 (match bind
                   ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
                     (bytes_concat stmt_let_store (bytes_concat coord (bytes_concat store_let_out
@@ -78,7 +62,7 @@
           (match steps
             ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
               (match steps2
-                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                   (bytes_concat val_step (bytes_concat expression (bytes_concat sp
                     (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_val
                       (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_val)))))))))))))))))
@@ -92,7 +76,7 @@
             (match steps
               ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
                 (match steps2
-                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                     (let fields Bytes (bytes_concat ep_val_open (bytes_concat coord (bytes_concat sp_ep_place
                       (bytes_concat coord (bytes_concat sp_ep_store (bytes_concat coord
                         (bytes_concat sp_ep_output coord)))))))
@@ -110,7 +94,7 @@
             (match steps
               ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
                 (match steps2
-                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                     (let fields Bytes (bytes_concat ep_val_open (bytes_concat coord (bytes_concat sp_ep_place
                       (bytes_concat coord (bytes_concat sp_ep_store (bytes_concat coord
                         (bytes_concat sp_ep_output coord)))))))
@@ -146,7 +130,7 @@
             (match steps
               ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
                 (match steps2
-                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                     (bytes_concat opening (bytes_concat arguments (bytes_concat sp
                       (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_sc (bytes_concat coord
                         (bytes_concat sp_ep_store (bytes_concat coord (bytes_concat sp_ep_output
@@ -159,7 +143,7 @@
         (match steps
           ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
             (match steps2
-              ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+              ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                 (bytes_concat eff_step (bytes_concat expression (bytes_concat cont_eff
                   (bytes_concat coord (bytes_concat sp_stmt_output (bytes_concat coord
                     (bytes_concat rp_sp (bytes_concat continuation stop_eff))))))))))))))))
@@ -175,7 +159,7 @@
             (match steps
               ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
                 (match steps2
-                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                  ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                     (bytes_concat plc_step (bytes_concat expression (bytes_concat sp
                       (bytes_concat (epsilon_pool_decimal pool coordinate)
                         (bytes_concat ")((NextP "

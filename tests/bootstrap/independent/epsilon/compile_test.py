@@ -365,6 +365,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         b'\x01\x02',    # a reversed comparison still evaluates its left operand first
         b'\x01\x02A',
         b'\0' + struct.pack('<i', 1) + bytes([65, 7, 1, 9]),
+        b'\0' + struct.pack('<i', 2) + bytes([65, 1, 0, 1, 65, 1]),
+        b'\x01\x09T',  # a missed literal arm preserves output before the transition
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)

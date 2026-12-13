@@ -32,6 +32,9 @@
   (EpsilonDeltaScalarBinding Bytes)
   (EpsilonDeltaScalarExpression))
 
+; Names in scope after a stored operand succeeds.
+(data EpsilonDeltaEffects (EpsilonDeltaEffectsAt Bytes Bytes))
+
 ; The module names its runtime requirement separately from expression fragments.
 ; Pure modules keep direct arithmetic and named cases. Storage modules share
 ; the value/store/output calling convention across machines.
@@ -108,7 +111,7 @@
   (EpsilonPoolStepsAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
 
 (data EpsilonPoolSteps2
-  (EpsilonPoolSteps2At Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+  (EpsilonPoolSteps2At Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
 
 (data EpsilonPoolBind
   (EpsilonPoolBindAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes))

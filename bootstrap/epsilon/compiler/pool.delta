@@ -64,7 +64,7 @@
               ")((StopP z)z))")
               (let steps2 EpsilonPoolSteps2 (EpsilonPoolSteps2At
                 "v" " p" " s" " o" " w"
-                ") " "(let s" " EpsilonRuntimeStore " " (let o" " Bytes "
+                ") " " EpsilonRuntimeStore " " Bytes "
                 "(epsilon_evaluator_integer " "(EpsilonEvaluatorInternal ")
                 (let bind EpsilonPoolBind (EpsilonPoolBindAt
                   "(match(stepB "
