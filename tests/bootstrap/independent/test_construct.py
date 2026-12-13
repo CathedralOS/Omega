@@ -243,3 +243,51 @@ class ConstructionInputTests(unittest.TestCase):
                 'commit', '-qm', 'linked file')
             with self.assertRaisesRegex(ValueError, 'unsupported package entry mode'):
                 construct.compiler_input(True, snapshot=repo, revision=git('rev-parse', 'HEAD').decode().strip())
+
+
+class GenerationBehaviorTests(unittest.TestCase):
+    def test_individually_valid_refusals_must_agree(self):
+        import whole_rebuild as rebuild
+
+        cases = [case for case in rebuild.compiler_cases([]) if case[0] == 'wrong-return-type']
+        self.assertEqual(len(cases), 1)
+        first = rebuild.check_compiler(None, Path('omega-1'), lambda *_: (247, b''), cases)
+        for status, output, message in (
+            (249, b'', 'differs from generation one'),
+            (247, b'partial', 'wrote 7 bytes'),
+            (253, b'', 'exited 253'),
+        ):
+            with self.subTest(status=status, output=output), self.assertRaisesRegex(ValueError, message):
+                rebuild.check_compiler(None, Path('omega-2'), lambda *_: (status, output), cases, first)
+
+    def test_equal_program_results_do_not_hide_different_compiler_outputs(self):
+        from unittest.mock import patch
+        import whole_rebuild as rebuild
+
+        cases = rebuild.compiler_cases([])[:1]
+
+        def run(runner, packet, label):
+            return (42, b'') if label.endswith('-run') else (0, runner.name.encode())
+
+        with patch.object(rebuild, 'executable', return_value=Path('program')):
+            first = rebuild.check_compiler(None, Path('omega-1'), run, cases)
+            with self.assertRaisesRegex(ValueError, 'return-42.*differs from generation one'):
+                rebuild.check_compiler(None, Path('omega-2'), run, cases, first)
+
+    def test_shared_cases_require_construction_status_and_execution(self):
+        from unittest.mock import patch
+        import whole_rebuild as rebuild
+
+        cases = rebuild.compiler_cases(['byte_literals', 'word_literal_overflow'])
+        entries = {row[0]: row for row in cases}
+        self.assertEqual(len(entries), len(cases))
+        self.assertEqual(entries['byte_literals-over-local'][3], (249,))
+        self.assertEqual(entries['word_literal_overflow-over-word'][3], (246,))
+        program = next(row for row in cases if row[0].startswith('byte_literals-') and row[2] is not None)
+
+        def run(runner, packet, label):
+            return (program[2], b'extra') if label.endswith('-run') else (0, b'tape')
+
+        with patch.object(rebuild, 'executable', return_value=Path('program')):
+            with self.assertRaisesRegex(ValueError, 'silently'):
+                rebuild.check_compiler(None, Path('omega-1'), run, [program])

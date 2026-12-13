@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 from compiled import gamma_request, pack
 from conformance.vectors import epsilon_request
+from independent.compiler_cases import application_packet, fixture_rows
 from independent.deployment_origins import check_revision
 from independent.whole_request import constructor_source, deployment_constructor
 from route import save_report
@@ -77,27 +78,56 @@ def executable(directory, name, tape):
     return runner
 
 
-def check_compiler(directory, runner, run):
-    def request(value):
-        source = b"machine main() -> u8 { " + value + b" }\n"
-        return constructor["encode"]([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])[0]
+# Shared fixture manifests describe the Epsilon compiler's refusals.
+# Here the same sources exercise the construction compiler's exit codes.
+CONSTRUCTION_REFUSALS = {
+    "record_operands": 249,
+    "byte_call_results": 249,
+    "byte_bindings": 249,
+    "byte_literals": 249,
+    "word_immediates": 249,
+    "word_literal_overflow": 246,
+}
 
-    for value in (42, 43):
-        label = f"{runner.name}-return-{value}"
-        tape = checked_output(run, runner, request(str(value).encode("ascii")), label)
-        program = executable(directory, label, tape)
-        if run(program, b"", label + "-run") != (value, b""):
-            raise ValueError(f"{label} did not return {value} silently")
-    # Malformed framing has its own status. Ill-typed source must reach the
-    # compiler, not the framing, capacity or unsupported-lowering boundary.
-    for suffix, packet, statuses in [
-        ("trailing-byte", request(b"42") + b"\x00", (253,)),
-        ("wrong-return-type", request(b"true"), (249, 247)),
-    ]:
+
+def compiler_cases(suites):
+    # Freeze the controls before running either generation.
+    answer = application_packet("machine main() -> u8 { 42 }\n")
+    cases = [
+        ("return-42", answer, 42, ()),
+        ("return-43", application_packet("machine main() -> u8 { 43 }\n"), 43, ()),
+        ("trailing-byte", answer + b"\x00", None, (253,)),
+        ("wrong-return-type", application_packet("machine main() -> u8 { true }\n"), None, (249, 247)),
+    ]
+    for suite in suites:
+        directory = ROOT / "tests/fixtures/bootstrap/compiler_cases" / suite
+        for name, packet, outcome, expected in fixture_rows(directory):
+            label = f"{suite}-{name}"
+            if outcome == "exit":
+                cases.append((label, packet, expected, ()))
+            else:
+                cases.append((label, packet, None, (CONSTRUCTION_REFUSALS[suite],)))
+    return cases
+
+
+def check_compiler(directory, runner, run, cases, previous=None):
+    observed = {}
+    for suffix, packet, expected, refusals in cases:
         label = runner.name + "-" + suffix
-        status, output = run(runner, packet, label)
-        if status not in statuses or output:
-            raise ValueError(f"{label} exited {status} and wrote {len(output)} bytes")
+        if expected is None:
+            status, output = run(runner, packet, label)
+            if status not in refusals or output:
+                raise ValueError(f"{label} exited {status} and wrote {len(output)} bytes")
+        else:
+            status = 0
+            output = checked_output(run, runner, packet, label)
+            program = executable(directory, label, output)
+            if run(program, b"", label + "-run") != (expected, b""):
+                raise ValueError(f"{label} did not return {expected} silently")
+        observed[suffix] = status, output
+        if previous is not None and previous[suffix] != observed[suffix]:
+            raise ValueError(f"{label} compiler exit or output differs from generation one")
+    return observed
 
 
 def interpreter_input(directory, mode, packet, manifest, report, source_root):
@@ -151,11 +181,16 @@ def main():
                         help="run a compiled constructor, a native Epsilon evaluator or a direct Delta interpreter")
     parser.add_argument("--bootstrap-revision", metavar="COMMIT",
                         help="assemble interpreted compiler sources from this immutable Git revision")
+    parser.add_argument("--compiler-cases", action="append", default=[], choices=CONSTRUCTION_REFUSALS,
+                        help="also check this shared source suite on both Omega generations (repeatable)")
     args = parser.parse_args()
+    if len(set(args.compiler_cases)) != len(args.compiler_cases):
+        parser.error("select each --compiler-cases suite only once")
     if args.bootstrap_revision and args.first_mode == "constructor":
         parser.error("--bootstrap-revision applies to interpreted source; a compiled constructor is identified by its digest")
     if args.reuse_tape and args.first_mode != "constructor":
         parser.error("--reuse-tape requires the native constructor receipt written by construct.py")
+    cases = compiler_cases(args.compiler_cases)
     packet = args.input.read_bytes()
     # Reconstruct the selected source tree once to rule out a substitute customer.
     # Every actual compiler invocation below receives the frozen packet.
@@ -180,6 +215,7 @@ def main():
         report["source_revision"] = args.deployment_revision
     report["closed_set_version"] = manifest.get("closed_set_version", 1)
     report["build_units"] = len(manifest.get("build_units", []))
+    report["compiler_cases"] = [name for name, *_ in cases]
     run = partial(observe, directory, report)
     try:
         if args.reuse_tape:
@@ -199,9 +235,10 @@ def main():
                 raise ValueError(f"Epsilon construction failed with process exit {status}, guest {outcome}")
         report["first_tape_sha256"] = digest(first)
         previous = first
+        observations = None
         for number in (1, 2):
             runner = executable(directory, f"omega-{number}", previous)
-            check_compiler(directory, runner, run)
+            observations = check_compiler(directory, runner, run, cases, observations)
             rebuilt = checked_output(run, runner, packet, f"omega-{number}-self-build")
             if number == 2:
                 (directory / "omega-3.tape").write_bytes(rebuilt)

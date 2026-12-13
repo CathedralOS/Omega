@@ -1225,7 +1225,18 @@ the compiler it produced. It compares the second and third tapes byte for
 byte. Each producing Omega compiler must also compile two programs differing
 by one digit. Their tapes must return 42 and 43 respectively. A trailing
 input byte must exit 253. A Boolean returned from a byte entry must fail
-typing or checking. Both refusals must produce zero output.
+typing or checking. Both refusals must produce zero output. The two compilers
+must agree on the exact exit and stdout for each control. Two different
+refusal codes fail even when each would be allowed individually.
+
+Use `--compiler-cases` once per additional shared suite supported by this
+deployment. For example, append `--compiler-cases byte_literals --compiler-cases
+word_literal_overflow` to check both byte and word boundaries. The verifier
+reads these inputs once before construction and records their names in
+`result.json`. Both compilers must produce identical tapes for successful
+cases. Each tape must run silently with the expected exit. Type errors
+must exit 249 and unsupported word literals must exit 246, with no tape.
+The Epsilon status codes in the shared manifests apply to the earlier stage.
 
 `result.json` records the Epsilon executable digest, input and output digests
 and observed exit for each process. Match that first executable digest to
