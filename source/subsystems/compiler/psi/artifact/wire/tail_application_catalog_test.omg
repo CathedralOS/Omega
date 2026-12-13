@@ -1,0 +1,1528 @@
+// Unit tests for `tail_application_catalog.omg` covering all 7 tail wire
+// sections of `TerminalModule` and the combined sequential reader.
+
+use tail_application_catalog.omg as tail_catalog;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_callable_encoding}/machine_declarations.omg;
+
+public trait TailApplicationCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine write_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+machine fill_digest(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    write_loop(@mutable digest, fill_byte, 0u64);
+    digest
+
+    machine write_loop(
+        destination: @mutable [u8; 32],
+        value: u8,
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                destination[byte_index] = value;
+                write_loop(destination, value, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine write_sample_machine_declaration(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_identity: u32,
+    state_identity: u32,
+    include_specialization: bool,
+    parameter_types: @[u32]
+)
+    crashes? Trap
+{
+    let contract_digest: [u8; 32] = fill_digest(0x33u8);
+    let specialization_digest: [u8; 32] = fill_digest(0x44u8);
+    let capture_template_digest: [u8; 32] = fill_digest(0x55u8);
+    let capture_specialization_digest: [u8; 32] = fill_digest(0x66u8);
+    let declaration: |machine_declarations|::CheckedMachineDeclaration = |machine_declarations|::CheckedMachineDeclaration {
+        machine: machine_identity,
+        state: state_identity,
+        semantic_declaration: 7u32,
+        parameter_count: parameter_types.length,
+        callable: 8u32,
+        result_type: 9u32,
+        contract: contract_digest,
+        published_may_suspend: false,
+        published_may_block: false,
+        has_specialization: include_specialization,
+        specialization: |machine_declarations|::CheckedMachineSpecialization {
+            template: 20u32,
+            template_entry: 21u32,
+            template_callable: 22u32,
+            template_semantic_declaration: 23u32,
+            commitment: specialization_digest,
+            has_capture: include_specialization,
+            capture: |machine_declarations|::CheckedMachineCapture {
+                template_identity: 30u32,
+                template_commitment: capture_template_digest,
+                specialization_commitment: capture_specialization_digest
+            }
+        },
+        crypto_round: match include_specialization {
+            true -> |machine_declarations|::CRYPTO_ROUND_SHA256_ROUNDS2,
+            false -> |machine_declarations|::CRYPTO_ROUND_NONE
+        }
+    };
+    let encoded: |machine_declarations|::EncodeResult = |machine_declarations|::encode_machine_declaration(buffer, writer.offset, @declaration, parameter_types);
+    require_true(encoded.status == |machine_declarations|::CALLABLE_OK);
+    writer.offset = encoded.next_offset;
+}
+
+machine write_sample_callback_application(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    application_index: u32,
+    registrar_machine: u64,
+    registrar_operation: u64,
+    has_boundary: bool,
+    boundary_id: u64,
+    entry_admitted: bool,
+    include_specialization: bool,
+    parameter_types: @[u32]
+)
+    crashes? Trap
+{
+    let published_contract: [u8; 32] = fill_digest(0x22u8);
+    write_ok(|wire|::write_u32(writer, buffer, application_index));
+    write_ok(|wire|::write_id(writer, buffer, registrar_machine));
+    write_ok(|wire|::write_id(writer, buffer, registrar_operation));
+    write_ok(|wire|::write_u32(writer, buffer, 2u32));
+    write_ok(|wire|::write_string(writer, buffer, "Hooks::call(u64)"));
+    write_ok(|wire|::write_string(writer, buffer, "ChosenHooks"));
+    write_ok(|wire|::write_optional_id(writer, buffer, has_boundary, boundary_id));
+    write_ok(|wire|::write_bytes(writer, buffer, @published_contract[..]));
+    write_ok(|wire|::write_bool(writer, buffer, entry_admitted));
+    write_sample_machine_declaration(writer, buffer, 11u32, 12u32, include_specialization, parameter_types);
+}
+
+machine write_sample_boundary_demand(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    terminal_operation: u64,
+    include_package: bool,
+    include_arguments: bool
+)
+    crashes? Trap
+{
+    let package_digest: [u8; 32] = fill_digest(0x11u8);
+    write_ok(|wire|::write_id(writer, buffer, terminal_operation));
+    write_ok(|wire|::write_u32(writer, buffer, 3u32));
+    write_ok(|wire|::write_string(writer, buffer, "operator::compare"));
+    write_ok(|wire|::write_bool(writer, buffer, include_package));
+    match include_package {
+        true -> write_ok(|wire|::write_bytes(writer, buffer, @package_digest[..])),
+        false -> {}
+    };
+    match include_arguments {
+        false -> write_ok(|wire|::write_u32(writer, buffer, 0u32)),
+        true -> {
+            write_ok(|wire|::write_u32(writer, buffer, 2u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::BOUNDARY_ARG_TYPE));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u32(writer, buffer, 14u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::BOUNDARY_ARG_CONST));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u32(writer, buffer, 15u32));
+            write_ok(|wire|::write_string(writer, buffer, "u64"));
+            write_ok(|wire|::write_string(writer, buffer, "integer(u64,4)"));
+        }
+    };
+}
+
+machine write_sample_task_demand(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    is_runtime_origin: bool,
+    report_fingerprint: u64,
+    machine_callable_identity: u32,
+    entry_index: u32,
+    include_frames_and_crossings: bool
+)
+    crashes? Trap
+{
+    let owner_package: [u8; 32] = fill_digest(0x77u8);
+    let specialization_commitment: [u8; 32] = fill_digest(0x88u8);
+    match is_runtime_origin {
+        true -> {
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_ORIGIN_RUNTIME));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_START_START));
+            write_ok(|wire|::write_u32(writer, buffer, 10u32));
+            write_ok(|wire|::write_u32(writer, buffer, 11u32));
+            write_ok(|wire|::write_bool(writer, buffer, true));
+            write_ok(|wire|::write_bytes(writer, buffer, @owner_package[..]));
+            write_ok(|wire|::write_bool(writer, buffer, true));
+            write_ok(|wire|::write_u32(writer, buffer, 12u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_STORAGE_FIXED));
+        },
+        false -> {
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_ORIGIN_CALLER));
+            write_ok(|wire|::write_id(writer, buffer, 7u64));
+            write_ok(|wire|::write_id(writer, buffer, 8u64));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_STORAGE_SPLIT));
+        }
+    };
+    write_ok(|wire|::write_u64(writer, buffer, report_fingerprint));
+    write_ok(|wire|::write_u32(writer, buffer, machine_callable_identity));
+    write_ok(|wire|::write_u32(writer, buffer, entry_index));
+    write_ok(|wire|::write_u64(writer, buffer, 1001u64));
+    write_ok(|wire|::write_u64(writer, buffer, 1002u64));
+    write_ok(|wire|::write_bytes(writer, buffer, @specialization_commitment[..]));
+    write_ok(|wire|::write_u64(writer, buffer, 1003u64));
+    write_ok(|wire|::write_bool(writer, buffer, true));
+    write_ok(|wire|::write_bool(writer, buffer, false));
+    write_ok(|wire|::write_bool(writer, buffer, true));
+
+    // Three signature arguments covering Unit, Scalar(Boolean), Structural(44).
+    write_ok(|wire|::write_u32(writer, buffer, 3u32));
+    write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_UNIT));
+    write_ok(|wire|::write_u32(writer, buffer, 1u32));
+    write_ok(|wire|::write_bool(writer, buffer, false));
+    write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_SCALAR));
+    write_ok(|wire|::write_u8(writer, buffer, |places|::SCALAR_BOOLEAN));
+    write_ok(|wire|::write_u32(writer, buffer, 2u32));
+    write_ok(|wire|::write_bool(writer, buffer, false));
+    write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_STRUCTURAL));
+    write_ok(|wire|::write_id(writer, buffer, 44u64));
+    write_ok(|wire|::write_u32(writer, buffer, 3u32));
+    write_ok(|wire|::write_bool(writer, buffer, true));
+
+    // Signature outcome: Unit.
+    write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_UNIT));
+    write_ok(|wire|::write_u32(writer, buffer, 4u32));
+    write_ok(|wire|::write_bool(writer, buffer, false));
+
+    // Root frame identity.
+    write_ok(|wire|::write_u64(writer, buffer, 100u64));
+
+    match include_frames_and_crossings {
+        false -> {
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+        },
+        true -> {
+            // 2 frames in strictly increasing identity order (100, 200).
+            write_ok(|wire|::write_u32(writer, buffer, 2u32));
+
+            // Frame 100: 1 state with 1 resident and 1 crossing arg group, 1 call, 2 unresolved calls.
+            write_ok(|wire|::write_u64(writer, buffer, 100u64));
+            write_ok(|wire|::write_u32(writer, buffer, machine_callable_identity));
+            write_ok(|wire|::write_u32(writer, buffer, entry_index));
+            write_ok(|wire|::write_bool(writer, buffer, true));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u32(writer, buffer, entry_index));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_SCALAR));
+            write_ok(|wire|::write_u8(writer, buffer, |places|::SCALAR_BOOLEAN));
+            write_ok(|wire|::write_u32(writer, buffer, 5u32));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_VALUE_STRUCTURAL));
+            write_ok(|wire|::write_id(writer, buffer, 45u64));
+            write_ok(|wire|::write_u32(writer, buffer, 6u32));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u64(writer, buffer, 200u64));
+            write_ok(|wire|::write_u32(writer, buffer, 2u32));
+            write_ok(|wire|::write_u32(writer, buffer, entry_index));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_UNRESOLVED_TARGET));
+            write_ok(|wire|::write_u32(writer, buffer, entry_index));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_UNRESOLVED_NON_CHECKED_SUPPLY));
+
+            // Frame 200: empty states, calls, unresolved calls.
+            write_ok(|wire|::write_u64(writer, buffer, 200u64));
+            write_ok(|wire|::write_u32(writer, buffer, 99u32));
+            write_ok(|wire|::write_u32(writer, buffer, 100u32));
+            write_ok(|wire|::write_bool(writer, buffer, false));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+
+            // 2 crossings in strictly increasing identity order (10, 20).
+            write_ok(|wire|::write_u32(writer, buffer, 2u32));
+            write_ok(|wire|::write_u64(writer, buffer, 10u64));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u64(writer, buffer, 1u64));
+            write_ok(|wire|::write_u64(writer, buffer, 2u64));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_CARRY_PERSISTENT));
+            write_ok(|wire|::write_u32(writer, buffer, 3u32));
+            write_ok(|wire|::write_u64(writer, buffer, 1u64));
+            write_ok(|wire|::write_u64(writer, buffer, 5u64));
+            write_ok(|wire|::write_u64(writer, buffer, 9u64));
+
+            write_ok(|wire|::write_u64(writer, buffer, 20u64));
+            write_ok(|wire|::write_u32(writer, buffer, 1u32));
+            write_ok(|wire|::write_u64(writer, buffer, 3u64));
+            write_ok(|wire|::write_u64(writer, buffer, 4u64));
+            write_ok(|wire|::write_u8(writer, buffer, |tail_catalog|::TASK_CARRY_LOCAL));
+            write_ok(|wire|::write_u32(writer, buffer, 0u32));
+        }
+    };
+}
+
+public machine test_boundary_application_demands_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    // Write 2 prefix bytes so non-zero offset handling is verified.
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0xAAu8));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0xBBu8));
+    let start_offset: u64 = writer.offset;
+
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let first_operation_offset: u64 = writer.offset;
+    write_sample_boundary_demand(@mutable writer, @mutable buffer[..], 10u64, false, false);
+    let second_start: u64 = writer.offset;
+    write_sample_boundary_demand(@mutable writer, @mutable buffer[..], 25u64, true, true);
+    let end_offset: u64 = writer.offset;
+    mutable rows: [|tail_catalog|::BoundaryDemandRow; 2];
+    match end_offset > start_offset && end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @buffer[0..end_offset],
+                start_offset,
+                @mutable rows[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.demand_count == 2u64 && decoded.next == end_offset);
+            require_true(rows[0u64].start == first_operation_offset && rows[0u64].end == second_start);
+            require_true(rows[0u64].terminal_operation == 10u64 && !rows[0u64].has_package && rows[0u64].argument_count == 0u64);
+            require_true(rows[1u64].start == second_start && rows[1u64].end == end_offset);
+            require_true(rows[1u64].terminal_operation == 25u64 && rows[1u64].has_package && rows[1u64].argument_count == 2u64);
+
+            // Output capacity too small resets count and returns original offset.
+            let small: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @buffer[0..end_offset],
+                start_offset,
+                @mutable rows[0..1]
+            );
+            require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.demand_count == 0u64 && small.next == start_offset);
+
+            // Truncated payload rejected with reset count and original offset.
+            let truncated_end: u64 = end_offset - 1u64;
+            let truncated: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @buffer[0..truncated_end],
+                start_offset,
+                @mutable rows[..]
+            );
+            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.demand_count == 0u64 && truncated.next == start_offset);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical operation ordering (25 followed by 25).
+    mutable bad_order: [u8; 256];
+    mutable order_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
+    write_sample_boundary_demand(@mutable order_writer, @mutable bad_order[..], 25u64, false, false);
+    write_sample_boundary_demand(@mutable order_writer, @mutable bad_order[..], 25u64, false, false);
+    let order_len: u64 = order_writer.offset;
+    match order_len <= bad_order.length {
+        true -> {
+            let order_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @bad_order[0..order_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && order_result.demand_count == 0u64 && order_result.next == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero operation identity rejected.
+    mutable zero_operation: [u8; 128];
+    mutable zero_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_writer, @mutable zero_operation[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable zero_writer, @mutable zero_operation[..], 0u64));
+    write_ok(|wire|::write_u32(@mutable zero_writer, @mutable zero_operation[..], 3u32));
+    write_ok(|wire|::write_string(@mutable zero_writer, @mutable zero_operation[..], "operator::compare"));
+    write_ok(|wire|::write_bool(@mutable zero_writer, @mutable zero_operation[..], false));
+    write_ok(|wire|::write_u32(@mutable zero_writer, @mutable zero_operation[..], 0u32));
+    let zero_len: u64 = zero_writer.offset;
+    match zero_len <= zero_operation.length {
+        true -> {
+            let zero_operation_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @zero_operation[0..zero_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(zero_operation_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_operation_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Present all-zero 32-byte BoundaryPackage digest rejected.
+    mutable zero_package: [u8; 128];
+    mutable zero_digest: [u8; 32];
+    mutable package_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 1u32));
+    write_ok(|wire|::write_id(@mutable package_writer, @mutable zero_package[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 3u32));
+    write_ok(|wire|::write_string(@mutable package_writer, @mutable zero_package[..], "operator::compare"));
+    write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], true));
+    write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_package[..], @zero_digest[..]));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 0u32));
+    let package_len: u64 = package_writer.offset;
+    match package_len <= zero_package.length {
+        true -> {
+            let zero_package_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @zero_package[0..package_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(zero_package_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_package_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical binder ordinal (1 at index 0) rejected.
+    mutable bad_binder: [u8; 128];
+    mutable binder_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 1u32));
+    write_ok(|wire|::write_id(@mutable binder_writer, @mutable bad_binder[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 3u32));
+    write_ok(|wire|::write_string(@mutable binder_writer, @mutable bad_binder[..], "operator::compare"));
+    write_ok(|wire|::write_bool(@mutable binder_writer, @mutable bad_binder[..], false));
+    write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable binder_writer, @mutable bad_binder[..], |tail_catalog|::BOUNDARY_ARG_TYPE));
+    write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 14u32));
+    let binder_len: u64 = binder_writer.offset;
+    match binder_len <= bad_binder.length {
+        true -> {
+            let bad_binder_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @bad_binder[0..binder_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(bad_binder_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bad_binder_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Empty overload rejected.
+    mutable empty_overload: [u8; 128];
+    mutable overload_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable overload_writer, @mutable empty_overload[..], 1u32));
+    write_ok(|wire|::write_id(@mutable overload_writer, @mutable empty_overload[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable overload_writer, @mutable empty_overload[..], 3u32));
+    write_ok(|wire|::write_string(@mutable overload_writer, @mutable empty_overload[..], ""));
+    write_ok(|wire|::write_bool(@mutable overload_writer, @mutable empty_overload[..], false));
+    write_ok(|wire|::write_u32(@mutable overload_writer, @mutable empty_overload[..], 0u32));
+    let overload_len: u64 = overload_writer.offset;
+    match overload_len <= empty_overload.length {
+        true -> {
+            let empty_overload_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @empty_overload[0..overload_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(empty_overload_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && empty_overload_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Invalid argument tag rejected.
+    mutable bad_tag: [u8; 128];
+    mutable tag_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 1u32));
+    write_ok(|wire|::write_id(@mutable tag_writer, @mutable bad_tag[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 3u32));
+    write_ok(|wire|::write_string(@mutable tag_writer, @mutable bad_tag[..], "operator::compare"));
+    write_ok(|wire|::write_bool(@mutable tag_writer, @mutable bad_tag[..], false));
+    write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable tag_writer, @mutable bad_tag[..], 3u8));
+    write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 14u32));
+    let tag_len: u64 = tag_writer.offset;
+    match tag_len <= bad_tag.length {
+        true -> {
+            let bad_tag_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
+                @bad_tag[0..tag_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(bad_tag_result.status == |codec|::CODEC_ERR_INVALID_TAG && bad_tag_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_callback_applications_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 768];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let parameter_types: [u32; 2] = [100u32, 101u32];
+    let empty_parameters: [u32; 1] = [0u32];
+
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_sample_callback_application(@mutable writer, @mutable buffer[..], 4u32, 3u64, 42u64, true, 9u64, true, false, @parameter_types[..]);
+    write_sample_callback_application(@mutable writer, @mutable buffer[..], 17u32, 4u64, 43u64, false, 0u64, false, true, @empty_parameters[0..0]);
+    let end_offset: u64 = writer.offset;
+    mutable rows: [|tail_catalog|::CallbackApplicationRow; 2];
+    mutable parameter_scratch: [u32; 4];
+    match end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.application_count == 2u64 && decoded.next == end_offset);
+            require_true(rows[0u64].application_index == 4u32 && rows[0u64].has_boundary && rows[0u64].boundary == 9u64 && rows[0u64].entry_admitted);
+            require_true(rows[0u64].body_parameter_count == 2u64 && rows[0u64].body_machine == 11u32 && rows[0u64].body_state == 12u32);
+            require_true(rows[1u64].application_index == 17u32 && !rows[1u64].has_boundary && !rows[1u64].entry_admitted && rows[1u64].body_parameter_count == 0u64);
+
+            // Parameter scratch too small propagates CODEC_ERR_COLLECTION_TOO_LONG.
+            let tight_scratch: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[0..1]
+            );
+            require_true(tight_scratch.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && tight_scratch.application_count == 0u64 && tight_scratch.next == 0u64);
+
+            // Truncation rejected.
+            let truncated_end: u64 = end_offset - 1u64;
+            let truncated: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @buffer[0..truncated_end],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Absent boundary with entry_admitted == true rejected.
+    mutable unadmitted_conflict: [u8; 384];
+    mutable conflict_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable conflict_writer, @mutable unadmitted_conflict[..], 1u32));
+    write_sample_callback_application(
+        @mutable conflict_writer,
+        @mutable unadmitted_conflict[..],
+        1u32,
+        3u64,
+        42u64,
+        false,
+        0u64,
+        true,
+        false,
+        @empty_parameters[0..0]
+    );
+    let conflict_len: u64 = conflict_writer.offset;
+    match conflict_len <= unadmitted_conflict.length {
+        true -> {
+            let conflict_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @unadmitted_conflict[0..conflict_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(conflict_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && conflict_result.application_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical application_index ordering (17 followed by 17) rejected.
+    mutable bad_order: [u8; 512];
+    mutable order_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
+    write_sample_callback_application(@mutable order_writer, @mutable bad_order[..], 17u32, 3u64, 42u64, false, 0u64, false, false, @empty_parameters[0..0]);
+    write_sample_callback_application(@mutable order_writer, @mutable bad_order[..], 17u32, 4u64, 43u64, false, 0u64, false, false, @empty_parameters[0..0]);
+    let order_len: u64 = order_writer.offset;
+    match order_len <= bad_order.length {
+        true -> {
+            let order_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @bad_order[0..order_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && order_result.application_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero published_contract digest rejected.
+    mutable zero_contract: [u8; 384];
+    mutable zero_digest: [u8; 32];
+    mutable contract_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable contract_writer, @mutable zero_contract[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable contract_writer, @mutable zero_contract[..], 1u32));
+    write_ok(|wire|::write_id(@mutable contract_writer, @mutable zero_contract[..], 3u64));
+    write_ok(|wire|::write_id(@mutable contract_writer, @mutable zero_contract[..], 42u64));
+    write_ok(|wire|::write_u32(@mutable contract_writer, @mutable zero_contract[..], 0u32));
+    write_ok(|wire|::write_string(@mutable contract_writer, @mutable zero_contract[..], "Hooks::call"));
+    write_ok(|wire|::write_string(@mutable contract_writer, @mutable zero_contract[..], "ChosenHooks"));
+    write_ok(|wire|::write_optional_id(@mutable contract_writer, @mutable zero_contract[..], false, 0u64));
+    write_ok(|wire|::write_bytes(@mutable contract_writer, @mutable zero_contract[..], @zero_digest[..]));
+    write_ok(|wire|::write_bool(@mutable contract_writer, @mutable zero_contract[..], false));
+    write_sample_machine_declaration(@mutable contract_writer, @mutable zero_contract[..], 11u32, 12u32, false, @empty_parameters[0..0]);
+    let contract_len: u64 = contract_writer.offset;
+    match contract_len <= zero_contract.length {
+        true -> {
+            let zero_contract_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @zero_contract[0..contract_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(zero_contract_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_contract_result.application_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero registrar_machine ID rejected.
+    require_true(16u64 <= buffer.length);
+    buffer[8u64] = 0u8;
+    buffer[9u64] = 0u8;
+    buffer[10u64] = 0u8;
+    buffer[11u64] = 0u8;
+    buffer[12u64] = 0u8;
+    buffer[13u64] = 0u8;
+    buffer[14u64] = 0u8;
+    buffer[15u64] = 0u8;
+    match end_offset <= buffer.length {
+        true -> {
+            let zero_owner_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(zero_owner_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_owner_result.application_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_installed_interrupt_registrations_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 640];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let slot_commitment: [u8; 32] = fill_digest(0x41u8);
+    let slot_bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    let empty_parameters: [u32; 1] = [0u32];
+
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 10u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "Registrar"));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "DeclaringRegistrar"));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "ArgA"));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "ArgB"));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "'a"));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "Registrar::install"));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    write_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @slot_commitment[..]));
+    write_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 3u64));
+    write_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @slot_bytes[..]));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_sample_callback_application(@mutable writer, @mutable buffer[..], 5u32, 3u64, 7u64, false, 0u64, false, false, @empty_parameters[0..0]);
+    let end_offset: u64 = writer.offset;
+    mutable rows: [|tail_catalog|::InstalledInterruptRow; 1];
+    mutable parameter_scratch: [u32; 4];
+    match end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::InstalledInterruptCatalogResult = |tail_catalog|::decode_installed_interrupt_registrations(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.registration_count == 1u64 && decoded.callback_count == 1u64 && decoded.next == end_offset);
+            require_true(rows[0u64].machine_id == 3u64 && rows[0u64].operation_id == 7u64 && rows[0u64].installer_boundary == 1u64);
+            require_true(rows[0u64].service_id == 2u64 && rows[0u64].registrar_boundary == 5u64);
+            require_true(rows[0u64].registrar_argument_count == 2u64 && rows[0u64].registrar_lifetime_count == 1u64);
+            require_true(rows[0u64].slot_encoding_length == 3u64 && rows[0u64].callback_count == 1u64);
+
+            // Truncated registration rejected with zeroed counts.
+            let truncated_end: u64 = end_offset - 1u64;
+            let truncated: |tail_catalog|::InstalledInterruptCatalogResult = |tail_catalog|::decode_installed_interrupt_registrations(
+                @buffer[0..truncated_end],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.registration_count == 0u64 && truncated.callback_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero machine identity rejected.
+    require_true(12u64 <= buffer.length);
+    buffer[4u64] = 0u8;
+    match end_offset <= buffer.length {
+        true -> {
+            let zero_machine: |tail_catalog|::InstalledInterruptCatalogResult = |tail_catalog|::decode_installed_interrupt_registrations(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(zero_machine.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_machine.registration_count == 0u64 && zero_machine.callback_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_boundary_application_candidates_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 768];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let requirement_package: [u8; 32] = fill_digest(0x12u8);
+    let selection_package: [u8; 32] = fill_digest(0x23u8);
+    let empty_parameters: [u32; 1] = [0u32];
+
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+
+    // Candidate 0: absent packages, empty application, absent target.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "operator::eq"));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    write_sample_machine_declaration(@mutable writer, @mutable buffer[..], 10u32, 11u32, false, @empty_parameters[0..0]);
+
+    // Candidate 1: present non-zero packages, 1 Type argument, present target, specialized body.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "operator::compare"));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    write_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @requirement_package[..]));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::BOUNDARY_ARG_TYPE));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 16u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    write_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @selection_package[..]));
+    write_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    write_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "linux_x86_64"));
+    write_sample_machine_declaration(@mutable writer, @mutable buffer[..], 20u32, 21u32, true, @empty_parameters[0..0]);
+
+    let end_offset: u64 = writer.offset;
+    mutable rows: [|tail_catalog|::BoundaryCandidateRow; 2];
+    mutable parameter_scratch: [u32; 4];
+    match end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.candidate_count == 2u64 && decoded.next == end_offset);
+            require_true(rows[0u64].selection_identity == 9u32 && !rows[0u64].has_target && !rows[0u64].has_selection_package);
+            require_true(rows[1u64].selection_identity == 12u32 && rows[1u64].has_target && rows[1u64].target_length == 12u64);
+            require_true(rows[1u64].has_requirement_package && rows[1u64].has_selection_package && rows[1u64].argument_count == 1u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Absent selection_identity (0) rejected.
+    mutable zero_selection: [u8; 256];
+    mutable selection_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable selection_writer, @mutable zero_selection[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable selection_writer, @mutable zero_selection[..], 4u32));
+    write_ok(|wire|::write_string(@mutable selection_writer, @mutable zero_selection[..], "operator::eq"));
+    write_ok(|wire|::write_bool(@mutable selection_writer, @mutable zero_selection[..], false));
+    write_ok(|wire|::write_u32(@mutable selection_writer, @mutable zero_selection[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable selection_writer, @mutable zero_selection[..], 0u32));
+    write_ok(|wire|::write_bool(@mutable selection_writer, @mutable zero_selection[..], false));
+    write_ok(|wire|::write_bool(@mutable selection_writer, @mutable zero_selection[..], false));
+    write_sample_machine_declaration(@mutable selection_writer, @mutable zero_selection[..], 10u32, 11u32, false, @empty_parameters[0..0]);
+    let selection_len: u64 = selection_writer.offset;
+    match selection_len <= zero_selection.length {
+        true -> {
+            let zero_selection_result: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
+                @zero_selection[0..selection_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(zero_selection_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_selection_result.candidate_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Empty target when present rejected.
+    mutable empty_target: [u8; 256];
+    mutable target_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable target_writer, @mutable empty_target[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable target_writer, @mutable empty_target[..], 4u32));
+    write_ok(|wire|::write_string(@mutable target_writer, @mutable empty_target[..], "operator::eq"));
+    write_ok(|wire|::write_bool(@mutable target_writer, @mutable empty_target[..], false));
+    write_ok(|wire|::write_u32(@mutable target_writer, @mutable empty_target[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable target_writer, @mutable empty_target[..], 9u32));
+    write_ok(|wire|::write_bool(@mutable target_writer, @mutable empty_target[..], false));
+    write_ok(|wire|::write_bool(@mutable target_writer, @mutable empty_target[..], true));
+    write_ok(|wire|::write_string(@mutable target_writer, @mutable empty_target[..], ""));
+    write_sample_machine_declaration(@mutable target_writer, @mutable empty_target[..], 10u32, 11u32, false, @empty_parameters[0..0]);
+    let target_len: u64 = target_writer.offset;
+    match target_len <= empty_target.length {
+        true -> {
+            let empty_target_result: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
+                @empty_target[0..target_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(empty_target_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && empty_target_result.candidate_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Present all-zero selection_package digest rejected.
+    mutable zero_package: [u8; 256];
+    mutable zero_digest: [u8; 32];
+    mutable package_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 4u32));
+    write_ok(|wire|::write_string(@mutable package_writer, @mutable zero_package[..], "operator::eq"));
+    write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], false));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 9u32));
+    write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], true));
+    write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_package[..], @zero_digest[..]));
+    write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], false));
+    write_sample_machine_declaration(@mutable package_writer, @mutable zero_package[..], 10u32, 11u32, false, @empty_parameters[0..0]);
+    let package_len: u64 = package_writer.offset;
+    match package_len <= zero_package.length {
+        true -> {
+            let zero_package_result: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
+                @zero_package[0..package_len],
+                0u64,
+                @mutable rows[..],
+                @mutable parameter_scratch[..]
+            );
+            require_true(zero_package_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_package_result.candidate_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_task_activation_demands_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_sample_task_demand(@mutable writer, @mutable buffer[..], true, 500u64, 1u32, 2u32, true);
+    write_sample_task_demand(@mutable writer, @mutable buffer[..], false, 600u64, 3u32, 4u32, false);
+    let end_offset: u64 = writer.offset;
+    mutable rows: [|tail_catalog|::TaskActivationDemandRow; 2];
+    match end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.demand_count == 2u64 && decoded.frame_count == 2u64 && decoded.crossing_count == 2u64
+                && decoded.next == end_offset);
+            require_true(rows[0u64].origin_tag == |tail_catalog|::TASK_ORIGIN_RUNTIME && rows[0u64].storage_tag == |tail_catalog|::TASK_STORAGE_FIXED);
+            require_true(rows[0u64].signature_argument_count == 3u64 && rows[0u64].frame_count == 2u64 && rows[0u64].crossing_count == 2u64);
+            require_true(rows[1u64].origin_tag == |tail_catalog|::TASK_ORIGIN_CALLER && rows[1u64].storage_tag == |tail_catalog|::TASK_STORAGE_SPLIT);
+
+            // Truncated payload rejected with reset totals.
+            let truncated_end: u64 = end_offset - 1u64;
+            let truncated: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @buffer[0..truncated_end],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.demand_count == 0u64 && truncated.frame_count == 0u64
+                && truncated.crossing_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical top-level demand ordering (600 followed by 500) rejected.
+    mutable bad_order: [u8; 512];
+    mutable order_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
+    write_sample_task_demand(@mutable order_writer, @mutable bad_order[..], false, 600u64, 3u32, 4u32, false);
+    write_sample_task_demand(@mutable order_writer, @mutable bad_order[..], false, 500u64, 1u32, 2u32, false);
+    let order_len: u64 = order_writer.offset;
+    match order_len <= bad_order.length {
+        true -> {
+            let order_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @bad_order[0..order_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && order_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Present all-zero TaskPackage digest in TaskRuntime origin rejected.
+    mutable zero_task_package: [u8; 256];
+    mutable zero_digest: [u8; 32];
+    mutable package_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_task_package[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable package_writer, @mutable zero_task_package[..], |tail_catalog|::TASK_ORIGIN_RUNTIME));
+    write_ok(|wire|::write_u8(@mutable package_writer, @mutable zero_task_package[..], |tail_catalog|::TASK_START_TRY_START));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_task_package[..], 10u32));
+    write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_task_package[..], 11u32));
+    write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_task_package[..], true));
+    write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_task_package[..], @zero_digest[..]));
+    let package_len: u64 = package_writer.offset;
+    match package_len <= zero_task_package.length {
+        true -> {
+            let zero_package_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @zero_task_package[0..package_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(zero_package_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_package_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical frame identity order (200 followed by 100) rejected.
+    mutable bad_frames: [u8; 384];
+    mutable frames_writer: |wire|::WireWriter = |wire|::writer_new();
+    let specialization_commitment: [u8; 32] = fill_digest(0x88u8);
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable frames_writer, @mutable bad_frames[..], |tail_catalog|::TASK_ORIGIN_CALLER));
+    write_ok(|wire|::write_id(@mutable frames_writer, @mutable bad_frames[..], 7u64));
+    write_ok(|wire|::write_id(@mutable frames_writer, @mutable bad_frames[..], 8u64));
+    write_ok(|wire|::write_u8(@mutable frames_writer, @mutable bad_frames[..], |tail_catalog|::TASK_STORAGE_FIXED));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 500u64));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 1u64));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 2u64));
+    write_ok(|wire|::write_bytes(@mutable frames_writer, @mutable bad_frames[..], @specialization_commitment[..]));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 3u64));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u8(@mutable frames_writer, @mutable bad_frames[..], |tail_catalog|::TASK_VALUE_UNIT));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 1u32));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 200u64));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 200u64));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 2u32));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u64(@mutable frames_writer, @mutable bad_frames[..], 100u64));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 2u32));
+    write_ok(|wire|::write_bool(@mutable frames_writer, @mutable bad_frames[..], false));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
+    let frames_len: u64 = frames_writer.offset;
+    match frames_len <= bad_frames.length {
+        true -> {
+            let bad_frames_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @bad_frames[0..frames_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(bad_frames_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_frames_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical live_carry.claims order ([5, 5]) rejected.
+    mutable bad_claims: [u8; 384];
+    mutable claims_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable claims_writer, @mutable bad_claims[..], |tail_catalog|::TASK_ORIGIN_CALLER));
+    write_ok(|wire|::write_id(@mutable claims_writer, @mutable bad_claims[..], 7u64));
+    write_ok(|wire|::write_id(@mutable claims_writer, @mutable bad_claims[..], 8u64));
+    write_ok(|wire|::write_u8(@mutable claims_writer, @mutable bad_claims[..], |tail_catalog|::TASK_STORAGE_FIXED));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 500u64));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 1u64));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 2u64));
+    write_ok(|wire|::write_bytes(@mutable claims_writer, @mutable bad_claims[..], @specialization_commitment[..]));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 3u64));
+    write_ok(|wire|::write_bool(@mutable claims_writer, @mutable bad_claims[..], false));
+    write_ok(|wire|::write_bool(@mutable claims_writer, @mutable bad_claims[..], false));
+    write_ok(|wire|::write_bool(@mutable claims_writer, @mutable bad_claims[..], false));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 0u32));
+    write_ok(|wire|::write_u8(@mutable claims_writer, @mutable bad_claims[..], |tail_catalog|::TASK_VALUE_UNIT));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 1u32));
+    write_ok(|wire|::write_bool(@mutable claims_writer, @mutable bad_claims[..], false));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 100u64));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 10u64));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 1u64));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 2u64));
+    write_ok(|wire|::write_u8(@mutable claims_writer, @mutable bad_claims[..], |tail_catalog|::TASK_CARRY_PARAMETER));
+    write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 5u64));
+    write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 5u64));
+    let claims_len: u64 = claims_writer.offset;
+    match claims_len <= bad_claims.length {
+        true -> {
+            let bad_claims_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
+                @bad_claims[0..claims_len],
+                0u64,
+                @mutable rows[..]
+            );
+            require_true(bad_claims_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_claims_result.demand_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_package_catalog_positive_and_refusals()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let schema_witnesses: [u64; 2] = [9u64, 8u64];
+    let opening_witnesses: [u64; 2] = [7u64, 6u64];
+    let construct_witnesses: [u64; 2] = [5u64, 4u64];
+    let empty_ids: [u64; 1] = [1u64];
+
+    // Schemas: strictly increasing by record (1, 3); unsorted witnesses [9, 8] preserved.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_ids(@mutable writer, @mutable buffer[..], @schema_witnesses[..]));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64));
+    write_ok(|wire|::write_ids(@mutable writer, @mutable buffer[..], @empty_ids[0..0]));
+
+    // Openings: 1 opening with SharedBorrow subject and 2-segment operand path.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::ACCESS_SHARED_BORROW));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SEG_FIELD));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SEG_FIXED_INDEX));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_ids(@mutable writer, @mutable buffer[..], @opening_witnesses[..]));
+
+    // Sites: 4 events covering Construct, Project, Invoke, Store in strictly increasing (machine, operation) order.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::PACKAGE_EVENT_CONSTRUCT));
+    write_ok(|wire|::write_ids(@mutable writer, @mutable buffer[..], @construct_witnesses[..]));
+
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::PACKAGE_EVENT_PROJECT));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::PACKAGE_EVENT_INVOKE));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tail_catalog|::PACKAGE_EVENT_STORE));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    write_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 12u64));
+
+    let end_offset: u64 = writer.offset;
+    mutable schemas: [|tail_catalog|::PackageSchemaRow; 2];
+    mutable openings: [|tail_catalog|::PackageOpeningRow; 1];
+    mutable sites: [|tail_catalog|::PackageSiteRow; 4];
+    match end_offset > 0u64 && end_offset <= buffer.length {
+        true -> {
+            let decoded: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
+                @buffer[0..end_offset],
+                0u64,
+                @mutable schemas[..],
+                @mutable openings[..],
+                @mutable sites[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.schema_count == 2u64 && decoded.opening_count == 1u64 && decoded.site_count == 4u64
+                && decoded.next == end_offset);
+            require_true(schemas[0u64].record_type == 1u64 && schemas[0u64].witness_count == 2u64);
+            require_true(schemas[1u64].record_type == 3u64 && schemas[1u64].witness_count == 0u64);
+            require_true(openings[0u64].subject_access == |tail_catalog|::ACCESS_SHARED_BORROW && openings[0u64].subject_path_length == 2u64 && openings[0u64].witness_count == 2u64);
+            require_true(sites[0u64].event_tag == |tail_catalog|::PACKAGE_EVENT_CONSTRUCT && sites[0u64].witness_count == 2u64);
+            require_true(sites[1u64].event_tag == |tail_catalog|::PACKAGE_EVENT_PROJECT && sites[1u64].field_id == 11u64);
+            require_true(sites[2u64].event_tag == |tail_catalog|::PACKAGE_EVENT_INVOKE && sites[2u64].opening_ordinal == 0u32);
+            require_true(sites[3u64].event_tag == |tail_catalog|::PACKAGE_EVENT_STORE && sites[3u64].machine_id == 3u64 && sites[3u64].field_id == 12u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical schema order (record 3 followed by record 1) rejected.
+    mutable bad_schemas: [u8; 128];
+    mutable schema_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 2u32));
+    write_ok(|wire|::write_id(@mutable schema_writer, @mutable bad_schemas[..], 3u64));
+    write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
+    write_ok(|wire|::write_id(@mutable schema_writer, @mutable bad_schemas[..], 1u64));
+    write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
+    let schema_len: u64 = schema_writer.offset;
+    match schema_len <= bad_schemas.length {
+        true -> {
+            let bad_schema_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
+                @bad_schemas[0..schema_len],
+                0u64,
+                @mutable schemas[..],
+                @mutable openings[..],
+                @mutable sites[..]
+            );
+            require_true(bad_schema_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_schema_result.schema_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical site order ((2, 3) followed by (2, 2)) rejected.
+    mutable bad_sites: [u8; 128];
+    mutable site_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 2u32));
+    write_ok(|wire|::write_id(@mutable site_writer, @mutable bad_sites[..], 2u64));
+    write_ok(|wire|::write_id(@mutable site_writer, @mutable bad_sites[..], 3u64));
+    write_ok(|wire|::write_u8(@mutable site_writer, @mutable bad_sites[..], |tail_catalog|::PACKAGE_EVENT_INVOKE));
+    write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 0u32));
+    write_ok(|wire|::write_id(@mutable site_writer, @mutable bad_sites[..], 2u64));
+    write_ok(|wire|::write_id(@mutable site_writer, @mutable bad_sites[..], 2u64));
+    write_ok(|wire|::write_u8(@mutable site_writer, @mutable bad_sites[..], |tail_catalog|::PACKAGE_EVENT_INVOKE));
+    write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 0u32));
+    let site_len: u64 = site_writer.offset;
+    match site_len <= bad_sites.length {
+        true -> {
+            let bad_site_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
+                @bad_sites[0..site_len],
+                0u64,
+                @mutable schemas[..],
+                @mutable openings[..],
+                @mutable sites[..]
+            );
+            require_true(bad_site_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_site_result.site_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Disallowed AllElements segment in opening subject operand path rejected.
+    mutable bad_path: [u8; 128];
+    mutable path_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 1u32));
+    write_ok(|wire|::write_id(@mutable path_writer, @mutable bad_path[..], 2u64));
+    write_ok(|wire|::write_id(@mutable path_writer, @mutable bad_path[..], 1u64));
+    write_ok(|wire|::write_id(@mutable path_writer, @mutable bad_path[..], 5u64));
+    write_ok(|wire|::write_u8(@mutable path_writer, @mutable bad_path[..], |tail_catalog|::ACCESS_OWNED));
+    write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 1u32));
+    write_ok(|wire|::write_u8(@mutable path_writer, @mutable bad_path[..], |places|::SEG_ALL_ELEMENTS));
+    write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 0u32));
+    let path_len: u64 = path_writer.offset;
+    match path_len <= bad_path.length {
+        true -> {
+            let bad_path_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
+                @bad_path[0..path_len],
+                0u64,
+                @mutable schemas[..],
+                @mutable openings[..],
+                @mutable sites[..]
+            );
+            require_true(bad_path_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bad_path_result.opening_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Invalid package event tag rejected.
+    mutable bad_event: [u8; 64];
+    mutable event_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable event_writer, @mutable bad_event[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable event_writer, @mutable bad_event[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable event_writer, @mutable bad_event[..], 1u32));
+    write_ok(|wire|::write_id(@mutable event_writer, @mutable bad_event[..], 2u64));
+    write_ok(|wire|::write_id(@mutable event_writer, @mutable bad_event[..], 1u64));
+    write_ok(|wire|::write_u8(@mutable event_writer, @mutable bad_event[..], 5u8));
+    let event_len: u64 = event_writer.offset;
+    match event_len <= bad_event.length {
+        true -> {
+            let bad_event_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
+                @bad_event[0..event_len],
+                0u64,
+                @mutable schemas[..],
+                @mutable openings[..],
+                @mutable sites[..]
+            );
+            require_true(bad_event_result.status == |codec|::CODEC_ERR_INVALID_TAG && bad_event_result.site_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
+    satisfies TailApplicationCatalogTests::run
+    crashes? Trap
+{
+    mutable disposal_buffer: [u8; 128];
+    mutable disposal_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable disposal_writer, @mutable disposal_buffer[..], 3u32));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 5u64));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable disposal_writer, @mutable disposal_buffer[..], 1u64));
+    let disposal_end: u64 = disposal_writer.offset;
+    mutable disposal_rows: [|tail_catalog|::AssemblyLinearDisposalRow; 3];
+    match disposal_end == 52u64 && disposal_end <= disposal_buffer.length {
+        true -> {
+            let disposal_decoded: |tail_catalog|::AssemblyLinearDisposalCatalogResult = |tail_catalog|::decode_assembly_linear_disposals(
+                @disposal_buffer[0..disposal_end],
+                0u64,
+                @mutable disposal_rows[..]
+            );
+            require_true(disposal_decoded.status == |codec|::CODEC_OK && disposal_decoded.disposal_count == 3u64 && disposal_decoded.next == 52u64);
+            require_true(disposal_rows[0u64].machine_id == 1u64 && disposal_rows[0u64].parameter_place == 2u64);
+            require_true(disposal_rows[1u64].machine_id == 1u64 && disposal_rows[1u64].parameter_place == 5u64);
+            require_true(disposal_rows[2u64].machine_id == 2u64 && disposal_rows[2u64].parameter_place == 1u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Non-canonical disposal pair ((2, 1) followed by (1, 9)) rejected.
+    mutable bad_disposals: [u8; 64];
+    mutable bad_disposal_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable bad_disposal_writer, @mutable bad_disposals[..], 2u32));
+    write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 2u64));
+    write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 1u64));
+    write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 1u64));
+    write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 9u64));
+    let bad_disposal_len: u64 = bad_disposal_writer.offset;
+    match bad_disposal_len <= bad_disposals.length {
+        true -> {
+            let bad_order_result: |tail_catalog|::AssemblyLinearDisposalCatalogResult = |tail_catalog|::decode_assembly_linear_disposals(
+                @bad_disposals[0..bad_disposal_len],
+                0u64,
+                @mutable disposal_rows[..]
+            );
+            require_true(bad_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_order_result.disposal_count == 0u64 && bad_order_result.next == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero parameter identity rejected.
+    mutable zero_parameter: [u8; 32];
+    mutable zero_parameter_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_parameter_writer, @mutable zero_parameter[..], 1u32));
+    write_ok(|wire|::write_id(@mutable zero_parameter_writer, @mutable zero_parameter[..], 1u64));
+    write_ok(|wire|::write_u64(@mutable zero_parameter_writer, @mutable zero_parameter[..], 0u64));
+    let zero_parameter_len: u64 = zero_parameter_writer.offset;
+    match zero_parameter_len <= zero_parameter.length {
+        true -> {
+            let zero_parameter_result: |tail_catalog|::AssemblyLinearDisposalCatalogResult = |tail_catalog|::decode_assembly_linear_disposals(
+                @zero_parameter[0..zero_parameter_len],
+                0u64,
+                @mutable disposal_rows[..]
+            );
+            require_true(zero_parameter_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_parameter_result.disposal_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Combined empty 7-section tail (9 empty u32 lists = 36 zero bytes).
+    mutable empty_tail: [u8; 36];
+    mutable parameter_scratch: [u32; 4];
+    let empty_combined: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+        @empty_tail[..],
+        0u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 36u64);
+    require_true(empty_combined.boundary_demand_count == 0u64 && empty_combined.callback_application_count == 0u64);
+    require_true(empty_combined.installed_interrupt_count == 0u64 && empty_combined.boundary_candidate_count == 0u64);
+    require_true(empty_combined.task_activation_demand_count == 0u64 && empty_combined.package_schema_count == 0u64);
+    require_true(empty_combined.package_opening_count == 0u64 && empty_combined.package_site_count == 0u64);
+    require_true(empty_combined.assembly_linear_disposal_count == 0u64);
+
+    // Combined populated 7-section tail at non-zero starting offset.
+    mutable combined_buffer: [u8; 1536];
+    mutable combined_writer: |wire|::WireWriter = |wire|::writer_new();
+    let empty_parameters: [u32; 1] = [0u32];
+    let slot_commitment: [u8; 32] = fill_digest(0x99u8);
+    let empty_ids: [u64; 1] = [1u64];
+
+    write_ok(|wire|::write_u8(@mutable combined_writer, @mutable combined_buffer[..], 0xEEu8));
+    write_ok(|wire|::write_u8(@mutable combined_writer, @mutable combined_buffer[..], 0xFFu8));
+    write_ok(|wire|::write_u8(@mutable combined_writer, @mutable combined_buffer[..], 0x11u8));
+    let combined_start: u64 = combined_writer.offset;
+
+    // 1. boundary_application_demands (1 row)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_sample_boundary_demand(@mutable combined_writer, @mutable combined_buffer[..], 10u64, true, false);
+
+    // 2. callback_applications (1 row)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_sample_callback_application(
+        @mutable combined_writer,
+        @mutable combined_buffer[..],
+        2u32,
+        1u64,
+        2u64,
+        false,
+        0u64,
+        false,
+        false,
+        @empty_parameters[0..0]
+    );
+
+    // 3. installed_interrupt_registrations (1 row, 0 callbacks)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 3u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 4u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 5u64));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 2u32));
+    write_ok(|wire|::write_string(@mutable combined_writer, @mutable combined_buffer[..], "Reg"));
+    write_ok(|wire|::write_string(@mutable combined_writer, @mutable combined_buffer[..], "Reg"));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+    write_ok(|wire|::write_string(@mutable combined_writer, @mutable combined_buffer[..], "Reg::install"));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 3u32));
+    write_ok(|wire|::write_bytes(@mutable combined_writer, @mutable combined_buffer[..], @slot_commitment[..]));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+
+    // 4. boundary_application_candidates (1 row)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 4u32));
+    write_ok(|wire|::write_string(@mutable combined_writer, @mutable combined_buffer[..], "operator::eq"));
+    write_ok(|wire|::write_bool(@mutable combined_writer, @mutable combined_buffer[..], false));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 9u32));
+    write_ok(|wire|::write_bool(@mutable combined_writer, @mutable combined_buffer[..], false));
+    write_ok(|wire|::write_bool(@mutable combined_writer, @mutable combined_buffer[..], false));
+    write_sample_machine_declaration(@mutable combined_writer, @mutable combined_buffer[..], 10u32, 11u32, false, @empty_parameters[0..0]);
+
+    // 5. task_activation_demands (1 row)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_sample_task_demand(@mutable combined_writer, @mutable combined_buffer[..], false, 700u64, 1u32, 2u32, false);
+
+    // 6. packages (1 schema, 0 openings, 1 site)
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 1u64));
+    write_ok(|wire|::write_ids(@mutable combined_writer, @mutable combined_buffer[..], @empty_ids[0..0]));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 1u32));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 3u64));
+    write_ok(|wire|::write_u8(@mutable combined_writer, @mutable combined_buffer[..], |tail_catalog|::PACKAGE_EVENT_INVOKE));
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 0u32));
+
+    // 7. assembly_linear_disposals (2 rows)
+    let disposal_section_offset: u64 = combined_writer.offset;
+    write_ok(|wire|::write_u32(@mutable combined_writer, @mutable combined_buffer[..], 2u32));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 2u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 1u64));
+    write_ok(|wire|::write_id(@mutable combined_writer, @mutable combined_buffer[..], 4u64));
+
+    let combined_end: u64 = combined_writer.offset;
+    match combined_end > combined_start && combined_end > 0u64 && combined_end <= combined_buffer.length {
+        true -> {
+            let full_result: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+                @combined_buffer[0..combined_end],
+                combined_start,
+                @mutable parameter_scratch[..]
+            );
+            require_true(full_result.status == |codec|::CODEC_OK && full_result.next == combined_end);
+            require_true(full_result.boundary_demand_count == 1u64 && full_result.callback_application_count == 1u64);
+            require_true(full_result.installed_interrupt_count == 1u64 && full_result.boundary_candidate_count == 1u64);
+            require_true(full_result.task_activation_demand_count == 1u64 && full_result.package_schema_count == 1u64);
+            require_true(full_result.package_opening_count == 0u64 && full_result.package_site_count == 1u64);
+            require_true(full_result.assembly_linear_disposal_count == 2u64);
+
+            // Truncated combined payload resets all counts and returns combined_start.
+            let truncated_end: u64 = combined_end - 1u64;
+            let truncated_combined: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+                @combined_buffer[0..truncated_end],
+                combined_start,
+                @mutable parameter_scratch[..]
+            );
+            require_true(truncated_combined.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_combined.next == combined_start);
+            require_true(truncated_combined.boundary_demand_count == 0u64 && truncated_combined.assembly_linear_disposal_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Corrupting section 7 order resets all earlier counts and returns combined_start.
+    match disposal_section_offset <= combined_buffer.length - 32u64 {
+        true -> {
+            let second_parameter_low_byte: u64 = disposal_section_offset + 28u64;
+            match second_parameter_low_byte < combined_buffer.length {
+                true -> {
+                    combined_buffer[second_parameter_low_byte] = 2u8;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    match combined_end <= combined_buffer.length {
+        true -> {
+            let corrupt_tail: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+                @combined_buffer[0..combined_end],
+                combined_start,
+                @mutable parameter_scratch[..]
+            );
+            require_true(corrupt_tail.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && corrupt_tail.next == combined_start);
+            require_true(corrupt_tail.boundary_demand_count == 0u64 && corrupt_tail.callback_application_count == 0u64);
+            require_true(corrupt_tail.installed_interrupt_count == 0u64 && corrupt_tail.boundary_candidate_count == 0u64);
+            require_true(corrupt_tail.task_activation_demand_count == 0u64 && corrupt_tail.package_schema_count == 0u64);
+            require_true(corrupt_tail.package_site_count == 0u64 && corrupt_tail.assembly_linear_disposal_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
