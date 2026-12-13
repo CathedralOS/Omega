@@ -447,6 +447,85 @@ fn structural_decl(
 }
 
 #[test]
+fn sum_reachability_follows_shared_rows_and_cycles_across_words() {
+    use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeShape,
+    };
+
+    let identity = |position: u64| StructuralTypeId::new(1000 + 3 * position).unwrap();
+    let field = |index, child, relevance| StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(index).unwrap(),
+        identity: TerminalIdentityIndex::ABSENT,
+        relevance,
+        field_type: StructuralFieldType::Structural(identity(child)),
+        storage: None,
+    };
+    let mut declarations: Vec<_> = (0..129)
+        .map(|position| {
+            structural_decl(
+                identity(position).get(),
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        field(1, position + 1, BindingRelevance::Relevant),
+                        field(2, position + 1, BindingRelevance::Relevant),
+                        field(3, 130, BindingRelevance::Erased),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            )
+        })
+        .collect();
+    declarations.push(structural_decl(
+        identity(129).get(),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    ));
+    declarations.push(structural_decl(
+        identity(130).get(),
+        StructuralTypeShape::Sum { cases: Vec::new() },
+    ));
+    let types = StructuralTypeIndex::new(&declarations);
+    let mut work = SumReachability::default();
+    assert!(!type_may_reach_sum(&types, identity(0), &mut work));
+    assert!(!type_may_reach_sum(&types, identity(64), &mut work));
+    assert!(type_may_reach_sum(&types, identity(130), &mut work));
+
+    declarations[129].shape = StructuralTypeShape::Reference {
+        referent: identity(0),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let types = StructuralTypeIndex::new(&declarations);
+    assert!(!type_may_reach_sum(
+        &types,
+        identity(0),
+        &mut SumReachability::default()
+    ));
+    let incomplete = StructuralTypeIndex::new(&declarations[..129]);
+    assert!(type_may_reach_sum(
+        &incomplete,
+        identity(0),
+        &mut SumReachability::default()
+    ));
+
+    // A pending sibling must survive a cycle in a different word.
+    let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
+        unreachable!()
+    };
+    fields[0].field_type = StructuralFieldType::Structural(identity(130));
+    fields[1].field_type = StructuralFieldType::Structural(identity(64));
+    let types = StructuralTypeIndex::new(&declarations);
+    assert!(type_may_reach_sum(
+        &types,
+        identity(0),
+        &mut SumReachability::default()
+    ));
+}
+
+#[test]
 fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
     let elem = structural_decl(
         1,

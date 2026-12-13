@@ -357,25 +357,86 @@ pub fn call_write_regions_indexed(
     Ok(Some(regions))
 }
 
+// Each declaration is queued at most once across the entire write frame.
+// A one-based link connects only words with pending bits. Zero ends the list.
+#[derive(Clone, Copy, Default)]
+struct SumWord {
+    seen: u64,
+    pending: u64,
+    next: usize,
+}
+
+#[derive(Default)]
+struct SumReachability {
+    inline_index: usize,
+    inline: SumWord,
+    words: Box<[SumWord]>,
+    head: usize,
+}
+
+impl SumReachability {
+    // Keep the first touched word inline even when the root is late in a
+    // large catalog. Size the remaining storage only on crossing a word.
+    fn word(&mut self, index: usize) -> &mut SumWord {
+        if index == self.inline_index {
+            &mut self.inline
+        } else {
+            &mut self.words[index]
+        }
+    }
+
+    fn schedule(
+        &mut self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        identity: semantic_vocabulary::StructuralTypeId,
+    ) -> bool {
+        let Some(slot) = types.position(identity) else {
+            return false;
+        };
+        let index = slot / 64;
+        if self.inline.seen == 0 {
+            self.inline_index = index;
+        } else if index != self.inline_index && self.words.is_empty() {
+            self.words = vec![SumWord::default(); types.len().div_ceil(64)].into_boxed_slice();
+        }
+        let bit = 1u64 << (slot % 64);
+        let head = self.head;
+        let word = self.word(index);
+        if word.seen & bit == 0 {
+            word.seen |= bit;
+            let was_empty = word.pending == 0;
+            word.pending |= bit;
+            if was_empty {
+                word.next = head;
+                self.head = index + 1;
+            }
+        }
+        true
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        let index = self.head.checked_sub(1)?;
+        let word = self.word(index);
+        let bit = word.pending.trailing_zeros() as usize;
+        word.pending &= word.pending - 1;
+        if word.pending == 0 {
+            self.head = word.next;
+        }
+        Some(index * 64 + bit)
+    }
+}
+
 fn type_may_reach_sum(
     types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
     root: semantic_vocabulary::StructuralTypeId,
+    work: &mut SumReachability,
 ) -> bool {
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
-    let mut visited = Vec::new();
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        if visited.contains(&id) {
-            continue;
-        }
-        if visited.len() >= 128 {
-            return true;
-        }
-        visited.push(id);
-        let Some(decl) = types.find(id) else {
-            return true;
-        };
-        match &decl.shape {
+    if !work.schedule(types, root) {
+        return true;
+    }
+    while let Some(slot) = work.pop() {
+        match &types.types()[slot].shape {
             StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. }
@@ -385,15 +446,22 @@ fn type_may_reach_sum(
             | StructuralTypeShape::PrimitiveScalar(_)
             | StructuralTypeShape::ByteSequence(_)
             | StructuralTypeShape::AtomicCell(_) => {}
-            StructuralTypeShape::Reference { referent, .. } => stack.push(*referent),
-            StructuralTypeShape::ElementView { element, .. }
-            | StructuralTypeShape::FixedArray { element, .. } => stack.push(*element),
+            StructuralTypeShape::Reference {
+                referent: child, ..
+            }
+            | StructuralTypeShape::ElementView { element: child, .. }
+            | StructuralTypeShape::FixedArray { element: child, .. } => {
+                if !work.schedule(types, *child) {
+                    return true;
+                }
+            }
             StructuralTypeShape::Record { fields, .. } => {
                 for field in fields {
                     if !field.relevance.is_erased()
                         && let StructuralFieldType::Structural(child) = field.field_type
+                        && !work.schedule(types, child)
                     {
-                        stack.push(child);
+                        return true;
                     }
                 }
             }
@@ -414,6 +482,7 @@ fn published_writes_may_reach_sum(
     let Some(frame) = &callee.contract.published_writes else {
         return false;
     };
+    let mut work = SumReachability::default();
     for (ordinal, fields) in frame {
         let Some((kind, parameter)) = callee.contract.write_formal(*ordinal) else {
             return true;
@@ -427,10 +496,10 @@ fn published_writes_may_reach_sum(
         let mut current = formal.structural_type;
         let mut reached_scalar = false;
         for &field_id in fields {
-            let Some(decl) = types.find(current) else {
+            let Some(declaration) = types.find(current) else {
                 return true;
             };
-            let record_fields = match &decl.shape {
+            let record_fields = match &declaration.shape {
                 StructuralTypeShape::Record { fields, .. } => fields,
                 StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::Mixed { .. }
@@ -438,7 +507,7 @@ fn published_writes_may_reach_sum(
                 | StructuralTypeShape::TypeParameter => return true,
                 _ => return true,
             };
-            let Some(field) = record_fields.iter().find(|f| f.id == field_id) else {
+            let Some(field) = record_fields.iter().find(|field| field.id == field_id) else {
                 return true;
             };
             match field.field_type {
@@ -449,7 +518,7 @@ fn published_writes_may_reach_sum(
                 }
             }
         }
-        if !reached_scalar && type_may_reach_sum(types, current) {
+        if !reached_scalar && type_may_reach_sum(types, current, &mut work) {
             return true;
         }
     }
