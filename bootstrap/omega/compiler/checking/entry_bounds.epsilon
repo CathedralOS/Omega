@@ -1042,6 +1042,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::Equation{term} -> proved_order(index,
                 self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
+            OmegaEntryBoundKind::AddressExtent -> sum(index, bound, argument)
             OmegaEntryBoundKind::TermCeiling{term} -> unsupported()
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
@@ -1194,11 +1195,17 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition (other >= 0) && (other < count) &&
             ((stable_only == 0) || ((bound.field < 0) && (bound.right_field < 0) &&
                 (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + other]) == 1))) {
-            true -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before,
-                argument, bound.offset, bound.field,
-                self.parser.call_arguments[first_argument + other], bound.right_offset, bound.right_field,
-                bound.maximum, bound.ceiling_high, guard, truth))
+            true -> prove_sum(index, bound, argument, self.parser.call_arguments[first_argument + other])
             _ -> unsupported()
+        }
+    }
+    machine prove_sum(index: i32, bound: OmegaEntryBound, argument: i32, other: i32) {
+        transition bound.kind {
+            OmegaEntryBoundKind::AddressExtent -> proved_order(index, self.prove_address_extent(state_index,
+                self.immutable_value_source(argument), self.immutable_value_source(other)))
+            _ -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before,
+                argument, bound.offset, bound.field, other, bound.right_offset, bound.right_field,
+                bound.maximum, bound.ceiling_high, guard, truth))
         }
     }
     machine upper(index: i32, bound: OmegaEntryBound, argument: i32) {
