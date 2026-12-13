@@ -471,43 +471,95 @@ machine escape_range_before(
     left_range.lo < right_range.lo || (left_range.lo == right_range.lo && left_range.hi > right_range.hi)
 }
 
-machine insert_escape_range_step(
+machine sift_down_escape_ranges(
     ranges: @mutable [EscapeRange],
-    pos_index: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos_index < ranges.length
-    terminates by pos_index
+    requires heap_count <= ranges.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos_index == 0u64) {
-        true -> {},
-        false -> {
-            let prev_range: EscapeRange = ranges[pos_index - 1u64];
-            let cur_range: EscapeRange = ranges[pos_index];
-            match escape_range_before(cur_range, prev_range) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < ranges.length {
+                false -> {},
                 true -> {
-                    ranges[pos_index - 1u64] = cur_range;
-                    ranges[pos_index] = prev_range;
-                    insert_escape_range_step(ranges, pos_index - 1u64)
-                },
-                false -> {}
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < ranges.length {
+                        true ->
+                            match escape_range_before(ranges[left_child], ranges[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match escape_range_before(ranges[root_index], ranges[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: EscapeRange = ranges[root_index];
+                            ranges[root_index] = ranges[best_child];
+                            ranges[best_child] = saved_root;
+                            sift_down_escape_ranges(ranges, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-machine sort_escape_ranges_loop(
+machine build_escape_ranges_heap(
     ranges: @mutable [EscapeRange],
-    range_count: u64,
-    cursor_index: u64
+    remaining_roots: u64,
+    range_count: u64
 )
-    requires range_count <= ranges.length && cursor_index <= range_count
-    terminates by range_count - cursor_index
+    requires range_count <= ranges.length && remaining_roots <= range_count
+    terminates by remaining_roots
 {
-    transition (cursor_index >= range_count) {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            insert_escape_range_step(ranges, cursor_index);
-            sort_escape_ranges_loop(ranges, range_count, cursor_index + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_escape_ranges(ranges, root_index, range_count, 64u64);
+            build_escape_ranges_heap(ranges, root_index, range_count)
+        }
+    }
+}
+
+machine drain_escape_ranges_heap(
+    ranges: @mutable [EscapeRange],
+    heap_count: u64
+)
+    requires heap_count <= ranges.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_range: EscapeRange = ranges[0u64];
+            ranges[0u64] = ranges[last_index];
+            ranges[last_index] = top_range;
+            sift_down_escape_ranges(ranges, 0u64, last_index, 64u64);
+            drain_escape_ranges_heap(ranges, last_index)
+        }
+    }
+}
+
+machine sort_escape_ranges_heapsort(
+    ranges: @mutable [EscapeRange],
+    range_count: u64
+)
+    requires range_count <= ranges.length
+{
+    match range_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_escape_ranges_heap(ranges, range_count / 2u64, range_count);
+            drain_escape_ranges_heap(ranges, range_count)
         }
     }
 }
@@ -549,7 +601,7 @@ public machine canonicalize_escape_ranges(
     match range_count <= 1u64 {
         true -> range_count,
         false -> {
-            sort_escape_ranges_loop(ranges, range_count, 1u64);
+            sort_escape_ranges_heapsort(ranges, range_count);
             compact_dominated_escape_ranges_loop(ranges, range_count, 0u64, 0u64, 0i64)
         }
     }
