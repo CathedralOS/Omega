@@ -522,7 +522,7 @@ pub(crate) fn fit_inferred_predicate(
     Proposition::Truth
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewRoot {
     Unknown,
     /// Every arrival leads back to `formal`; `exact` holds when no subslice
@@ -532,6 +532,92 @@ enum ViewRoot {
         exact: bool,
     },
     None,
+}
+
+fn propagate_edge_view_root(source_root: ViewRoot, edge_exact: bool) -> ViewRoot {
+    match source_root {
+        ViewRoot::Formal { place, exact } => ViewRoot::Formal {
+            place,
+            exact: exact && edge_exact,
+        },
+        other => other,
+    }
+}
+
+fn merge_view_root(current_root: ViewRoot, incoming_root: ViewRoot) -> ViewRoot {
+    match (current_root, incoming_root) {
+        (_, ViewRoot::None) | (ViewRoot::None, _) => ViewRoot::None,
+        (current, ViewRoot::Unknown) => current,
+        (ViewRoot::Unknown, formal) => formal,
+        (
+            ViewRoot::Formal {
+                place: left,
+                exact: left_exact,
+            },
+            ViewRoot::Formal {
+                place: right,
+                exact: right_exact,
+            },
+        ) if left == right => ViewRoot::Formal {
+            place: left,
+            exact: left_exact && right_exact,
+        },
+        _ => ViewRoot::None,
+    }
+}
+
+fn solve_forwarded_view_roots_worklist(
+    roots: &mut [Option<ViewRoot>],
+    dep_edges: &mut Vec<(usize, usize, bool)>,
+) {
+    let place_count = roots.len();
+    if place_count == 0 || dep_edges.is_empty() {
+        return;
+    }
+    dep_edges.sort_unstable();
+    dep_edges.dedup();
+    let mut offsets = vec![0usize; place_count + 1];
+    for &(source_slot, _, _) in dep_edges.iter() {
+        offsets[source_slot + 1] += 1;
+    }
+    for slot in 0..place_count {
+        offsets[slot + 1] += offsets[slot];
+    }
+    let targets: Vec<(usize, bool)> = dep_edges
+        .iter()
+        .map(|&(_, target_slot, edge_exact)| (target_slot, edge_exact))
+        .collect();
+
+    let mut in_worklist = vec![false; place_count];
+    let mut worklist = Vec::with_capacity(place_count);
+    for (slot, root) in roots.iter().enumerate() {
+        if matches!(root, Some(ViewRoot::Formal { .. } | ViewRoot::None)) {
+            in_worklist[slot] = true;
+            worklist.push(slot);
+        }
+    }
+    while let Some(source_slot) = worklist.pop() {
+        in_worklist[source_slot] = false;
+        let Some(source_root) = roots[source_slot] else {
+            continue;
+        };
+        let edge_start = offsets[source_slot];
+        let edge_end = offsets[source_slot + 1];
+        for &(target_slot, edge_exact) in &targets[edge_start..edge_end] {
+            let Some(current_root) = roots[target_slot] else {
+                continue;
+            };
+            let incoming_root = propagate_edge_view_root(source_root, edge_exact);
+            let next_root = merge_view_root(current_root, incoming_root);
+            if next_root != current_root {
+                roots[target_slot] = Some(next_root);
+                if !in_worklist[target_slot] {
+                    in_worklist[target_slot] = true;
+                    worklist.push(target_slot);
+                }
+            }
+        }
+    }
 }
 
 /// Whole-machine ancestry of view-typed block parameters (`@[T]`, `@mutable [T]`,
@@ -656,77 +742,45 @@ impl ForwardedViewRoots {
                 _ => {}
             }
         }
-        // Optimistic fixpoint: a parameter keeps the one formal all of its
-        // arrivals lead to; any mismatch, projection or unknown source clears it.
-        let mut roots: Vec<Option<ViewRoot>> = arrivals
-            .iter()
-            .map(|rows| rows.as_ref().map(|_| ViewRoot::Unknown))
-            .collect();
-        loop {
-            let mut changed = false;
-            for (place, rows) in arrivals.iter().enumerate() {
-                let Some(rows) = rows else {
-                    continue;
-                };
-                let mut found = ViewRoot::Unknown;
-                for row in rows {
-                    let source = match row {
-                        None => ViewRoot::None,
-                        Some((actual, edge_exact)) => {
-                            match Self::slot(machine, *actual).and_then(|at| roots[at]) {
-                                Some(ViewRoot::Formal {
-                                    place: formal,
-                                    exact,
-                                }) => ViewRoot::Formal {
-                                    place: formal,
-                                    exact: exact && *edge_exact,
+        // Optimistic fixpoint via O(P + E) CSR worklist: a parameter keeps the
+        // one formal all of its arrivals lead to; any mismatch, projection or
+        // unknown source clears it.
+        let mut roots: Vec<Option<ViewRoot>> = vec![None; arrivals.len()];
+        let mut dep_edges: Vec<(usize, usize, bool)> = Vec::new();
+        for (place, rows) in arrivals.iter().enumerate() {
+            let Some(rows) = rows else {
+                continue;
+            };
+            if rows.is_empty() {
+                roots[place] = Some(ViewRoot::None);
+                continue;
+            }
+            let mut base = ViewRoot::Unknown;
+            for row in rows {
+                match row {
+                    None => base = ViewRoot::None,
+                    Some((actual, edge_exact)) => {
+                        if let Some(actual_slot) = Self::slot(machine, *actual)
+                            && arrivals[actual_slot].is_some()
+                        {
+                            dep_edges.push((actual_slot, place, *edge_exact));
+                        } else if machine.signature_structural_parameter(*actual).is_some() {
+                            base = merge_view_root(
+                                base,
+                                ViewRoot::Formal {
+                                    place: *actual,
+                                    exact: *edge_exact,
                                 },
-                                Some(other) => other,
-                                None if machine
-                                    .signature_structural_parameter(*actual)
-                                    .is_some() =>
-                                {
-                                    ViewRoot::Formal {
-                                        place: *actual,
-                                        exact: *edge_exact,
-                                    }
-                                }
-                                None => ViewRoot::None,
-                            }
+                            );
+                        } else {
+                            base = ViewRoot::None;
                         }
-                    };
-                    found = match (found, source) {
-                        (_, ViewRoot::None) | (ViewRoot::None, _) => ViewRoot::None,
-                        (current, ViewRoot::Unknown) => current,
-                        (ViewRoot::Unknown, formal) => formal,
-                        (
-                            ViewRoot::Formal {
-                                place: left,
-                                exact: left_exact,
-                            },
-                            ViewRoot::Formal {
-                                place: right,
-                                exact: right_exact,
-                            },
-                        ) if left == right => ViewRoot::Formal {
-                            place: left,
-                            exact: left_exact && right_exact,
-                        },
-                        _ => ViewRoot::None,
-                    };
-                }
-                if rows.is_empty() {
-                    found = ViewRoot::None;
-                }
-                if roots[place] != Some(found) {
-                    roots[place] = Some(found);
-                    changed = true;
+                    }
                 }
             }
-            if !changed {
-                break;
-            }
+            roots[place] = Some(base);
         }
+        solve_forwarded_view_roots_worklist(&mut roots, &mut dep_edges);
         Self { roots }
     }
 
@@ -1061,7 +1115,244 @@ impl MonotoneInputBounds {
                 })
         };
 
+        #[derive(Clone, Copy)]
+        enum MonotoneOpKind {
+            UnsignedAdd {
+                left: Option<usize>,
+                right: Option<usize>,
+                left_zero: bool,
+                right_zero: bool,
+                left_diff_minuend: Option<usize>,
+                right_diff_minuend: Option<usize>,
+            },
+            SignedAdd {
+                left: Option<usize>,
+                right: Option<usize>,
+                left_nonneg: bool,
+                right_nonneg: bool,
+                left_nonpos: bool,
+                right_nonpos: bool,
+            },
+            UnsignedSub {
+                left: Option<usize>,
+                right_zero: bool,
+            },
+            SignedSub {
+                left: Option<usize>,
+                right_nonpos: bool,
+                right_nonneg: bool,
+            },
+            UnsignedHiCopy {
+                left: Option<usize>,
+            },
+            ViewLength {
+                formal_place: semantic_vocabulary::PlaceId,
+                exact: bool,
+            },
+        }
+
+        #[derive(Clone, Copy)]
+        struct MonotoneOp {
+            res_slot: usize,
+            integer: IntegerType,
+            kind: MonotoneOpKind,
+        }
+
+        impl MonotoneOp {
+            fn eval(
+                &self,
+                lower: &[bool],
+                upper: &[bool],
+                formal_view: Option<semantic_vocabulary::PlaceId>,
+            ) -> (bool, bool) {
+                let lo = |slot: Option<usize>| slot.is_some_and(|at| lower[at]);
+                let hi = |slot: Option<usize>| slot.is_some_and(|at| upper[at]);
+                match self.kind {
+                    MonotoneOpKind::UnsignedAdd {
+                        left,
+                        right,
+                        left_zero,
+                        right_zero,
+                        left_diff_minuend,
+                        right_diff_minuend,
+                    } => (
+                        lo(left) || lo(right),
+                        (hi(left) && right_zero)
+                            || (hi(right) && left_zero)
+                            || hi(left_diff_minuend)
+                            || hi(right_diff_minuend),
+                    ),
+                    MonotoneOpKind::SignedAdd {
+                        left,
+                        right,
+                        left_nonneg,
+                        right_nonneg,
+                        left_nonpos,
+                        right_nonpos,
+                    } => (
+                        (lo(left) && right_nonneg) || (lo(right) && left_nonneg),
+                        (hi(left) && right_nonpos) || (hi(right) && left_nonpos),
+                    ),
+                    MonotoneOpKind::UnsignedSub { left, right_zero } => {
+                        (lo(left) && right_zero, hi(left))
+                    }
+                    MonotoneOpKind::SignedSub {
+                        left,
+                        right_nonpos,
+                        right_nonneg,
+                    } => (lo(left) && right_nonpos, hi(left) && right_nonneg),
+                    MonotoneOpKind::UnsignedHiCopy { left } => (false, hi(left)),
+                    MonotoneOpKind::ViewLength {
+                        formal_place,
+                        exact,
+                    } => {
+                        if Some(formal_place) == formal_view {
+                            (exact, true)
+                        } else {
+                            (false, false)
+                        }
+                    }
+                }
+            }
+
+            fn push_dep_edges(&self, op_index: usize, dep_edges: &mut Vec<(usize, u32)>) {
+                let tag = (op_index as u32) << 1;
+                let mut add = |slot: Option<usize>| {
+                    if let Some(at) = slot {
+                        dep_edges.push((at, tag));
+                    }
+                };
+                match self.kind {
+                    MonotoneOpKind::UnsignedAdd {
+                        left,
+                        right,
+                        left_diff_minuend,
+                        right_diff_minuend,
+                        ..
+                    } => {
+                        add(left);
+                        add(right);
+                        add(left_diff_minuend);
+                        add(right_diff_minuend);
+                    }
+                    MonotoneOpKind::SignedAdd { left, right, .. } => {
+                        add(left);
+                        add(right);
+                    }
+                    MonotoneOpKind::UnsignedSub { left, .. }
+                    | MonotoneOpKind::SignedSub { left, .. }
+                    | MonotoneOpKind::UnsignedHiCopy { left } => add(left),
+                    MonotoneOpKind::ViewLength { .. } => {}
+                }
+            }
+        }
+
+        // Pre-extract monotone-relevant operations once in RPO order rather than
+        // rescanning every operation in the machine for each input and round.
+        let mut monotone_ops: Vec<MonotoneOp> = Vec::new();
+        for &block_id in rpo {
+            let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
+            for op in &block.operations {
+                let Some(res) = op.result.as_scalar() else {
+                    continue;
+                };
+                let ScalarType::Integer(integer) = res.scalar_type else {
+                    continue;
+                };
+                let Some(res_slot) = Self::value_slot(tables, res.id) else {
+                    continue;
+                };
+                let diff_minuend = |base: ValueId, delta: ValueId| -> Option<usize> {
+                    Self::value_slot(tables, delta)
+                        .and_then(|at| diff_bound[at])
+                        .filter(|&(_, subtrahend)| subtrahend == base)
+                        .and_then(|(minuend, _)| Self::value_slot(tables, minuend))
+                };
+                let kind = match &op.kind {
+                    terminal_psi::OperationKind::ExactIntegerAdd { left, right, .. } => {
+                        match integer.sign() {
+                            IntegerSign::Unsigned => Some(MonotoneOpKind::UnsignedAdd {
+                                left: Self::value_slot(tables, *left),
+                                right: Self::value_slot(tables, *right),
+                                left_zero: is_zero(*left),
+                                right_zero: is_zero(*right),
+                                left_diff_minuend: diff_minuend(*left, *right),
+                                right_diff_minuend: diff_minuend(*right, *left),
+                            }),
+                            IntegerSign::Signed => Some(MonotoneOpKind::SignedAdd {
+                                left: Self::value_slot(tables, *left),
+                                right: Self::value_slot(tables, *right),
+                                left_nonneg: is_nonneg_const(*left),
+                                right_nonneg: is_nonneg_const(*right),
+                                left_nonpos: is_nonpos_const(*left),
+                                right_nonpos: is_nonpos_const(*right),
+                            }),
+                        }
+                    }
+                    terminal_psi::OperationKind::ExactIntegerSubtract { left, right, .. } => {
+                        match integer.sign() {
+                            IntegerSign::Unsigned => Some(MonotoneOpKind::UnsignedSub {
+                                left: Self::value_slot(tables, *left),
+                                right_zero: is_zero(*right),
+                            }),
+                            IntegerSign::Signed => Some(MonotoneOpKind::SignedSub {
+                                left: Self::value_slot(tables, *left),
+                                right_nonpos: is_nonpos_const(*right),
+                                right_nonneg: is_nonneg_const(*right),
+                            }),
+                        }
+                    }
+                    terminal_psi::OperationKind::ExactIntegerDivide { left, .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { left, .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { value: left, .. }
+                        if integer.sign() == IntegerSign::Unsigned =>
+                    {
+                        Some(MonotoneOpKind::UnsignedHiCopy {
+                            left: Self::value_slot(tables, *left),
+                        })
+                    }
+                    terminal_psi::OperationKind::ByteSequenceLength { source }
+                    | terminal_psi::OperationKind::ElementViewLength { source }
+                        if source.path.is_empty() =>
+                    {
+                        match view_roots.root(machine, source.place) {
+                            Some(ViewRoot::Formal { place, exact }) => {
+                                Some(MonotoneOpKind::ViewLength {
+                                    formal_place: place,
+                                    exact,
+                                })
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    monotone_ops.push(MonotoneOp {
+                        res_slot,
+                        integer,
+                        kind,
+                    });
+                }
+            }
+        }
+
+        let incoming_slots: Vec<Option<(IntegerType, Vec<Option<usize>>)>> = incoming
+            .into_iter()
+            .map(|row| {
+                row.map(|(integer, args)| {
+                    let resolved = args
+                        .into_iter()
+                        .map(|arg| arg.and_then(|v| Self::value_slot(tables, v)))
+                        .collect();
+                    (integer, resolved)
+                })
+            })
+            .collect();
+
         let mut entries = Vec::with_capacity(tracked.len());
+        let mut worklist: Vec<usize> = Vec::new();
+        let mut in_worklist: Vec<bool> = vec![false; value_count];
         for (input_val, integer, formal_view) in tracked {
             let Some(input_slot) = Self::value_slot(tables, input_val) else {
                 continue;
@@ -1073,7 +1364,7 @@ impl MonotoneInputBounds {
 
             // Start block parameters of matching integer type optimistically.
             let mut params = Vec::new();
-            for (slot, row) in incoming.iter().enumerate() {
+            for (slot, row) in incoming_slots.iter().enumerate() {
                 if let Some((param_int, args)) = row
                     && *param_int == integer
                     && !args.is_empty()
@@ -1088,113 +1379,97 @@ impl MonotoneInputBounds {
             }
 
             let target_scalar = ScalarType::Integer(integer);
-            loop {
-                // Evaluate arithmetic and view-length ops in RPO order so every
-                // defining operation precedes its uses within the pass.
-                for &block_id in rpo {
-                    let block =
-                        &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
-                    for op in &block.operations {
-                        let Some(res) = op.result.as_scalar() else {
-                            continue;
-                        };
-                        if res.scalar_type != target_scalar {
-                            continue;
+            let relevant_ops: Vec<MonotoneOp> = monotone_ops
+                .iter()
+                .copied()
+                .filter(|op| op.integer == integer)
+                .collect();
+
+            // Round 1: evaluate relevant ops in RPO order, then meet parameters.
+            for op in &relevant_ops {
+                let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
+                lower[op.res_slot] = new_lo;
+                upper[op.res_slot] = new_hi;
+            }
+            worklist.clear();
+            for &slot in &params {
+                let Some((_, args)) = &incoming_slots[slot] else {
+                    continue;
+                };
+                let new_lo = lower[slot] && args.iter().all(|arg| arg.is_some_and(|at| lower[at]));
+                let new_hi = upper[slot] && args.iter().all(|arg| arg.is_some_and(|at| upper[at]));
+                if new_lo != lower[slot] || new_hi != upper[slot] {
+                    lower[slot] = new_lo;
+                    upper[slot] = new_hi;
+                    in_worklist[slot] = true;
+                    worklist.push(slot);
+                }
+            }
+
+            // Subsequent narrowing: values only drop from `true` to `false`, so
+            // propagate drops along a flat dependency CSR worklist (at most 2 pops per value).
+            if !worklist.is_empty() {
+                let mut dep_edges: Vec<(usize, u32)> = Vec::new();
+                for (op_index, op) in relevant_ops.iter().enumerate() {
+                    op.push_dep_edges(op_index, &mut dep_edges);
+                }
+                for (param_index, &slot) in params.iter().enumerate() {
+                    if let Some((_, args)) = &incoming_slots[slot] {
+                        let tag = ((param_index as u32) << 1) | 1;
+                        for &arg in args {
+                            if let Some(at) = arg {
+                                dep_edges.push((at, tag));
+                            }
                         }
-                        let Some(res_slot) = Self::value_slot(tables, res.id) else {
-                            continue;
-                        };
-                        let lo =
-                            |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| lower[at]);
-                        let hi =
-                            |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| upper[at]);
-                        let bounded_by_diff = |base: ValueId, delta: ValueId| {
-                            Self::value_slot(tables, delta)
-                                .and_then(|at| diff_bound[at])
-                                .is_some_and(|(minuend, subtrahend)| {
-                                    subtrahend == base && hi(minuend)
-                                })
-                        };
-                        let (new_lo, new_hi) = match &op.kind {
-                            terminal_psi::OperationKind::ExactIntegerAdd {
-                                left, right, ..
-                            } => match integer.sign() {
-                                IntegerSign::Unsigned => (
-                                    lo(*left) || lo(*right),
-                                    (hi(*left) && is_zero(*right))
-                                        || (hi(*right) && is_zero(*left))
-                                        || bounded_by_diff(*left, *right)
-                                        || bounded_by_diff(*right, *left),
-                                ),
-                                IntegerSign::Signed => (
-                                    (lo(*left) && is_nonneg_const(*right))
-                                        || (lo(*right) && is_nonneg_const(*left)),
-                                    (hi(*left) && is_nonpos_const(*right))
-                                        || (hi(*right) && is_nonpos_const(*left)),
-                                ),
-                            },
-                            terminal_psi::OperationKind::ExactIntegerSubtract {
-                                left,
-                                right,
-                                ..
-                            } => match integer.sign() {
-                                IntegerSign::Unsigned => (lo(*left) && is_zero(*right), hi(*left)),
-                                IntegerSign::Signed => (
-                                    lo(*left) && is_nonpos_const(*right),
-                                    hi(*left) && is_nonneg_const(*right),
-                                ),
-                            },
-                            terminal_psi::OperationKind::ExactIntegerDivide { left, .. }
-                            | terminal_psi::OperationKind::ExactIntegerRemainder { left, .. }
-                            | terminal_psi::OperationKind::ExactIntegerShiftRight {
-                                value: left,
-                                ..
-                            } if integer.sign() == IntegerSign::Unsigned => (false, hi(*left)),
-                            terminal_psi::OperationKind::ByteSequenceLength { source }
-                            | terminal_psi::OperationKind::ElementViewLength { source }
-                                if source.path.is_empty() && formal_view.is_some() =>
-                            {
-                                match view_roots.root(machine, source.place) {
-                                    Some(ViewRoot::Formal { place, exact })
-                                        if Some(place) == formal_view =>
-                                    {
-                                        (exact, true)
-                                    }
-                                    _ => (false, false),
+                    }
+                }
+                dep_edges.sort_unstable();
+                dep_edges.dedup();
+                let mut dep_offsets = vec![0usize; value_count + 1];
+                for &(source_slot, _) in &dep_edges {
+                    dep_offsets[source_slot + 1] += 1;
+                }
+                for slot in 0..value_count {
+                    dep_offsets[slot + 1] += dep_offsets[slot];
+                }
+                let dep_targets: Vec<u32> = dep_edges.into_iter().map(|(_, tag)| tag).collect();
+
+                while let Some(source_slot) = worklist.pop() {
+                    in_worklist[source_slot] = false;
+                    let dep_start = dep_offsets[source_slot];
+                    let dep_end = dep_offsets[source_slot + 1];
+                    for &tag in &dep_targets[dep_start..dep_end] {
+                        let dep_index = (tag >> 1) as usize;
+                        if (tag & 1) == 0 {
+                            let op = relevant_ops[dep_index];
+                            let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
+                            if new_lo != lower[op.res_slot] || new_hi != upper[op.res_slot] {
+                                lower[op.res_slot] = new_lo;
+                                upper[op.res_slot] = new_hi;
+                                if !in_worklist[op.res_slot] {
+                                    in_worklist[op.res_slot] = true;
+                                    worklist.push(op.res_slot);
                                 }
                             }
-                            _ => (false, false),
-                        };
-                        lower[res_slot] = new_lo;
-                        upper[res_slot] = new_hi;
+                        } else {
+                            let param_slot = params[dep_index];
+                            let Some((_, args)) = &incoming_slots[param_slot] else {
+                                continue;
+                            };
+                            let new_lo = lower[param_slot]
+                                && args.iter().all(|arg| arg.is_some_and(|at| lower[at]));
+                            let new_hi = upper[param_slot]
+                                && args.iter().all(|arg| arg.is_some_and(|at| upper[at]));
+                            if new_lo != lower[param_slot] || new_hi != upper[param_slot] {
+                                lower[param_slot] = new_lo;
+                                upper[param_slot] = new_hi;
+                                if !in_worklist[param_slot] {
+                                    in_worklist[param_slot] = true;
+                                    worklist.push(param_slot);
+                                }
+                            }
+                        }
                     }
-                }
-
-                // Meet incoming edges at each block parameter; parameters only
-                // move from `true` to `false`, guaranteeing termination.
-                let mut changed = false;
-                for &slot in &params {
-                    let Some((_, args)) = &incoming[slot] else {
-                        continue;
-                    };
-                    let new_lo = lower[slot]
-                        && args.iter().all(|arg| {
-                            arg.and_then(|v| Self::value_slot(tables, v))
-                                .is_some_and(|at| lower[at])
-                        });
-                    let new_hi = upper[slot]
-                        && args.iter().all(|arg| {
-                            arg.and_then(|v| Self::value_slot(tables, v))
-                                .is_some_and(|at| upper[at])
-                        });
-                    if new_lo != lower[slot] || new_hi != upper[slot] {
-                        lower[slot] = new_lo;
-                        upper[slot] = new_hi;
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
                 }
             }
 
@@ -1838,6 +2113,56 @@ terminates?
                         .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
             ),
             "out-of-range binary search exit must still reject at NormalGuarantee: {rejected:?}"
+        );
+    }
+
+    #[test]
+    fn forwarded_view_roots_worklist_handles_subslice_cycles_and_conflicts() {
+        use super::{ViewRoot, solve_forwarded_view_roots_worklist};
+        use semantic_vocabulary::PlaceId;
+
+        let formal_a = PlaceId::new(10).unwrap();
+        let formal_b = PlaceId::new(20).unwrap();
+        let mut roots = vec![
+            Some(ViewRoot::Formal {
+                place: formal_a,
+                exact: true,
+            }),
+            Some(ViewRoot::Unknown),
+            Some(ViewRoot::Unknown),
+            Some(ViewRoot::Formal {
+                place: formal_b,
+                exact: true,
+            }),
+            Some(ViewRoot::Unknown),
+        ];
+        let mut dep_edges = vec![
+            (0, 1, true),
+            (1, 2, true),
+            (2, 1, false),
+            (2, 3, true),
+            (3, 4, true),
+            (0, 1, true),
+        ];
+        solve_forwarded_view_roots_worklist(&mut roots, &mut dep_edges);
+        assert_eq!(
+            roots,
+            vec![
+                Some(ViewRoot::Formal {
+                    place: formal_a,
+                    exact: true,
+                }),
+                Some(ViewRoot::Formal {
+                    place: formal_a,
+                    exact: false,
+                }),
+                Some(ViewRoot::Formal {
+                    place: formal_a,
+                    exact: false,
+                }),
+                Some(ViewRoot::None),
+                Some(ViewRoot::None),
+            ]
         );
     }
 }
