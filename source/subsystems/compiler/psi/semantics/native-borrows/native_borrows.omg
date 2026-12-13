@@ -494,148 +494,101 @@ public machine trace_local_address(
 // 1:1 port of `returned_storage.rs::ReturnedStorage::classify` & `StorageInput::join`
 // =========================================================================
 
-machine count_portable_prefix_loop(
-    segs: @[SegmentRow],
-    start: u64,
-    len: u64,
-    off: u64
-) -> u64
-    requires off <= len
-    ensures result <= len
-    terminates by len - off
+// A fresh reference consumes one leading referent and prepends its parent
+// path. Only the portable prefix after those referents can reach the caller.
+data Projection [copy] {
+    referents: u64;
+    portable_len: u64;
+    exact_tail: bool;
+    overflow: bool;
+}
+
+machine prepend_projection(
+    path: @[SegmentRow],
+    remaining: u64,
+    suffix: Projection
+) -> Projection
+    requires remaining <= path.length
+    terminates by remaining
 {
-    match off == len {
-        true -> len,
+    transition remaining == 0u64 {
+        true -> suffix,
         false -> {
-            let idx: u64 = start +% off;
-            match idx < segs.length {
-                false -> off,
-                true -> {
-                    let k: u64 = segs[idx].kind;
-                    match k == SEG_FIELD || k == SEG_CASE || k == SEG_FIXED_INDEX {
-                        true -> count_portable_prefix_loop(segs, start, len, off + 1u64),
-                        false -> off
-                    }
-                }
+            let position: u64 = remaining - 1u64;
+            let kind: u64 = path[position].kind;
+            transition {
+                suffix.referents == 18446744073709551615u64 || suffix.portable_len == 18446744073709551615u64 -> Projection { overflow: true, .. },
+                kind == SEG_REFERENT ->
+                    prepend_projection(
+                        path,
+                        position,
+                        Projection {
+                            referents: suffix.referents + 1u64,
+                            portable_len: suffix.portable_len,
+                            exact_tail: suffix.exact_tail,
+                            ..
+                        }
+                    ),
+                kind == SEG_FIELD || kind == SEG_CASE || kind == SEG_FIXED_INDEX -> {
+                    // A referent inside a projection ends the portable prefix.
+                    let portable: u64 = match suffix.referents == 0u64 {
+                        true -> suffix.portable_len + 1u64,
+                        false -> 1u64
+                    };
+                    let next: Projection = Projection {
+                        portable_len: portable,
+                        exact_tail: suffix.referents == 0u64 && suffix.exact_tail,
+                        ..
+                    };
+                    prepend_projection(path, position, next)
+                },
+                _ -> prepend_projection(path, position, Projection { .. })
             }
         }
     }
 }
 
-machine popcount16(
-    mask: u64
-) -> u64
-    ensures result <= 510u64
-{
-    let m0: u64 = mask & 65535u64;
-    let m1: u64 = (m0 & 21845u64) + ((m0 >> 1u64) & 21845u64);
-    let m2: u64 = (m1 & 13107u64) + ((m1 >> 2u64) & 13107u64);
-    let m3: u64 = (m2 & 3855u64) + ((m2 >> 4u64) & 3855u64);
-    (m3 & 255u64) + ((m3 >> 8u64) & 255u64)
-}
-
-machine unseen64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64
-{
-    let pc: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64) + popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
-    match pc <= 64u64 {
-        true -> 64u64 - pc,
-        false -> 0u64
-    }
-}
-
 machine classify_storage_loop(
     homes: @[HomeRow],
-    segs: @[SegmentRow],
+    segments: @[SegmentRow],
     root: u64,
-    path_start: u64,
-    path_len: u64,
-    seen_mask: u64,
-    unseen: u64
+    start: u64,
+    length: u64,
+    suffix: Projection,
+    remaining: u64
 ) -> ClassifyStorageResult
-    requires unseen <= 64u64
-    terminates by unseen
+    terminates by remaining
 {
-    match root >= homes.length {
-        true -> ClassifyStorageResult {
-                kind: RET_OPAQUE,
-                ordinal: 0u64,
-                portable_len: 0u64,
-                exact: false
-            },
-        false -> {
-            let h: HomeRow = homes[root];
-            let starts_with_ref: bool = path_len > 0u64 && path_start < segs.length && segs[path_start].kind == SEG_REFERENT;
-            match h.kind == HOME_FRESH_REF && starts_with_ref {
-                true ->
-                    match root < 64u64 {
-                        false -> ClassifyStorageResult {
-                                kind: RET_OPAQUE,
-                                ordinal: 0u64,
-                                portable_len: 0u64,
-                                exact: false
-                            },
-                        true -> {
-                            let next_seen: u64 = seen_mask | (1u64 << root);
-                            let next_unseen: u64 = unseen64(next_seen);
-                            match next_unseen < unseen {
-                                true -> classify_storage_loop(homes, segs, h.parent_place, h.parent_path_start, h.parent_path_len, next_seen, next_unseen),
-                                false -> ClassifyStorageResult {
-                                        kind: RET_OPAQUE,
-                                        ordinal: 0u64,
-                                        portable_len: 0u64,
-                                        exact: false
-                                    }
-                            }
-                        }
+    let opaque: ClassifyStorageResult = ClassifyStorageResult { kind: RET_OPAQUE, .. };
+    transition {
+        remaining == 0u64 || root >= homes.length || start > segments.length -> opaque,
+        length > segments.length - start -> opaque,
+        _ -> {
+            let home: HomeRow = homes[root];
+            let path: Projection = prepend_projection(@segments[start..start + length], length, suffix);
+            let empty: bool = path.referents == 0u64 && path.portable_len == 0u64 && path.exact_tail;
+            transition {
+                path.overflow -> opaque,
+                home.kind == HOME_FRESH_REF && path.referents > 0u64 -> {
+                    let rest: Projection = Projection {
+                        referents: path.referents - 1u64,
+                        portable_len: path.portable_len,
+                        exact_tail: path.exact_tail,
+                        ..
+                    };
+                    classify_storage_loop(homes, segments, home.parent_place, home.parent_path_start, home.parent_path_len, rest, remaining - 1u64)
+                },
+                !empty && !home.path_is_inline -> opaque,
+                home.kind == HOME_FORMAL_OWNED || home.kind == HOME_LOCAL -> ClassifyStorageResult { kind: RET_LOCAL, .. },
+                home.kind == HOME_FORMAL_BORROWED && path.referents == 0u64 ->
+                    ClassifyStorageResult {
+                        kind: RET_BORROWED,
+                        ordinal: home.ordinal,
+                        portable_len: path.portable_len,
+                        exact: path.exact_tail
                     },
-                false ->
-                    match h.kind == HOME_FORMAL_OWNED || h.kind == HOME_LOCAL {
-                        true ->
-                            match path_len > 0u64 && !h.path_is_inline {
-                                true -> ClassifyStorageResult {
-                                        kind: RET_OPAQUE,
-                                        ordinal: 0u64,
-                                        portable_len: 0u64,
-                                        exact: false
-                                    },
-                                false -> ClassifyStorageResult {
-                                        kind: RET_LOCAL,
-                                        ordinal: 0u64,
-                                        portable_len: 0u64,
-                                        exact: false
-                                    }
-                            },
-                        false ->
-                            match h.kind == HOME_FORMAL_BORROWED {
-                                false -> ClassifyStorageResult {
-                                        kind: RET_OPAQUE,
-                                        ordinal: 0u64,
-                                        portable_len: 0u64,
-                                        exact: false
-                                    },
-                                true ->
-                                    match path_len > 0u64 && !h.path_is_inline {
-                                        true -> ClassifyStorageResult {
-                                                kind: RET_OPAQUE,
-                                                ordinal: 0u64,
-                                                portable_len: 0u64,
-                                                exact: false
-                                            },
-                                        false -> {
-                                            let portable: u64 = count_portable_prefix_loop(segs, path_start, path_len, 0u64);
-                                            ClassifyStorageResult {
-                                                kind: RET_BORROWED,
-                                                ordinal: h.ordinal,
-                                                portable_len: portable,
-                                                exact: portable == path_len
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+                home.kind == HOME_FORMAL_BORROWED -> ClassifyStorageResult { kind: RET_BORROWED, ordinal: home.ordinal, .. },
+                _ -> opaque
             }
         }
     }
@@ -643,12 +596,15 @@ machine classify_storage_loop(
 
 public machine classify_returned_storage(
     homes: @[HomeRow],
-    segs: @[SegmentRow],
+    segments: @[SegmentRow],
     root: u64,
     path_start: u64,
     path_len: u64
 ) -> ClassifyStorageResult {
-    classify_storage_loop(homes, segs, root, path_start, path_len, 0u64, 64u64)
+    // Each home has a single parent. Visiting more rows than the table
+    // contains would repeat a home, so a cycle cannot yield a formal.
+    let empty: Projection = Projection { exact_tail: true, .. };
+    classify_storage_loop(homes, segments, root, path_start, path_len, empty, homes.length)
 }
 
 machine common_prefix_len_loop(
