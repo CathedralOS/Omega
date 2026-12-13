@@ -12,6 +12,7 @@ use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
 pub(super) fn settlement(
     container: &ObjectEmissionInput,
     machine: MachineId,
+    frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
 ) -> Result<ObjectBoundarySettlement, Error> {
     let SelectedBoundarySettlementPayload::HostedWriteByteI32 {
@@ -32,7 +33,6 @@ pub(super) fn settlement(
     let (register, offset) =
         crate::object_artifact::replay::boundary::runtime_scalar_custody::decode_selected_byte_output(native, &span.bytes)
             .ok_or(Error::Mismatch("selected byte output encoding"))?;
-    let frame = source::frame(container, machine)?.ok_or(Error::Mismatch("byte output frame"))?;
     let scratch = frame
         .local_storage_slot(slot)
         .ok_or(Error::Mismatch("byte output scratch slot"))?;
@@ -93,6 +93,7 @@ pub(super) fn settlement(
 pub(super) fn validate(
     container: &ObjectEmissionInput,
     machine: MachineId,
+    frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
     proposed: &ObjectBoundarySettlement,
 ) -> Result<(), Error> {
@@ -111,7 +112,6 @@ pub(super) fn validate(
     let span = fragment
         .instruction_span(located.anchor)
         .ok_or_else(invalid)?;
-    let frame = source::frame(container, machine)?.ok_or_else(invalid)?;
     let scratch = frame.local_storage_slot(slot).ok_or_else(invalid)?;
     let placed = container
         .text_section()
