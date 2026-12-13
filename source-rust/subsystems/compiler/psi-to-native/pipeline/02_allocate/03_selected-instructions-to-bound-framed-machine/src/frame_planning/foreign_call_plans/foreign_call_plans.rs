@@ -417,6 +417,7 @@ pub fn capture(
                 record,
                 instruction,
                 &home_offsets,
+                rows,
                 function.machine,
                 owner,
                 |operand, register| {

@@ -1,4 +1,7 @@
 use super::*;
+use selected_instructions::calls::normalized_foreign::return_transport::{
+    SpillRows, reloads_argument,
+};
 
 fn scalar_argument_transport_context(
     function: &selected_instructions::SelectedFunction,
@@ -81,6 +84,7 @@ fn scalar_argument_span<F>(
     record: &selected_instructions::SelectedNormalizedForeignCall,
     instruction: &selected_instructions::SelectedInstruction,
     argument: &target_vocabulary::TargetUnitScalarCallArgument,
+    rows: SpillRows<'_>,
     register_operand: usize,
     fixed_view: &F,
 ) -> Option<InstructionSpanSequence>
@@ -157,13 +161,26 @@ where
             let address = &block.instructions[address_index];
             let mut store_index = address_index.checked_add(1)?;
             let next = block.instructions.get(store_index)?;
-            let rematerialized = next.operands.first().and_then(|operand| {
+            let materialized = next.operands.first().and_then(|operand| {
                 function
                     .virtual_register(operand.virtual_register)
-                    .filter(|value| rematerializes_argument(next, value, argument.source))
+                    .filter(|value| {
+                        rematerializes_argument(next, value, argument.source)
+                            || (matches!(
+                                argument.source,
+                                target_vocabulary::TargetUnitScalarArgumentSource::Home(_)
+                            ) && reloads_argument(
+                                function,
+                                block,
+                                store_index,
+                                rows,
+                                source_value,
+                                argument.source.scalar_type(),
+                            ))
+                    })
                     .map(|value| value.id)
             });
-            if rematerialized.is_some() {
+            if materialized.is_some() {
                 store_index = store_index.checked_add(1)?;
             }
             let store = block.instructions.get(store_index)?;
@@ -192,12 +209,11 @@ where
             {
                 return None;
             }
-            if rematerialized.is_some_and(|value| {
-                store
-                    .operands
-                    .get(1)
-                    .map(|operand| operand.virtual_register)
-                    != Some(value)
+            if materialized.is_some_and(|value| {
+                !store.operands.get(1).is_some_and(|operand| {
+                    operand.access == register_model::RegisterOperandAccess::Use
+                        && operand.virtual_register == value
+                })
             }) {
                 return None;
             }
@@ -219,6 +235,7 @@ pub(super) fn foreign_scalar_argument_custody<F>(
     record: &selected_instructions::SelectedNormalizedForeignCall,
     instruction: &selected_instructions::SelectedInstruction,
     home_offsets: &[(semantic_vocabulary::OperationId, u32)],
+    rows: SpillRows<'_>,
     caller: MachineId,
     owner: CallSiteOwner,
     fixed_view: F,
@@ -350,6 +367,7 @@ where
                     record,
                     instruction,
                     argument,
+                    rows,
                     register_operand,
                     &fixed_view,
                 )
@@ -385,6 +403,7 @@ where
                     record,
                     instruction,
                     argument,
+                    rows,
                     register_operand,
                     &fixed_view,
                 )

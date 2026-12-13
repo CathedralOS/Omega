@@ -429,6 +429,39 @@ pub fn save_position(
     Some(position)
 }
 
+/// A stack argument may be reloaded between computing its address and
+/// storing the value. Only a direct reload of that exact source can intervene.
+pub fn reloads_argument(
+    function: &crate::SelectedFunctionContracts,
+    block: &SelectedBlock,
+    position: usize,
+    rows: SpillRows<'_>,
+    source: semantic_vocabulary::ValueId,
+    scalar_type: semantic_vocabulary::ScalarType,
+) -> bool {
+    let Some(instruction) = block.instructions.get(position) else {
+        return false;
+    };
+    if !matches!(
+        instruction.kind,
+        SelectedInstructionKind::Load64Frame { .. }
+    ) || !private_transport(function, block, position, instruction, rows)
+    {
+        return false;
+    }
+    function
+        .virtual_register(instruction.operands[0].virtual_register)
+        .is_some_and(|value| {
+            value.entry_fixed_view.is_none()
+                && value.scalar_type == scalar_type
+                && value.origin
+                    == VirtualRegisterOrigin::InstructionResult {
+                        instruction: instruction.id,
+                        source_value: source,
+                    }
+        })
+}
+
 fn private_transport(
     function: &crate::SelectedFunctionContracts,
     block: &SelectedBlock,
