@@ -42,6 +42,12 @@ fills the nursery as the two children of a pair reach the top of the stack.
 It forces a collection and overwrites the nursery before reading all four
 values. Both pair policies must print `*` with empty input.
 
+Local reads and writes copy a value and its tag together between the frame
+and the operand stack. The [frame test](../../../tests/bootstrap/independent/fixtures/frame_slots.gamma)
+swaps a pair and a scalar between parameter positions for 262,145 tail calls,
+then reads the suspended caller's original locals. It prints `*` with empty
+input under both pair policies.
+
 Run these commands from the repository root after the cold construction
 test below. Use a fresh temporary directory for the signed program.
 

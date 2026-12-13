@@ -195,6 +195,13 @@
   (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
     (i_ret (e_slot_at address store))))
 
+; Local loads and stores pass a byte displacement in x9. Use x13 for the
+; address of the complete frame slot throughout the leaf push or pop.
+; The frame protocol still uses labels 40 and 41 for register transfers.
+(def n_local_address ((s Int)) Int
+  (let offset Int (i_field (n_load_b s 247) 4 2332623177) ; add x9, x10, x9
+    (i_field offset 4 2332623501))) ; add x13, x20, x9
+
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; call-depth check, tail-call frame transfer, function entry, and return.
 (def n_frame_helpers ((s Int)) Int
@@ -202,9 +209,8 @@
   ; advance the return address before falling through to the checked push.
   (let ((wide Int (i_field (s_mark s 72) 4 4164978633)) ; ldr x9, [x30], #8
         (h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark wide 56)) 0) 1 0) 14))))
-        (h57 Int (i_ret (n_pop_lr (i_call (e_slot_at (n_store
-          (i_field (n_load_b (n_push_lr (s_mark h56 57)) 247) 4 2332623177) 10) 0) 14)))) ; add x9, x10, x9
-        (h58 Int (i_ret (n_pop_lr (i_call (e_pop (n_store (n_push_lr (s_mark h57 58)) 11) 0) 41))))
+        (h57 Int (n_stack_push (n_local_address (s_mark h56 57)) 13))
+        (h58 Int (n_stack_pop (n_local_address (s_mark h57 58)) 13 0))
         (h59 Int (i_ret (n_pop_lr (n_load_a (i_jnz (e_pop (n_push_lr (s_mark h58 59)) 0) 1 1) 0))))
         (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
         (t0 Int (n_store_b (n_store (n_push_lr (s_mark h60 61)) 11) 13))
@@ -226,26 +232,28 @@
 ; is a 16-byte value/tag pair, including the roots scanned by n_trace_pairs.
 ; Register 246 is the next free byte offset. Check the exclusive end before
 ; writing either word, and publish the new top after both words are stored.
-(def n_stack_push ((s Int)) Int
-  (let ((next Int (i_field (s_mark s 14) 4 2432713483)) ; add x11, x24, #16
+(def n_stack_push ((s Int) (base Int)) Int
+  (let ((next Int (i_field s 4 2432713483)) ; add x11, x24, #16
         (end Int (i_field next 4 3533766668)) ; mov x12, #134217728
         (test Int (i_field end 4 3943432575)) ; cmp x11, x12
         (room Int (i_address (i_field test 4 1409286217) 2)) ; b.ls +8; bl stack overflow
         (slot Int (i_field room 4 2333606538)) ; add x10, x20, x24
-        (value Int (i_field slot 4 2839556713)) ; ldp x9, x12, [x19]
+        (value Int (i_field slot 4 (+ 2839556105 (* base 32)))) ; ldp x9, x12, [base]
         (stored Int (i_field value 4 2835362121))) ; stp x9, x12, [x10]
     (i_ret (i_field stored 4 2852848632)))) ; mov x24, x11
 
-; Pop into virtual registers 0/1 or 2/3. The compiler only emits a pop
+; Pop into a local slot or virtual registers 0/1 or 2/3. Only emit a pop
 ; for an already evaluated operand, as in the shared e_pop_body.
-(def n_stack_pop ((s Int) (label Int) (value Int)) Int
-  (let ((prev Int (i_field (s_mark s label) 4 3506455320)) ; sub x24, x24, #16
+(def n_stack_pop ((s Int) (base Int) (value Int)) Int
+  (let ((prev Int (i_field s 4 3506455320)) ; sub x24, x24, #16
         (slot Int (i_field prev 4 2333606538)) ; add x10, x20, x24
         (loaded Int (i_field slot 4 2839555401))) ; ldp x9, x11, [x10]
-    (i_ret (i_field loaded 4 (+ 2835361385 (* value 32768)))))) ; stp x9, x11, [x19, #(value*8)]
+    (i_ret (i_field loaded 4 (+ (+ 2835360777 (* base 32)) (* value 32768)))))) ; stp x9, x11, [base, #(value*8)]
 
 (def i_stack_runtime ((s Int)) Int
-  (let ((stack Int (n_stack_pop (n_stack_pop (n_stack_push s) 15 0) 16 2))
+  (let ((push Int (n_stack_push (s_mark s 14) 19))
+        (left Int (n_stack_pop (s_mark push 15) 19 0))
+        (stack Int (n_stack_pop (s_mark left 16) 19 2))
         (primitives Int (n_primitive_helpers stack 7))
         (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
         (entry Int (n_push_lr (s_mark slots 42)))
