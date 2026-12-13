@@ -53,16 +53,15 @@ machine lower_contract_plain_leaf(
     let kw_res: [u8; 6] = "result";
     let kw_self: [u8; 4] = "self";
     let kw_old: [u8; 3] = "old";
-    let has_dot: bool = (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && i < 4093 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::ctok_kind(
-        ts,
-        i + 2
-    ) == |lex|::TOK_IDENT;
-    let has_lbrack: bool = k == |lex|::TOK_IDENT && i < 4092 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && |lcor|::ctok_kind(ts, i + 2) != |lex|::TOK_DOT2;
+    // Inside the indexed expression a word in a name position denotes a
+    // binding or selector. Keep bare Boolean literals on the literal path.
+    let name: bool = |lex|::is_word_token(k) && k != |lex|::TOK_TRUE && k != |lex|::TOK_FALSE;
+    let has_dot: bool = name && i < 4093 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_DOT && |lex|::is_word_token(|lcor|::ctok_kind(ts, i + 2));
+    let has_lbrack: bool = name && i < 4092 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && |lcor|::ctok_kind(ts, i + 2) != |lex|::TOK_DOT2;
     let is_data_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DATA;
     let is_self_dot: bool = has_dot && |lcor|::span_eq(src, pos, len, @kw_self[..]) && is_data_owner;
     let is_bare_data_dot: bool = has_dot && !|lcor|::span_eq(src, pos, len, @kw_self[..]) && is_data_owner && subst_ca > 0 && subst_ca < |psi|::MAX_PLACES;
-    let is_bare_data_idx: bool = k == |lex|::TOK_IDENT && i < 4092 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && is_data_owner && subst_ca > 0
-        && subst_ca < |psi|::MAX_PLACES;
+    let is_bare_data_idx: bool = name && i < 4092 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && is_data_owner && subst_ca > 0 && subst_ca < |psi|::MAX_PLACES;
     let domain_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
     let is_old_call: bool = !domain_owner && k == |lex|::TOK_IDENT && i < 4091 && |lcor|::span_eq(src, pos, len, @kw_old[..]) && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
     let is_lq_call: bool = !domain_owner && k == |lex|::TOK_IDENT && i < 4088 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(
@@ -84,7 +83,7 @@ machine lower_contract_plain_leaf(
             try_dom_const_gp(src, prog, i, pos, len, subst_did, subst_ca, expected_ty, scope_file, ir),
         k == |lex|::TOK_DOLLAR && i < 4094 && res_vid > 0 && res_vid < |psi|::MAX_VALS && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, i + 1, base), |lcor|::ctok_len(ts, i + 1), @kw_res[..]) ->
             deref_arg_val(prog, i + 2, res_vid, expected_ty, pos, ir),
-        k == |lex|::TOK_DOLLAR && subst_ca > 0 && subst_did > 0 && i < 4094 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT ->
+        k == |lex|::TOK_DOLLAR && subst_ca > 0 && subst_did > 0 && i < 4094 && |lex|::is_word_token(|lcor|::ctok_kind(ts, i + 1)) ->
             try_subst_deref(src, prog, ts, i, pos, expected_ty, subst_did, subst_ca, base, ir),
         is_self_dot && subst_ca > 0 && subst_ca < |psi|::MAX_PLACES && i + 3 <= ts.count && (|lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_DOT || |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_LBRACKET) ->
             do_rec_field_chain(
@@ -153,11 +152,10 @@ machine lower_contract_plain_leaf(
         },
         k == |lex|::TOK_IDENT && res_vid > 0 && res_vid < |psi|::MAX_VALS && (|lcor|::span_eq(src, pos, len, @kw_res[..]) || |lcor|::span_eq(src, pos, len, @kw_self[..])) && i < |lex|::TOK_LAST ->
             ret_res(prog, i + 1, res_vid, expected_ty, pos, ir),
-        (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && subst_did > 0 && i < |lex|::TOK_LAST ->
-            try_subst(src, prog, i, pos, len, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir),
+        name && subst_did > 0 && i < |lex|::TOK_LAST -> try_subst(src, prog, i, pos, len, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir),
         k == |lex|::TOK_PIPE && i < 4090 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT ->
             try_qual_const(src, prog, ts, i, expected_ty, pos, base, scope_file, ir),
-        (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && i < |lex|::TOK_LAST -> {
+        name && i < |lex|::TOK_LAST -> {
             let local_place: u64 = |lcor|::lookup_place(src, ir, pos, len);
             match {
                 local_place > 0 && local_place < |psi|::MAX_PLACES -> emit_local_rd(prog, i + 1, local_place, expected_ty, pos, ir),
@@ -1117,7 +1115,10 @@ machine lower_contract_plain_leaf(
         terminates?
     {
         let carrier: u16 = |psi|::strip_domains(prog, cur_ty);
-        let more: bool = cur_i < 4093 && |psi|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
+        let more: bool = cur_i < 4093 && |psi|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lex|::is_word_token(|lcor|::ctok_kind(
+            ts,
+            cur_i + 1
+        ));
         transition more {
             true -> step_chain(src, prog, ts, cur_i, pid, |psi|::data_decl_id(carrier), leaf_acc, off_acc, is_br, exp_ty, pos, base, owner, actuals, ir),
             _ -> emit_chain(prog, cur_i, pid, cur_ty, leaf_acc, off_acc, is_br, exp_ty, pos, ir)
@@ -1407,7 +1408,7 @@ machine lower_contract_plain_leaf(
             has_field && cur < 4093 && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 -> {
                 let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, |lcor|::ctok_abs_start(ts, cur + 1, base), |lcor|::ctok_len(ts, cur + 1));
                 transition {
-                    fi.found && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_IDENT && offset <= 16777215 && fi.byte_off <= 16777215 - offset && fi.byte_off < remaining ->
+                    fi.found && |lex|::is_word_token(|lcor|::ctok_kind(ts, cur + 1)) && offset <= 16777215 && fi.byte_off <= 16777215 - offset && fi.byte_off < remaining ->
                         project_indexed_field(
                             src,
                             prog,
@@ -2379,7 +2380,10 @@ machine lower_contract_plain_leaf(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let more: bool = cur_i < 4093 && |psi|::is_data_type(cur_ty) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
+            let more: bool = cur_i < 4093 && |psi|::is_data_type(cur_ty) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lex|::is_word_token(|lcor|::ctok_kind(
+                ts,
+                cur_i + 1
+            ));
             transition more {
                 true -> step_rc(src, prog, ts, cur_i, cur_pid, |psi|::data_decl_id(cur_ty), leaf_acc, off_acc, exp_ty, pos, base, ir),
                 _ -> read_last_rc(prog, cur_i, cur_pid, cur_ty, exp_ty, pos, ir)
@@ -2449,7 +2453,7 @@ machine lower_contract_plain_leaf(
             let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, fs, fl);
             let carrier: u16 = |psi|::strip_domains(prog, fi.type_id);
             let has_more: bool = fi.found && cur_i + 2 < 4093 && |psi|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
-                && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT;
+                && |lex|::is_word_token(|lcor|::ctok_kind(ts, cur_i + 3));
             let sub_did: u64 = match has_more {
                 true -> |psi|::data_decl_id(carrier),
                 _ -> 0
@@ -2666,7 +2670,7 @@ machine lower_contract_plain_leaf(
                 _ -> 0
             };
             let has_more: bool = eq && pvid > 0 && cur_i + 2 < 4093 && |psi|::is_data_type(pty) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
-                && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT;
+                && |lex|::is_word_token(|lcor|::ctok_kind(ts, cur_i + 3));
             transition {
                 has_more -> spill_next(src, prog, ts, cur_i + 2, pvid, pty, exp_ty, pos, base, ir),
                 eq && pvid > 0 && pvid < 1024 -> ret_res(prog, cur_i + 2, pvid, exp_ty, pos, ir),
@@ -4105,7 +4109,7 @@ public machine lower_contract_leaf_sub(
     let kw_old: [u8; 3] = "old";
     let domain_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
     let scope_file: u64 = contract_file(prog, subst_did, ir.decl_id);
-    let aggregate: u64 = match !domain_owner && k == |lex|::TOK_IDENT && i < 4093 && (|lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_DOT || |lcor|::ctok_kind(
+    let aggregate: u64 = match !domain_owner && |lex|::is_word_token(k) && i < 4093 && (|lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_DOT || |lcor|::ctok_kind(
             ts,
             i + 1
         ) == |lex|::TOK_LBRACKET) {
