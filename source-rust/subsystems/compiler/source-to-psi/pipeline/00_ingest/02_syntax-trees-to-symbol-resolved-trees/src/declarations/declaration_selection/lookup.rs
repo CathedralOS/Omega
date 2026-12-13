@@ -373,41 +373,101 @@ impl<'base> ConstantSelection<'base> {
     }
 }
 
+const GENERIC_SUBSTITUTION_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn substitution_key_hash(key: &str) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key)
+}
+
 #[derive(Clone, Debug, Default)]
-pub(crate) struct GenericApplicationSubstitution(
-    Vec<(String, syntax_trees::types::TypeReferenceHandle)>,
-);
+pub(crate) struct GenericApplicationSubstitution {
+    rows: Vec<(u64, String, syntax_trees::types::TypeReferenceHandle)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
 
 impl GenericApplicationSubstitution {
     pub(crate) fn new() -> Self {
-        Self(Vec::new())
+        Self::default()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
+    }
+
+    fn find_row_position(&self, key_hash: u64, key: &str) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (key_hash as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                let (candidate_hash, candidate_key, _) = &self.rows[row_position];
+                if *candidate_hash == key_hash && candidate_key.as_str() == key {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate_hash, candidate_key, _)| {
+                    *candidate_hash == key_hash && candidate_key.as_str() == key
+                })
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (entry_hash, _, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (self.rows[row_position].0 as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > GENERIC_SUBSTITUTION_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
     }
 
     pub(crate) fn contains_key(&self, key: &str) -> bool {
-        self.0
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
-            .is_ok()
+        self.find_row_position(substitution_key_hash(key), key)
+            .is_some()
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&syntax_trees::types::TypeReferenceHandle> {
-        self.0
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
-            .ok()
-            .map(|index| &self.0[index].1)
+        let row_position = self.find_row_position(substitution_key_hash(key), key)?;
+        Some(&self.rows[row_position].2)
     }
 
     pub(crate) fn insert(&mut self, key: String, value: syntax_trees::types::TypeReferenceHandle) {
-        match self
-            .0
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(key.as_str()))
-        {
-            Ok(index) => self.0[index].1 = value,
-            Err(index) => self.0.insert(index, (key, value)),
+        let key_hash = substitution_key_hash(key.as_str());
+        if let Some(row_position) = self.find_row_position(key_hash, key.as_str()) {
+            self.rows[row_position].2 = value;
+            return;
         }
+        let row_position = self.rows.len();
+        self.rows.push((key_hash, key, value));
+        self.index_new_row(row_position);
     }
 }
 
@@ -426,7 +486,12 @@ impl FromIterator<(String, syntax_trees::types::TypeReferenceHandle)>
     fn from_iter<T: IntoIterator<Item = (String, syntax_trees::types::TypeReferenceHandle)>>(
         iter: T,
     ) -> Self {
-        let mut out = Self::new();
+        let iter = iter.into_iter();
+        let (lower_bound, _) = iter.size_hint();
+        let mut out = Self {
+            rows: Vec::with_capacity(lower_bound),
+            slots: None,
+        };
         for (key, value) in iter {
             out.insert(key, value);
         }
@@ -675,4 +740,28 @@ impl RootHeaders {
 
 fn span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
     (span.source_id.0, span.span.start, span.span.end)
+}
+
+#[cfg(test)]
+mod substitution_table_tests {
+    use super::GenericApplicationSubstitution;
+    use syntax_trees::types::TypeReferenceHandle;
+
+    #[test]
+    fn generic_application_substitution_promotes_past_inline_threshold() {
+        let handle = |idx: u32| TypeReferenceHandle::from_parts(idx, 1);
+        let mut table: GenericApplicationSubstitution = (0u32..32u32)
+            .rev()
+            .map(|param_index| (format!("T{param_index}"), handle(param_index + 1)))
+            .collect();
+        assert!(table.slots.is_some());
+        for param_index in 0u32..32u32 {
+            let key = format!("T{param_index}");
+            assert!(table.contains_key(key.as_str()));
+            assert_eq!(table.get(key.as_str()), Some(&handle(param_index + 1)));
+        }
+        table.insert(String::from("T5"), handle(999));
+        assert_eq!(table["T5"], handle(999));
+        assert!(!table.contains_key("Missing"));
+    }
 }

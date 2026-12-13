@@ -14,8 +14,7 @@ machine assert_equal_u32(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -323,4 +322,85 @@ public machine test_role_argument_lazy_subject_and_proposition_scope_walk()
     assert_equal_u32(|sabr|::resolve_proposition_binder_argument(@scopes[..], 0u32, true, 400u32, 500u32), 300u32);
     // Multi-segment bypasses lexical walk and goes straight to static declaration (500).
     assert_equal_u32(|sabr|::resolve_proposition_binder_argument(@scopes[..], 0u32, false, 400u32, 500u32), 500u32);
+}
+
+machine insert_generic_sub_reverse_step(
+    table: @mutable |domain_homes_and_static_namespaces|::GenericSubstitutionTable,
+    remaining: u64
+)
+    requires remaining <= 40u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let param_index: u64 = remaining - 1u64;
+            let ok: bool = |domain_homes_and_static_namespaces|::generic_substitution_insert(table, param_index, (param_index + 1u64) as u32);
+            assert_equal_u32(
+                match ok {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                1u32
+            );
+            insert_generic_sub_reverse_step(table, param_index)
+        }
+    }
+}
+
+machine verify_generic_sub_step(
+    table: @|domain_homes_and_static_namespaces|::GenericSubstitutionTable,
+    param_index: u64,
+    limit: u64
+)
+    requires limit <= 40u64
+    requires param_index <= limit
+    terminates by limit - param_index
+    crashes? Trap
+{
+    transition param_index == limit {
+        true -> {},
+        false -> {
+            let expected: u32 = match param_index == 5u64 {
+                true -> 999u32,
+                false -> (param_index + 1u64) as u32
+            };
+            assert_equal_u32(|domain_homes_and_static_namespaces|::generic_substitution_get(table, param_index), expected);
+            verify_generic_sub_step(table, param_index + 1u64, limit)
+        }
+    }
+}
+
+// 7. Hash-prefiltered inline-16-to-open-addressed GenericApplicationSubstitution table.
+public machine test_generic_substitution_open_table_promotion()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+{
+    mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
+    |domain_homes_and_static_namespaces|::generic_substitution_init(@mutable table);
+    insert_generic_sub_reverse_step(@mutable table, 32u64);
+    assert_equal_u32(
+        match table.using_open_slots {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    let updated: bool = |domain_homes_and_static_namespaces|::generic_substitution_insert(@mutable table, 5u64, 999u32);
+    assert_equal_u32(
+        match updated {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    verify_generic_sub_step(@table, 0u64, 32u64);
+    assert_equal_u32(
+        match |domain_homes_and_static_namespaces|::generic_substitution_contains(@table, 777u64) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
 }

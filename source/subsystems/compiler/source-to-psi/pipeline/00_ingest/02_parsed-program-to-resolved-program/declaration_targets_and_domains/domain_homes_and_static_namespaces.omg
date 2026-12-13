@@ -225,3 +225,250 @@ public machine resolve_static_namespace_call(
             }
     }
 }
+
+// 1:1 mirror of Stage 02 `declarations/declaration_selection/lookup.rs::GenericApplicationSubstitution`:
+// hash-prefiltered inline-16-to-open-addressed generic parameter substitution map.
+public const GENERIC_SUB_INLINE_LIMIT: u64 = 16u64;
+public const GENERIC_SUB_MAX_ROWS: u64 = 64u64;
+public const GENERIC_SUB_SLOT_COUNT: u64 = 128u64;
+const GENERIC_SUB_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data GenericSubstitutionRow [copy] {
+    key_hash: u64;
+    parameter_id: u64;
+    type_reference_id: u32;
+}
+
+public data GenericSubstitutionTable {
+    row_count: u64;
+    using_open_slots: bool;
+    rows: [GenericSubstitutionRow; 64];
+    slots: [u64; 128];
+}
+
+public machine generic_substitution_init(
+    table: @mutable GenericSubstitutionTable
+) {
+    table.row_count = 0u64;
+    table.using_open_slots = false;
+}
+
+machine generic_substitution_hash(
+    parameter_id: u64
+) -> u64 {
+    let step_one: u64 = parameter_id ^ (parameter_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine generic_substitution_clear_slots_step(
+    table: @mutable GenericSubstitutionTable,
+    slot_index: u64
+)
+    requires slot_index <= GENERIC_SUB_SLOT_COUNT
+    terminates by GENERIC_SUB_SLOT_COUNT - slot_index
+{
+    transition slot_index == GENERIC_SUB_SLOT_COUNT {
+        true -> {},
+        false -> {
+            table.slots[slot_index] = GENERIC_SUB_EMPTY_SLOT;
+            generic_substitution_clear_slots_step(table, slot_index + 1u64)
+        }
+    }
+}
+
+machine generic_substitution_place_slot_step(
+    table: @mutable GenericSubstitutionTable,
+    probe_step: u64,
+    slot_index: u64,
+    row_position: u64
+)
+    requires slot_index < GENERIC_SUB_SLOT_COUNT
+    requires probe_step <= GENERIC_SUB_SLOT_COUNT
+    terminates by GENERIC_SUB_SLOT_COUNT - probe_step
+{
+    transition probe_step == GENERIC_SUB_SLOT_COUNT {
+        true -> {},
+        false ->
+            match table.slots[slot_index] == GENERIC_SUB_EMPTY_SLOT {
+                true -> {
+                    table.slots[slot_index] = row_position;
+                },
+                false -> {
+                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
+                    generic_substitution_place_slot_step(table, probe_step + 1u64, next_slot, row_position)
+                }
+            }
+    }
+}
+
+machine generic_substitution_rebuild_slots_step(
+    table: @mutable GenericSubstitutionTable,
+    row_position: u64,
+    row_count: u64
+)
+    requires row_count <= GENERIC_SUB_MAX_ROWS
+    requires row_position <= row_count
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = table.rows[row_position].key_hash & 127u64;
+            generic_substitution_place_slot_step(table, 0u64, start_slot, row_position);
+            generic_substitution_rebuild_slots_step(table, row_position + 1u64, row_count)
+        }
+    }
+}
+
+machine generic_substitution_rebuild_slots(
+    table: @mutable GenericSubstitutionTable,
+    row_count: u64
+)
+    requires row_count <= GENERIC_SUB_MAX_ROWS
+{
+    generic_substitution_clear_slots_step(table, 0u64);
+    generic_substitution_rebuild_slots_step(table, 0u64, row_count);
+    table.using_open_slots = true;
+}
+
+machine generic_substitution_find_linear_step(
+    table: @GenericSubstitutionTable,
+    row_position: u64,
+    row_count: u64,
+    key_hash: u64,
+    parameter_id: u64
+) -> u64
+    requires row_count <= GENERIC_SUB_MAX_ROWS
+    requires row_position <= row_count
+    ensures result <= GENERIC_SUB_MAX_ROWS
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> GENERIC_SUB_MAX_ROWS,
+        false ->
+            match table.rows[row_position].key_hash == key_hash && table.rows[row_position].parameter_id == parameter_id {
+                true -> row_position,
+                false -> generic_substitution_find_linear_step(table, row_position + 1u64, row_count, key_hash, parameter_id)
+            }
+    }
+}
+
+machine generic_substitution_find_open_step(
+    table: @GenericSubstitutionTable,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    key_hash: u64,
+    parameter_id: u64
+) -> u64
+    requires row_count <= GENERIC_SUB_MAX_ROWS
+    requires slot_index < GENERIC_SUB_SLOT_COUNT
+    requires probe_step <= GENERIC_SUB_SLOT_COUNT
+    ensures result <= GENERIC_SUB_MAX_ROWS
+    terminates by GENERIC_SUB_SLOT_COUNT - probe_step
+{
+    transition probe_step == GENERIC_SUB_SLOT_COUNT {
+        true -> GENERIC_SUB_MAX_ROWS,
+        false -> {
+            let candidate_row: u64 = table.slots[slot_index];
+            match candidate_row == GENERIC_SUB_EMPTY_SLOT {
+                true -> GENERIC_SUB_MAX_ROWS,
+                false ->
+                    match candidate_row < row_count && table.rows[candidate_row].key_hash == key_hash && table.rows[candidate_row].parameter_id == parameter_id {
+                        true -> candidate_row,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
+                            generic_substitution_find_open_step(table, probe_step + 1u64, next_slot, row_count, key_hash, parameter_id)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine generic_substitution_find_row(
+    table: @GenericSubstitutionTable,
+    row_count: u64,
+    key_hash: u64,
+    parameter_id: u64
+) -> u64
+    requires row_count <= GENERIC_SUB_MAX_ROWS
+    ensures result <= GENERIC_SUB_MAX_ROWS
+{
+    match table.using_open_slots {
+        true -> {
+            let start_slot: u64 = key_hash & 127u64;
+            generic_substitution_find_open_step(table, 0u64, start_slot, row_count, key_hash, parameter_id)
+        },
+        false -> generic_substitution_find_linear_step(table, 0u64, row_count, key_hash, parameter_id)
+    }
+}
+
+public machine generic_substitution_get(
+    table: @GenericSubstitutionTable,
+    parameter_id: u64
+) -> u32 {
+    let row_count: u64 = match table.row_count <= GENERIC_SUB_MAX_ROWS {
+        true -> table.row_count,
+        false -> GENERIC_SUB_MAX_ROWS
+    };
+    let row_position: u64 = generic_substitution_find_row(table, row_count, generic_substitution_hash(parameter_id), parameter_id);
+    match row_position < row_count {
+        true -> table.rows[row_position].type_reference_id,
+        false -> TARGET_ABSENT
+    }
+}
+
+public machine generic_substitution_contains(
+    table: @GenericSubstitutionTable,
+    parameter_id: u64
+) -> bool {
+    generic_substitution_get(table, parameter_id) != TARGET_ABSENT
+}
+
+public machine generic_substitution_insert(
+    table: @mutable GenericSubstitutionTable,
+    parameter_id: u64,
+    type_reference_id: u32
+) -> bool {
+    let row_count: u64 = table.row_count;
+    match row_count <= GENERIC_SUB_MAX_ROWS {
+        false -> false,
+        true -> {
+            let key_hash: u64 = generic_substitution_hash(parameter_id);
+            let existing_position: u64 = generic_substitution_find_row(table, row_count, key_hash, parameter_id);
+            match existing_position < row_count {
+                true -> {
+                    table.rows[existing_position].type_reference_id = type_reference_id;
+                    true
+                },
+                false ->
+                    match row_count < GENERIC_SUB_MAX_ROWS {
+                        false -> false,
+                        true -> {
+                            table.rows[row_count] = GenericSubstitutionRow {
+                                key_hash: key_hash,
+                                parameter_id: parameter_id,
+                                type_reference_id: type_reference_id
+                            };
+                            let next_count: u64 = row_count + 1u64;
+                            table.row_count = next_count;
+                            match table.using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = key_hash & 127u64;
+                                    generic_substitution_place_slot_step(table, 0u64, start_slot, row_count);
+                                },
+                                false ->
+                                    match next_count > GENERIC_SUB_INLINE_LIMIT {
+                                        true -> generic_substitution_rebuild_slots(table, next_count),
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}

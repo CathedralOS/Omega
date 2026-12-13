@@ -10,43 +10,88 @@ use crate::source_resolved::types::GenericTypeReference;
 use crate::source_resolved::types::GenericTypeReferenceStorage;
 use crate::source_resolved::types::TypeReference;
 
+const TEMPLATE_SUBJECTS_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn template_subject_name_hash(name: &str) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(name)
+}
+
 #[derive(Default)]
 struct TemplateSubjects {
-    rows: Vec<(Box<str>, SymbolHandle)>,
+    rows: Vec<(u64, Box<str>, SymbolHandle)>,
+    slots: Option<Box<[Option<usize>]>>,
 }
 
 impl TemplateSubjects {
+    fn find_row_position(&self, name_hash: u64, name: &str) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (name_hash as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                let (candidate_hash, candidate_name, _) = &self.rows[row_position];
+                if *candidate_hash == name_hash && candidate_name.as_ref() == name {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate_hash, candidate_name, _)| {
+                    *candidate_hash == name_hash && candidate_name.as_ref() == name
+                })
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (entry_hash, _, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (self.rows[row_position].0 as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > TEMPLATE_SUBJECTS_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
     fn get(&self, name: &str) -> Option<SymbolHandle> {
-        self.rows
-            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
-            .ok()
-            .map(|index| self.rows[index].1)
+        let row_position = self.find_row_position(template_subject_name_hash(name), name)?;
+        Some(self.rows[row_position].2)
     }
 
     fn insert(&mut self, name: &str, subject: SymbolHandle) {
-        if let Some((last_name, last_subject)) = self.rows.last_mut() {
-            match last_name.as_ref().cmp(name) {
-                std::cmp::Ordering::Less => {
-                    self.rows.push((name.into(), subject));
-                    return;
-                }
-                std::cmp::Ordering::Equal => {
-                    *last_subject = subject;
-                    return;
-                }
-                std::cmp::Ordering::Greater => {}
-            }
-        } else {
-            self.rows.push((name.into(), subject));
+        let name_hash = template_subject_name_hash(name);
+        if let Some(row_position) = self.find_row_position(name_hash, name) {
+            self.rows[row_position].2 = subject;
             return;
         }
-        match self
-            .rows
-            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
-        {
-            Ok(index) => self.rows[index].1 = subject,
-            Err(index) => self.rows.insert(index, (name.into(), subject)),
-        }
+        let row_position = self.rows.len();
+        self.rows.push((name_hash, name.into(), subject));
+        self.index_new_row(row_position);
     }
 }
 
@@ -219,4 +264,28 @@ pub(in crate::names) fn assign_data_symbols(
                     }))
                 };
         });
+}
+
+#[cfg(test)]
+mod template_subjects_tests {
+    use super::TemplateSubjects;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn template_subjects_promotes_past_inline_threshold() {
+        let sym = |idx: u32| SymbolHandle::from_parts(idx, 1);
+        let mut subjects = TemplateSubjects::default();
+        for item_index in (0u32..32u32).rev() {
+            let name = format!("Data{item_index}");
+            subjects.insert(name.as_str(), sym(item_index + 10));
+        }
+        assert!(subjects.slots.is_some());
+        for item_index in 0u32..32u32 {
+            let name = format!("Data{item_index}");
+            assert_eq!(subjects.get(name.as_str()), Some(sym(item_index + 10)));
+        }
+        subjects.insert("Data7", sym(777));
+        assert_eq!(subjects.get("Data7"), Some(sym(777)));
+        assert_eq!(subjects.get("Absent"), None);
+    }
 }
