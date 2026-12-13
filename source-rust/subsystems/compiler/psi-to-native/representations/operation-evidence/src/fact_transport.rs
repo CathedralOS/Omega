@@ -1581,10 +1581,15 @@ pub(crate) fn account_proved_value_ranges_boundary(
         let upstream_evidence = SupportingEvidenceKind::SealedObligation(order.accepted_fact);
         let downstream_orders = downstream.sealed_index_orders(order.machine);
         let downstream_match = downstream_orders
-            .iter()
-            .find(|candidate| *candidate == order)
+            .binary_search(order)
+            .ok()
+            .map(|found_index| &downstream_orders[found_index])
             .or_else(|| {
-                downstream_orders.iter().find(|candidate| {
+                let start_index = downstream_orders.partition_point(|candidate| {
+                    (candidate.operation, candidate.obligation)
+                        < (order.operation, order.obligation)
+                });
+                downstream_orders.get(start_index).filter(|candidate| {
                     candidate.operation == order.operation
                         && candidate.obligation == order.obligation
                 })
@@ -1663,18 +1668,31 @@ fn account_native_transport_table(
         let upstream_evidence = SupportingEvidenceKind::SealedObligation(row.provenance_identity);
         let downstream_row = downstream_table.and_then(|table| {
             let candidates = table.entry_range_provenance(row.machine, row.value);
+            let row_sort_key = row.sort_key();
             candidates
-                .iter()
-                .find(|candidate| *candidate == row)
+                .binary_search_by_key(&row_sort_key, EntryContractRangeProvenance::sort_key)
+                .ok()
+                .map(|found_index| &candidates[found_index])
                 .or_else(|| {
-                    candidates.iter().find(|candidate| {
+                    let digest_start = candidates.partition_point(|candidate| {
+                        (
+                            candidate.contract,
+                            candidate.clause_origin,
+                            candidate.clause_digest,
+                        ) < (row.contract, row.clause_origin, row.clause_digest)
+                    });
+                    candidates.get(digest_start).filter(|candidate| {
                         candidate.contract == row.contract
                             && candidate.clause_origin == row.clause_origin
                             && candidate.clause_digest == row.clause_digest
                     })
                 })
                 .or_else(|| {
-                    candidates.iter().find(|candidate| {
+                    let origin_start = candidates.partition_point(|candidate| {
+                        (candidate.contract, candidate.clause_origin)
+                            < (row.contract, row.clause_origin)
+                    });
+                    candidates.get(origin_start).filter(|candidate| {
                         candidate.contract == row.contract
                             && candidate.clause_origin == row.clause_origin
                     })
@@ -1746,18 +1764,31 @@ fn account_native_transport_table(
         let upstream_evidence = SupportingEvidenceKind::SealedObligation(row.provenance_identity);
         let downstream_row = downstream_table.and_then(|table| {
             let candidates = table.entry_order_provenance(row.machine, row.left, row.right);
+            let row_sort_key = row.sort_key();
             candidates
-                .iter()
-                .find(|candidate| *candidate == row)
+                .binary_search_by_key(&row_sort_key, EntryContractOrderProvenance::sort_key)
+                .ok()
+                .map(|found_index| &candidates[found_index])
                 .or_else(|| {
-                    candidates.iter().find(|candidate| {
+                    let digest_start = candidates.partition_point(|candidate| {
+                        (
+                            candidate.contract,
+                            candidate.clause_origin,
+                            candidate.clause_digest,
+                        ) < (row.contract, row.clause_origin, row.clause_digest)
+                    });
+                    candidates.get(digest_start).filter(|candidate| {
                         candidate.contract == row.contract
                             && candidate.clause_origin == row.clause_origin
                             && candidate.clause_digest == row.clause_digest
                     })
                 })
                 .or_else(|| {
-                    candidates.iter().find(|candidate| {
+                    let origin_start = candidates.partition_point(|candidate| {
+                        (candidate.contract, candidate.clause_origin)
+                            < (row.contract, row.clause_origin)
+                    });
+                    candidates.get(origin_start).filter(|candidate| {
                         candidate.contract == row.contract
                             && candidate.clause_origin == row.clause_origin
                     })
@@ -2112,17 +2143,20 @@ fn account_native_transport_table(
         let upstream_digest = boundary_ledger_witness_digest(upstream_ledger);
         let upstream_evidence = SupportingEvidenceKind::SealedObligation(upstream_digest);
         let downstream_match = downstream_table.and_then(|table| {
-            let candidates = table.boundary_ledgers();
-            candidates
-                .iter()
-                .find(|candidate| *candidate == upstream_ledger)
-                .or_else(|| {
-                    candidates.iter().find(|candidate| {
-                        candidate.compiler_implementation == upstream_ledger.compiler_implementation
-                            && candidate.boundary == upstream_ledger.boundary
-                            && candidate.machine_id == upstream_ledger.machine_id
-                    })
-                })
+            let mut key_match = None;
+            for candidate in table.boundary_ledgers() {
+                if candidate == upstream_ledger {
+                    return Some(candidate);
+                }
+                if key_match.is_none()
+                    && candidate.compiler_implementation == upstream_ledger.compiler_implementation
+                    && candidate.boundary == upstream_ledger.boundary
+                    && candidate.machine_id == upstream_ledger.machine_id
+                {
+                    key_match = Some(candidate);
+                }
+            }
+            key_match
         });
         let observed_evidence = downstream_match.map(|candidate| {
             if candidate == upstream_ledger {

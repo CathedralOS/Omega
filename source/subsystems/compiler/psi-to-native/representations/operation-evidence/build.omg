@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use operation_evidence_test.omg as oetest;
+use fact_transport_test.omg as fttest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "operation_evidence" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = builder.tests.group::<|oetest|::OperationEvidenceTests::run, |oetest|::with_evidence_bufs>();
+    _ = builder.tests.group::<|fttest|::OperationFactTransportTests::run, |fttest|::with_operation_fact_transport_bufs>();
 }

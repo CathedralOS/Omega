@@ -1351,8 +1351,7 @@ public machine machine_ranges_sort_params(
     let n: u64 = m.param_count;
     match n > 1u64 && n <= VR_MAX_PARAMS {
         true -> sort_p(m, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine sort_p(
@@ -1369,8 +1368,7 @@ public machine machine_ranges_sort_params(
                 ins_p(m, i, key);
                 sort_p(m, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1444,8 +1442,7 @@ machine tighten_param(
     let n: u64 = m.param_count;
     match n <= VR_MAX_PARAMS {
         true -> find_and_tighten(m, value_id, bound, 0u64, n, n),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine find_and_tighten(
@@ -1471,8 +1468,7 @@ machine tighten_param(
                                 m.params[mid].has_range = res.some;
                                 m.params[mid].range = res.value;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         },
                     _ ->
                         match vid < target {
@@ -1481,8 +1477,7 @@ machine tighten_param(
                         }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1518,14 +1513,12 @@ public machine apply_constraints(
                     true ->
                         match !i128_eq(c.constant, i128_min_val()) {
                             true -> tighten_param(m, c.value_id, ValueRange { min: i128_min_val(), max: i128_checked_sub1(c.constant) }),
-                            _ -> {
-                            }
+                            _ -> {}
                         },
                     _ ->
                         match !i128_eq(c.constant, i128_max_val()) {
                             true -> tighten_param(m, c.value_id, ValueRange { min: i128_checked_add1(c.constant), max: i128_max_val() }),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 },
             1u8 ->
@@ -1534,8 +1527,7 @@ public machine apply_constraints(
                     _ -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: i128_max_val() })
                 },
             2u8 -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: c.constant }),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1552,8 +1544,7 @@ public machine apply_constraints(
                 apply_one(m, constraints[i]);
                 loop_c(m, constraints, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1567,8 +1558,7 @@ public machine proved_ranges_from_entries(
     let n: u64 = out.count;
     match n > 1u64 && n <= VR_MAX_MACHINES {
         true -> sort_m(out, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine retain_nonempty(
@@ -1588,13 +1578,11 @@ public machine proved_ranges_from_entries(
                         out.rows[c] = row;
                         out.count = c + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 retain_nonempty(entries, out, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1612,8 +1600,7 @@ public machine proved_ranges_from_entries(
                 ins_m(out, i, key);
                 sort_m(out, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1671,6 +1658,112 @@ public machine proved_ranges_find_machine_idx(
                 }
             },
             _ -> VR_MAX_MACHINES
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Relational `ValueOrder` 3-bit lattice, `ParameterOrder`, and `SealedIndexOrder`
+// -----------------------------------------------------------------------------
+
+public const VALUE_ORDER_NONE: u8 = 0u8;
+public const VALUE_ORDER_LESS: u8 = 1u8;
+public const VALUE_ORDER_EQUAL: u8 = 2u8;
+public const VALUE_ORDER_LESS_OR_EQUAL: u8 = 3u8;
+public const VALUE_ORDER_GREATER: u8 = 4u8;
+public const VALUE_ORDER_NOT_EQUAL: u8 = 5u8;
+public const VALUE_ORDER_GREATER_OR_EQUAL: u8 = 6u8;
+public const VALUE_ORDER_ANY: u8 = 7u8;
+
+public const ORDER_DECISION_NONE: u8 = 0u8;
+public const ORDER_DECISION_FALSE: u8 = 1u8;
+public const ORDER_DECISION_TRUE: u8 = 2u8;
+
+public data ValueOrder [copy] {
+    bits: u8;
+}
+
+public data ParameterOrder [copy] {
+    machine_id: u64;
+    left_value_id: u64;
+    right_value_id: u64;
+    order: ValueOrder;
+}
+
+public data SealedIndexOrder [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    obligation_id: u64;
+    accepted_fact: [u8; 32];
+    index_value_id: u64;
+    length_value_id: u64;
+}
+
+public machine value_order_less(
+) -> ValueOrder {
+    ValueOrder { bits: VALUE_ORDER_LESS }
+}
+
+public machine value_order_equal(
+) -> ValueOrder {
+    ValueOrder { bits: VALUE_ORDER_EQUAL }
+}
+
+public machine value_order_less_or_equal(
+) -> ValueOrder {
+    ValueOrder { bits: VALUE_ORDER_LESS_OR_EQUAL }
+}
+
+public machine value_order_any(
+) -> ValueOrder {
+    ValueOrder { bits: VALUE_ORDER_ANY }
+}
+
+public machine value_order_reversed(
+    order: ValueOrder
+) -> ValueOrder {
+    let low_to_high: u8 = (order.bits & 1u8) << 2u8;
+    let middle_bit: u8 = order.bits & 2u8;
+    let high_to_low: u8 = (order.bits & 4u8) >> 2u8;
+    ValueOrder { bits: low_to_high | middle_bit | high_to_low }
+}
+
+public machine value_order_negated(
+    order: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: order.bits ^ VALUE_ORDER_ANY }
+}
+
+public machine value_order_intersect(
+    left: ValueOrder,
+    right: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: left.bits & right.bits }
+}
+
+public machine value_order_union(
+    left: ValueOrder,
+    right: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: left.bits | right.bits }
+}
+
+public machine value_order_decides(
+    known: ValueOrder,
+    predicate: ValueOrder
+) -> u8 {
+    match known.bits == 0u8 {
+        true -> ORDER_DECISION_NONE,
+        _ -> {
+            let common: u8 = known.bits & predicate.bits;
+            match common == 0u8 {
+                true -> ORDER_DECISION_FALSE,
+                _ ->
+                    match common == known.bits {
+                        true -> ORDER_DECISION_TRUE,
+                        _ -> ORDER_DECISION_NONE
+                    }
+            }
         }
     }
 }
