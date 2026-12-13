@@ -153,3 +153,75 @@ machine check_status(
         false -> require_true(read.type_count == 0 && read.next == 0)
     };
 }
+
+public machine test_authored_record_storage_precedes_requirements()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 130];
+    bytes[0] = 1;
+    bytes[5] = 1;
+    bytes[13] = 2;
+    bytes[22] = 1;
+    bytes[25] = 1;
+    bytes[27] = 17; // record with requires
+    bytes[28] = 10;
+    bytes[29] = 16; // size
+    bytes[37] = 8; // alignment
+    bytes[45] = 2; // fields
+    bytes[49] = 9;
+    bytes[57] = 2;
+    bytes[61] = 3;
+    bytes[65] = 1;
+    bytes[67] = 1; // scalar
+    bytes[68] = 2;
+    bytes[69] = 1; // logical i64
+    bytes[70] = 64;
+    bytes[72] = 10;
+    bytes[80] = 4;
+    bytes[84] = 5;
+    bytes[88] = 1;
+    bytes[90] = 2; // structural
+    bytes[91] = 2;
+    bytes[99] = 2; // stored scalar at offset zero
+    bytes[108] = 2;
+    bytes[109] = 1; // stored i8
+    bytes[110] = 8;
+    bytes[112] = 4; // direct at offset eight
+    bytes[113] = 8;
+    bytes[121] = 1; // requires
+    bytes[125] = 1;
+    bytes[129] = 1; // Truth
+
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 130 && read.type_count == 1);
+    require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
+    require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
+    bytes[28] = 14;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[28] = 15;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    check_status(@bytes[..44], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check_status(@bytes[..111], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check_status(@bytes[..120], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[112] = 6;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[112] = 5;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[108] = 4; // a callable requires a nonzero contract
+    bytes[109] = 0;
+    bytes[110] = 0;
+    bytes[112] = 0;
+    bytes[113] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    // Reuse the row for a packed record with no storage entries.
+    bytes[27] = 1;
+    bytes[28] = 0;
+    bytes[29] = 0;
+    let packed: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch[..]);
+    require_true(packed.status == |codec|::CODEC_OK && packed.next == 32);
+    require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
+}

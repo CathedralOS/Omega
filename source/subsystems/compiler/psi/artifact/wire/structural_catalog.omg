@@ -18,6 +18,10 @@ public data StructuralRow [copy] {
     field_count: u64;
     case_count: u64;
     clause_count: u64;
+    // Nonzero storage_start locates the parallel field storage list.
+    byte_size: u64;
+    byte_alignment: u64;
+    storage_start: u64;
 }
 
 public data CatalogResult [copy] {
@@ -94,6 +98,9 @@ machine read_row(
             row.field_count = 0;
             row.case_count = 0;
             row.clause_count = 0;
+            row.byte_size = 0;
+            row.byte_alignment = 0;
+            row.storage_start = 0;
             let status: u8 = payload(reader, bytes, row);
             row.payload_end = reader.offset;
             transition {
@@ -120,6 +127,8 @@ machine payload(
 ) -> u8 {
     let tag: u8 = row.header.shape.shape_tag;
     transition {
+        tag == |types|::TAG_RECORD_AUTHORED || tag == |types|::TAG_RECORD_ACCESS_VIEW || tag == |types|::TAG_RECORD_ACCESSOR ->
+            authored_record(reader, bytes, row),
         tag == |types|::TAG_RECORD_PACKED -> field_list(reader, bytes, row),
         tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> case_list(reader, bytes, row),
         tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes),
@@ -212,6 +221,55 @@ machine fixed_array(
                 extent.value == |types|::EXTENT_LITERAL -> |wire|::read_u64(reader, bytes).status,
                 extent.value == |types|::EXTENT_APPLICATION -> |wire|::read_id(reader, bytes).status,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+// Rust writes both geometry words, all field declarations, then one storage
+// entry per field. A requires wrapper follows the entire storage list.
+machine authored_record(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralRow
+) -> u8 {
+    let size: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    let alignment: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    transition {
+        size.status != |codec|::CODEC_OK -> size.status,
+        alignment.status != |codec|::CODEC_OK -> alignment.status,
+        _ -> {
+            let status: u8 = field_list(reader, bytes, row);
+            transition status == |codec|::CODEC_OK {
+                false -> status,
+                true -> {
+                    row.byte_size = size.value;
+                    row.byte_alignment = alignment.value;
+                    row.storage_start = reader.offset;
+                    storage_list(reader, bytes, row.field_count)
+                }
+            }
+        }
+    }
+}
+
+machine storage_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> |codec|::CODEC_OK,
+        true -> {
+            let storage: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bytes, reader.offset);
+            transition storage.status == |codec|::CODEC_OK {
+                false -> storage.status,
+                true -> {
+                    reader.offset = storage.offset;
+                    storage_list(reader, bytes, remaining - 1)
+                }
             }
         }
     }
