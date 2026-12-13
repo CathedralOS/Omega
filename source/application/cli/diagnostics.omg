@@ -677,9 +677,31 @@ machine diag_push_repeat(
     }
 }
 
-// The instruction is still present here. Streaming callers retain the base
-// carrier with the deferred refusal before the next machine reuses its IR.
-public machine check_error_carrier(
+// Only numeric evidence survives reuse of a source window and its machine.
+public data CheckEvidence [copy] {
+    carrier: u16;
+    required_terms: u64;
+    term_limit: u64;
+    obligation: u64;
+}
+
+public machine check_evidence(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> CheckEvidence {
+    transition cs.err_kind == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE {
+        true -> CheckEvidence {
+                required_terms: cs.expansion_required,
+                term_limit: prog.index_expansion_terms,
+                obligation: cs.err_inst,
+                ..
+            },
+        _ -> CheckEvidence { carrier: check_error_carrier(prog, ir, cs), .. }
+    }
+}
+
+machine check_error_carrier(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
@@ -706,10 +728,10 @@ public machine check_error_carrier(
 
 // Names refer to the same source image as the diagnostic position.
 // For deferred stream failures that image has already been replaced.
-// In that case retain the code and numeric carrier without any name spans.
+// Retain only the code and evidence in that case.
 public data CheckMessage [copy] {
     code: u8;
-    carrier: u16;
+    evidence: CheckEvidence;
     caller_start: u64;
     caller_length: u64;
     // Referenced declaration or named local at the failed instruction.
@@ -736,9 +758,9 @@ public machine checked_message(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 ) -> CheckMessage {
-    let carrier: u16 = match code == cs.err_kind {
-        true -> check_error_carrier(prog, ir, cs),
-        _ -> |psi|::TY_NONE
+    let evidence: CheckEvidence = match code == cs.err_kind {
+        true -> check_evidence(prog, ir, cs),
+        _ -> CheckEvidence { .. }
     };
     let owner: u64 = ir.decl_id;
     let index: u64 = cs.err_inst;
@@ -747,11 +769,11 @@ public machine checked_message(
     let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS;
     let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
-        site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, carrier),
-        named && carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
+        site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, evidence),
+        named && evidence.carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
             mutable message: CheckMessage = CheckMessage {
                 code: code,
-                carrier: carrier,
+                evidence: evidence,
                 caller_start: prog.decls[owner].name_start,
                 caller_length: prog.decls[owner].name_len,
                 ..
@@ -807,7 +829,7 @@ public machine checked_message(
             };
             mutable message: CheckMessage = CheckMessage {
                 code: code,
-                carrier: carrier,
+                evidence: evidence,
                 caller_start: prog.decls[owner].name_start,
                 caller_length: prog.decls[owner].name_len,
                 ..
@@ -845,7 +867,7 @@ public machine checked_message(
             };
             message
         },
-        _ -> CheckMessage { code: code, carrier: carrier, .. }
+        _ -> CheckMessage { code: code, evidence: evidence, .. }
     }
 
     // Restoration checks can also emit a domain assertion. Only an
@@ -947,9 +969,9 @@ public machine checked_message(
         before: u64,
         op: |psi|::Inst,
         code: u8,
-        carrier: u16
+        evidence: CheckEvidence
     ) -> CheckMessage {
-        mutable message: CheckMessage = CheckMessage { code: code, carrier: carrier, index_op: op.op, .. };
+        mutable message: CheckMessage = CheckMessage { code: code, evidence: evidence, index_op: op.op, .. };
         let read: bool = op.op == |psi|::OP_INDEX_READ;
         let place: u64 = match read {
             true -> op.arg0,
@@ -1022,6 +1044,14 @@ machine append_check_message(
     let cast_site: bool = code == |cst|::CHK_DOMAIN_PREDICATE && caller && width > 0 && width <= 128 && base <= src.length && width <= src.length - base
         && printable(src, base, width) && size > 0 && size <= 128 && name <= src.length && size <= src.length - name && printable(src, name, size);
     let written: bool = match {
+        code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE && message.evidence.required_terms > message.evidence.term_limit ->
+            diag_push_slice(out, "product expansion requires ") && diag_push_u64(out, message.evidence.required_terms) && diag_push_slice(
+                out,
+                " summands, exceeding `index_expansion_terms` limit "
+            ) && diag_push_u64(out, message.evidence.term_limit) && diag_push_slice(out, " [") && diag_push_slice(out, chk_message(code)) && diag_push_slice(
+                out,
+                ": obligation "
+            ) && diag_push_u64(out, message.evidence.obligation) && diag_push_slice(out, "]"),
         message.index_op == |psi|::OP_INDEX_READ || message.index_op == |psi|::OP_INDEX_WRITE ->
             diag_push_slice(out, "cannot prove index") && (!message.constant_index || (diag_push_slice(out, " `") && diag_push_u64(out, message.index)
                 && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
@@ -1057,11 +1087,13 @@ machine append_check_message(
                 && diag_push_subslice(out, src, message.caller_start, message.caller_length) && diag_push_slice(out, "`") && (code != |cst|::CHK_DATA_INVARIANT_UNPROVED
                 || diag_push_slice(out, " state `entry` inside an open default-domain invariant window: a prior write left the clause unproved"))
                 && diag_push_slice(out, " (type `") && diag_push_subslice(out, src, message.target_start, message.target_length) && diag_push_slice(out, "`)"),
-        |psi|::int_bit_width(message.carrier) > 0 && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) ->
-            diag_push_slice(out, "exact arithmetic") && (!caller || append_owner(src, message, target, out)) && append_overflow_carrier(message.carrier, out)
-                && diag_push_slice(out, ": the operands are not provably in range"),
-        code == |cst|::CHK_SHIFT_RESULT_RANGE && |psi|::int_bit_width(message.carrier) > 0 ->
-            diag_push_slice(out, "exact left shift") && append_overflow_carrier(message.carrier, out) && diag_push_slice(
+        |psi|::int_bit_width(message.evidence.carrier) > 0 && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) ->
+            diag_push_slice(out, "exact arithmetic") && (!caller || append_owner(src, message, target, out)) && append_overflow_carrier(
+                message.evidence.carrier,
+                out
+            ) && diag_push_slice(out, ": the operands are not provably in range"),
+        code == |cst|::CHK_SHIFT_RESULT_RANGE && |psi|::int_bit_width(message.evidence.carrier) > 0 ->
+            diag_push_slice(out, "exact left shift") && append_overflow_carrier(message.evidence.carrier, out) && diag_push_slice(
                 out,
                 ": the shifted value is not provably in range"
             ),

@@ -337,7 +337,7 @@ public machine os_handle_run_loaded_deferred(
 {
     mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = plan.disable_opt_mask;
-    let compiled: bool = compile_to_psi_leaf(
+    let compile_status: i32 = compile_to_psi_leaf(
         path,
         pool,
         entry_fid,
@@ -351,7 +351,7 @@ public machine os_handle_run_loaded_deferred(
         prog,
         @mutable pm
     );
-    transition compiled {
+    transition compile_status == 0 {
         true -> {
             match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
                 true -> blocks? resolve_live_provider_images(@mutable pm, 0),
@@ -361,7 +361,7 @@ public machine os_handle_run_loaded_deferred(
                 _ -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm)
             }
         },
-        _ -> 1
+        _ -> compile_status
     }
 
     machine resolve_live_provider_images(
@@ -411,7 +411,7 @@ public machine os_handle_run_loaded_deferred(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         pm: @mutable |pw_cod|::PsiModule
-    ) -> bool
+    ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
@@ -475,11 +475,8 @@ public machine os_handle_run_loaded_deferred(
             _ -> {}
         };
         transition {
-            ok -> true,
-            _ -> {
-                |lr_hlp|::report_project_failure("run", path, "psi", pool, ts, prog, @ir, @cs);
-                false
-            }
+            ok -> 0,
+            _ -> |lr_hlp|::report_project_failure("run", path, "psi", pool, ts, prog, @ir, @cs)
         }
     }
 }
@@ -903,7 +900,7 @@ machine os_handle_stream_nonbuild(
     };
     match ok {
         true -> 0,
-        _ -> 1
+        _ -> |lr_hlp|::stream_failure_status(@st)
     }
 }
 
@@ -958,15 +955,15 @@ machine begin_build(
             };
             let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
             let published: bool = blocks? |executable_output|::finish(@image, out_path as + |fshost|::Path, rc == 0 && cleaned);
-            match published {
-                true -> 0,
-                _ -> {
-                    match !opened || !cleaned || rc == 0 {
-                        true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
-                        _ -> {}
-                    };
+            // Refusing a publication still disposes both temporary files.
+            // Preserve the compiler's verdict when cleanup succeeds.
+            match {
+                published -> 0,
+                !opened || !cleaned || rc == 0 -> {
+                    |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output");
                     1
-                }
+                },
+                _ -> rc
             }
         },
         _ -> {
@@ -1038,7 +1035,7 @@ machine link_build(
             |lr_hlp|::report_err_simple("build", path, "cannot write streaming code file");
             1
         },
-        !ok -> 1,
+        !ok -> |lr_hlp|::stream_failure_status(@st),
         !link.has_main -> {
             |lr_hlp|::report_err_simple("build", path, "streaming build: entry machine not found");
             1
