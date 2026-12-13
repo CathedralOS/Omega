@@ -1,0 +1,490 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/layout/ordering.rs`:
+// candidate record field reordering by descending alignment with exact subset
+// dynamic programming fallback for records up to 12 live fields.
+
+use timings.omg;
+
+public const MAX_EXACT_FIELDS: u64 = 12u64;
+public const MAX_SUBSET_STATES: u64 = 4096u64;
+
+public data Placement [copy] {
+    field_id: u64;
+    ordinal: u32;
+    offset: u32;
+    size: u32;
+    alignment: u32;
+}
+
+public data CheckedU32 [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data SubsetBest [copy] {
+    present: bool;
+    end_offset: u32;
+    last_index: u32;
+}
+
+public data CandidateOutcome [copy] {
+    ok: bool;
+    size: u32;
+    peak_scratch_bytes: u64;
+}
+
+public machine checked_add_u32(
+    left: u32,
+    right: u32
+) -> CheckedU32 {
+    transition right > 4294967295u32 - left {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> CheckedU32 { ok: true, value: left + right }
+    }
+}
+
+public machine checked_align_up_u32(
+    offset: u32,
+    alignment: u32
+) -> CheckedU32 {
+    transition alignment == 0u32 {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> {
+            let remainder: u32 = offset % alignment;
+            transition remainder == 0u32 {
+                true -> CheckedU32 { ok: true, value: offset },
+                false -> {
+                    let padding: u32 = alignment - remainder;
+                    checked_add_u32(offset, padding)
+                }
+            }
+        }
+    }
+}
+
+public machine append_placement(
+    offset: u32,
+    placement: Placement
+) -> CheckedU32 {
+    let aligned: CheckedU32 = checked_align_up_u32(offset, placement.alignment);
+    transition !aligned.ok {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> checked_add_u32(aligned.value, placement.size)
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left,
+        _ -> right
+    }
+}
+
+machine fill_identity_order(
+    order: @mutable [u32],
+    cursor: u64,
+    field_count: u64
+)
+    requires field_count <= order.length
+    requires cursor <= field_count
+    requires field_count <= 4294967295u64
+    terminates by field_count - cursor
+{
+    transition cursor == field_count {
+        true -> {},
+        false -> {
+            order[cursor] = cursor as u32;
+            fill_identity_order(order, cursor + 1u64, field_count)
+        }
+    }
+}
+
+machine order_key_precedes(
+    fields: @[Placement],
+    left_index: u32,
+    right_index: u32
+) -> bool {
+    let left_pos: u64 = left_index as u64;
+    let right_pos: u64 = right_index as u64;
+    transition left_pos >= fields.length || right_pos >= fields.length {
+        true -> false,
+        false -> {
+            let left_align: u32 = fields[left_pos].alignment;
+            let right_align: u32 = fields[right_pos].alignment;
+            match left_align != right_align {
+                true -> left_align > right_align,
+                _ -> left_index < right_index
+            }
+        }
+    }
+}
+
+machine insert_order_element(
+    fields: @[Placement],
+    order: @mutable [u32],
+    slot: u64,
+    candidate_index: u32
+)
+    requires slot < order.length
+    terminates by slot
+{
+    transition slot == 0u64 {
+        true -> {
+            order[0u64] = candidate_index;
+        },
+        false -> {
+            let previous_index: u32 = order[slot - 1u64];
+            transition order_key_precedes(fields, candidate_index, previous_index) {
+                true -> {
+                    order[slot] = previous_index;
+                    insert_order_element(fields, order, slot - 1u64, candidate_index)
+                },
+                false -> {
+                    order[slot] = candidate_index;
+                }
+            }
+        }
+    }
+}
+
+machine sort_order_by_alignment(
+    fields: @[Placement],
+    order: @mutable [u32],
+    cursor: u64,
+    field_count: u64
+)
+    requires field_count <= order.length
+    requires cursor <= field_count
+    terminates by field_count - cursor
+{
+    transition cursor == field_count {
+        true -> {},
+        false -> {
+            let candidate_index: u32 = order[cursor];
+            insert_order_element(fields, order, cursor, candidate_index);
+            sort_order_by_alignment(fields, order, cursor + 1u64, field_count)
+        }
+    }
+}
+
+public machine pack_order_size(
+    fields: @[Placement],
+    order: @[u32],
+    field_count: u64,
+    record_alignment: u32
+) -> CheckedU32
+    requires field_count <= order.length
+{
+    let end_offset: CheckedU32 = fold_order_offsets(fields, order, 0u64, field_count, 0u32);
+    transition !end_offset.ok {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> checked_align_up_u32(end_offset.value, record_alignment)
+    }
+}
+
+machine fold_order_offsets(
+    fields: @[Placement],
+    order: @[u32],
+    cursor: u64,
+    field_count: u64,
+    current_offset: u32
+) -> CheckedU32
+    requires field_count <= order.length
+    requires cursor <= field_count
+    terminates by field_count - cursor
+{
+    transition cursor == field_count {
+        true -> CheckedU32 { ok: true, value: current_offset },
+        false -> {
+            let field_pos: u64 = order[cursor] as u64;
+            transition field_pos >= fields.length {
+                true -> CheckedU32 { ok: false, value: 0u32 },
+                false -> {
+                    let appended: CheckedU32 = append_placement(current_offset, fields[field_pos]);
+                    transition !appended.ok {
+                        true -> CheckedU32 { ok: false, value: 0u32 },
+                        false -> fold_order_offsets(fields, order, cursor + 1u64, field_count, appended.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_subset_table(
+    best: @mutable [SubsetBest],
+    cursor: u64,
+    state_count: u64
+)
+    requires state_count <= best.length
+    requires cursor <= state_count
+    terminates by state_count - cursor
+{
+    transition cursor == state_count {
+        true -> {},
+        false -> {
+            best[cursor] = SubsetBest { present: cursor == 0u64, end_offset: 0u32, last_index: 0u32 };
+            clear_subset_table(best, cursor + 1u64, state_count)
+        }
+    }
+}
+
+machine relax_subset_fields(
+    fields: @[Placement],
+    field_count: u64,
+    best: @mutable [SubsetBest],
+    subset: u64,
+    field_index: u64
+)
+    requires field_count <= fields.length
+    requires field_count <= MAX_EXACT_FIELDS
+    requires subset < best.length
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    transition field_index == field_count {
+        true -> {},
+        false -> {
+            let bit: u64 = 1u64 << field_index;
+            transition (subset & bit) == 0u64 {
+                true -> relax_subset_fields(fields, field_count, best, subset, field_index + 1u64),
+                false -> {
+                    let previous_subset: u64 = subset ^ bit;
+                    transition previous_subset >= best.length {
+                        true -> relax_subset_fields(fields, field_count, best, subset, field_index + 1u64),
+                        false -> {
+                            let previous_best: SubsetBest = best[previous_subset];
+                            transition !previous_best.present {
+                                true -> relax_subset_fields(fields, field_count, best, subset, field_index + 1u64),
+                                false -> {
+                                    let appended: CheckedU32 = append_placement(previous_best.end_offset, fields[field_index]);
+                                    transition appended.ok {
+                                        true -> {
+                                            let current_best: SubsetBest = best[subset];
+                                            match !current_best.present || appended.value < current_best.end_offset {
+                                                true -> {
+                                                    best[subset] = SubsetBest {
+                                                        present: true,
+                                                        end_offset: appended.value,
+                                                        last_index: field_index as u32
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                            relax_subset_fields(fields, field_count, best, subset, field_index + 1u64)
+                                        },
+                                        false -> relax_subset_fields(fields, field_count, best, subset, field_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_subset_dp(
+    fields: @[Placement],
+    field_count: u64,
+    best: @mutable [SubsetBest],
+    subset: u64,
+    state_count: u64
+)
+    requires field_count <= fields.length
+    requires field_count <= MAX_EXACT_FIELDS
+    requires state_count <= best.length
+    requires subset <= state_count
+    terminates by state_count - subset
+{
+    transition subset == state_count {
+        true -> {},
+        false -> {
+            relax_subset_fields(fields, field_count, best, subset, 0u64);
+            run_subset_dp(fields, field_count, best, subset + 1u64, state_count)
+        }
+    }
+}
+
+machine backtrack_subset_order(
+    best: @[SubsetBest],
+    order: @mutable [u32],
+    subset: u64,
+    written_count: u64,
+    field_count: u64
+) -> bool
+    requires field_count <= order.length
+    requires field_count <= MAX_EXACT_FIELDS
+    requires written_count <= field_count
+    terminates by field_count - written_count
+{
+    transition written_count == field_count {
+        true -> {
+            subset == 0u64
+        },
+        false -> {
+            transition subset == 0u64 || subset >= best.length {
+                true -> false,
+                false -> {
+                    let entry: SubsetBest = best[subset];
+                    transition !entry.present || (entry.last_index as u64) >= field_count {
+                        true -> false,
+                        false -> {
+                            order[written_count] = entry.last_index;
+                            let shift_amount: u64 = entry.last_index as u64;
+                            let bit: u64 = 1u64 <<% shift_amount;
+                            backtrack_subset_order(best, order, subset ^ bit, written_count + 1u64, field_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_order_slice(
+    order: @mutable [u32],
+    left: u64,
+    right: u64
+)
+    requires right <= order.length
+    requires left <= right
+    terminates by right - left
+{
+    transition right == left {
+        true -> {},
+        false -> {
+            let last: u64 = right - 1u64;
+            transition left >= last {
+                true -> {},
+                false -> {
+                    let saved: u32 = order[left];
+                    order[left] = order[last];
+                    order[last] = saved;
+                    reverse_order_slice(order, left + 1u64, last)
+                }
+            }
+        }
+    }
+}
+
+machine exact_small(
+    fields: @[Placement],
+    field_count: u64,
+    record_alignment: u32,
+    out_order: @mutable [u32],
+    dp_scratch: @mutable [SubsetBest],
+    peak_scratch_bytes: u64
+) -> CandidateOutcome
+    requires field_count <= fields.length
+    requires field_count <= out_order.length
+    requires field_count <= MAX_EXACT_FIELDS
+{
+    let state_count: u64 = 1u64 << field_count;
+    transition state_count > 0u64 {
+        false -> CandidateOutcome {
+                ok: false,
+                size: 0u32,
+                peak_scratch_bytes: peak_scratch_bytes
+            },
+        true -> {
+            transition state_count <= dp_scratch.length {
+                false -> CandidateOutcome {
+                        ok: false,
+                        size: 0u32,
+                        peak_scratch_bytes: peak_scratch_bytes
+                    },
+                true -> {
+                    let full_mask: u64 = state_count - 1u64;
+                    transition full_mask < dp_scratch.length {
+                        false -> CandidateOutcome {
+                                ok: false,
+                                size: 0u32,
+                                peak_scratch_bytes: peak_scratch_bytes
+                            },
+                        true -> {
+                            clear_subset_table(dp_scratch, 0u64, state_count);
+                            // Mirrors Rust: `bytes(&order) + bytes(&best)` where `Option<(u32, usize)>` is 16 bytes.
+                            let combined_scratch: u64 = |timings|::buffer_scratch_bytes(field_count, 4u64) +% |timings|::buffer_scratch_bytes(
+                                state_count,
+                                16u64
+                            );
+                            let next_peak: u64 = max_u64(peak_scratch_bytes, combined_scratch);
+                            run_subset_dp(fields, field_count, dp_scratch, 1u64, state_count);
+                            let full_entry: SubsetBest = dp_scratch[full_mask];
+                            transition !full_entry.present {
+                                true -> CandidateOutcome { ok: false, size: 0u32, peak_scratch_bytes: next_peak },
+                                false -> {
+                                    let final_size: CheckedU32 = checked_align_up_u32(full_entry.end_offset, record_alignment);
+                                    transition !final_size.ok {
+                                        true -> CandidateOutcome { ok: false, size: 0u32, peak_scratch_bytes: next_peak },
+                                        false -> {
+                                            let traced: bool = backtrack_subset_order(@dp_scratch[..], out_order, full_mask, 0u64, field_count);
+                                            transition !traced {
+                                                true -> CandidateOutcome { ok: false, size: 0u32, peak_scratch_bytes: next_peak },
+                                                false -> {
+                                                    reverse_order_slice(out_order, 0u64, field_count);
+                                                    CandidateOutcome {
+                                                        ok: true,
+                                                        size: final_size.value,
+                                                        peak_scratch_bytes: next_peak
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout/ordering.rs::candidate`.
+public machine candidate_ordering(
+    fields: @[Placement],
+    field_count: u64,
+    record_alignment: u32,
+    lower_bound: u32,
+    out_order: @mutable [u32],
+    dp_scratch: @mutable [SubsetBest],
+    initial_peak_bytes: u64
+) -> CandidateOutcome
+    requires field_count <= fields.length
+    requires field_count <= out_order.length
+{
+    transition field_count > 4294967295u64 {
+        true -> CandidateOutcome {
+                ok: false,
+                size: 0u32,
+                peak_scratch_bytes: initial_peak_bytes
+            },
+        false -> {
+            fill_identity_order(out_order, 0u64, field_count);
+            let order_bytes: u64 = |timings|::buffer_scratch_bytes(field_count, 4u64);
+            let peak_after_order: u64 = max_u64(initial_peak_bytes, order_bytes);
+            sort_order_by_alignment(fields, out_order, 0u64, field_count);
+            let sorted_size: CheckedU32 = pack_order_size(fields, @out_order[..], field_count, record_alignment);
+            let needs_exact: bool = (!sorted_size.ok || sorted_size.value != lower_bound) && field_count <= MAX_EXACT_FIELDS;
+            transition needs_exact {
+                true -> exact_small(fields, field_count, record_alignment, out_order, dp_scratch, peak_after_order),
+                false -> {
+                    transition !sorted_size.ok {
+                        true -> CandidateOutcome { ok: false, size: 0u32, peak_scratch_bytes: peak_after_order },
+                        false -> CandidateOutcome {
+                                ok: true,
+                                size: sorted_size.value,
+                                peak_scratch_bytes: peak_after_order
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

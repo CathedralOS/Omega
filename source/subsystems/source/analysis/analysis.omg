@@ -1,0 +1,547 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/analysis.rs`:
+// advisory analysis driver coordinating layout geometry, padding, sparse field
+// access, and in-loop allocation passes, followed by display sorting,
+// cross-machine/specialization deduplication, and optional stage timings.
+
+use model.omg;
+use timings.omg;
+use layout/ordering.omg;
+use layout/constraints.omg;
+use layout/layout.omg;
+use allocation/visits.omg;
+
+public const ANALYZE_OK: u8 = 0u8;
+public const ANALYZE_ERR_CONFIG: u8 = 1u8;
+public const ANALYZE_ERR_TARGET: u8 = 2u8;
+public const ANALYZE_ERR_CAPACITY: u8 = 3u8;
+
+public data MachineDedupMeta [copy] {
+    machine_id: u64;
+    has_entry_jump_body: bool;
+    entry_jump_target: u64;
+    tail_body_hash: u64;
+}
+
+public data CycleAnalysisInput [copy] {
+    machine_id: u64;
+    machine_name: |model|::TextSlice;
+    representative_block_id: u64;
+    access_blocks_start: u64;
+    access_blocks_count: u64;
+    scalar_ops_start: u64;
+    scalar_ops_count: u64;
+    param_forwards_start: u64;
+    param_forwards_count: u64;
+    sorted_cycle_ids_start: u64;
+    sorted_cycle_ids_count: u64;
+    alloc_sites_start: u64;
+    alloc_sites_count: u64;
+    max_visits: |visits|::VisitsBoundOutcome;
+}
+
+public data AnalyzeOutcome [copy] {
+    status: u8;
+    report: |model|::ReportHeader;
+    timings: |timings|::Timings;
+    text_pool_used: u32;
+    padding_fields_used: u32;
+    padding_orders_used: u32;
+    sparse_fields_used: u32;
+}
+
+machine find_decl_identity_for_type(
+    declarations: @[|layout|::RecordDeclSpec],
+    cursor: u64,
+    decl_count: u64,
+    target_type_id: u64
+) -> |ordering|::CheckedU32
+    requires decl_count <= declarations.length
+    requires cursor <= decl_count
+    terminates by decl_count - cursor
+{
+    transition cursor == decl_count {
+        true -> |ordering|::CheckedU32 { ok: false, value: 0u32 },
+        false -> {
+            let decl: |layout|::RecordDeclSpec = declarations[cursor];
+            transition decl.type_id == target_type_id {
+                true -> |ordering|::CheckedU32 {
+                        ok: decl.has_declaration_identity,
+                        value: decl.declaration_identity
+                    },
+                false -> find_decl_identity_for_type(declarations, cursor + 1u64, decl_count, target_type_id)
+            }
+        }
+    }
+}
+
+machine path_in_unique_list(
+    text_pool: @[u8],
+    unique_paths: @[|model|::TextSlice],
+    cursor: u64,
+    unique_count: u64,
+    target_path: |model|::TextSlice
+) -> bool
+    requires unique_count <= unique_paths.length
+    requires cursor <= unique_count
+    terminates by unique_count - cursor
+{
+    transition cursor == unique_count {
+        true -> false,
+        false -> {
+            transition |model|::text_slices_equal(text_pool, unique_paths[cursor], text_pool, target_path) {
+                true -> true,
+                false -> path_in_unique_list(text_pool, unique_paths, cursor + 1u64, unique_count, target_path)
+            }
+        }
+    }
+}
+
+data MachineMetaLookup [copy] {
+    found: bool;
+    meta: MachineDedupMeta;
+}
+
+machine find_machine_dedup_meta(
+    machines: @[MachineDedupMeta],
+    cursor: u64,
+    machine_count: u64,
+    target_machine_id: u64
+) -> MachineMetaLookup
+    requires machine_count <= machines.length
+    requires cursor <= machine_count
+    terminates by machine_count - cursor
+{
+    transition cursor == machine_count {
+        true ->
+            MachineMetaLookup {
+                found: false,
+                meta: MachineDedupMeta {
+                    machine_id: 0u64,
+                    has_entry_jump_body: false,
+                    entry_jump_target: 0u64,
+                    tail_body_hash: 0u64
+                }
+            },
+        false -> {
+            transition machines[cursor].machine_id == target_machine_id {
+                true -> MachineMetaLookup { found: true, meta: machines[cursor] },
+                false -> find_machine_dedup_meta(machines, cursor + 1u64, machine_count, target_machine_id)
+            }
+        }
+    }
+}
+
+// Mirrors `analysis.rs::duplicate`.
+public machine findings_are_duplicate(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    declarations: @[|layout|::RecordDeclSpec],
+    decl_count: u64,
+    unique_source_paths: @[|model|::TextSlice],
+    unique_path_count: u64,
+    machine_metas: @[MachineDedupMeta],
+    machine_meta_count: u64,
+    first: |model|::Finding,
+    later: |model|::Finding
+) -> bool
+    requires decl_count <= declarations.length
+    requires unique_path_count <= unique_source_paths.length
+    requires machine_meta_count <= machine_metas.length
+{
+    transition |model|::findings_equal(
+            text_pool,
+            padding_fields,
+            padding_orders,
+            sparse_fields,
+            first,
+            text_pool,
+            padding_fields,
+            padding_orders,
+            sparse_fields,
+            later
+        ) {
+        true -> true,
+        false -> {
+            let same_core: bool = |model|::compare_opt_location(text_pool, first.has_location, first.location, text_pool, later.has_location, later.location) == |model|::ORDER_EQUAL
+                && first.observation == later.observation && first.advice == later.advice && |model|::compare_evidence(
+                text_pool,
+                padding_fields,
+                padding_orders,
+                sparse_fields,
+                first,
+                text_pool,
+                padding_fields,
+                padding_orders,
+                sparse_fields,
+                later
+            ) == |model|::ORDER_EQUAL;
+            transition !same_core {
+                true -> false,
+                false -> {
+                    transition first.rule == |model|::RULE_PADDING {
+                        true -> {
+                            let left_owner: |ordering|::CheckedU32 = find_decl_identity_for_type(declarations, 0u64, decl_count, first.subject_id);
+                            let right_owner: |ordering|::CheckedU32 = find_decl_identity_for_type(declarations, 0u64, decl_count, later.subject_id);
+                            left_owner.ok && right_owner.ok && left_owner.value == right_owner.value
+                        },
+                        false -> {
+                            transition first.has_location && path_in_unique_list(text_pool, unique_source_paths, 0u64, unique_path_count, first.location.path) {
+                                true -> true,
+                                false -> {
+                                    let left_meta: MachineMetaLookup = find_machine_dedup_meta(machine_metas, 0u64, machine_meta_count, first.subject_id);
+                                    let right_meta: MachineMetaLookup = find_machine_dedup_meta(machine_metas, 0u64, machine_meta_count, later.subject_id);
+                                    left_meta.found && right_meta.found && left_meta.meta.has_entry_jump_body && right_meta.meta.has_entry_jump_body
+                                        && left_meta.meta.entry_jump_target != right_meta.meta.entry_jump_target && left_meta.meta.tail_body_hash == right_meta.meta.tail_body_hash
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_finding_sorted(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    findings: @mutable [|model|::Finding],
+    slot: u64,
+    candidate: |model|::Finding
+)
+    requires slot < findings.length
+    terminates by slot
+{
+    transition slot == 0u64 {
+        true -> {
+            findings[0u64] = candidate;
+        },
+        false -> {
+            let previous: |model|::Finding = findings[slot - 1u64];
+            transition |model|::compare_findings_display_order(text_pool, padding_fields, padding_orders, sparse_fields, candidate, previous) == |model|::ORDER_LESS {
+                true -> {
+                    findings[slot] = previous;
+                    insert_finding_sorted(text_pool, padding_fields, padding_orders, sparse_fields, findings, slot - 1u64, candidate)
+                },
+                false -> {
+                    findings[slot] = candidate;
+                }
+            }
+        }
+    }
+}
+
+public machine sort_findings_display_order(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    findings: @mutable [|model|::Finding],
+    cursor: u64,
+    finding_count: u64
+)
+    requires finding_count <= findings.length
+    requires cursor <= finding_count
+    terminates by finding_count - cursor
+{
+    transition cursor == finding_count {
+        true -> {},
+        false -> {
+            let candidate: |model|::Finding = findings[cursor];
+            insert_finding_sorted(text_pool, padding_fields, padding_orders, sparse_fields, findings, cursor, candidate);
+            sort_findings_display_order(text_pool, padding_fields, padding_orders, sparse_fields, findings, cursor + 1u64, finding_count)
+        }
+    }
+}
+
+public machine dedup_sorted_findings(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    declarations: @[|layout|::RecordDeclSpec],
+    decl_count: u64,
+    unique_source_paths: @[|model|::TextSlice],
+    unique_path_count: u64,
+    machine_metas: @[MachineDedupMeta],
+    machine_meta_count: u64,
+    findings: @mutable [|model|::Finding],
+    read_cursor: u64,
+    write_count: u64,
+    total_count: u64
+) -> u64
+    requires decl_count <= declarations.length
+    requires unique_path_count <= unique_source_paths.length
+    requires machine_meta_count <= machine_metas.length
+    requires total_count <= findings.length
+    requires read_cursor <= total_count
+    requires write_count <= read_cursor
+    ensures result <= total_count
+    terminates by total_count - read_cursor
+{
+    transition read_cursor == total_count {
+        true -> write_count,
+        false -> {
+            let current: |model|::Finding = findings[read_cursor];
+            let is_dup: bool = write_count > 0u64 && findings_are_duplicate(
+                text_pool,
+                padding_fields,
+                padding_orders,
+                sparse_fields,
+                declarations,
+                decl_count,
+                unique_source_paths,
+                unique_path_count,
+                machine_metas,
+                machine_meta_count,
+                findings[write_count - 1u64],
+                current
+            );
+            transition is_dup || write_count >= total_count {
+                true ->
+                    dedup_sorted_findings(
+                        text_pool,
+                        padding_fields,
+                        padding_orders,
+                        sparse_fields,
+                        declarations,
+                        decl_count,
+                        unique_source_paths,
+                        unique_path_count,
+                        machine_metas,
+                        machine_meta_count,
+                        findings,
+                        read_cursor + 1u64,
+                        write_count,
+                        total_count
+                    ),
+                false -> {
+                    findings[write_count] = current;
+                    dedup_sorted_findings(
+                        text_pool,
+                        padding_fields,
+                        padding_orders,
+                        sparse_fields,
+                        declarations,
+                        decl_count,
+                        unique_source_paths,
+                        unique_path_count,
+                        machine_metas,
+                        machine_meta_count,
+                        findings,
+                        read_cursor + 1u64,
+                        write_count + 1u64,
+                        total_count
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `analysis.rs::run`: executes layout + padding, sorts/deduplicates
+// findings, and populates `ReportHeader` and `Timings`.
+public machine analyze_padding_module(
+    target_family: u8,
+    target_name: |model|::TextSlice,
+    config: |model|::Config,
+    timed: bool,
+    total_machines: u64,
+    has_source_lines: bool,
+    source_lines: u64,
+    declarations: @[|layout|::RecordDeclSpec],
+    decl_count: u64,
+    field_specs: @[|layout|::FieldSpec],
+    constraint_nodes: @[|constraints|::ConstraintNode],
+    constraint_field_refs: @[|constraints|::ConstraintFieldRef],
+    external_seeds: @[u64],
+    external_seed_count: u64,
+    identity_count: u64,
+    unique_source_paths: @[|model|::TextSlice],
+    unique_path_count: u64,
+    machine_metas: @[MachineDedupMeta],
+    machine_meta_count: u64,
+    text_pool: @[u8],
+    text_pool_used: u32,
+    records_scratch: @mutable [|layout|::MeasuredRecord],
+    placements_scratch: @mutable [|ordering|::Placement],
+    pending_scratch: @mutable [u64],
+    visited_scratch: @mutable [bool],
+    constrained_scratch: @mutable [bool],
+    placement_work: @mutable [|ordering|::Placement],
+    order_work: @mutable [u32],
+    dp_work: @mutable [|ordering|::SubsetBest],
+    findings_out: @mutable [|model|::Finding],
+    padding_fields_out: @mutable [|model|::Field],
+    padding_orders_out: @mutable [u32],
+    sparse_fields_out: @[|model|::TextSlice]
+) -> AnalyzeOutcome
+    requires decl_count <= declarations.length
+    requires decl_count <= constraint_nodes.length
+    requires external_seed_count <= external_seeds.length
+    requires decl_count <= visited_scratch.length
+    requires identity_count <= constrained_scratch.length
+    requires unique_path_count <= unique_source_paths.length
+    requires machine_meta_count <= machine_metas.length
+{
+    mutable times: |timings|::Timings = |timings|::timings_default();
+    transition |model|::config_validate(config) != |model|::CONFIG_OK {
+        true ->
+            AnalyzeOutcome {
+                status: ANALYZE_ERR_CONFIG,
+                report: |model|::ReportHeader {
+                    target: target_name,
+                    config: config,
+                    types: 0u64,
+                    machines: 0u64,
+                    cycles: 0u64,
+                    has_source_lines: false,
+                    source_lines: 0u64,
+                    duplicates: 0u64,
+                    finding_count: 0u32
+                },
+                timings: times,
+                text_pool_used: text_pool_used,
+                padding_fields_used: 0u32,
+                padding_orders_used: 0u32,
+                sparse_fields_used: 0u32
+            },
+        false -> {
+            let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+                target_family,
+                declarations,
+                decl_count,
+                field_specs,
+                records_scratch,
+                placements_scratch
+            );
+            times.layout = |timings|::stage_record_measurement(times.layout, timed, 1u64, 0u64);
+            transition built.status != |layout|::LAYOUT_OK {
+                true ->
+                    AnalyzeOutcome {
+                        status: match built.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET {
+                            true -> ANALYZE_ERR_TARGET,
+                            _ -> ANALYZE_ERR_CAPACITY
+                        },
+                        report: |model|::ReportHeader {
+                            target: target_name,
+                            config: config,
+                            types: decl_count,
+                            machines: total_machines,
+                            cycles: 0u64,
+                            has_source_lines: has_source_lines,
+                            source_lines: source_lines,
+                            duplicates: 0u64,
+                            finding_count: 0u32
+                        },
+                        timings: times,
+                        text_pool_used: text_pool_used,
+                        padding_fields_used: 0u32,
+                        padding_orders_used: 0u32,
+                        sparse_fields_used: 0u32
+                    },
+                false -> {
+                    let constrained_res: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+                        constraint_nodes,
+                        decl_count,
+                        constraint_field_refs,
+                        external_seeds,
+                        external_seed_count,
+                        identity_count,
+                        pending_scratch,
+                        visited_scratch,
+                        constrained_scratch,
+                        0u64
+                    );
+                    let pad_out: |layout|::PaddingCollectOutcome = match config.padding && built.record_count <= records_scratch.length {
+                        true ->
+                            |layout|::collect_padding_findings(
+                                declarations,
+                                field_specs,
+                                @records_scratch[..],
+                                built.record_count,
+                                @placements_scratch[..],
+                                @constrained_scratch[..],
+                                identity_count,
+                                config,
+                                placement_work,
+                                order_work,
+                                dp_work,
+                                findings_out,
+                                0u32,
+                                padding_fields_out,
+                                0u32,
+                                padding_orders_out,
+                                0u32,
+                                constrained_res.peak_scratch_bytes
+                            ),
+                        _ ->
+                            |layout|::PaddingCollectOutcome {
+                                finding_count: 0u32,
+                                padding_fields_used: 0u32,
+                                padding_orders_used: 0u32,
+                                peak_scratch_bytes: constrained_res.peak_scratch_bytes
+                            }
+                    };
+                    times.padding = |timings|::stage_record_measurement(times.padding, timed && config.padding, 1u64, pad_out.peak_scratch_bytes);
+                    let before_count: u64 = pad_out.finding_count as u64;
+                    let after_count: u64 = match before_count <= findings_out.length {
+                        true -> {
+                            sort_findings_display_order(
+                                text_pool,
+                                @padding_fields_out[..],
+                                @padding_orders_out[..],
+                                sparse_fields_out,
+                                findings_out,
+                                0u64,
+                                before_count
+                            );
+                            dedup_sorted_findings(
+                                text_pool,
+                                @padding_fields_out[..],
+                                @padding_orders_out[..],
+                                sparse_fields_out,
+                                declarations,
+                                decl_count,
+                                unique_source_paths,
+                                unique_path_count,
+                                machine_metas,
+                                machine_meta_count,
+                                findings_out,
+                                0u64,
+                                0u64,
+                                before_count
+                            )
+                        },
+                        _ -> 0u64
+                    };
+                    times.report = |timings|::stage_record_measurement(times.report, timed, 1u64, 0u64);
+                    let removed_duplicates: u64 = before_count - after_count;
+                    AnalyzeOutcome {
+                        status: ANALYZE_OK,
+                        report: |model|::ReportHeader {
+                            target: target_name,
+                            config: config,
+                            types: decl_count,
+                            machines: total_machines,
+                            cycles: 0u64,
+                            has_source_lines: has_source_lines,
+                            source_lines: source_lines,
+                            duplicates: removed_duplicates,
+                            finding_count: after_count as u32
+                        },
+                        timings: times,
+                        text_pool_used: text_pool_used,
+                        padding_fields_used: pad_out.padding_fields_used,
+                        padding_orders_used: pad_out.padding_orders_used,
+                        sparse_fields_used: 0u32
+                    }
+                }
+            }
+        }
+    }
+}

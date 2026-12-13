@@ -1,0 +1,780 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/wire.rs`:
+// version 1 (`OMANALY\0`) wire constants, error codes, enum tag codecs,
+// self-contained little-endian byte helpers, UTF-8 validator, and finding
+// structural validation. Zero external crate dependencies.
+
+use model.omg;
+use layout/ordering.omg;
+
+public const WIRE_VERSION: u32 = 1u32;
+public const IDENTITY_KIND_RECORD: u8 = 1u8;
+public const IDENTITY_KIND_MACHINE: u8 = 2u8;
+
+// 64 MiB limit on total expanded text copied into a decoded/encoded report.
+public const WIRE_TEXT_LIMIT: u64 = 67108864u64;
+
+public const WIRE_OK: u8 = 0u8;
+public const WIRE_ERR_WRONG_MAGIC: u8 = 1u8;
+public const WIRE_ERR_UNSUPPORTED_VERSION: u8 = 2u8;
+public const WIRE_ERR_TRUNCATED: u8 = 3u8;
+public const WIRE_ERR_LENGTH_OVERFLOW: u8 = 4u8;
+public const WIRE_ERR_INVALID_TABLE: u8 = 5u8;
+public const WIRE_ERR_INVALID_REFERENCE: u8 = 6u8;
+public const WIRE_ERR_INVALID_TAG: u8 = 7u8;
+public const WIRE_ERR_UNKNOWN_RULE: u8 = 8u8;
+public const WIRE_ERR_INVALID_LENGTH: u8 = 9u8;
+public const WIRE_ERR_INVALID_CONFIG: u8 = 10u8;
+public const WIRE_ERR_INVALID_EVIDENCE: u8 = 11u8;
+public const WIRE_ERR_CAPACITY: u8 = 12u8;
+
+public data TagDecodeOutcome [copy] {
+    ok: bool;
+    value: u8;
+}
+
+public data ReadByteOutcome [copy] {
+    ok: bool;
+    value: u8;
+    next_cursor: u64;
+}
+
+public data ReadU32Outcome [copy] {
+    ok: bool;
+    value: u32;
+    next_cursor: u64;
+}
+
+public data ReadU64Outcome [copy] {
+    ok: bool;
+    value: u64;
+    next_cursor: u64;
+}
+
+public data WriteOutcome [copy] {
+    ok: bool;
+    next_cursor: u64;
+}
+
+public data WireIdentityEntry [copy] {
+    kind: u8;
+    semantic_id: u64;
+    name_string_index: u32;
+    name_slice: |model|::TextSlice;
+}
+
+public machine confidence_to_tag(
+    confidence: u8
+) -> TagDecodeOutcome {
+    transition confidence == |model|::CONFIDENCE_ESTABLISHED {
+        true -> TagDecodeOutcome { ok: true, value: 1u8 },
+        false -> {
+            transition confidence == |model|::CONFIDENCE_OPPORTUNITY {
+                true -> TagDecodeOutcome { ok: true, value: 2u8 },
+                false -> {
+                    transition confidence == |model|::CONFIDENCE_HEURISTIC {
+                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
+                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine confidence_from_tag(
+    tag: u8
+) -> TagDecodeOutcome {
+    transition tag == 1u8 {
+        true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_ESTABLISHED },
+        false -> {
+            transition tag == 2u8 {
+                true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_OPPORTUNITY },
+                false -> {
+                    transition tag == 3u8 {
+                        true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_HEURISTIC },
+                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rule_to_tag(
+    rule: u8
+) -> TagDecodeOutcome {
+    transition rule == |model|::RULE_PADDING {
+        true -> TagDecodeOutcome { ok: true, value: 1u8 },
+        false -> {
+            transition rule == |model|::RULE_SPARSE {
+                true -> TagDecodeOutcome { ok: true, value: 2u8 },
+                false -> {
+                    transition rule == |model|::RULE_ALLOCATION {
+                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
+                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rule_from_tag(
+    tag: u8
+) -> TagDecodeOutcome {
+    transition tag == 1u8 {
+        true -> TagDecodeOutcome { ok: true, value: |model|::RULE_PADDING },
+        false -> {
+            transition tag == 2u8 {
+                true -> TagDecodeOutcome { ok: true, value: |model|::RULE_SPARSE },
+                false -> {
+                    transition tag == 3u8 {
+                        true -> TagDecodeOutcome { ok: true, value: |model|::RULE_ALLOCATION },
+                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rule_subject_kind(
+    rule: u8
+) -> u8 {
+    match rule == |model|::RULE_PADDING {
+        true -> IDENTITY_KIND_RECORD,
+        _ -> IDENTITY_KIND_MACHINE
+    }
+}
+
+// Wire tags for Lifetime match `wire.rs`: Call=1, Activation=2, Unknown=3, Iteration=4, Carried=5.
+public machine lifetime_to_tag(
+    lifetime: u8
+) -> TagDecodeOutcome {
+    transition lifetime == |model|::LIFETIME_CALL {
+        true -> TagDecodeOutcome { ok: true, value: 1u8 },
+        false -> {
+            transition lifetime == |model|::LIFETIME_ACTIVATION {
+                true -> TagDecodeOutcome { ok: true, value: 2u8 },
+                false -> {
+                    transition lifetime == |model|::LIFETIME_UNKNOWN {
+                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
+                        false -> {
+                            transition lifetime == |model|::LIFETIME_ITERATION {
+                                true -> TagDecodeOutcome { ok: true, value: 4u8 },
+                                false -> {
+                                    transition lifetime == |model|::LIFETIME_CARRIED {
+                                        true -> TagDecodeOutcome { ok: true, value: 5u8 },
+                                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lifetime_from_tag(
+    tag: u8
+) -> TagDecodeOutcome {
+    transition tag == 1u8 {
+        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_CALL },
+        false -> {
+            transition tag == 2u8 {
+                true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_ACTIVATION },
+                false -> {
+                    transition tag == 3u8 {
+                        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_UNKNOWN },
+                        false -> {
+                            transition tag == 4u8 {
+                                true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_ITERATION },
+                                false -> {
+                                    transition tag == 5u8 {
+                                        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_CARRIED },
+                                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine allocation_kind_to_tag(
+    kind: u8
+) -> TagDecodeOutcome {
+    transition kind == |model|::ALLOCATION_ACTIVATION {
+        true -> TagDecodeOutcome { ok: true, value: 1u8 },
+        false -> {
+            transition kind == |model|::ALLOCATION_BUMP {
+                true -> TagDecodeOutcome { ok: true, value: 2u8 },
+                false -> {
+                    transition kind == |model|::ALLOCATION_COLLECTION_GROWTH {
+                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
+                        false -> {
+                            transition kind == |model|::ALLOCATION_VIRTUAL_MEMORY {
+                                true -> TagDecodeOutcome { ok: true, value: 4u8 },
+                                false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine allocation_kind_from_tag(
+    tag: u8
+) -> TagDecodeOutcome {
+    transition tag == 1u8 {
+        true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_ACTIVATION },
+        false -> {
+            transition tag == 2u8 {
+                true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_BUMP },
+                false -> {
+                    transition tag == 3u8 {
+                        true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_COLLECTION_GROWTH },
+                        false -> {
+                            transition tag == 4u8 {
+                                true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_VIRTUAL_MEMORY },
+                                false -> TagDecodeOutcome { ok: false, value: 0u8 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Self-contained little-endian byte read/write helpers ---
+
+public machine write_byte(
+    output: @mutable [u8],
+    cursor: u64,
+    value: u8
+) -> WriteOutcome {
+    transition cursor >= output.length {
+        true -> WriteOutcome { ok: false, next_cursor: cursor },
+        false -> {
+            output[cursor] = value;
+            WriteOutcome { ok: true, next_cursor: cursor + 1u64 }
+        }
+    }
+}
+
+public machine write_u32_le(
+    output: @mutable [u8],
+    cursor: u64,
+    value: u32
+) -> WriteOutcome {
+    transition output.length >= 4u64 {
+        false -> WriteOutcome { ok: false, next_cursor: cursor },
+        true -> {
+            transition cursor <= output.length - 4u64 {
+                false -> WriteOutcome { ok: false, next_cursor: cursor },
+                true -> {
+                    output[cursor] = (value & 255u32) as u8;
+                    output[cursor + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    output[cursor + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    output[cursor + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WriteOutcome { ok: true, next_cursor: cursor + 4u64 }
+                }
+            }
+        }
+    }
+}
+
+public machine patch_u32_le(
+    output: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> bool {
+    transition output.length >= 4u64 {
+        false -> false,
+        true -> {
+            transition offset <= output.length - 4u64 {
+                false -> false,
+                true -> {
+                    output[offset] = (value & 255u32) as u8;
+                    output[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    output[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    output[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine write_u64_le(
+    output: @mutable [u8],
+    cursor: u64,
+    value: u64
+) -> WriteOutcome {
+    transition output.length >= 8u64 {
+        false -> WriteOutcome { ok: false, next_cursor: cursor },
+        true -> {
+            transition cursor <= output.length - 8u64 {
+                false -> WriteOutcome { ok: false, next_cursor: cursor },
+                true -> {
+                    output[cursor] = (value & 255u64) as u8;
+                    output[cursor + 1u64] = ((value >> 8u64) & 255u64) as u8;
+                    output[cursor + 2u64] = ((value >> 16u64) & 255u64) as u8;
+                    output[cursor + 3u64] = ((value >> 24u64) & 255u64) as u8;
+                    output[cursor + 4u64] = ((value >> 32u64) & 255u64) as u8;
+                    output[cursor + 5u64] = ((value >> 40u64) & 255u64) as u8;
+                    output[cursor + 6u64] = ((value >> 48u64) & 255u64) as u8;
+                    output[cursor + 7u64] = ((value >> 56u64) & 255u64) as u8;
+                    WriteOutcome { ok: true, next_cursor: cursor + 8u64 }
+                }
+            }
+        }
+    }
+}
+
+public machine write_option_u64_le(
+    output: @mutable [u8],
+    cursor: u64,
+    present: bool,
+    value: u64
+) -> WriteOutcome {
+    transition !present {
+        true -> write_byte(output, cursor, 0u8),
+        false -> {
+            let flag_out: WriteOutcome = write_byte(output, cursor, 1u8);
+            transition !flag_out.ok {
+                true -> flag_out,
+                false -> write_u64_le(output, flag_out.next_cursor, value)
+            }
+        }
+    }
+}
+
+public machine write_header_magic_and_version(
+    output: @mutable [u8],
+    cursor: u64
+) -> WriteOutcome {
+    transition output.length >= 12u64 {
+        false -> WriteOutcome { ok: false, next_cursor: cursor },
+        true -> {
+            transition cursor <= output.length - 12u64 {
+                false -> WriteOutcome { ok: false, next_cursor: cursor },
+                true -> {
+                    // "OMANALY\0" = [79, 77, 65, 78, 65, 76, 89, 0]
+                    output[cursor] = 79u8;
+                    output[cursor + 1u64] = 77u8;
+                    output[cursor + 2u64] = 65u8;
+                    output[cursor + 3u64] = 78u8;
+                    output[cursor + 4u64] = 65u8;
+                    output[cursor + 5u64] = 76u8;
+                    output[cursor + 6u64] = 89u8;
+                    output[cursor + 7u64] = 0u8;
+                    write_u32_le(output, cursor + 8u64, WIRE_VERSION)
+                }
+            }
+        }
+    }
+}
+
+public machine read_byte(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> ReadByteOutcome
+    requires end_limit <= input.length
+{
+    transition cursor >= end_limit {
+        true -> ReadByteOutcome { ok: false, value: 0u8, next_cursor: cursor },
+        false -> ReadByteOutcome { ok: true, value: input[cursor], next_cursor: cursor + 1u64 }
+    }
+}
+
+public machine read_u32_le(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> ReadU32Outcome
+    requires end_limit <= input.length
+{
+    transition end_limit >= 4u64 {
+        false -> ReadU32Outcome { ok: false, value: 0u32, next_cursor: cursor },
+        true -> {
+            transition cursor <= end_limit - 4u64 {
+                false -> ReadU32Outcome { ok: false, value: 0u32, next_cursor: cursor },
+                true -> {
+                    let byte0: u32 = input[cursor] as u32;
+                    let byte1: u32 = (input[cursor + 1u64] as u32) << 8u32;
+                    let byte2: u32 = (input[cursor + 2u64] as u32) << 16u32;
+                    let byte3: u32 = (input[cursor + 3u64] as u32) << 24u32;
+                    ReadU32Outcome {
+                        ok: true,
+                        value: byte0 | byte1 | byte2 | byte3,
+                        next_cursor: cursor + 4u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_u64_le(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> ReadU64Outcome
+    requires end_limit <= input.length
+{
+    transition end_limit >= 8u64 {
+        false -> ReadU64Outcome { ok: false, value: 0u64, next_cursor: cursor },
+        true -> {
+            transition cursor <= end_limit - 8u64 {
+                false -> ReadU64Outcome { ok: false, value: 0u64, next_cursor: cursor },
+                true -> {
+                    let byte0: u64 = input[cursor] as u64;
+                    let byte1: u64 = (input[cursor + 1u64] as u64) << 8u64;
+                    let byte2: u64 = (input[cursor + 2u64] as u64) << 16u64;
+                    let byte3: u64 = (input[cursor + 3u64] as u64) << 24u64;
+                    let byte4: u64 = (input[cursor + 4u64] as u64) << 32u64;
+                    let byte5: u64 = (input[cursor + 5u64] as u64) << 40u64;
+                    let byte6: u64 = (input[cursor + 6u64] as u64) << 48u64;
+                    let byte7: u64 = (input[cursor + 7u64] as u64) << 56u64;
+                    ReadU64Outcome {
+                        ok: true,
+                        value: byte0 | byte1 | byte2 | byte3 | byte4 | byte5 | byte6 | byte7,
+                        next_cursor: cursor + 8u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine magic_matches(
+    input: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> bool
+    requires end_limit <= input.length
+{
+    transition end_limit >= 8u64 {
+        false -> false,
+        true -> {
+            transition cursor <= end_limit - 8u64 {
+                false -> false,
+                true -> {
+                    input[cursor] == 79u8 && input[cursor + 1u64] == 77u8 && input[cursor + 2u64] == 65u8 && input[cursor + 3u64] == 78u8 && input[cursor + 4u64] == 65u8
+                        && input[cursor + 5u64] == 76u8 && input[cursor + 6u64] == 89u8 && input[cursor + 7u64] == 0u8
+                }
+            }
+        }
+    }
+}
+
+// Strict RFC 3629 UTF-8 validation (excludes overlong encodings and UTF-16 surrogates).
+machine is_continuation_byte(
+    byte: u8
+) -> bool {
+    byte >= 128u8 && byte <= 191u8
+}
+
+public machine utf8_is_valid(
+    bytes: @[u8],
+    cursor: u64,
+    end_limit: u64
+) -> bool
+    requires end_limit <= bytes.length
+    requires cursor <= end_limit
+    terminates by end_limit - cursor
+{
+    transition cursor == end_limit {
+        true -> true,
+        false -> {
+            let lead: u8 = bytes[cursor];
+            transition lead <= 127u8 {
+                true -> utf8_is_valid(bytes, cursor + 1u64, end_limit),
+                false -> {
+                    transition lead >= 194u8 && lead <= 223u8 {
+                        true -> {
+                            transition end_limit >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    transition cursor <= end_limit - 2u64 {
+                                        false -> false,
+                                        true -> {
+                                            transition !is_continuation_byte(bytes[cursor + 1u64]) {
+                                                true -> false,
+                                                false -> utf8_is_valid(bytes, cursor + 2u64, end_limit)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition lead >= 224u8 && lead <= 239u8 {
+                                true -> {
+                                    transition end_limit >= 3u64 {
+                                        false -> false,
+                                        true -> {
+                                            transition cursor <= end_limit - 3u64 {
+                                                false -> false,
+                                                true -> {
+                                                    let second: u8 = bytes[cursor + 1u64];
+                                                    let third: u8 = bytes[cursor + 2u64];
+                                                    let second_ok: bool = match lead == 224u8 {
+                                                        true -> second >= 160u8 && second <= 191u8,
+                                                        _ ->
+                                                            match lead == 237u8 {
+                                                                true -> second >= 128u8 && second <= 159u8,
+                                                                _ -> is_continuation_byte(second)
+                                                            }
+                                                    };
+                                                    transition !second_ok || !is_continuation_byte(third) {
+                                                        true -> false,
+                                                        false -> utf8_is_valid(bytes, cursor + 3u64, end_limit)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition lead >= 240u8 && lead <= 244u8 {
+                                        true -> {
+                                            transition end_limit >= 4u64 {
+                                                false -> false,
+                                                true -> {
+                                                    transition cursor <= end_limit - 4u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            let second: u8 = bytes[cursor + 1u64];
+                                                            let third: u8 = bytes[cursor + 2u64];
+                                                            let fourth: u8 = bytes[cursor + 3u64];
+                                                            let second_ok: bool = match lead == 240u8 {
+                                                                true -> second >= 144u8 && second <= 191u8,
+                                                                _ ->
+                                                                    match lead == 244u8 {
+                                                                        true -> second >= 128u8 && second <= 143u8,
+                                                                        _ -> is_continuation_byte(second)
+                                                                    }
+                                                            };
+                                                            transition !second_ok || !is_continuation_byte(third) || !is_continuation_byte(fourth) {
+                                                                true -> false,
+                                                                false -> utf8_is_valid(bytes, cursor + 4u64, end_limit)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Structural validation (`wire.rs::validate`, `valid_allocation`, `valid_padding`) ---
+
+public machine valid_allocation_evidence(
+    row: |model|::AllocationEvidence
+) -> bool {
+    transition row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 || (row.has_requested && row.requested == 0u64) || (row.has_max_visits
+            && row.max_visits == 0u64) {
+        true -> false,
+        false -> {
+            transition row.kind != |model|::ALLOCATION_ACTIVATION {
+                true -> {
+                    !row.has_bound && row.has_via && (row.lifetime == |model|::LIFETIME_UNKNOWN || row.lifetime == |model|::LIFETIME_CARRIED)
+                },
+                false -> {
+                    transition !row.has_bound || row.bound == 0u64 || (row.has_requested && row.requested > row.bound) {
+                        true -> false,
+                        false -> {
+                            transition row.lifetime == |model|::LIFETIME_CALL {
+                                true -> row.has_via,
+                                false -> {
+                                    transition row.lifetime == |model|::LIFETIME_ACTIVATION || row.lifetime == |model|::LIFETIME_ITERATION {
+                                        true -> {
+                                            !row.has_via
+                                        },
+                                        false -> {
+                                            row.lifetime == |model|::LIFETIME_UNKNOWN
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PaddingFieldScan [copy] {
+    ok: bool;
+    end_offset: u32;
+    storage: u32;
+}
+
+machine scan_padding_fields(
+    fields: @[|model|::Field],
+    start: u64,
+    cursor: u64,
+    count: u64,
+    record_size: u32,
+    current_end: u32,
+    current_storage: u32
+) -> PaddingFieldScan
+    requires start <= fields.length
+    requires count <= fields.length - start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> PaddingFieldScan { ok: true, end_offset: current_end, storage: current_storage },
+        false -> {
+            let field: |model|::Field = fields[start + cursor];
+            let next_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(field.offset, field.size);
+            transition !next_end.ok || field.alignment == 0u32 || field.offset < current_end || next_end.value > record_size {
+                true -> PaddingFieldScan { ok: false, end_offset: 0u32, storage: 0u32 },
+                false -> {
+                    let next_storage: |ordering|::CheckedU32 = |ordering|::checked_add_u32(current_storage, field.size);
+                    transition !next_storage.ok {
+                        true -> PaddingFieldScan { ok: false, end_offset: 0u32, storage: 0u32 },
+                        false -> scan_padding_fields(fields, start, cursor + 1u64, count, record_size, next_end.value, next_storage.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine order_contains_ordinal(
+    orders: @[u32],
+    start: u64,
+    cursor: u64,
+    count: u64,
+    target_ordinal: u32
+) -> bool
+    requires start <= orders.length
+    requires count <= orders.length - start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition orders[start + cursor] == target_ordinal {
+                true -> true,
+                false -> order_contains_ordinal(orders, start, cursor + 1u64, count, target_ordinal)
+            }
+        }
+    }
+}
+
+// Verify `orders[start .. start + count]` is a bijection on `0..count` with zero scratch allocation.
+machine verify_permutation_step(
+    orders: @[u32],
+    start: u64,
+    cursor: u64,
+    count: u64
+) -> bool
+    requires start <= orders.length
+    requires count <= orders.length - start
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> true,
+        false -> {
+            let ordinal: u32 = orders[start + cursor];
+            transition (ordinal as u64) >= count || cursor > orders.length - start {
+                true -> false,
+                false -> {
+                    transition order_contains_ordinal(orders, start, 0u64, cursor, ordinal) {
+                        true -> false,
+                        false -> verify_permutation_step(orders, start, cursor + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine valid_padding_evidence(
+    padding: |model|::PaddingEvidence,
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32]
+) -> bool {
+    let field_count: u64 = padding.fields_count as u64;
+    let order_count: u64 = padding.order_count as u64;
+    let fields_start: u64 = padding.fields_start as u64;
+    let orders_start: u64 = padding.order_start as u64;
+    transition field_count != order_count || fields_start > padding_fields.length || field_count > padding_fields.length - fields_start || orders_start > padding_orders.length
+            || order_count > padding_orders.length - orders_start {
+        true -> false,
+        false -> {
+            let scanned: PaddingFieldScan = scan_padding_fields(padding_fields, fields_start, 0u64, field_count, padding.size, 0u32, 0u32);
+            transition !scanned.ok {
+                true -> false,
+                false -> {
+                    transition !verify_permutation_step(padding_orders, orders_start, 0u64, order_count) {
+                        true -> false,
+                        false -> {
+                            padding.alignment != 0u32 && padding.alternative >= scanned.storage && padding.alternative < padding.size && padding.storage == scanned.storage
+                                && scanned.end_offset >= scanned.storage && padding.interior == scanned.end_offset - scanned.storage && padding.size >= scanned.end_offset
+                                && padding.trailing == padding.size - scanned.end_offset
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_finding(
+    finding: |model|::Finding,
+    config: |model|::Config,
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32]
+) -> u8 {
+    transition !|model|::rule_selected(finding.rule, config) {
+        true -> WIRE_ERR_INVALID_CONFIG,
+        false -> {
+            let evidence_valid: bool = match finding.rule == |model|::RULE_PADDING {
+                true -> valid_padding_evidence(finding.padding, padding_fields, padding_orders),
+                _ ->
+                    match finding.rule == |model|::RULE_SPARSE {
+                        true ->
+                            finding.sparse.cycle != 0u64 && finding.sparse.element != 0u64 && finding.sparse.fields_count > 0u32 && finding.sparse.accessed_bytes >= 1u32
+                                && finding.sparse.accessed_bytes < finding.sparse.element_size,
+                        _ ->
+                            match finding.rule == |model|::RULE_ALLOCATION {
+                                true -> valid_allocation_evidence(finding.allocation),
+                                _ -> false
+                            }
+                    }
+            };
+            let bad_location: bool = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
+            transition !evidence_valid || finding.subject_id == 0u64 || bad_location {
+                true -> WIRE_ERR_INVALID_EVIDENCE,
+                false -> WIRE_OK
+            }
+        }
+    }
+}

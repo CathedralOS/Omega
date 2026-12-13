@@ -1,0 +1,82 @@
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/timings.rs`:
+// per-invocation stage timing and peak scratch counters. Measurements never
+// enter a finding or the wire format.
+
+public data StageTiming [copy] {
+    elapsed_nanos: u64;
+    calls: u64;
+    // Maximum simultaneous capacity of explicitly tracked work buffers.
+    peak_scratch_bytes: u64;
+}
+
+public data Timings [copy] {
+    layout: StageTiming;
+    cycles: StageTiming;
+    padding: StageTiming;
+    sparse: StageTiming;
+    allocations: StageTiming;
+    report: StageTiming;
+}
+
+public machine stage_timing_default(
+) -> StageTiming {
+    StageTiming { elapsed_nanos: 0u64, calls: 0u64, peak_scratch_bytes: 0u64 }
+}
+
+public machine timings_default(
+) -> Timings {
+    Timings {
+        layout: stage_timing_default(),
+        cycles: stage_timing_default(),
+        padding: stage_timing_default(),
+        sparse: stage_timing_default(),
+        allocations: stage_timing_default(),
+        report: stage_timing_default()
+    }
+}
+
+public machine stage_update_peak(
+    stage: StageTiming,
+    candidate_bytes: u64
+) -> StageTiming {
+    let next_peak: u64 = match candidate_bytes > stage.peak_scratch_bytes {
+        true -> candidate_bytes,
+        _ -> stage.peak_scratch_bytes
+    };
+    StageTiming {
+        elapsed_nanos: stage.elapsed_nanos,
+        calls: stage.calls,
+        peak_scratch_bytes: next_peak
+    }
+}
+
+public machine stage_record_measurement(
+    stage: StageTiming,
+    enabled: bool,
+    elapsed_delta_nanos: u64,
+    peak_bytes: u64
+) -> StageTiming {
+    let updated_peak: u64 = match peak_bytes > stage.peak_scratch_bytes {
+        true -> peak_bytes,
+        _ -> stage.peak_scratch_bytes
+    };
+    transition !enabled {
+        true -> StageTiming {
+                elapsed_nanos: stage.elapsed_nanos,
+                calls: stage.calls,
+                peak_scratch_bytes: updated_peak
+            },
+        false -> StageTiming {
+                elapsed_nanos: stage.elapsed_nanos +% elapsed_delta_nanos,
+                calls: stage.calls +% 1u64,
+                peak_scratch_bytes: updated_peak
+            }
+    }
+}
+
+public machine buffer_scratch_bytes(
+    element_capacity: u64,
+    element_size_bytes: u64
+) -> u64 {
+    element_capacity *% element_size_bytes
+}
