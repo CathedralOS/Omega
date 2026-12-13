@@ -116,7 +116,6 @@ machine close_scalar(
     mutable graph: |scope|::ScalarGraph;
     mutable summary: ScalarProgram;
     |scalar|::reset_blocks(@mutable summary.blocks);
-    mutable known: [u64; 128];
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
@@ -124,22 +123,21 @@ machine close_scalar(
         sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         // A matching operand alone cannot prove site uniqueness, types or goal equality.
         layout.seal_count != 0 -> Inspection::UnsupportedShape,
-        !declaration_references(bytes, identities, @module.counts, @tables) ->
+        !declaration_references(bytes, identities, @module.counts, @tables) || (layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
         !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, module.counts.machine_count, @mutable graph) ->
             Inspection::UnsupportedShape,
-        graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
+        graph.count > summary.machines.length -> Inspection::UnsupportedShape,
         _ -> {
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
-                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, 0, 0, 0) ->
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph, layout.entry) -> Inspection::UnsupportedShape,
-                !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                 _ -> Inspection::Program { summary: move summary }
             }
         }
@@ -218,7 +216,6 @@ machine bodies(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     summary: @mutable ScalarProgram,
-    known: @mutable [u64],
     machine_index: u64,
     first_parameter: u64,
     first_operation: u64,
@@ -231,7 +228,7 @@ machine bodies(
     let oc: u64 = operations.length;
     transition {
         machine_index == graph.count -> true,
-        machine_index >= graph.rows.length || machine_index >= summary.machines.length || machine_index >= known.length || first_parameter > pc || first_operation > oc ->
+        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc || first_operation > oc ->
             false,
         _ -> {
             let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
@@ -262,8 +259,6 @@ machine bodies(
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
                             };
-                            known[machine_index] = machine_row.decl.
-                            machine;
                             bodies(
                                 bytes,
                                 graph,
@@ -272,7 +267,6 @@ machine bodies(
                                 operations,
                                 arguments,
                                 summary,
-                                known,
                                 machine_index + 1,
                                 first_parameter + body.parameter_count,
                                 first_operation + body.operation_count,
@@ -320,13 +314,105 @@ machine checked_body(
     body
 }
 
-machine attached(
-    layout: |records|::RecordLayout,
+// Check published declaration owners against the complete catalog, even
+// when the body profile cannot yet report every operation in the module.
+public machine validate_attached_publication(
     metadata: @|publication|::PublishedEntryMetadata,
-    known: @[u64]
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
-    let empty: [u32; 1] = [0u32];
-    !layout.sections.has_publication || |publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], known)
+    let entries: u64 = counts.program_entry_contract_count;
+    let requests: u64 = counts.calling_policy_request_count;
+    let machines: u64 = counts.machine_count;
+    transition entries <= tables.program_entry_contracts.length && requests <= tables.calling_policy_requests.length && machines <= tables.machines.length {
+        true -> {
+            mutable entry: [u32; 256];
+            mutable calling: [u32; 256];
+            mutable known: [u64; 512];
+            let ec: u64 = declarations(tables, true, @mutable entry, entries, 0, 0);
+            let cc: u64 = declarations(tables, false, @mutable calling, requests, 0, 0);
+            machine_ids(tables, @mutable known, machines);
+            |publication|::pub_validate_declarations(metadata, @entry[..ec], @calling[..cc], @known[..machines])
+        },
+        _ -> false
+    }
+
+    // The catalog decoder enforces strictly increasing machine IDs.
+    machine machine_ids(
+        tables: @|catalog|::ModuleCatalogTables,
+        known: @mutable [u64; 512],
+        remaining: u64
+    )
+        requires remaining <= 512
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> {},
+            _ -> {
+                let i: u64 = remaining - 1;
+                known[i] = tables.machines[i].body.machine_id;
+                machine_ids(tables, known, i)
+            }
+        }
+    }
+
+    // Several targets can share one schema. Only successfully resolved
+    // calling declarations have owners, independent of instance selection.
+    machine declarations(
+        tables: @|catalog|::ModuleCatalogTables,
+        entry: bool,
+        ids: @mutable [u32; 256],
+        count: u64,
+        i: u64,
+        used: u64
+    ) -> u64
+        requires used <= i, i <= count, count <= 256, !entry || count <= 64
+        ensures result <= count
+        terminates by count - i
+    {
+        transition {
+            i == count -> used,
+            !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1, used),
+            _ -> {
+                let id: u32 = match entry {
+                    true -> tables.program_entry_contracts[i].schema_declaration,
+                    _ -> tables.calling_policy_requests[i].declaration_identity
+                };
+                let next: u64 = match insert(ids, used, id) {
+                    true -> used + 1,
+                    _ -> used
+                };
+                declarations(tables, entry, ids, count, i + 1, next)
+            }
+        }
+    }
+
+    machine insert(
+        ids: @mutable [u32; 256],
+        used: u64,
+        id: u32
+    ) -> bool
+        requires used < 256
+        terminates by used
+    {
+        transition {
+            used == 0 || ids[used - 1] < id -> {
+                ids[used] = id;
+                true
+            },
+            ids[used - 1] == id -> false,
+            _ -> {
+                let last: u32 = ids[used - 1];
+                transition insert(ids, used - 1, id) {
+                    true -> {
+                        ids[used] = last;
+                        true
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
 }
 
 machine linked(
