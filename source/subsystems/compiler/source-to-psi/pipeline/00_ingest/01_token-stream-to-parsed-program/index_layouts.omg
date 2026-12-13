@@ -6008,9 +6008,8 @@ public machine validate_stream_sat_sidx(
                 }
         };
         let is_gen: bool = t_al > 0 || (te.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 || req_gcnt > 0;
-        let is_bnd: bool = te.kind == |arena|::DECL_BOUNDARY;
         transition arity_ok {
-            true -> walk_ops(src, prog, sidx, sat_did, te.first_sub as u64, te.sub_count as u64, is_gen, is_bnd, t_as, t_al, 0),
+            true -> walk_ops(src, prog, sidx, sat_did, te.first_sub as u64, te.sub_count as u64, is_gen, t_as, t_al, 0),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_GENERIC_ARITY, sat_pos)
         }
     }
@@ -6023,42 +6022,23 @@ public machine validate_stream_sat_sidx(
         fo: u64,
         oc: u64,
         is_gen: bool,
-        is_bnd: bool,
         t_as: u64,
         t_al: u64,
         k: u64
     ) -> bool
-        requires sat_did < |arena|::MAX_DECLS, k <= 128
-        terminates by 128u64 - k
+        requires sat_did < |arena|::MAX_DECLS, k <= |ptab|::MAX_STREAM_OPERATIONS
+        terminates by |ptab|::MAX_STREAM_OPERATIONS - k
     {
-        transition k < oc && fo < 16384 && k < 128 && fo + k < 16384 {
-            true -> {
-                let fslot: u64 = fo + k;
-                let op: |ptab|::StreamFieldSummary = sidx.fields[fslot];
-                let has_op2: bool = fslot + 1 < 16384 && sidx.fields[fslot + 1].elem_type_id == 2;
-                let op2: |ptab|::StreamFieldSummary = match has_op2 {
-                    true -> sidx.fields[fslot + 1],
-                    _ ->
-                        |ptab|::StreamFieldSummary {
-                            name_hash: 0,
-                            elem_name_hash: 0,
-                            byte_offset: 0,
-                            array_len: 0,
-                            elem_stride: 0,
-                            type_id: 0,
-                            elem_type_id: 0
-                        }
-                };
-                let ok: bool = match op.elem_type_id == 1 && op.name_hash != 0 {
-                    true -> chk_op(src, prog, sidx, sat_did, op, op2, has_op2, is_gen, is_bnd, t_as, t_al),
-                    _ -> true
-                };
-                transition ok {
-                    true -> walk_ops(src, prog, sidx, sat_did, fo, oc, is_gen, is_bnd, t_as, t_al, k + 1),
+        transition {
+            k >= oc -> true,
+            fo < |ptab|::MAX_STREAM_OPERATIONS && k < |ptab|::MAX_STREAM_OPERATIONS && fo + k < |ptab|::MAX_STREAM_OPERATIONS && fo + k < sidx.operation_count -> {
+                let op: |ptab|::StreamOperation = sidx.operations[fo + k];
+                transition chk_op(src, prog, sidx, sat_did, op, is_gen, t_as, t_al) {
+                    true -> walk_ops(src, prog, sidx, sat_did, fo, oc, is_gen, t_as, t_al, k + 1),
                     _ -> false
                 }
             },
-            _ -> true
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, prog.decls[sat_did].name_start)
         }
     }
 
@@ -6067,11 +6047,8 @@ public machine validate_stream_sat_sidx(
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
         sat_did: u64,
-        op: |ptab|::StreamFieldSummary,
-        op2: |ptab|::StreamFieldSummary,
-        has_op2: bool,
+        op: |ptab|::StreamOperation,
         is_gen: bool,
-        is_bnd: bool,
         t_as: u64,
         t_al: u64
     ) -> bool
@@ -6079,12 +6056,11 @@ public machine validate_stream_sat_sidx(
     {
         let sat_pos: u64 = prog.decls[sat_did].name_start;
         let rm: |icor|::RowMatchRes = find_sat_rows_hash(src, prog, sat_did, op.name_hash);
-        let has_def: bool = (((op.array_len as u64) >> 16) & 1) != 0;
         transition {
             rm.count > 1 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_DUPLICATE_OP, sat_pos),
-            rm.count == 0 && has_def -> true,
+            rm.count == 0 && op.has_default -> true,
             rm.count == 0 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_MISSING_OP, sat_pos),
-            rm.first_row > 0 && rm.first_row < |arena|::MAX_SAT_ROWS -> chk_impl(src, prog, sidx, rm.first_row, op, op2, has_op2, is_gen, is_bnd, t_as, t_al),
+            rm.first_row > 0 && rm.first_row < |arena|::MAX_SAT_ROWS -> chk_impl(src, prog, sidx, rm.first_row, op, is_gen, t_as, t_al),
             _ -> false
         }
     }
@@ -6094,11 +6070,8 @@ public machine validate_stream_sat_sidx(
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
         rslot: u64,
-        op: |ptab|::StreamFieldSummary,
-        op2: |ptab|::StreamFieldSummary,
-        has_op2: bool,
+        op: |ptab|::StreamOperation,
         is_gen: bool,
-        is_bnd: bool,
         t_as: u64,
         t_al: u64
     ) -> bool
@@ -6106,7 +6079,7 @@ public machine validate_stream_sat_sidx(
     {
         let impl_did: u64 = prog.sat_rows[rslot].impl_decl;
         transition impl_did > 0 && impl_did < |arena|::MAX_DECLS {
-            true -> chk_sigs(src, prog, sidx, impl_did, op, op2, has_op2, is_gen, is_bnd, t_as, t_al),
+            true -> chk_sigs(src, prog, sidx, impl_did, op, is_gen, t_as, t_al),
             _ -> true
         }
     }
@@ -6116,11 +6089,8 @@ public machine validate_stream_sat_sidx(
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
         impl_did: u64,
-        op: |ptab|::StreamFieldSummary,
-        op2: |ptab|::StreamFieldSummary,
-        has_op2: bool,
+        op: |ptab|::StreamOperation,
         is_gen: bool,
-        is_bnd: bool,
         t_as: u64,
         t_al: u64
     ) -> bool
@@ -6142,11 +6112,6 @@ public machine validate_stream_sat_sidx(
             },
             _ -> sidx.cur_file_hash
         };
-        let req_pcnt: u64 = (op.array_len as u64) & 65535;
-        let req_ecnt: u64 = (op.byte_offset as u64) & 65535;
-        let req_rcnt: u64 = ((op.byte_offset as u64) >> 16) & 65535;
-        let req_op_gcnt: u64 = ((op2.type_id as u64) >> 1) & 15;
-        let tpl_ok: bool = !has_op2 || (op2.type_id & 1) != 0;
         mutable impl_op_gps: [u64; 16];
         let impl_op_gcnt: u64 = |arena|::collect_nl_gparam_hashes(src, prog, id.first_gparam, id.gparam_count, @mutable impl_op_gps);
         mutable empty_gps: [u64; 16];
@@ -6165,30 +6130,25 @@ public machine validate_stream_sat_sidx(
             impl_op_gcnt
         );
         let impl_pth: u64 = |arena|::canon_hash_decl_param_types(src, prog, id, cur_fid, cur_pkg, cur_fhash, @empty_gps, 0, @impl_op_gps, impl_op_gcnt);
-        let ret_off: u64 = ((op2.array_len as u64) >> 16) & 65535;
-        let ret_len: u64 = (op2.array_len as u64) & 65535;
-        let par_off: u64 = ((op2.elem_stride as u64) >> 16) & 65535;
-        let par_len: u64 = (op2.elem_stride as u64) & 65535;
-        let subst_r: |icor|::SubstHashRes = match is_gen && has_op2 && tpl_ok {
-            true -> hash_canon_template_subst(sidx, ret_off, ret_len, src, prog, cur_fid, cur_pkg, cur_fhash, t_as, t_al),
+        let subst_r: |icor|::SubstHashRes = match is_gen && op.signature_valid {
+            true -> hash_canon_template_subst(sidx, op.return_start, op.return_length, src, prog, cur_fid, cur_pkg, cur_fhash, t_as, t_al),
             _ -> |icor|::SubstHashRes { ok: false, hash: 0 }
         };
-        let subst_p: |icor|::SubstHashRes = match is_gen && has_op2 && tpl_ok {
-            true -> hash_canon_template_subst(sidx, par_off, par_len, src, prog, cur_fid, cur_pkg, cur_fhash, t_as, t_al),
+        let subst_p: |icor|::SubstHashRes = match is_gen && op.signature_valid {
+            true -> hash_canon_template_subst(sidx, op.parameter_start, op.parameter_length, src, prog, cur_fid, cur_pkg, cur_fhash, t_as, t_al),
             _ -> |icor|::SubstHashRes { ok: false, hash: 0 }
         };
         let rty_ok: bool = match is_gen {
-            true -> has_op2 && tpl_ok && subst_r.ok && subst_r.hash == impl_rth && (ret_len != 0 || impl_rty == 1),
-            _ -> impl_rty == op.type_id && (!has_op2 || (tpl_ok && impl_rth == op2.name_hash))
+            true -> subst_r.ok && subst_r.hash == impl_rth && (op.return_length != 0 || impl_rty == 1),
+            _ -> impl_rty == op.return_type && impl_rth == op.return_hash
         };
         let pty_ok: bool = match is_gen {
-            true -> has_op2 && tpl_ok && subst_p.ok && subst_p.hash == impl_pth,
-            _ -> !has_op2 || (tpl_ok && impl_pth == op2.elem_name_hash)
+            true -> subst_p.ok && subst_p.hash == impl_pth,
+            _ -> impl_pth == op.parameter_hash
         };
-        let op_gp_ok: bool = !has_op2 || impl_op_gcnt == req_op_gcnt;
-        let sig_ok: bool = id.param_count == req_pcnt && op_gp_ok && rty_ok && pty_ok;
+        let sig_ok: bool = op.signature_valid && id.param_count == op.param_count && impl_op_gcnt == op.generic_count && rty_ok && pty_ok;
         transition sig_ok {
-            true -> chk_contracts(src, prog, id, op, op2, has_op2, is_bnd, req_ecnt, req_rcnt),
+            true -> chk_contracts(src, prog, id, op),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
         }
     }
@@ -6197,37 +6157,22 @@ public machine validate_stream_sat_sidx(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         id: |ptab|::Decl,
-        op: |ptab|::StreamFieldSummary,
-        op2: |ptab|::StreamFieldSummary,
-        has_op2: bool,
-        is_bnd: bool,
-        req_ecnt: u64,
-        req_rcnt: u64
+        op: |ptab|::StreamOperation
     ) -> bool {
         let impl_ecnt: u64 = |arena|::count_decl_contracts(prog, id, |arena|::CONTRACT_ENSURES);
         let impl_ehash: u64 = |arena|::hash_decl_contracts(src, prog, id, |arena|::CONTRACT_ENSURES);
-        let rc_a: u64 = match id.req_count <= 65535 {
-            true -> id.req_count,
-            _ -> 65535
-        };
-        let rc_b_raw: u64 = |arena|::count_decl_contracts(prog, id, |arena|::CONTRACT_REQUIRES);
-        let rc_b: u64 = match rc_b_raw <= 65535 {
-            true -> rc_b_raw,
-            _ -> 65535
-        };
-        let impl_rcnt: u64 = rc_a + rc_b;
+        let clauses: u64 = |arena|::count_decl_contracts(prog, id, |arena|::CONTRACT_REQUIRES);
         let impl_rhash: u64 = |arena|::hash_decl_contracts(src, prog, id, |arena|::CONTRACT_REQUIRES);
         let ens_hash_ok: bool = match {
-            is_bnd -> true,
-            req_ecnt == 0 -> true,
-            req_ecnt == 1 -> impl_has_ensures_hash(src, prog, id, op.elem_name_hash),
-            _ -> impl_ecnt == req_ecnt && impl_ehash == op.elem_name_hash
+            op.is_boundary -> true,
+            op.ensures_count == 0 -> true,
+            op.ensures_count == 1 -> impl_has_ensures_hash(src, prog, id, op.ensures_hash),
+            _ -> impl_ecnt == op.ensures_count && impl_ehash == op.ensures_hash
         };
-        let ens_ok: bool = is_bnd || (impl_ecnt >= req_ecnt && ens_hash_ok);
-        let req_hash_ok: bool = impl_rcnt == 0 || (impl_rcnt == req_rcnt && ((impl_rhash & 4294967295u64) as u32) == op.elem_stride && (!has_op2
-            || (((impl_rhash >> 32) & 4294967295u64) as u32) == op2.byte_offset));
-        let con_ok: bool = ens_ok && impl_rcnt <= req_rcnt && req_hash_ok;
-        transition con_ok {
+        let ens_ok: bool = op.is_boundary || (impl_ecnt >= op.ensures_count && ens_hash_ok);
+        let req_ok: bool = (id.req_count == 0 && clauses == 0) || (id.req_count <= op.requires_count && clauses == op.requires_count - id.req_count
+            && impl_rhash == op.requires_hash);
+        transition ens_ok && req_ok {
             true -> true,
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_CONTRACT_MISMATCH, id.name_start)
         }

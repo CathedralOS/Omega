@@ -1058,6 +1058,66 @@ machine index_stream_field_capacity(
     require_true(declarations.count == 0 && declarations.overflow_count == 1);
 }
 
+machine index_stream_operations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "trait Ranked<T> { machine cmp(a: T) -> T; machine floor() -> u64 { 7 } }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    declarations.field_count = |arena|::MAX_STREAM_FIELDS;
+    declarations.operation_count = |tables|::MAX_STREAM_OPERATIONS - 2;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.overflow_count == 0 && declarations.field_count == |arena|::MAX_STREAM_FIELDS);
+    let summary: |tables|::StreamDeclSummary = declarations.entries[1];
+    require_true(declarations.operation_count == |tables|::MAX_STREAM_OPERATIONS && summary.first_sub as u64 == |tables|::MAX_STREAM_OPERATIONS - 2
+        && summary.sub_count == 2);
+    let op: |tables|::StreamOperation = declarations.operations[|tables|::MAX_STREAM_OPERATIONS - 2];
+    require_true(op.param_count == 1 && !op.is_boundary && !op.has_default && op.signature_valid && op.parameter_length > 0 && op.return_length > 0);
+    require_true(declarations.operations[|tables|::MAX_STREAM_OPERATIONS - 1].has_default);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.operation_count = |tables|::MAX_STREAM_OPERATIONS - 1;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.operation_count == |tables|::MAX_STREAM_OPERATIONS - 1
+        && declarations.trait_sig_len == 0);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.trait_sig_len = 65535;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.operation_count == 0 && declarations.trait_sig_len == 65535);
+}
+
+machine index_stream_boundary_parameters(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "boundary trait Clock { machine tick(x: u64) -> u64 reaches none requires x <= 64; machine next(y: u32) -> u32 reaches none; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    declarations.param_ty_count = |arena|::MAX_STREAM_PARAMS - 1;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.operation_count == 0 && declarations.param_ty_count == |arena|::MAX_STREAM_PARAMS - 1);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    declarations.param_ty_count = |arena|::MAX_STREAM_PARAMS - 2;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.operation_count == 2 && declarations.field_count == 0 && declarations.param_ty_count == |arena|::MAX_STREAM_PARAMS);
+    let first: |tables|::StreamOperation = declarations.operations[0];
+    let last: |tables|::StreamOperation = declarations.operations[1];
+    require_true(first.is_boundary && first.requires_count > 0 && first.return_type == |psi|::TY_U64);
+    require_true(last.is_boundary && last.first_param == |arena|::MAX_STREAM_PARAMS - 1 && last.param_count == 1);
+    |arena|::reset_program(prog);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, last.first_param, last.param_count, 0) == 1 && prog.params[1].type_id == |psi|::TY_U32);
+}
+
 machine index_last_stream_parameter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
