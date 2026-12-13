@@ -12,6 +12,95 @@ use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId, 
 use super::{cuts::CutIndex, topology};
 use crate::work_accounting::{Work, WorkDefect, count};
 
+const BLOCK_CLOSING_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_block_id(block: SelectedBlockId) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, block.0)
+}
+
+struct BlockClosingTable {
+    entries: Vec<(SelectedBlockId, Vec<RegisterViewId>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl BlockClosingTable {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: None,
+        }
+    }
+
+    fn find_index(&self, block: SelectedBlockId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == block);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == block {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get(&self, block: SelectedBlockId) -> Option<&[RegisterViewId]> {
+        let entry_index = self.find_index(block)?;
+        Some(self.entries[entry_index].1.as_slice())
+    }
+
+    fn insert(&mut self, block: SelectedBlockId, closing: Vec<RegisterViewId>) {
+        if let Some(entry_index) = self.find_index(block) {
+            self.entries[entry_index].1 = closing;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((block, closing));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > BLOCK_CLOSING_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_block, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_block_id(*entry_block) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let block_hash = hash_block_id(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (block_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn register(
     function: usize,
@@ -41,8 +130,7 @@ pub(super) fn register(
     let cuts = CutIndex::new(fixed, &legality.entry_transitions);
     let mut next_segment_id = 0u32;
     let mut fragments = Vec::with_capacity(inputs.len());
-    let mut closing_by_block =
-        Vec::<(SelectedBlockId, Vec<RegisterViewId>)>::with_capacity(inputs.len());
+    let mut closing_by_block = BlockClosingTable::with_capacity(inputs.len());
     for input in &inputs {
         let first_domain = point_domain(function, register, input.spans.first())?;
         let (initial, opening) = match input.incoming {
@@ -51,10 +139,9 @@ pub(super) fn register(
                 FixedPrecoloredSourceSegmentOpening::SourceRangeStartV1,
             ),
             Some(connector) => {
-                let parent_pos = closing_by_block
-                    .binary_search_by_key(&connector.source, |&(block, _)| block)
+                let parent = closing_by_block
+                    .get(connector.source)
                     .expect("tree topology admitted the connector source fragment");
-                let parent = &closing_by_block[parent_pos].1;
                 let compatible = parent
                     .iter()
                     .copied()
@@ -92,22 +179,7 @@ pub(super) fn register(
             &mut next_segment_id,
             work,
         )?;
-        if let Some(last_entry) = closing_by_block.last_mut() {
-            match last_entry.0.cmp(&input.fragment.block) {
-                std::cmp::Ordering::Less => closing_by_block.push((input.fragment.block, closing)),
-                std::cmp::Ordering::Equal => last_entry.1 = closing,
-                std::cmp::Ordering::Greater => {
-                    match closing_by_block
-                        .binary_search_by_key(&input.fragment.block, |&(block, _)| block)
-                    {
-                        Ok(pos) => closing_by_block[pos].1 = closing,
-                        Err(pos) => closing_by_block.insert(pos, (input.fragment.block, closing)),
-                    }
-                }
-            }
-        } else {
-            closing_by_block.push((input.fragment.block, closing));
-        }
+        closing_by_block.insert(input.fragment.block, closing);
         fragments.push(derived);
     }
     Ok(FixedPrecoloredRegisterSplitRequirements {

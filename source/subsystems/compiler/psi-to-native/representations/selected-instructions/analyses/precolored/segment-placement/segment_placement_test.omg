@@ -153,3 +153,59 @@ public machine test_sorted_view_counts_and_partner_outlooks()
     require_ok(outlooks[1u64].partner == 6u32 && outlooks[1u64].pending == 1u64);
     require_ok(outlooks[2u64].partner == 9u32 && outlooks[2u64].pending == 2u64);
 }
+
+machine fill_block_closings_loop(
+    table: @mutable |sp|::BlockClosingTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
+            require_ok(|sp|::block_closing_table_insert(table, block_id, step));
+            require_ok(|sp|::block_closing_table_insert(table, block_id, step + 100u64));
+            fill_block_closings_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_block_closings_loop(
+    table: @|sp|::BlockClosingTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
+            let hit: |sp|::BlockClosingLookup = |sp|::block_closing_table_get(table, block_id);
+            require_ok(hit.found && hit.domain_index == step + 100u64);
+            verify_block_closings_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_block_closing_table_rehash_and_clear()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+{
+    mutable closings: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
+    fill_block_closings_loop(@mutable closings, 0u64, 30u64);
+    require_ok(closings.use_slots && closings.entry_count == 30u64);
+    verify_block_closings_loop(@closings, 0u64, 30u64);
+    require_ok(!|sp|::block_closing_table_get(@closings, 9999u32).found);
+    |sp|::block_closing_table_clear(@mutable closings);
+    require_ok(closings.entry_count == 0u64 && !|sp|::block_closing_table_get(@closings, 7u32).found);
+    require_ok(|sp|::block_closing_table_insert(@mutable closings, 7u32, 42u64));
+    let reused: |sp|::BlockClosingLookup = |sp|::block_closing_table_get(@closings, 7u32);
+    require_ok(reused.found && reused.domain_index == 42u64);
+}

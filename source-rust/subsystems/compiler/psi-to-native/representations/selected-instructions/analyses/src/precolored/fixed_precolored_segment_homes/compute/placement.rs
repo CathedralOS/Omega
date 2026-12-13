@@ -461,9 +461,9 @@ fn residual_base(
         retained.sort_unstable_by_key(|(id, _)| *id);
     }
     let mut forced = Vec::new();
-    let mut queued: Vec<FixedPrecoloredHomeDomainId> = Vec::new();
+    let mut queued = QueuedDomainSet::default();
     for (neighbor, keeps) in &retained {
-        if keeps.len() == 1 && insert_sorted_unique(&mut queued, *neighbor) {
+        if keeps.len() == 1 && queued.insert(*neighbor) {
             forced.push((*neighbor, keeps[0]));
         }
     }
@@ -475,27 +475,46 @@ fn residual_base(
     Ok(Some(retained))
 }
 
-#[inline]
-fn insert_sorted_unique(
-    set: &mut Vec<FixedPrecoloredHomeDomainId>,
-    id: FixedPrecoloredHomeDomainId,
-) -> bool {
-    if let Some(&last_id) = set.last() {
-        match last_id.cmp(&id) {
-            std::cmp::Ordering::Less => {
-                set.push(id);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {}
-        }
+const QUEUED_INLINE_BITS: usize = 256;
+
+#[derive(Default)]
+struct QueuedDomainSet {
+    inline_words: [u64; 4],
+    overflow_words: Vec<u64>,
+}
+
+impl QueuedDomainSet {
+    fn with_single(domain_id: FixedPrecoloredHomeDomainId) -> Self {
+        let mut set = Self::default();
+        set.insert(domain_id);
+        set
     }
-    match set.binary_search(&id) {
-        Ok(_) => false,
-        Err(pos) => {
-            set.insert(pos, id);
-            true
+
+    #[inline]
+    fn insert(&mut self, domain_id: FixedPrecoloredHomeDomainId) -> bool {
+        let bit_index = domain_id.0 as usize;
+        if bit_index < QUEUED_INLINE_BITS {
+            let word_index = bit_index >> 6;
+            let bit_mask = 1u64 << (bit_index & 63);
+            let prior = self.inline_words[word_index];
+            if (prior & bit_mask) != 0 {
+                return false;
+            }
+            self.inline_words[word_index] = prior | bit_mask;
+            return true;
         }
+        let overflow_bit = bit_index - QUEUED_INLINE_BITS;
+        let word_index = overflow_bit >> 6;
+        if word_index >= self.overflow_words.len() {
+            self.overflow_words.resize(word_index + 1, 0);
+        }
+        let bit_mask = 1u64 << (overflow_bit & 63);
+        let prior = self.overflow_words[word_index];
+        if (prior & bit_mask) != 0 {
+            return false;
+        }
+        self.overflow_words[word_index] = prior | bit_mask;
+        true
     }
 }
 
@@ -509,16 +528,19 @@ fn strands_neighbor(
 ) -> Result<bool, FixedPrecoloredSegmentHomeError> {
     let mut retained = residual.clone();
     let home = (domains[domain_index].id, view);
-    Ok(
-        propagate_forced(&mut retained, vec![home], vec![home.0], conflicts, work)?
-            || clique_bound_violated(&retained, conflicts),
-    )
+    Ok(propagate_forced(
+        &mut retained,
+        vec![home],
+        QueuedDomainSet::with_single(home.0),
+        conflicts,
+        work,
+    )? || clique_bound_violated(&retained, conflicts))
 }
 
 fn propagate_forced(
     retained: &mut RetainedDomains,
     mut forced: Vec<(FixedPrecoloredHomeDomainId, RegisterViewId)>,
-    mut queued: Vec<FixedPrecoloredHomeDomainId>,
+    mut queued: QueuedDomainSet,
     conflicts: &Conflicts,
     work: &mut Work,
 ) -> Result<bool, FixedPrecoloredSegmentHomeError> {
@@ -544,7 +566,7 @@ fn propagate_forced(
             }
             match keeps.len() {
                 0 => return Ok(true),
-                1 if insert_sorted_unique(&mut queued, neighbor) => {
+                1 if queued.insert(neighbor) => {
                     forced.push((neighbor, keeps[0]));
                 }
                 _ => {}
@@ -582,4 +604,20 @@ fn clique_bound_violated(retained: &RetainedDomains, conflicts: &Conflicts) -> b
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_domain_set_handles_inline_and_overflow_domains() {
+        let mut set = QueuedDomainSet::with_single(FixedPrecoloredHomeDomainId(5));
+        assert!(!set.insert(FixedPrecoloredHomeDomainId(5)));
+        for id in [0u32, 63, 64, 255, 256, 400] {
+            assert!(set.insert(FixedPrecoloredHomeDomainId(id)));
+            assert!(!set.insert(FixedPrecoloredHomeDomainId(id)));
+        }
+        assert!(set.overflow_words.len() >= 3);
+    }
 }
