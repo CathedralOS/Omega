@@ -586,6 +586,7 @@ machine reset_program_ex(
         _ -> |pops|::seed_builtin_domains(prog)
     };
     prog.err_pos = 0;
+    prog.err_len = 0;
     prog.err_kind = 0;
     prog.ok = false;
     |pops|::reset_effects(@mutable prog.effects, prev_decls);

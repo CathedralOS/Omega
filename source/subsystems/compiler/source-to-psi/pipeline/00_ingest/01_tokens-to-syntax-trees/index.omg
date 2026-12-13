@@ -1421,8 +1421,6 @@ machine index_large_machine_span(
     terminates?
 {
     mutable windows: MachineWindows;
-    windows.delimiters.count = 0;
-    windows.delimiters.braces = 0;
     enter_large(src, item_s, item_e, parent_did, 0, @mutable windows, ts, prog)
 
     machine enter_large(
@@ -1524,7 +1522,7 @@ machine index_large_machine_span(
             true -> |arena|::set_decl_parent(prog, outer_did, parent_did),
             _ -> {}
         };
-        windows.delimiters.previous = |lex|::TOK_LBRACE;
+        |icor|::start_body(@mutable windows.delimiters);
         stream_body_loop(src, body_s, body_e, false, outer_did, sp, windows, ts, prog)
     }
 
@@ -1545,8 +1543,8 @@ machine index_large_machine_span(
         transition {
             cur < body_e -> lex_win(src, cur, body_e, seen_nested, outer_did, sp, windows, ts, prog),
             windows.delimiters.count != 0 -> |arena|::fail_program(prog, body_e),
-            !seen_nested && |icor|::missing_operand(windows.delimiters.previous, |lex|::TOK_RBRACE) ->
-                |arena|::fail_program_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, body_e),
+            !seen_nested && !|icor|::check_body_syntax(@mutable windows.delimiters, |lex|::Token { kind: |lex|::TOK_RBRACE, start: body_e, len: 1 }, prog) ->
+                false,
             sp > 0 -> pop_large(src, sp - 1, windows, ts, prog),
             _ -> true
         }
@@ -1713,9 +1711,9 @@ machine index_large_machine_span(
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program(prog, t_start)
             },
-            |icor|::missing_operand(windows.delimiters.previous, k) -> {
+            !|icor|::check_body_syntax(@mutable windows.delimiters, ts.tokens[i], prog) -> {
                 |lex|::reset_tokens(ts);
-                |arena|::fail_program_kind(prog, |ptab|::CHK_EXPECTED_EXPRESSION, t_start)
+                false
             },
             !|icor|::accept_body_token(@mutable windows.delimiters, k) -> {
                 |lex|::reset_tokens(ts);
@@ -2126,10 +2124,10 @@ machine scan_file_in_pkg_ex(
             let encoding: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@src[src_start..src_start + src_len]);
             transition {
                 encoding.ok -> begin_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, defer_cross),
-                encoding.valid_up_to < src_len -> {
+                encoding.valid_up_to < encoding.span_end && encoding.span_end <= src_len -> {
                     |lex|::reset_tokens(ts);
                     ts.err_pos = src_start + encoding.valid_up_to;
-                    |arena|::fail_program_kind(prog, |ptab|::CHK_INVALID_UTF8, ts.err_pos)
+                    |pops|::fail_program_span(prog, |ptab|::CHK_INVALID_UTF8, ts.err_pos, encoding.span_end - encoding.valid_up_to)
                 },
                 _ -> |arena|::fail_program(prog, src_start)
             }

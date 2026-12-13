@@ -4,7 +4,6 @@ use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {omega_source}/utf8.omg;
-use {compiler_foundation}/program_tables.omg as ptab;
 use cli/diagnostics.omg;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
@@ -262,16 +261,12 @@ public machine os_handle_source_parse_leaf(
     prog.ok = true;
     prog.err_kind = 0;
     prog.err_pos = 0;
+    prog.err_len = 0;
     let rc: u8 = |cli_spec|::cli_source_parse(src, true, ts, prog);
     transition {
         rc == |cli_spec|::EXIT_COMPLETE -> 0,
-        (prog.err_kind == |ptab|::CHK_INVALID_UTF8 || prog.err_kind == |ptab|::CHK_EXPECTED_EXPRESSION) && prog.err_pos < src.length -> {
-            // Expression boundaries are one-byte punctuation. Only malformed
-            // UTF-8 needs a second look at the failing sequence for its end.
-            let end: u64 = match prog.err_kind == |ptab|::CHK_INVALID_UTF8 {
-                true -> |utf8|::validate_utf8_at(src, prog.err_pos).span_end,
-                _ -> prog.err_pos + 1
-            };
+        prog.err_len > 0 && prog.err_pos < src.length && prog.err_len <= src.length - prog.err_pos -> {
+            let end: u64 = prog.err_pos + prog.err_len;
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(src, prog.err_pos);
             |stderr_svc|::ErrorConsole::write(path);
             |stderr_svc|::ErrorConsole::write(":");

@@ -222,6 +222,7 @@ public data ProgramArena {
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
+    err_len: u64; // Nonzero when the failing source span is known.
     err_kind: u8; // Optional CHK_* verdict code for Pass 1 semantic failures (e.g. CHK_COPY_CONTAINS_NONCOPY).
     ok: bool; // True only when Pass 1 completed cleanly.
 }
@@ -3134,6 +3135,7 @@ public machine fail_program(
 ) -> bool {
     prog.ok = false;
     prog.err_pos = pos;
+    prog.err_len = 0;
     false
 }
 
@@ -3165,9 +3167,19 @@ public machine fail_program_kind(
     kind: u8,
     pos: u64
 ) -> bool {
+    fail_program_span(prog, kind, pos, 0)
+}
+
+public machine fail_program_span(
+    prog: @mutable ProgramArena,
+    kind: u8,
+    pos: u64,
+    length: u64
+) -> bool {
     prog.ok = false;
     prog.err_kind = kind;
     prog.err_pos = pos;
+    prog.err_len = length;
     false
 }
 
