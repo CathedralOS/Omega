@@ -222,6 +222,9 @@ impl Input {
                     if operand.definitions != 1 || operand.producer? >= producer {
                         return None;
                     }
+                    if operand.literal == Some(0) {
+                        return Some((0, 0));
+                    }
                     operand
                         .unsigned_width
                         .map(|width| (0, (1i128 << width) - 1))
