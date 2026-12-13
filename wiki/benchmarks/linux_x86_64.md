@@ -66,6 +66,73 @@ history keeps earlier revisions.
 
 <a id="linux-self-host"></a>
 
+## Optimized Linux self-host on 2026-12-13
+
+At `37e5948884c9a4179a72f93edffc92ca576cb978`, Stage 1 built and ran
+all three static workloads. Stage 2 reached the streamed checker. The
+two compilers still disagree on which programs they can publish and inspect.
+
+This run used Linux 6.18.64 on an Intel Xeon Platinum 8370C with a four-CPU
+quota and a 32 GiB memory limit. It is separate from the earlier runs below.
+
+### Product build
+
+Copy `source/` and `tools/bench/workloads/` into a fresh directory, preserving
+their paths. In the copy of `source/application/product.omg`, omit the
+`use app_test_fixtures` and `use self_tests/` imports and the
+`builder.tests.group` registrations. Leave the selected optimizations intact.
+From the copy's root, set `OMEGA_LIBRARY_ROOT=$PWD/source/library`,
+`RAYON_NUM_THREADS=4` and `MALLOC_ARENA_MAX=3`. Precreate each build directory.
+
+The release Rust compiler ran `omega build --stats --target linux_x86_64
+--build-dir out source/application/build.omg` in 2,109.454 s with peak
+RSS 15,543,864 KiB. The resulting Stage 1 ELF was 15,832,472 bytes.
+
+| Executable | SHA-256 |
+| --- | --- |
+| Rust | `de68d083679ec12ccbd3555f4cc1f034eed6c2eab64709c0b50bff05eb86ad8d` |
+| Stage 1 | `c153b3e9ec675bc867eb47f3889c6b63e345a3f5af9f601f3f5a25c30d3e1033` |
+
+### Workload checks
+
+For each compiler, run `omega build --target linux_x86_64 --build-dir
+<fresh-dir> tools/bench/workloads/<name>/build.omg`. Times are median
+wall milliseconds over three sequential builds per workload after the
+functional checks, using Bash `time`, a 90 s timeout and `RAYON_NUM_THREADS=2`.
+The CLIs retain different amounts of program data, so these timings do
+not measure equivalent publication work.
+
+| Workload | Rust (ms) | Stage 1 (ms) | Rust Psi bytes | Stage 1 Psi |
+| --- | ---: | ---: | ---: | --- |
+| `floor` | 1,430 | 20 | 161,089 | 1,996 bytes |
+| `generics_heavy` | 2,646 | 31 | 1,185,434 | Exceeds portable profile |
+| `codegen_heavy` | 16,785 | 70 | 3,064,079 | Unsupported package inputs |
+
+For each workload, the Rust `omega-program`, hosted `omega-out` and both
+`omega run --target linux_x86_64 <workload>/build.omg` invocations exited
+zero with empty stderr and identical stdout. Only `codegen_heavy` printed
+output, the 95-byte fixed-limb verification line quoted below.
+
+Emit with `omega --target linux_x86_64 --emit-psi <file> <workload>/build.omg`
+and run both CLIs' `omega psi inspect --artifact <file>` on every result.
+Both readers printed identical output for the hosted `floor` artifact
+(PSIART v4, one machine). Rust read all three Rust artifacts. Stage 1
+rejected each as unsupported or invalid. Rust's `floor` includes 31
+machines, 46 types and three services.
+
+### Stage 2 check
+
+Run `out/omega-program build --timings --target linux_x86_64 --build-dir
+stage2 source/application/build.omg` in the same copy. The compiler loaded
+365 files across 37 packages and reported possible addition overflow at
+`source/subsystems/compiler/foundation/program.omg:1998:40` after 1.751 s.
+Adding `--disable-optimization LoopInvariantScalarMotion` reproduced the
+same failure after 1.821 s. The expression is `sidx.count + 1` in
+`do_rec_dom`, which requires `sidx.count < |ptab|::MAX_STREAM_DECLS - 1`.
+Neither run produced a Stage 2 executable.
+
+---
+
 ## Profile: `Omega in [Omega in Rust]` (first Linux attempt)
 
 Measured on 2026-12-11 at `babc9bd2197cbc785b5fd61490ba632510508018`.
@@ -139,9 +206,9 @@ was produced. See [the compiler task board](../../TASKS.md#compiler-and-proof-cl
 
 | Profile | Compile (`suite/v1`) | Runtime (`runtime/v1`) | Status |
 | --- | --- | --- | --- |
-| `Omega in [Omega in Rust]` | 2 of 3 static workload builds | Native/Psi on 2 workloads | PublishedPsi parity open |
+| `Omega in [Omega in Rust]` | 3 of 3 static workload builds | Native/Psi on 3 workloads | PublishedPsi parity open |
 | `Omega in [Omega in Epsilon]` | Not yet measured | — | Pending |
-| `Omega in [Omega in [Omega in Rust]]` | Stage 2 build refused | — | Source-pool capacity |
+| `Omega in [Omega in [Omega in Rust]]` | Stage 2 build refused | — | Streamed field bound |
 | `Omega in [Omega in [Omega in Epsilon]]` | Not yet measured | Not yet measured | Pending |
 
 ---
