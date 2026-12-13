@@ -139,7 +139,11 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 ## Sessions and subagents
 
 - **End-to-end autonomy:** You are trusted with your task end to end: review your diff for soundness, tests, and cost, then squash-merge once required `admission` passes (`gh pr checks <N> --required --watch`). Never block on optional checks or ask permission you already have.
-- **Reactive wakeup only:** Never poll in loops, `sleep`, or schedule periodic check-in timers; end the turn and let completion notifications wake you.
+- **Status requests:** Check the live job and report its last completed unit. For a one-time status request, return promptly.
+- **Monitoring requests:** Attach an event-driven monitor to every requested job. Verify the job identity, the monitor and the route that delivers success, failure or interruption to this chat. A log, lock or receipt file alone cannot wake an agent. Keep the monitor attached until the job ends or the user cancels.
+- **Reactive wakeup only:** Continue independent work while jobs run. Never poll in loops, sleep, schedule periodic check-ins or repeatedly extend timed waits, including through subagents. End the turn while monitoring only when the completion signal can wake the session. If background wakeup is unavailable, say so and keep a live event wait in the current chat.
+- **Recovery:** On a signal, verify the exit status, expected outputs and last durable checkpoint. Report failures and lost monitors promptly. An observation timeout alone does not prove the job stopped. Check the original process before restarting, preserve completed work and reattach the monitor to any replacement.
+- **Busy hosts:** Check compatible authorized alternatives, including the local machine, before waiting for a VM. Respect host budgets and locks. Record host changes and report benchmark cohorts separately.
 
 ## Commit naming
 
