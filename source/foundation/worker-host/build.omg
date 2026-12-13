@@ -1,0 +1,26 @@
+use worker_host_test.omg as whtest;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/cpu_topology.omg as sys_topo;
+use {system}/thread.omg as sys_thread;
+use {system}/wait_wake.omg as sys_wait;
+use {system}/worker_pool_state.omg as sys_pool_state;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "omega_worker_host" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|fsauth|::FilesystemContentRead>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    _ = builder.tests.group::<|whtest|::WorkerHostPureTests::run>();
+    let host_tests: TestGroup = builder.tests.group::<|whtest|::WorkerHostSystemTests::run>();
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, linux_x86_64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, linux_x86_64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, linux_x86_64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, linux_x86_64, host_tests);
+}

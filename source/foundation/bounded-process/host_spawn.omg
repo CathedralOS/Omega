@@ -1,0 +1,553 @@
+// Live OS host process-launch and monotonic-timing adapter wired to bundled
+// `{system}/program_launch.omg` and `{system}/time_host.omg`, connecting the
+// pure budget, limits, and container-lifecycle state in `bounded_process.omg`
+// and `container_and_windows_job.omg` to `{system}`'s `LaunchTable`,
+// `ProgramGrant`, and `ProgramLauncher` boundary.
+// Mirrors `source-rust/foundation/bounded-process/src/process_child/` in the
+// self-host Omega subset.
+
+use {omega}/language/core/process/program_launch.omg as launch_authority;
+use {system}/program_launch.omg as sys_launch;
+use {system}/time_host.omg as sys_time;
+use bounded_process.omg as bp;
+use container_and_windows_job.omg as cwj;
+
+public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+public const MAX_SECONDS_FOR_NS: u64 = 18446744073u64;
+public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+
+public const HOST_SPAWN_OK: u8 = 0u8;
+public const HOST_SPAWN_ERR_INVALID_LIMITS: u8 = 1u8;
+public const HOST_SPAWN_ERR_BUDGET_EXCEEDED: u8 = 2u8;
+public const HOST_SPAWN_ERR_GRANT_NOT_FOUND: u8 = 3u8;
+public const HOST_SPAWN_ERR_INVALID_PATH: u8 = 4u8;
+public const HOST_SPAWN_ERR_INVALID_ARGUMENT: u8 = 5u8;
+public const HOST_SPAWN_ERR_TIMEOUT_EXCEEDED: u8 = 6u8;
+public const HOST_SPAWN_ERR_CAPTURE_OVERFLOW: u8 = 7u8;
+public const HOST_SPAWN_ERR_START_FAILED: u8 = 8u8;
+public const HOST_SPAWN_ERR_ABNORMAL_EXIT: u8 = 9u8;
+public const HOST_SPAWN_ERR_TIMED_OUT: u8 = 10u8;
+public const HOST_SPAWN_ERR_GRANT_REJECTED: u8 = 11u8;
+
+public data HostClockSnapshot [copy] {
+    monotonic_ticks: u64;
+    ticks_per_second: u64;
+}
+
+public data HostLaunchPolicy [copy] {
+    limits: |bp|::BoundedProcessLimits;
+    stdout_ceiling: u64;
+    stderr_ceiling: u64;
+    aggregate_ceiling: u64;
+    requested_timeout_ms: u64;
+}
+
+public data HostLaunchAdmission [copy] {
+    status: u8;
+    grant_index: u64;
+    effective_timeout_ms: u64;
+}
+
+public data HostSpawnOutcome [copy] {
+    status: u8;
+    exit_status: |bp|::BoundedProcessExitStatus;
+    container_state: |cwj|::ContainerLifecycleState;
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    stdout_truncated: bool;
+    stderr_truncated: bool;
+    elapsed_ns: u64;
+    cpu_ns: u64;
+    peak_rss_bytes: u64;
+}
+
+// --- Live `{system}/time_host.omg` host clock and bounded sleep wrappers ---
+
+public machine host_clock_now(
+) -> HostClockSnapshot
+    reaches |sys_time|::TimeHost
+{
+    let ticks: u64 = |sys_time|::TimeHost::monotonic_ticks();
+    let frequency: u64 = |sys_time|::TimeHost::monotonic_ticks_per_second();
+    HostClockSnapshot { monotonic_ticks: ticks, ticks_per_second: frequency }
+}
+
+public machine host_elapsed_nanoseconds(
+    start_snapshot: HostClockSnapshot,
+    end_snapshot: HostClockSnapshot
+) -> u64
+    reaches none
+{
+    let rate: u64 = match end_snapshot.ticks_per_second > 0u64 {
+        true -> end_snapshot.ticks_per_second,
+        false -> start_snapshot.ticks_per_second
+    };
+    match end_snapshot.monotonic_ticks <= start_snapshot.monotonic_ticks || rate == 0u64 {
+        true -> 0u64,
+        false -> {
+            let delta_ticks: u64 = end_snapshot.monotonic_ticks - start_snapshot.monotonic_ticks;
+            match rate == NANOSECONDS_PER_SECOND {
+                true -> delta_ticks,
+                false -> {
+                    let whole_seconds: u64 = delta_ticks / rate;
+                    let remainder_ticks: u64 = delta_ticks % rate;
+                    match whole_seconds >= MAX_SECONDS_FOR_NS {
+                        true -> MAX_U64_VALUE,
+                        false -> {
+                            let whole_ns: u64 = whole_seconds *% NANOSECONDS_PER_SECOND;
+                            let subsec_ns: u64 = match remainder_ticks <= MAX_SECONDS_FOR_NS {
+                                true -> (remainder_ticks *% NANOSECONDS_PER_SECOND) / rate,
+                                false -> {
+                                    let scale: u64 = rate / NANOSECONDS_PER_SECOND;
+                                    match scale > 0u64 {
+                                        true -> remainder_ticks / scale,
+                                        false -> 0u64
+                                    }
+                                }
+                            };
+                            match subsec_ns > MAX_U64_VALUE - whole_ns {
+                                true -> MAX_U64_VALUE,
+                                false -> whole_ns +% subsec_ns
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine host_wall_clock_unix_seconds(
+) -> u64
+    reaches |sys_time|::TimeHost
+{
+    let raw_units: u64 = |sys_time|::TimeHost::wall_clock_raw();
+    let units_per_second: u64 = |sys_time|::TimeHost::wall_clock_units_per_second();
+    let epoch_offset_seconds: u64 = |sys_time|::TimeHost::wall_clock_epoch_offset_seconds();
+    match units_per_second == 0u64 {
+        true -> 0u64,
+        false -> {
+            let platform_seconds: u64 = raw_units / units_per_second;
+            match platform_seconds >= epoch_offset_seconds {
+                true -> platform_seconds - epoch_offset_seconds,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine host_sleep_bounded(
+    milliseconds: u32
+)
+    blocks?
+    terminates?
+    reaches |sys_time|::TimeHost
+{
+    blocks? |sys_time|::TimeHost::sleep(milliseconds);
+}
+
+// --- Policy-checked `{system}/program_launch.omg` grant table integration ---
+
+public machine default_host_launch_policy(
+    limits: |bp|::BoundedProcessLimits,
+    stdout_ceiling: u64,
+    stderr_ceiling: u64,
+    aggregate_ceiling: u64,
+    requested_timeout_ms: u64
+) -> HostLaunchPolicy
+    reaches none
+{
+    HostLaunchPolicy {
+        limits: limits,
+        stdout_ceiling: stdout_ceiling,
+        stderr_ceiling: stderr_ceiling,
+        aggregate_ceiling: aggregate_ceiling,
+        requested_timeout_ms: requested_timeout_ms
+    }
+}
+
+public machine register_bounded_grant(
+    table: @mutable |sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    executable_path: @[u8],
+    limits: |bp|::BoundedProcessLimits,
+    timeout_ms: u64
+) -> u8
+    reaches none
+{
+    let limits_status: u8 = |bp|::validate_process_limits(limits);
+    match limits_status != |bp|::PREP_OK {
+        true -> HOST_SPAWN_ERR_INVALID_LIMITS,
+        false ->
+            match !|sys_launch|::validate_logical_path(logical_path) || !|sys_launch|::validate_executable_path(executable_path) {
+                true -> HOST_SPAWN_ERR_INVALID_PATH,
+                false ->
+                    match |sys_launch|::register_grant(table, logical_path, executable_path, timeout_ms) {
+                        true -> HOST_SPAWN_OK,
+                        false -> HOST_SPAWN_ERR_GRANT_REJECTED
+                    }
+            }
+    }
+}
+
+public machine grant_bounded_read_path(
+    table: @mutable |sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    read_path: @[u8]
+) -> bool
+    reaches none
+{
+    |sys_launch|::add_read_grant(table, logical_path, read_path)
+}
+
+public machine grant_bounded_write_path(
+    table: @mutable |sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    write_path: @[u8]
+) -> bool
+    reaches none
+{
+    |sys_launch|::add_write_grant(table, logical_path, write_path)
+}
+
+public machine delegate_bounded_subset(
+    parent_table: @|sys_launch|::LaunchTable,
+    child_table: @mutable |sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    remap_from: @[u8],
+    remap_to: @[u8],
+    child_timeout_ms: u64
+) -> bool
+    reaches none
+{
+    |sys_launch|::delegate_subset(parent_table, child_table, logical_path, remap_from, remap_to, child_timeout_ms)
+}
+
+machine scan_arguments_budget(
+    arguments: @[@[u8]],
+    argument_index: u64,
+    accumulated_bytes: u64
+) -> u64
+    requires argument_index <= arguments.length
+    terminates by arguments.length - argument_index
+    reaches none
+{
+    transition argument_index < arguments.length {
+        false -> accumulated_bytes,
+        true -> {
+            let current_arg: @[u8] = arguments[argument_index];
+            match !|sys_launch|::validate_launch_arg(current_arg) {
+                true -> MAX_U64_VALUE,
+                false ->
+                    match current_arg.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES || accumulated_bytes > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES - current_arg.length {
+                        true -> |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1u64,
+                        false -> scan_arguments_budget(arguments, argument_index + 1u64, accumulated_bytes + current_arg.length)
+                    }
+            }
+        }
+    }
+}
+
+// Validate process limits, argument count/bytes/NUL safety, grant presence,
+// and timeout ceiling before invoking `ProgramLauncher`.
+public machine admit_bounded_launch(
+    table: @|sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    arguments: @[@[u8]],
+    policy: @HostLaunchPolicy
+) -> HostLaunchAdmission
+    reaches none
+{
+    let limits_status: u8 = |bp|::validate_process_limits(policy.limits);
+    match limits_status != |bp|::PREP_OK {
+        true -> HostLaunchAdmission {
+                status: HOST_SPAWN_ERR_INVALID_LIMITS,
+                grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
+                effective_timeout_ms: 0u64
+            },
+        false ->
+            match !|sys_launch|::validate_logical_path(logical_path) {
+                true -> HostLaunchAdmission {
+                        status: HOST_SPAWN_ERR_INVALID_PATH,
+                        grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
+                        effective_timeout_ms: 0u64
+                    },
+                false -> {
+                    let arg_bytes: u64 = scan_arguments_budget(arguments, 0u64, 0u64);
+                    match arg_bytes == MAX_U64_VALUE {
+                        true ->
+                            HostLaunchAdmission {
+                                status: HOST_SPAWN_ERR_INVALID_ARGUMENT,
+                                grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
+                                effective_timeout_ms: 0u64
+                            },
+                        false -> {
+                            let budget_status: u8 = |bp|::validate_prepared_command_budget(true, arguments.length, 0u64, arg_bytes);
+                            match budget_status != |bp|::PREP_OK {
+                                true ->
+                                    HostLaunchAdmission {
+                                        status: HOST_SPAWN_ERR_BUDGET_EXCEEDED,
+                                        grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
+                                        effective_timeout_ms: 0u64
+                                    },
+                                false -> {
+                                    let grant_index: u64 = |sys_launch|::lookup_grant(table, logical_path);
+                                    match grant_index >= table.count || grant_index >= |sys_launch|::LAUNCH_MAX_GRANTS {
+                                        true ->
+                                            HostLaunchAdmission {
+                                                status: HOST_SPAWN_ERR_GRANT_NOT_FOUND,
+                                                grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
+                                                effective_timeout_ms: 0u64
+                                            },
+                                        false -> check_grant_timeout(table, grant_index, policy.requested_timeout_ms)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine check_grant_timeout(
+        grant_table: @|sys_launch|::LaunchTable,
+        grant_index: u64,
+        requested_timeout_ms: u64
+    ) -> HostLaunchAdmission
+        requires grant_index < |sys_launch|::LAUNCH_MAX_GRANTS
+        reaches none
+    {
+        let grant_ceiling_ms: u64 = grant_table.grants[grant_index].timeout_ms;
+        match requested_timeout_ms == 0u64 {
+            true -> HostLaunchAdmission {
+                    status: HOST_SPAWN_OK,
+                    grant_index: grant_index,
+                    effective_timeout_ms: grant_ceiling_ms
+                },
+            false ->
+                match requested_timeout_ms > grant_ceiling_ms {
+                    true -> HostLaunchAdmission {
+                            status: HOST_SPAWN_ERR_TIMEOUT_EXCEEDED,
+                            grant_index: grant_index,
+                            effective_timeout_ms: 0u64
+                        },
+                    false -> HostLaunchAdmission {
+                            status: HOST_SPAWN_OK,
+                            grant_index: grant_index,
+                            effective_timeout_ms: requested_timeout_ms
+                        }
+                }
+        }
+    }
+}
+
+machine empty_exit_status(
+    abnormal: bool
+) -> |bp|::BoundedProcessExitStatus
+    reaches none
+{
+    |bp|::BoundedProcessExitStatus {
+        success: false,
+        has_code: false,
+        code: 0i32,
+        has_unix_signal: false,
+        unix_signal: 0i32,
+        abnormal_termination: abnormal
+    }
+}
+
+machine failed_spawn_outcome(
+    status: u8,
+    elapsed_ns: u64
+) -> HostSpawnOutcome
+    reaches none
+{
+    HostSpawnOutcome {
+        status: status,
+        exit_status: empty_exit_status(false),
+        container_state: |cwj|::container_init(),
+        stdout_bytes: 0u64,
+        stderr_bytes: 0u64,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        elapsed_ns: elapsed_ns,
+        cpu_ns: 0u64,
+        peak_rss_bytes: 0u64
+    }
+}
+
+machine completed_container_state(
+) -> |cwj|::ContainerLifecycleState
+    reaches none
+{
+    mutable state: |cwj|::ContainerLifecycleState = |cwj|::container_init();
+    |cwj|::container_mark_closed(@mutable state);
+    |cwj|::container_mark_reaped(@mutable state);
+    let _finish_status: u8 = |cwj|::container_try_finish(@mutable state);
+    state
+}
+
+public machine classify_run_result(
+    run_result: |sys_launch|::RunResult,
+    elapsed_ns: u64
+) -> HostSpawnOutcome
+    reaches none
+{
+    match run_result {
+        |sys_launch|::RunResult::Exited { status } -> {
+            let signed_code: i32 = match status <= 2147483647u32 {
+                true -> status as i32,
+                false -> {
+                    let distance_from_max: u32 = 4294967295u32 - status;
+                    0i32 - (distance_from_max as i32) - 1i32
+                }
+            };
+            let exit_status: |bp|::BoundedProcessExitStatus = |bp|::BoundedProcessExitStatus {
+                success: status == 0u32,
+                has_code: true,
+                code: signed_code,
+                has_unix_signal: false,
+                unix_signal: 0i32,
+                abnormal_termination: false
+            };
+            HostSpawnOutcome {
+                status: HOST_SPAWN_OK,
+                exit_status: exit_status,
+                container_state: completed_container_state(),
+                stdout_bytes: 0u64,
+                stderr_bytes: 0u64,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                elapsed_ns: elapsed_ns,
+                cpu_ns: 0u64,
+                peak_rss_bytes: 0u64
+            }
+        },
+        |sys_launch|::RunResult::StartFailed -> failed_spawn_outcome(HOST_SPAWN_ERR_START_FAILED, elapsed_ns),
+        |sys_launch|::RunResult::AbnormalExit ->
+            HostSpawnOutcome {
+                status: HOST_SPAWN_ERR_ABNORMAL_EXIT,
+                exit_status: empty_exit_status(true),
+                container_state: completed_container_state(),
+                stdout_bytes: 0u64,
+                stderr_bytes: 0u64,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                elapsed_ns: elapsed_ns,
+                cpu_ns: 0u64,
+                peak_rss_bytes: 0u64
+            },
+        |sys_launch|::RunResult::TimedOut ->
+            HostSpawnOutcome {
+                status: HOST_SPAWN_ERR_TIMED_OUT,
+                exit_status: empty_exit_status(true),
+                container_state: completed_container_state(),
+                stdout_bytes: 0u64,
+                stderr_bytes: 0u64,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                elapsed_ns: elapsed_ns,
+                cpu_ns: 0u64,
+                peak_rss_bytes: 0u64
+            },
+        |sys_launch|::RunResult::NotRun -> failed_spawn_outcome(HOST_SPAWN_ERR_START_FAILED, elapsed_ns)
+    }
+}
+
+public machine classify_captured_result(
+    captured: |sys_launch|::CapturedRunResult,
+    policy: @HostLaunchPolicy,
+    measured_elapsed_ns: u64
+) -> HostSpawnOutcome
+    reaches none
+{
+    let effective_elapsed_ns: u64 = match captured.elapsed_ns > 0u64 {
+        true -> captured.elapsed_ns,
+        false -> measured_elapsed_ns
+    };
+    mutable stdout_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(policy.stdout_ceiling);
+    mutable stderr_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(policy.stderr_ceiling);
+    mutable aggregate_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(policy.aggregate_ceiling);
+    let stdout_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable stdout_budget, captured.stdout_len);
+    let stderr_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable stderr_budget, captured.stderr_len);
+    let agg_charge_out: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stdout_len);
+    let agg_charge_err: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stderr_len);
+    let base: HostSpawnOutcome = classify_run_result(captured.outcome, effective_elapsed_ns);
+    let budget_ok: bool = stdout_charge.ok && stderr_charge.ok && agg_charge_out.ok && agg_charge_err.ok;
+    let final_status: u8 = match !budget_ok {
+        true -> HOST_SPAWN_ERR_CAPTURE_OVERFLOW,
+        false -> base.status
+    };
+    HostSpawnOutcome {
+        status: final_status,
+        exit_status: base.exit_status,
+        container_state: base.container_state,
+        stdout_bytes: captured.stdout_len,
+        stderr_bytes: captured.stderr_len,
+        stdout_truncated: captured.stdout_truncated,
+        stderr_truncated: captured.stderr_truncated,
+        elapsed_ns: effective_elapsed_ns,
+        cpu_ns: captured.cpu_ns,
+        peak_rss_bytes: captured.peak_rss_bytes
+    }
+}
+
+// --- Live `{system}/program_launch.omg::ProgramLauncher` execution wrappers ---
+
+public machine spawn_bounded_program(
+    table: @|sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    arguments: @[@[u8]],
+    policy: @HostLaunchPolicy
+) -> HostSpawnOutcome
+    blocks?
+    terminates?
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+{
+    let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
+    match admission.status != HOST_SPAWN_OK {
+        true -> failed_spawn_outcome(admission.status, 0u64),
+        false -> {
+            let start_clock: HostClockSnapshot = host_clock_now();
+            let raw_result: |sys_launch|::RunResult = blocks? |sys_launch|::ProgramLauncher::launch_program(
+                logical_path,
+                arguments,
+                admission.effective_timeout_ms
+            );
+            let end_clock: HostClockSnapshot = host_clock_now();
+            let elapsed_ns: u64 = host_elapsed_nanoseconds(start_clock, end_clock);
+            classify_run_result(raw_result, elapsed_ns)
+        }
+    }
+}
+
+public machine spawn_bounded_captured(
+    table: @|sys_launch|::LaunchTable,
+    logical_path: @[u8],
+    arguments: @[@[u8]],
+    policy: @HostLaunchPolicy,
+    stdout_buffer: @mutable [u8],
+    stderr_buffer: @mutable [u8]
+) -> HostSpawnOutcome
+    blocks?
+    terminates?
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+{
+    let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
+    match admission.status != HOST_SPAWN_OK {
+        true -> failed_spawn_outcome(admission.status, 0u64),
+        false -> {
+            let start_clock: HostClockSnapshot = host_clock_now();
+            let raw_captured: |sys_launch|::CapturedRunResult = blocks? |sys_launch|::ProgramLauncher::launch_captured(
+                logical_path,
+                arguments,
+                admission.effective_timeout_ms,
+                stdout_buffer,
+                stderr_buffer
+            );
+            let end_clock: HostClockSnapshot = host_clock_now();
+            let elapsed_ns: u64 = host_elapsed_nanoseconds(start_clock, end_clock);
+            classify_captured_result(raw_captured, policy, elapsed_ns)
+        }
+    }
+}

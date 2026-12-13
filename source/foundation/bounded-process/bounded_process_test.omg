@@ -4,9 +4,21 @@ use bounded_process.omg as bp;
 use container_and_windows_job.omg as cwj;
 use linux_spawn_wire.omg as lsw;
 use linux_trampoline.omg as lt;
+use host_spawn.omg as hspawn;
+use {omega}/language/core/process/program_launch.omg as launch_authority;
+use {system}/program_launch.omg as sys_launch;
+use {system}/time_host.omg as sys_time;
 
 public trait BoundedProcessTests {
     machine run()
+        crashes? Trap;
+}
+
+public trait BoundedProcessHostTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
         crashes? Trap;
 }
 
@@ -16,8 +28,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -32,8 +43,7 @@ machine fill_a(
     terminates by destination.length - byte_index
 {
     match byte_index == destination.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             destination[byte_index] = 97u8;
             fill_a(destination, byte_index + 1u64)
@@ -532,4 +542,184 @@ public machine test_linux_trampoline_child_decode_relocation_and_hardening()
 
     let test_plan: |lt|::PrivateRootHardeningPlan = |lt|::plan_private_root_hardening(|lsw|::PURPOSE_NATIVE_TEST);
     require_true(!test_plan.replace_stdio_with_tmpfiles && !test_plan.install_seccomp_filter && !test_plan.exit_immediately_after_seccomp);
+}
+
+public DeterministicTestTimeHost satisfies |sys_time|::TimeHost {
+    machine monotonic_ticks(
+    ) -> u64
+        reaches |sys_time|::TimeHost
+    {
+        5000000000u64
+    }
+
+    machine monotonic_ticks_per_second(
+    ) -> u64
+        reaches |sys_time|::TimeHost
+    {
+        1000000000u64
+    }
+
+    machine wall_clock_raw(
+    ) -> u64
+        reaches |sys_time|::TimeHost
+    {
+        1750000000000000000u64
+    }
+
+    machine wall_clock_units_per_second(
+    ) -> u64
+        reaches |sys_time|::TimeHost
+    {
+        1000000000u64
+    }
+
+    machine wall_clock_epoch_offset_seconds(
+    ) -> u64
+        reaches |sys_time|::TimeHost
+    {
+        0u64
+    }
+
+    machine sleep(
+        milliseconds: u32
+    )
+        reaches |sys_time|::TimeHost
+        blocks?
+        terminates?
+    {
+        let _unused_ms: u32 = milliseconds;
+    }
+}
+
+machine valid_host_limits(
+) -> |bp|::BoundedProcessLimits {
+    |bp|::BoundedProcessLimits {
+        cpu_seconds: 10u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 16u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    }
+}
+
+public machine test_host_time_and_grant_table_admission()
+    satisfies BoundedProcessHostTests::run
+    blocks?
+    terminates?
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+    crashes? Trap
+{
+    // 1. Live `{system}/time_host.omg` monotonic clock, sleep, and wall-clock query.
+    let start_clock: |hspawn|::HostClockSnapshot = |hspawn|::host_clock_now();
+    require_true(start_clock.ticks_per_second > 0u64);
+    blocks? |hspawn|::host_sleep_bounded(1u32);
+    let end_clock: |hspawn|::HostClockSnapshot = |hspawn|::host_clock_now();
+    require_true(end_clock.monotonic_ticks >= start_clock.monotonic_ticks);
+    let elapsed_ns: u64 = |hspawn|::host_elapsed_nanoseconds(start_clock, end_clock);
+    require_true(elapsed_ns == 0u64);
+    let wall_unix: u64 = |hspawn|::host_wall_clock_unix_seconds();
+    require_true(wall_unix == 1750000000u64);
+
+    // Non-ns clock rate conversion (10 MHz Windows QPC frequency).
+    let qpc_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 10000000u64, ticks_per_second: 10000000u64 };
+    let qpc_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 25000000u64, ticks_per_second: 10000000u64 };
+    require_true(|hspawn|::host_elapsed_nanoseconds(qpc_start, qpc_end) == 1500000000u64);
+
+    // 2. Grant registration, read/write path grants, and subset delegation.
+    mutable parent_table: |sys_launch|::LaunchTable;
+    let limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/probe", "/usr/bin/probe", limits, 5000u64) == |hspawn|::HOST_SPAWN_OK);
+    require_true(|hspawn|::grant_bounded_read_path(@mutable parent_table, "/tools/probe", "/workspace/in"));
+    require_true(|hspawn|::grant_bounded_write_path(@mutable parent_table, "/tools/probe", "/workspace/out"));
+
+    // Negative: invalid limits or traversal logical path rejected.
+    mutable bad_limits: |bp|::BoundedProcessLimits = limits;
+    bad_limits.open_files = 2u64;
+    require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/bad", "/usr/bin/probe", bad_limits, 5000u64) == |hspawn|::HOST_SPAWN_ERR_INVALID_LIMITS);
+    require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/../escape", "/usr/bin/probe", limits, 5000u64) == |hspawn|::HOST_SPAWN_ERR_INVALID_PATH);
+
+    // Subset delegation narrows timeout and remaps prefix cleanly; escalation rejected.
+    mutable child_table: |sys_launch|::LaunchTable;
+    require_true(|hspawn|::delegate_bounded_subset(@parent_table, @mutable child_table, "/tools/probe", "/tools", "/sandbox", 2000u64));
+    require_true(!|hspawn|::delegate_bounded_subset(@parent_table, @mutable child_table, "/tools/probe", "/tools", "/other", 6000u64));
+
+    let delegated_index: u64 = |sys_launch|::lookup_grant(@child_table, "/sandbox/probe");
+    require_true(delegated_index == 0u64);
+}
+
+public machine test_host_launch_admission_and_outcome_classification()
+    satisfies BoundedProcessHostTests::run
+    blocks?
+    terminates?
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+    crashes? Trap
+{
+    mutable table: |sys_launch|::LaunchTable;
+    let limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    require_true(|hspawn|::register_bounded_grant(@mutable table, "/tools/probe", "/usr/bin/probe", limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
+
+    let policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 1000u64);
+    let args: [@[u8]; 2] = ["--flag", "value"];
+
+    // Positive admission with explicit timeout and default-timeout fallback (0 -> grant ceiling).
+    let admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @policy);
+    require_true(admitted.status == |hspawn|::HOST_SPAWN_OK && admitted.grant_index == 0u64 && admitted.effective_timeout_ms == 1000u64);
+    let default_timeout_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 0u64);
+    let default_admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @default_timeout_policy);
+    require_true(default_admitted.status == |hspawn|::HOST_SPAWN_OK && default_admitted.effective_timeout_ms == 3000u64);
+
+    // Negative admission twins: ungranted logical path, timeout above grant ceiling, NUL argument, invalid limits.
+    let missing_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/missing", @args[..], @policy);
+    require_true(missing_admit.status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
+    let over_timeout_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 9000u64);
+    let over_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @over_timeout_policy);
+    require_true(over_timeout_admit.status == |hspawn|::HOST_SPAWN_ERR_TIMEOUT_EXCEEDED);
+    let nul_arg: [u8; 3] = [97u8, 0u8, 98u8];
+    let bad_args: [@[u8]; 1] = [@nul_arg[..]];
+    let nul_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @bad_args[..], @policy);
+    require_true(nul_admit.status == |hspawn|::HOST_SPAWN_ERR_INVALID_ARGUMENT);
+
+    // Classify RunResult cases into BoundedProcessExitStatus + ContainerLifecycleState.
+    let ok_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 0u32 }, 5000u64);
+    require_true(ok_outcome.status == |hspawn|::HOST_SPAWN_OK && ok_outcome.exit_status.success && ok_outcome.exit_status.code == 0i32);
+    require_true(ok_outcome.container_state.container_closed && ok_outcome.container_state.reaped && ok_outcome.container_state.finished);
+
+    let nonzero_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 42u32 }, 5000u64);
+    require_true(nonzero_outcome.status == |hspawn|::HOST_SPAWN_OK && !nonzero_outcome.exit_status.success && nonzero_outcome.exit_status.code == 42i32);
+
+    // High-bit u32 exit status (e.g. Windows NTSTATUS 0xFFFFFFFF) converts cleanly to -1i32.
+    let high_bit_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 4294967295u32 }, 5000u64);
+    require_true(high_bit_outcome.status == |hspawn|::HOST_SPAWN_OK && !high_bit_outcome.exit_status.success && high_bit_outcome.exit_status.code == -1i32);
+
+    let timeout_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::TimedOut, 3000000000u64);
+    require_true(timeout_outcome.status == |hspawn|::HOST_SPAWN_ERR_TIMED_OUT && timeout_outcome.exit_status.abnormal_termination);
+
+    let abnormal_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::AbnormalExit, 900u64);
+    require_true(abnormal_outcome.status == |hspawn|::HOST_SPAWN_ERR_ABNORMAL_EXIT && abnormal_outcome.exit_status.abnormal_termination);
+
+    let start_failed_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::StartFailed, 0u64);
+    require_true(start_failed_outcome.status == |hspawn|::HOST_SPAWN_ERR_START_FAILED && !start_failed_outcome.container_state.finished);
+
+    // Classify CapturedRunResult against BoundedCaptureBudget ceilings and elapsed_ns fallback.
+    let sample_captured: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
+        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+        stdout_len: 12u64,
+        stderr_len: 4u64,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        elapsed_ns: 0u64,
+        cpu_ns: 50000u64,
+        peak_rss_bytes: 2097152u64
+    };
+    let captured_ok: |hspawn|::HostSpawnOutcome = |hspawn|::classify_captured_result(sample_captured, @policy, 77777u64);
+    require_true(captured_ok.status == |hspawn|::HOST_SPAWN_OK && captured_ok.exit_status.success);
+    require_true(captured_ok.stdout_bytes == 12u64 && captured_ok.stderr_bytes == 4u64);
+    require_true(captured_ok.elapsed_ns == 77777u64 && captured_ok.cpu_ns == 50000u64 && captured_ok.peak_rss_bytes == 2097152u64);
+
+    // Negative: capture budget overflow fails closed.
+    let tight_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 8u64, 8u64, 16u64, 1000u64);
+    let captured_overflow: |hspawn|::HostSpawnOutcome = |hspawn|::classify_captured_result(sample_captured, @tight_policy, 77777u64);
+    require_true(captured_overflow.status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
 }

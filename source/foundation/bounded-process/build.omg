@@ -1,8 +1,19 @@
 use bounded_process_test.omg as bptest;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/program_launch.omg as launch_authority;
+use {system}/time_host.omg as sys_time;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "bounded_process" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|launch_authority|::ProgramLaunch>(builder),
+        Build::service::<|sys_time|::TimeHost>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = builder.tests.group::<|bptest|::BoundedProcessTests::run>();
+    let host_tests: TestGroup = builder.tests.group::<|bptest|::BoundedProcessHostTests::run>();
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, linux_x86_64, host_tests);
 }

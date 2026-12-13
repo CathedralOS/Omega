@@ -10,9 +10,19 @@ use bound_directory.omg as bd;
 use lock_file.omg as lf;
 use capability_and_custody.omg as cap;
 use windows_capability.omg as wcap;
+use host_capability.omg as host_cap;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 
 public trait FilesystemTests {
     machine run()
+        crashes? Trap;
+}
+
+public trait FilesystemHostTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         crashes? Trap;
 }
 
@@ -22,8 +32,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -512,4 +521,145 @@ public machine test_record_file_lock_and_output_publication()
     require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_POST_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_UNCONFIRMED);
     require_true(|rf|::classify_hard_link_outcome(false, true) == |rf|::REC_FILE_ERR_DEST_EXISTS);
     require_true(|rf|::classify_hard_link_outcome(true, false) == |rf|::REC_FILE_OK);
+}
+
+machine slices_match(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition left.length == right.length && byte_index < left.length {
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> slices_match(left, right, byte_index + 1u64),
+                false -> false
+            },
+        false -> (left.length == right.length)
+    }
+}
+
+public machine test_host_capability_open_read_write_stat_and_dir_enum()
+    satisfies FilesystemHostTests::run
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    crashes? Trap
+{
+    // Anchor capability root in private sandbox directory.
+    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("cap_root");
+    require_true(root.valid && root.path_length == 8u64);
+
+    // Negative confinement checks fail closed before touching the OS.
+    let escaped_parent: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "../escape.txt");
+    require_true(escaped_parent.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_abs: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "/etc/passwd");
+    require_true(escaped_abs.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    let empty_path: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "");
+    require_true(empty_path.status == |host_cap|::HOST_ERR_INVALID_PATH);
+    let dot_path: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, ".");
+    require_true(dot_path.status == |host_cap|::HOST_OK && dot_path.is_dot);
+
+    // Negative open policy checks: opening `.` for write or opening with no mode fails closed.
+    mutable invalid_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    let no_mode_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "alpha.txt", @invalid_opts);
+    require_true(no_mode_open.status == |host_cap|::HOST_ERR_OPEN_POLICY);
+    mutable dot_write_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    dot_write_opts.write = true;
+    let dot_write_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, ".", @dot_write_opts);
+    require_true(dot_write_open.status == |host_cap|::HOST_ERR_OPEN_POLICY);
+
+    // Create subdirectory, create file, write, sync, stat open handle, and close.
+    let subdir_created: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@root, "nested");
+    require_true(subdir_created.status == |host_cap|::HOST_OK);
+
+    mutable write_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    write_opts.write = true;
+    write_opts.create_new = true;
+    write_opts.follow_symlinks = false;
+    let opened_write: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "nested/note.txt", @write_opts);
+    require_true(opened_write.status == |host_cap|::HOST_OK);
+
+    let payload: [u8; 16] = "capability-data\n";
+    let written: |host_cap|::HostUnitOutcome = blocks? |host_cap|::write_all_to_file(opened_write.file, @payload[..]);
+    require_true(written.status == |host_cap|::HOST_OK);
+    let synced: |host_cap|::HostUnitOutcome = blocks? |host_cap|::sync_file(opened_write.file);
+    require_true(synced.status == |host_cap|::HOST_OK);
+    let handle_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_open_file(opened_write.file);
+    require_true(handle_stat.status == |host_cap|::HOST_OK && handle_stat.file_type == |cap|::FILE_TYPE_REGULAR && handle_stat.size_bytes == 16u64);
+    let closed_write: |host_cap|::HostUnitOutcome = blocks? |host_cap|::close_file(opened_write.file);
+    require_true(closed_write.status == |host_cap|::HOST_OK);
+
+    // Stat via path matches open handle metadata & POSIX identity.
+    let path_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "nested/note.txt", false);
+    require_true(path_stat.status == |host_cap|::HOST_OK && path_stat.file_type == |cap|::FILE_TYPE_REGULAR && path_stat.size_bytes == 16u64);
+    require_true(!handle_stat.has_identity || !path_stat.has_identity || |cap|::same_filesystem_object_identity(@handle_stat.identity, @path_stat.identity));
+
+    // Read regular file back and verify exact bytes; also verify truncation detection on small buffer.
+    mutable read_buffer: [u8; 32];
+    let read_result: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "nested/note.txt", @mutable read_buffer[..]);
+    require_true(read_result.status == |host_cap|::HOST_OK && read_result.byte_count == 16u64);
+    require_true(slices_match(@read_buffer[0u64..16u64], @payload[..], 0u64));
+
+    mutable small_buffer: [u8; 8];
+    let truncated_result: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "nested/note.txt", @mutable small_buffer[..]);
+    require_true(truncated_result.status == |host_cap|::HOST_ERR_TRUNCATED && truncated_result.byte_count == 8u64);
+
+    // Directory enumeration counts entries and closes linear `ReadDir` cursor cleanly.
+    let root_summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
+    require_true(root_summary.status == |host_cap|::HOST_OK && root_summary.entry_count == 1u64 && root_summary.directory_count == 1u64);
+    let nested_summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, "nested");
+    require_true(nested_summary.status == |host_cap|::HOST_OK && nested_summary.entry_count == 1u64 && nested_summary.file_count == 1u64);
+
+    // Rename and remove confined entries.
+    let renamed: |host_cap|::HostUnitOutcome = blocks? |host_cap|::rename_entry(@root, "nested/note.txt", "nested/moved.txt");
+    require_true(renamed.status == |host_cap|::HOST_OK);
+    require_true(!blocks? |host_cap|::path_exists(@root, "nested/note.txt"));
+    require_true(blocks? |host_cap|::path_exists(@root, "nested/moved.txt"));
+
+    let removed_file: |host_cap|::HostUnitOutcome = blocks? |host_cap|::remove_file(@root, "nested/moved.txt");
+    require_true(removed_file.status == |host_cap|::HOST_OK);
+    let removed_dir: |host_cap|::HostUnitOutcome = blocks? |host_cap|::remove_directory(@root, "nested");
+    require_true(removed_dir.status == |host_cap|::HOST_OK);
+}
+
+public machine test_host_capability_atomic_publication()
+    satisfies FilesystemHostTests::run
+    blocks?
+    terminates?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    crashes? Trap
+{
+    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("pub_root");
+    require_true(root.valid);
+
+    // Negative: multi-component or parent-traversal names are rejected by `file_publication`.
+    let slash_reject: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "sub/file.bin", 77u64, "bad");
+    require_true(slash_reject.status == |host_cap|::HOST_ERR_INVALID_PATH);
+    let parent_reject: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "..", 77u64, "bad");
+    require_true(parent_reject.status == |host_cap|::HOST_ERR_INVALID_PATH);
+
+    // Positive: atomic staged publication writes exact bytes and removes temporary stage name.
+    let first_payload: [u8; 12] = "version-one\n";
+    let first_publish: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "manifest.bin", 4242u64, @first_payload[..]);
+    require_true(first_publish.status == |host_cap|::HOST_OK);
+    require_true(!blocks? |host_cap|::path_exists(@root, ".manifest.bin.4242.tmp"));
+
+    mutable read_back: [u8; 32];
+    let first_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
+    require_true(first_read.status == |host_cap|::HOST_OK && first_read.byte_count == 12u64);
+    require_true(slices_match(@read_back[0u64..12u64], @first_payload[..], 0u64));
+
+    // Overwrite via atomic rename leaves only the final file in directory summary.
+    let second_payload: [u8; 15] = "version-two-ok\n";
+    let second_publish: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "manifest.bin", 4243u64, @second_payload[..]);
+    require_true(second_publish.status == |host_cap|::HOST_OK);
+    let second_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
+    require_true(second_read.status == |host_cap|::HOST_OK && second_read.byte_count == 15u64);
+    require_true(slices_match(@read_back[0u64..15u64], @second_payload[..], 0u64));
+
+    let summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
+    require_true(summary.status == |host_cap|::HOST_OK && summary.entry_count == 1u64 && summary.file_count == 1u64);
 }

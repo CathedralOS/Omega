@@ -1,0 +1,264 @@
+// Tests for `omega_worker_host` (`worker_host.omg`), exercising worker budget
+// clamping, indexed batch planning, `{system}/thread.omg` and
+// `{system}/cpu_topology.omg` host probes, and `{system}/worker_pool.omg`
+// pool state, mailbox, inline fetch-add, and `WorkerTask` range dispatch.
+
+use worker_host.omg as whost;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/cpu_topology.omg as sys_topo;
+use {system}/thread.omg as sys_thread;
+use {system}/wait_wake.omg as sys_wait;
+use {system}/worker_pool_state.omg as sys_pool_state;
+
+public trait WorkerHostPureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait WorkerHostSystemTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
+    machine logical_cpu_count(
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        8u64
+    }
+
+    machine spawn_worker(
+        pool: @|sys_pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        let _unused_pool: @|sys_pool_state|::WorkerPoolState = pool;
+        0u64
+    }
+
+    machine join_worker(
+        handle: u64
+    )
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort
+    {
+        let _unused_handle: u64 = handle;
+    }
+
+    machine set_high_priority_hint(
+    ) -> bool
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        true
+    }
+}
+
+public DeterministicTestCpuTopologyHost satisfies |sys_topo|::CpuTopologyHost {
+    machine query(
+    ) -> |sys_topo|::CpuTopology
+        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort
+    {
+        |sys_topo|::CpuTopology {
+            physical_cores: 6u64,
+            logical_cores: 8u64,
+            performance_cores: 4u64,
+            efficiency_cores: 2u64,
+            cache_line_bytes: 64u64,
+            l1d_cache_bytes: 32768u64,
+            l2_cache_bytes: 524288u64
+        }
+    }
+}
+
+public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |core_wait|::WaitOutcome
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort
+    {
+        let observed: u64 = word.load(Receive);
+        match observed == expected {
+            true -> |core_wait|::WaitOutcome::Woken,
+            false -> |core_wait|::WaitOutcome::Mismatched
+        }
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        let _unused_word: @AtomicU64 = word;
+        0u64
+    }
+
+    machine wake_many(
+        word: @AtomicU64,
+        limit: u64
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        let _unused_word: @AtomicU64 = word;
+        let _unused_limit: u64 = limit;
+        0u64
+    }
+}
+
+public TestRangeAccumulateTask satisfies |sys_pool_state|::WorkerTask {
+    machine run(
+        pool: @|sys_pool_state|::WorkerPoolState,
+        worker_id: u64,
+        ticket: u64,
+        task_arg: u64
+    )
+        reaches none
+        terminates?
+    {
+        let range: |sys_pool_state|::WorkerRange = |sys_pool_state|::range_for_ticket(pool, ticket);
+        let item_count: u64 = range.end - range.start;
+        let _prev: u64 = pool.shared_accumulator.fetch_add(item_count *% task_arg, ReceivePublish);
+        let _unused_worker: u64 = worker_id;
+    }
+}
+
+public machine test_worker_budget_clamping_and_batch_planning()
+    satisfies WorkerHostPureTests::run
+    crashes? Trap
+{
+    // Default worker clamping matches `worker_budget::default_host_workers` (1..=16).
+    require_true(|whost|::clamp_default_workers(0u64) == 1u64);
+    require_true(|whost|::clamp_default_workers(1u64) == 1u64);
+    require_true(|whost|::clamp_default_workers(8u64) == 8u64);
+    require_true(|whost|::clamp_default_workers(64u64) == |whost|::DEFAULT_MAX_WORKERS);
+
+    // Override resolution honors explicit override within hard cap.
+    require_true(|whost|::resolve_worker_count(true, 12u64, 4u64, 16u64) == 12u64);
+    require_true(|whost|::resolve_worker_count(true, 99u64, 4u64, 64u64) == |whost|::HARD_MAX_WORKERS);
+    require_true(|whost|::resolve_worker_count(false, 99u64, 6u64, 16u64) == 6u64);
+    require_true(|whost|::resolve_worker_count(true, 0u64, 6u64, 16u64) == 6u64);
+
+    // Indexed batch planning: empty or single-chunk batches run inline.
+    let empty_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(0u64, 4u64, 8u64);
+    require_true(empty_plan.runs_inline && empty_plan.total_chunks == 0u64 && empty_plan.active_workers == 1u64);
+
+    let single_chunk_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(4u64, 8u64, 8u64);
+    require_true(single_chunk_plan.runs_inline && single_chunk_plan.total_chunks == 1u64 && single_chunk_plan.active_workers == 1u64);
+
+    // Multi-chunk batch caps participants at min(chunks, workers).
+    let capped_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(10u64, 4u64, 8u64);
+    require_true(!capped_plan.runs_inline && capped_plan.total_chunks == 3u64 && capped_plan.active_workers == 3u64);
+
+    let saturated_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(100u64, 4u64, 6u64);
+    require_true(!saturated_plan.runs_inline && saturated_plan.total_chunks == 25u64 && saturated_plan.active_workers == 6u64);
+}
+
+public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
+    satisfies WorkerHostSystemTests::run
+    blocks?
+    terminates?
+    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    // 1. `{system}/thread.omg` and `{system}/cpu_topology.omg` host probes.
+    let logical_cpus: u64 = |whost|::probe_logical_concurrency();
+    require_true(logical_cpus == 8u64);
+    let physical_cpus: u64 = |whost|::probe_physical_concurrency();
+    require_true(physical_cpus == 6u64);
+    let performance_cpus: u64 = |whost|::probe_performance_concurrency();
+    require_true(performance_cpus == 4u64);
+    let priority_ok: bool = |whost|::hint_current_worker_high_priority();
+    require_true(priority_ok);
+
+    let topology: |whost|::HostTopologyProfile = |whost|::probe_host_topology();
+    require_true(topology.logical_cores == 8u64 && topology.physical_cores == 6u64);
+    require_true(topology.performance_cores == 4u64 && topology.efficiency_cores == 2u64);
+    require_true(topology.cache_line_bytes == 64u64 && topology.l1d_cache_bytes == 32768u64 && topology.l2_cache_bytes == 524288u64);
+    require_true(topology.default_worker_budget == 8u64);
+
+    let perf_config: |whost|::WorkerHostConfig = |whost|::WorkerHostConfig {
+        requested_workers: 0u64,
+        max_workers: 16u64,
+        prefer_performance_cores: true,
+        set_high_priority: true
+    };
+    require_true(|whost|::select_host_worker_budget(@perf_config) == 4u64);
+    let override_config: |whost|::WorkerHostConfig = |whost|::WorkerHostConfig {
+        requested_workers: 12u64,
+        max_workers: 6u64,
+        prefer_performance_cores: false,
+        set_high_priority: false
+    };
+    require_true(|whost|::select_host_worker_budget(@override_config) == 6u64);
+
+    // 2. `{system}/worker_pool.omg` state initialization, mailbox, and task results.
+    mutable pool_state: |sys_pool_state|::WorkerPoolState;
+    |whost|::initialize_pool_state(@mutable pool_state);
+    |whost|::store_worker_mailbox(@pool_state, 0u64, 0u64, 101u64);
+    |whost|::store_worker_mailbox(@pool_state, 0u64, 1u64, 202u64);
+    |whost|::store_worker_mailbox(@pool_state, 0u64, 2u64, 303u64);
+    |whost|::store_worker_mailbox(@pool_state, 0u64, 3u64, 404u64);
+    require_true(|whost|::load_worker_mailbox(@pool_state, 0u64, 0u64) == 101u64);
+    require_true(|whost|::load_worker_mailbox(@pool_state, 0u64, 1u64) == 202u64);
+    require_true(|whost|::load_worker_mailbox(@pool_state, 0u64, 2u64) == 303u64);
+    require_true(|whost|::load_worker_mailbox(@pool_state, 0u64, 3u64) == 404u64);
+    // Out-of-bounds mailbox slot/field fails closed to 0.
+    require_true(|whost|::load_worker_mailbox(@pool_state, 64u64, 0u64) == 0u64);
+    require_true(|whost|::load_worker_mailbox(@pool_state, 0u64, 4u64) == 0u64);
+
+    |whost|::store_worker_result(@pool_state, 3u64, 98765u64);
+    require_true(|whost|::load_worker_result(@pool_state, 3u64) == 98765u64);
+    require_true(|whost|::load_worker_result(@pool_state, 64u64) == 0u64);
+
+    // 3. Inline fetch-add batch and scoped 1-worker execution through `WorkerPoolState`.
+    let inline_summary: |whost|::WorkerDispatchSummary = |whost|::run_inline_fetch_add_batch(@pool_state, 250u64, 4u64);
+    require_true(inline_summary.executed_inline && inline_summary.started_workers == 1u64);
+    require_true(inline_summary.total_tickets == 250u64 && inline_summary.completed_tickets == 250u64);
+    require_true(inline_summary.shared_sum == 1000u64);
+
+    let scoped_summary: |whost|::WorkerDispatchSummary = blocks? |whost|::execute_scoped_fetch_add(1u64, 100u64, 7u64);
+    require_true(scoped_summary.executed_inline && scoped_summary.completed_tickets == 100u64 && scoped_summary.shared_sum == 700u64);
+
+    // 4. Inline `WorkerTask` range dispatch (`parallel_for_ranges_inline`) across uneven chunks.
+    mutable range_pool: |sys_pool_state|::WorkerPoolState;
+    |whost|::initialize_pool_state(@mutable range_pool);
+    let range_sum: u64 = |whost|::run_inline_range_batch(@range_pool, 10u64, 4u64, 3u64);
+    require_true(range_sum == 30u64);
+}

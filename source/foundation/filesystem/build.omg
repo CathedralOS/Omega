@@ -1,8 +1,22 @@
 use filesystem_test.omg as fstest;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "platform_custody" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 6] = [
+        Build::service::<|fsauth|::FilesystemContentRead>(builder),
+        Build::service::<|fsauth|::FilesystemContentWrite>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fsauth|::DirectoryEnumeration>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = builder.tests.group::<|fstest|::FilesystemTests::run>();
+    let host_tests: TestGroup = builder.tests.group::<|fstest|::FilesystemHostTests::run>();
+    host_tests.inputs.private_filesystem = true;
 }
