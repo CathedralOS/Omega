@@ -1,0 +1,4141 @@
+// Stage 06 top-level storage loans reference graph, region/backing conflict
+// classification, index disjointness proofs, address-header pruning, cleanup
+// flow gating, and full loan verdict/conflict verification.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
+
+use conflicts.omg as conflicts_mod;
+use ancestry.omg as ancestry_mod;
+use sources_and_formation.omg as sources_formation_mod;
+
+// ---------------------------------------------------------------------------
+// Vocabulary constants matching `loans.rs` and `terminal_check_tables`
+// ---------------------------------------------------------------------------
+
+// LoanConflict extension (`conflicts.omg` defines 0..6; `ExclusiveOfShared` is 7).
+public const CONFLICT_EXCLUSIVE_OF_SHARED: u64 = 7u64;
+
+// `terminal_check_tables::Construct`
+public const CONSTRUCT_MACHINE: u64 = 0u64;
+public const CONSTRUCT_OPERATION: u64 = 1u64;
+public const CONSTRUCT_EDGE: u64 = 2u64;
+public const CONSTRUCT_OBLIGATION: u64 = 3u64;
+
+// `terminal_check_tables::RefusalReason`
+public const REFUSAL_NONE: u64 = 0u64;
+public const REFUSAL_CONFLICT: u64 = 1u64;
+public const REFUSAL_CONFLICTING_LOAN: u64 = 2u64;
+public const REFUSAL_VIOLATION: u64 = 3u64;
+public const REFUSAL_UNSUPPORTED: u64 = 4u64;
+public const REFUSAL_FOREIGN_IDENTITY: u64 = 5u64;
+
+// `terminal_semantics::BorrowedLoanSource` (`loans.rs::loan_lender`)
+public const BORROWED_SOURCE_OWNER: u64 = 0u64;
+public const BORROWED_SOURCE_INCOMING: u64 = 1u64;
+public const BORROWED_SOURCE_LOAN: u64 = 2u64;
+public const BORROWED_SOURCE_PROVIDER: u64 = 3u64;
+
+// `loans.rs::IndexRelation`
+public const INDEX_REL_DISTINCT: u64 = 0u64;
+public const INDEX_REL_EQUAL: u64 = 1u64;
+public const INDEX_REL_LESS_THAN: u64 = 2u64;
+public const INDEX_REL_LESS_OR_EQUAL: u64 = 3u64;
+
+// `terminal_semantics::plain_affine::IndexSelector`
+public const SELECTOR_FIXED: u64 = 0u64;
+public const SELECTOR_RUNTIME: u64 = 1u64;
+
+// `loans.rs::loan_source_refusal` reason codes
+public const LOAN_SOURCE_ERR_BORROWED_SUCCESSOR_EXCEEDS_ACCESS: u64 = 1u64;
+public const LOAN_SOURCE_ERR_OWNED_VIEW_NOT_INCOMING: u64 = 2u64;
+public const LOAN_SOURCE_ERR_AMBIGUOUS_IMMEDIATE_LOAN: u64 = 3u64;
+public const LOAN_SOURCE_ERR_UNRESOLVED_SURVIVING_IMMEDIATE: u64 = 4u64;
+public const LOAN_SOURCE_ERR_NO_COMPLETE_ORIGINAL_CORRESPONDENCE: u64 = 5u64;
+public const LOAN_SOURCE_ERR_NO_AUTHENTICATED_FORMATION: u64 = 6u64;
+public const LOAN_SOURCE_ERR_NO_SINGLE_IMMEDIATE_INCOMING: u64 = 7u64;
+public const LOAN_SOURCE_ERR_RETURNED_REF_NEEDS_EXACT_LOANS: u64 = 8u64;
+public const LOAN_SOURCE_ERR_VIEW_INSIDE_PROVIDER_NEEDS_BORROW: u64 = 9u64;
+public const LOAN_SOURCE_ERR_WRITABLE_PROVIDER_NEEDS_PAYLOAD: u64 = 10u64;
+public const LOAN_SOURCE_ERR_OTHER_FOREIGN: u64 = 11u64;
+
+// `DescriptorGraphError` kinds (`loans.rs::graph_refusal`)
+public const GRAPH_ERR_NONE: u64 = 0u64;
+public const GRAPH_ERR_MISSING_OR_AMBIGUOUS_MACHINE: u64 = 1u64;
+public const GRAPH_ERR_INCOMPLETE_MACHINE: u64 = 2u64;
+
+// `owned_cleanup.rs::descriptor_graph_refusal_reason` detail categories
+public const GRAPH_DETAIL_UNSUPPORTED_OTHER: u64 = 0u64;
+public const GRAPH_DETAIL_CALL_ORDINAL_OVERFLOWS: u64 = 1u64;
+public const GRAPH_DETAIL_RETURNED_REF_MISSING_OR_AMBIGUOUS_CALLER: u64 = 2u64;
+public const GRAPH_DETAIL_RETURNED_VALUE_CONTRACT_MISMATCH: u64 = 3u64;
+public const GRAPH_DETAIL_STORED_REF_OR_VIEW_CONTRACT_MISMATCH: u64 = 4u64;
+public const GRAPH_DETAIL_RETURNED_BOUNDARY_OR_CALL_MISMATCH: u64 = 5u64;
+public const GRAPH_DETAIL_RETURNED_REF_BINDING_MISMATCH: u64 = 6u64;
+public const GRAPH_DETAIL_CAPTURED_RESIDENCE_MISMATCH: u64 = 7u64;
+public const GRAPH_DETAIL_DESCRIPTOR_CASE_OR_FLOW_MISMATCH: u64 = 8u64;
+
+// Diagnostic detail codes (`loans.rs:1046-1070`)
+public const DETAIL_NONE: u64 = 0u64;
+public const DETAIL_TWICE_EXCLUSIVE: u64 = 1u64;
+public const DETAIL_EXCLUSIVE_AND_SHARED: u64 = 2u64;
+public const DETAIL_EXCLUSIVE_OF_SHARED: u64 = 3u64;
+public const DETAIL_OBSERVE_WHILE_EXCLUSIVE: u64 = 4u64;
+public const DETAIL_CHANGE_WHILE_BORROWED: u64 = 5u64;
+public const DETAIL_RELEASE_BEFORE_CHILDREN: u64 = 6u64;
+public const DETAIL_ACCESS_EXCEEDS_PARENT: u64 = 7u64;
+public const DETAIL_MISSING_REFERENCE_MACHINE: u64 = 8u64;
+public const DETAIL_ADDRESS_RETIREMENT_LOST_CUT: u64 = 9u64;
+public const DETAIL_ANCESTRY_DEFECT: u64 = 10u64;
+
+// Direct call operation tag (extends `sources_and_formation.omg::OP_*`).
+public const OP_DIRECT_CALL: u64 = 16u64;
+
+// Boundary parameter kind (`terminal_psi::BoundaryParameterKind`).
+public const BOUNDARY_PARAM_SCALAR: u64 = 0u64;
+public const BOUNDARY_PARAM_STRUCTURAL: u64 = 1u64;
+
+// Structural type shape tags for `structural_type_has_borrowed_storage` and sum write inspection.
+public const SHAPE_SCALAR_OR_OPAQUE: u64 = 0u64;
+public const SHAPE_RECORD: u64 = 1u64;
+public const SHAPE_ARRAY: u64 = 2u64;
+public const SHAPE_SUM: u64 = 3u64;
+public const SHAPE_REFERENCE: u64 = 4u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 5u64;
+
+// ---------------------------------------------------------------------------
+// Pure-scalar `[copy]` data records
+// ---------------------------------------------------------------------------
+
+public data LoanLenderSpec [copy] {
+    lender_kind: u64;
+    parent_obligation: u64;
+}
+
+public data FieldOverlapPair [copy] {
+    left_field: u64;
+    right_field: u64;
+}
+
+public data ImageBytesOrigin [copy] {
+    machine_identifier: u64;
+    place_identifier: u64;
+}
+
+public data BackingSpec [copy] {
+    root_place: u64;
+    path_start: u64;
+    path_length: u64;
+    has_native_operand: bool;
+    native_operand: u64;
+    place_is_exact: bool;
+    native_storage: bool;
+    index_can_change_on_reentry: bool;
+    has_window: bool;
+    window_start_value: u64;
+    window_end_value: u64;
+    has_window_captured_at: bool;
+    window_captured_block: u64;
+    window_captured_position: u64;
+}
+
+public data LoanRegionFullSpec [copy] {
+    kind: u64;
+    provider_access: u64;
+    backing: BackingSpec;
+    image_origin_start: u64;
+    image_origin_count: u64;
+}
+
+public data IndexSelectorSpec [copy] {
+    selector_kind: u64;
+    selector_value: u64;
+}
+
+public data CompetingIndicesResult [copy] {
+    found: bool;
+    left_selector: IndexSelectorSpec;
+    right_selector: IndexSelectorSpec;
+}
+
+public data IndexProofEntry [copy] {
+    point_block: u64;
+    point_position: u64;
+    relation: u64;
+    left_kind: u64;
+    left_value: u64;
+    right_kind: u64;
+    right_value: u64;
+    proved: bool;
+}
+
+public data WindowElementQuery [copy] {
+    found: bool;
+    eval_block: u64;
+    eval_position: u64;
+    start_selector: IndexSelectorSpec;
+    end_selector: IndexSelectorSpec;
+    element_selector: IndexSelectorSpec;
+}
+
+public data RefusalRecord [copy] {
+    reason: u64;
+    conflict_kind: u64;
+    machine_identifier: u64;
+    construct_kind: u64;
+    construct_identifier: u64;
+    detail_code: u64;
+}
+
+public data DescriptorGraphErrorSpec [copy] {
+    error_kind: u64;
+    machine_identifier: u64;
+    has_position: bool;
+    position_block: u64;
+    position_index: u64;
+    detail_category: u64;
+}
+
+public data StructuralTypeNode [copy] {
+    type_identifier: u64;
+    shape_kind: u64;
+    child_start: u64;
+    child_count: u64;
+}
+
+public data StructuralTypeChild [copy] {
+    field_ordinal: u64;
+    child_type_identifier: u64;
+}
+
+public data GraphMachineParam [copy] {
+    structural_type: u64;
+    access: u64;
+    is_structural: bool;
+}
+
+public data GraphPublishedWrite [copy] {
+    write_ordinal: u64;
+    boundary_param_kind: u64;
+    formal_position: u64;
+    field_path_start: u64;
+    field_path_count: u64;
+}
+
+public data GraphBlockParam [copy] {
+    access: u64;
+    structural_type: u64;
+}
+
+public data GraphOperationSpec [copy] {
+    operation_identifier: u64;
+    block_identifier: u64;
+    operation_position: u64;
+    operation_kind: u64;
+    has_direct_callee: bool;
+    direct_callee_machine: u64;
+}
+
+public data GraphBlockSpec [copy] {
+    block_identifier: u64;
+    param_start: u64;
+    param_count: u64;
+    op_start: u64;
+    op_count: u64;
+    has_invoke_owned_cleanup: bool;
+}
+
+public data GraphMachineSpec [copy] {
+    machine_identifier: u64;
+    has_structural_result: bool;
+    result_structural_type: u64;
+    param_start: u64;
+    param_count: u64;
+    place_type_start: u64;
+    place_type_count: u64;
+    block_start: u64;
+    block_count: u64;
+    published_write_start: u64;
+    published_write_count: u64;
+}
+
+public data NominalCallSpec [copy] {
+    machine_identifier: u64;
+    call_ordinal: u64;
+    nominal_type: u64;
+}
+
+public data StaticSchemaSpec [copy] {
+    machine_identifier: u64;
+    requirement_address: u64;
+}
+
+public data CachedModuleAnalyses [copy] {
+    present: bool;
+    module_identifier: u64;
+    cached_row_count: u64;
+    cached_error: DescriptorGraphErrorSpec;
+}
+
+public data ReferenceGraphResult [copy] {
+    status: u64;
+    demanded: bool;
+    reused_analyses: bool;
+    scoped_address_count: u64;
+    row_count: u64;
+    refusal: RefusalRecord;
+}
+
+public data AddressHeaderSpec [copy] {
+    root_place: u64;
+    is_address_header: bool;
+}
+
+public data AddressHeaderLivenessRow [copy] {
+    root_place: u64;
+    block_identifier: u64;
+    operation_position: u64;
+    is_live: bool;
+}
+
+public data RetainedAccessRecord [copy] {
+    has_access: bool;
+    holder_place: u64;
+    holder_path_start: u64;
+    holder_path_length: u64;
+    has_target: bool;
+    target_place: u64;
+    target_path_start: u64;
+    target_path_length: u64;
+}
+
+public data SiteUseConflictRecord [copy] {
+    has_conflict: bool;
+    construct_kind: u64;
+    construct_identifier: u64;
+    conflict: u64;
+    retained_access: RetainedAccessRecord;
+}
+
+public data EscapedCallableRecord [copy] {
+    has_escaped: bool;
+    edge_identifier: u64;
+}
+
+public data StoredInputSparingHint [copy] {
+    has_hint: bool;
+    parent_place: |sources_formation_mod|::LineageSlice;
+    slot_place: |sources_formation_mod|::LineageSlice;
+    target_place: |sources_formation_mod|::LineageSlice;
+    parent_strictly_contains_slot: bool;
+}
+
+public data ConflictingLoanRecord [copy] {
+    loan_obligation: u64;
+    has_invocation: bool;
+    invocation_identifier: u64;
+    argument_position: u64;
+    has_with_position: bool;
+    with_position: u64;
+    has_earlier_loan: bool;
+    earlier_loan: u64;
+    retained_access: RetainedAccessRecord;
+    conflict: u64;
+    construct_kind: u64;
+    construct_identifier: u64;
+}
+
+public data LoanVerdictRecord [copy] {
+    obligation: u64;
+    accepted: bool;
+    refusal: RefusalRecord;
+}
+
+public data LoanVerificationSummary [copy] {
+    status: u64;
+    verdict_count: u64;
+    conflict_count: u64;
+    fatal_refusal: RefusalRecord;
+}
+
+// ---------------------------------------------------------------------------
+// Basic empty constructors
+// ---------------------------------------------------------------------------
+
+public machine empty_backing_spec(
+) -> BackingSpec {
+    BackingSpec {
+        root_place: 0u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: false,
+        native_operand: 0u64,
+        place_is_exact: true,
+        native_storage: false,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    }
+}
+
+public machine empty_loan_region_full_spec(
+) -> LoanRegionFullSpec {
+    LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing: empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+public machine empty_index_selector(
+) -> IndexSelectorSpec {
+    IndexSelectorSpec { selector_kind: SELECTOR_FIXED, selector_value: 0u64 }
+}
+
+public machine empty_window_element_query(
+) -> WindowElementQuery {
+    WindowElementQuery {
+        found: false,
+        eval_block: 0u64,
+        eval_position: 0u64,
+        start_selector: empty_index_selector(),
+        end_selector: empty_index_selector(),
+        element_selector: empty_index_selector()
+    }
+}
+
+public machine empty_refusal_record(
+) -> RefusalRecord {
+    RefusalRecord {
+        reason: REFUSAL_NONE,
+        conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+        machine_identifier: 0u64,
+        construct_kind: CONSTRUCT_MACHINE,
+        construct_identifier: 0u64,
+        detail_code: DETAIL_NONE
+    }
+}
+
+public machine empty_graph_error_spec(
+) -> DescriptorGraphErrorSpec {
+    DescriptorGraphErrorSpec {
+        error_kind: GRAPH_ERR_NONE,
+        machine_identifier: 0u64,
+        has_position: false,
+        position_block: 0u64,
+        position_index: 0u64,
+        detail_category: GRAPH_DETAIL_UNSUPPORTED_OTHER
+    }
+}
+
+public machine empty_retained_access(
+) -> RetainedAccessRecord {
+    RetainedAccessRecord {
+        has_access: false,
+        holder_place: 0u64,
+        holder_path_start: 0u64,
+        holder_path_length: 0u64,
+        has_target: false,
+        target_place: 0u64,
+        target_path_start: 0u64,
+        target_path_length: 0u64
+    }
+}
+
+public machine empty_site_use_conflict(
+) -> SiteUseConflictRecord {
+    SiteUseConflictRecord {
+        has_conflict: false,
+        construct_kind: CONSTRUCT_OBLIGATION,
+        construct_identifier: 0u64,
+        conflict: |conflicts_mod|::CONFLICT_NONE,
+        retained_access: empty_retained_access()
+    }
+}
+
+public machine empty_escaped_callable(
+) -> EscapedCallableRecord {
+    EscapedCallableRecord { has_escaped: false, edge_identifier: 0u64 }
+}
+
+public machine empty_stored_input_hint(
+) -> StoredInputSparingHint {
+    let empty_slice: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 0u64,
+        segment_start: 0u64,
+        segment_count: 0u64
+    };
+    StoredInputSparingHint {
+        has_hint: false,
+        parent_place: empty_slice,
+        slot_place: empty_slice,
+        target_place: empty_slice,
+        parent_strictly_contains_slot: false
+    }
+}
+
+public machine empty_conflicting_loan(
+) -> ConflictingLoanRecord {
+    ConflictingLoanRecord {
+        loan_obligation: 0u64,
+        has_invocation: false,
+        invocation_identifier: 0u64,
+        argument_position: 0u64,
+        has_with_position: false,
+        with_position: 0u64,
+        has_earlier_loan: false,
+        earlier_loan: 0u64,
+        retained_access: empty_retained_access(),
+        conflict: |conflicts_mod|::CONFLICT_NONE,
+        construct_kind: CONSTRUCT_OBLIGATION,
+        construct_identifier: 0u64
+    }
+}
+
+public machine empty_loan_verdict(
+) -> LoanVerdictRecord {
+    LoanVerdictRecord {
+        obligation: 0u64,
+        accepted: true,
+        refusal: empty_refusal_record()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: `reference_access`, `loan_lender`, `LoanRegion::respects_parent`,
+//            `Formed::can_govern_same_use`, and `competing_*` (`loans.rs:216-462`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `loans.rs::reference_access`.
+public machine reference_access(
+    structural_access: u64
+) -> u64 {
+    |conflicts_mod|::reference_access_of(structural_access)
+}
+
+// 1:1 port of `loans.rs::loan_lender`.
+public machine loan_lender(
+    source_kind: u64,
+    parent_obligation: u64
+) -> LoanLenderSpec {
+    match source_kind == BORROWED_SOURCE_OWNER {
+        true -> LoanLenderSpec {
+                lender_kind: |conflicts_mod|::LENDER_OWNER,
+                parent_obligation: 0u64
+            },
+        false ->
+            match source_kind == BORROWED_SOURCE_INCOMING {
+                true -> LoanLenderSpec {
+                        lender_kind: |conflicts_mod|::LENDER_INCOMING,
+                        parent_obligation: 0u64
+                    },
+                false ->
+                    match source_kind == BORROWED_SOURCE_LOAN {
+                        true -> LoanLenderSpec {
+                                lender_kind: |conflicts_mod|::LENDER_LOAN,
+                                parent_obligation: parent_obligation
+                            },
+                        false -> LoanLenderSpec {
+                                lender_kind: |conflicts_mod|::LENDER_PROVIDER,
+                                parent_obligation: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+machine field_pair_overlaps_step(
+    field_overlaps: @[FieldOverlapPair],
+    overlap_count: u64,
+    pair_index: u64,
+    left_field: u64,
+    right_field: u64
+) -> bool
+    requires overlap_count <= field_overlaps.length
+    requires pair_index <= overlap_count
+    terminates by overlap_count - pair_index
+{
+    match pair_index < overlap_count {
+        false -> false,
+        true -> {
+            let entry: FieldOverlapPair = field_overlaps[pair_index];
+            let matches_pair: bool = (entry.left_field == left_field && entry.right_field == right_field) || (entry.left_field == right_field
+                && entry.right_field == left_field);
+            match matches_pair {
+                true -> true,
+                false -> field_pair_overlaps_step(field_overlaps, overlap_count, pair_index + 1u64, left_field, right_field)
+            }
+        }
+    }
+}
+
+machine backing_paths_overlap_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    left_start: u64,
+    left_length: u64,
+    right_start: u64,
+    right_length: u64,
+    segment_offset: u64,
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> bool
+    requires left_start <= segments.length
+    requires left_length <= segments.length - left_start
+    requires right_start <= segments.length
+    requires right_length <= segments.length - right_start
+    requires segment_offset <= left_length
+    requires segment_offset <= right_length
+    requires field_overlap_count <= field_overlaps.length
+    terminates by left_length - segment_offset
+{
+    match segment_offset < left_length && segment_offset < right_length {
+        false -> true,
+        true -> {
+            let left_segment: |conflicts_mod|::PathSegment = segments[left_start + segment_offset];
+            let right_segment: |conflicts_mod|::PathSegment = segments[right_start + segment_offset];
+            let disjoint_fixed_index: bool = left_segment.kind == |conflicts_mod|::SEG_FIXED_INDEX && right_segment.kind == |conflicts_mod|::SEG_FIXED_INDEX
+                && left_segment.index_or_field != right_segment.index_or_field;
+            let different_fields: bool = left_segment.kind == |conflicts_mod|::SEG_FIELD && right_segment.kind == |conflicts_mod|::SEG_FIELD && left_segment.index_or_field != right_segment.index_or_field;
+            match disjoint_fixed_index {
+                true -> false,
+                false ->
+                    match different_fields {
+                        true -> field_pair_overlaps_step(field_overlaps, field_overlap_count, 0u64, left_segment.index_or_field, right_segment.index_or_field),
+                        false ->
+                            backing_paths_overlap_step(
+                                segments,
+                                left_start,
+                                left_length,
+                                right_start,
+                                right_length,
+                                segment_offset + 1u64,
+                                field_overlaps,
+                                field_overlap_count
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `places::overlap` over single-region `BackingSpec`s with `field_overlaps`.
+public machine backing_regions_overlap(
+    left_backing: BackingSpec,
+    right_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> bool
+    requires field_overlap_count <= field_overlaps.length
+{
+    match left_backing.root_place == right_backing.root_place {
+        false -> false,
+        true ->
+            match left_backing.path_start <= segments.length && right_backing.path_start <= segments.length {
+                false -> true,
+                true ->
+                    match left_backing.path_length <= segments.length - left_backing.path_start && right_backing.path_length <= segments.length - right_backing.path_start {
+                        false -> true,
+                        true ->
+                            backing_paths_overlap_step(
+                                segments,
+                                left_backing.path_start,
+                                left_backing.path_length,
+                                right_backing.path_start,
+                                right_backing.path_length,
+                                0u64,
+                                field_overlaps,
+                                field_overlap_count
+                            )
+                    }
+            }
+    }
+}
+
+machine image_origin_less(
+    left_origin: ImageBytesOrigin,
+    right_origin: ImageBytesOrigin
+) -> bool {
+    match left_origin.machine_identifier < right_origin.machine_identifier {
+        true -> true,
+        false ->
+            match left_origin.machine_identifier > right_origin.machine_identifier {
+                true -> false,
+                false -> left_origin.place_identifier < right_origin.place_identifier
+            }
+    }
+}
+
+machine image_origin_eq(
+    left_origin: ImageBytesOrigin,
+    right_origin: ImageBytesOrigin
+) -> bool {
+    left_origin.machine_identifier == right_origin.machine_identifier && left_origin.place_identifier == right_origin.place_identifier
+}
+
+machine binary_search_image_origin(
+    origins: @[ImageBytesOrigin],
+    lower_bound: u64,
+    upper_bound: u64,
+    target_origin: ImageBytesOrigin
+) -> bool
+    requires lower_bound <= upper_bound
+    requires upper_bound <= origins.length
+    terminates by upper_bound - lower_bound
+{
+    match lower_bound < upper_bound {
+        false -> false,
+        true -> {
+            let middle_index: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            let next_lower: u64 = middle_index + 1u64;
+            match lower_bound <= middle_index && middle_index < upper_bound && next_lower <= upper_bound && upper_bound - next_lower < upper_bound - lower_bound
+                    && middle_index - lower_bound < upper_bound - lower_bound {
+                false -> false,
+                true -> {
+                    let current_origin: ImageBytesOrigin = origins[middle_index];
+                    match image_origin_eq(current_origin, target_origin) {
+                        true -> true,
+                        false ->
+                            match image_origin_less(current_origin, target_origin) {
+                                true -> binary_search_image_origin(origins, next_lower, upper_bound, target_origin),
+                                false -> binary_search_image_origin(origins, lower_bound, middle_index, target_origin)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine image_origins_subset_step(
+    origins: @[ImageBytesOrigin],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    parent_start: u64,
+    parent_end: u64
+) -> bool
+    requires child_start <= origins.length
+    requires child_count <= origins.length - child_start
+    requires child_offset <= child_count
+    requires parent_start <= parent_end
+    requires parent_end <= origins.length
+    terminates by child_count - child_offset
+{
+    match child_offset < child_count {
+        false -> true,
+        true -> {
+            let child_origin: ImageBytesOrigin = origins[child_start + child_offset];
+            match binary_search_image_origin(origins, parent_start, parent_end, child_origin) {
+                false -> false,
+                true -> image_origins_subset_step(origins, child_start, child_count, child_offset + 1u64, parent_start, parent_end)
+            }
+        }
+    }
+}
+
+machine backing_prefix_contains_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    parent_start: u64,
+    parent_length: u64,
+    child_start: u64,
+    segment_offset: u64
+) -> bool
+    requires parent_start <= segments.length
+    requires parent_length <= segments.length - parent_start
+    requires child_start <= segments.length
+    requires parent_length <= segments.length - child_start
+    requires segment_offset <= parent_length
+    terminates by parent_length - segment_offset
+{
+    match segment_offset < parent_length {
+        false -> true,
+        true -> {
+            let parent_segment: |conflicts_mod|::PathSegment = segments[parent_start + segment_offset];
+            let child_segment: |conflicts_mod|::PathSegment = segments[child_start + segment_offset];
+            let segment_matches: bool = (parent_segment.kind == child_segment.kind && parent_segment.index_or_field == child_segment.index_or_field)
+                || (parent_segment.kind == |conflicts_mod|::SEG_RUNTIME_INDEX && (child_segment.kind == |conflicts_mod|::SEG_FIXED_INDEX || child_segment.kind == |conflicts_mod|::SEG_RUNTIME_INDEX));
+            match segment_matches {
+                false -> false,
+                true -> backing_prefix_contains_step(segments, parent_start, parent_length, child_start, segment_offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine backing_contains_reborrow(
+    parent_backing: BackingSpec,
+    child_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment]
+) -> bool {
+    match parent_backing.root_place == child_backing.root_place && parent_backing.path_length <= child_backing.path_length {
+        false -> false,
+        true ->
+            match parent_backing.path_start <= segments.length && child_backing.path_start <= segments.length {
+                false -> false,
+                true ->
+                    match parent_backing.path_length <= segments.length - parent_backing.path_start && child_backing.path_length <= segments.length - child_backing.path_start
+                            && parent_backing.path_length <= segments.length - child_backing.path_start {
+                        false -> false,
+                        true -> backing_prefix_contains_step(segments, parent_backing.path_start, parent_backing.path_length, child_backing.path_start, 0u64)
+                    }
+            }
+    }
+}
+
+machine provider_access_respects_parent(
+    child_access: u64,
+    parent_access: u64
+) -> bool {
+    child_access == parent_access || (parent_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW && child_access == |conflicts_mod|::STRUCT_SHARED_BORROW)
+}
+
+machine check_image_origins_respects_parent(
+    child_region: LoanRegionFullSpec,
+    parent_region: LoanRegionFullSpec,
+    image_origins: @[ImageBytesOrigin]
+) -> bool {
+    match child_region.image_origin_start <= image_origins.length && parent_region.image_origin_start <= image_origins.length {
+        false -> false,
+        true ->
+            match child_region.image_origin_count <= image_origins.length - child_region.image_origin_start && parent_region.image_origin_count <= image_origins.length - parent_region.image_origin_start {
+                false -> false,
+                true ->
+                    image_origins_subset_step(
+                        image_origins,
+                        child_region.image_origin_start,
+                        child_region.image_origin_count,
+                        0u64,
+                        parent_region.image_origin_start,
+                        parent_region.image_origin_start + parent_region.image_origin_count
+                    )
+            }
+    }
+}
+
+// 1:1 port of `loans.rs::LoanRegion::respects_parent`.
+public machine loan_region_respects_parent(
+    child_region: LoanRegionFullSpec,
+    parent_region: LoanRegionFullSpec,
+    image_origins: @[ImageBytesOrigin],
+    segments: @[|conflicts_mod|::PathSegment]
+) -> bool {
+    match child_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES && parent_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES {
+        true -> check_image_origins_respects_parent(child_region, parent_region, image_origins),
+        false ->
+            match child_region.kind == |conflicts_mod|::REGION_STORAGE && (parent_region.kind == |conflicts_mod|::REGION_STORAGE || parent_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE) {
+                true -> backing_contains_reborrow(parent_region.backing, child_region.backing, segments),
+                false ->
+                    match child_region.kind == |conflicts_mod|::REGION_PROVIDER && (parent_region.kind == |conflicts_mod|::REGION_PROVIDER || parent_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE) {
+                        true -> provider_access_respects_parent(child_region.provider_access, parent_region.provider_access),
+                        false ->
+                            match child_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE && parent_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+                                true ->
+                                    provider_access_respects_parent(child_region.provider_access, parent_region.provider_access) && backing_contains_reborrow(
+                                        parent_region.backing,
+                                        child_region.backing,
+                                        segments
+                                    ),
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine region_has_backing(
+    region_kind: u64
+) -> bool {
+    region_kind == |conflicts_mod|::REGION_STORAGE || region_kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE
+}
+
+// 1:1 port of `loans.rs::Formed::can_govern_same_use`.
+public machine formed_can_govern_same_use(
+    child_loan: |sources_formation_mod|::FormedLoanRecord,
+    parent_loan: |sources_formation_mod|::FormedLoanRecord,
+    child_region: LoanRegionFullSpec,
+    parent_region: LoanRegionFullSpec,
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> bool
+    requires field_overlap_count <= field_overlaps.length
+{
+    let both_storage: bool = region_has_backing(child_region.kind) && region_has_backing(parent_region.kind);
+    let storage_disjoint: bool = both_storage && !backing_regions_overlap(
+        child_region.backing,
+        parent_region.backing,
+        segments,
+        field_overlaps,
+        field_overlap_count
+    );
+    match storage_disjoint {
+        true -> false,
+        false ->
+            match child_loan.formed_in_block != parent_loan.formed_in_block && child_loan.has_lifetime && parent_loan.has_lifetime {
+                false -> true,
+                true ->
+                    |sources_formation_mod|::lifetime_holds_at(child_loan, live_positions, holders, parent_loan.at_block, parent_loan.at_position)
+                        || |sources_formation_mod|::lifetime_holds_at(parent_loan, live_positions, holders, child_loan.at_block, child_loan.at_position)
+            }
+    }
+}
+
+// 1:1 port of `loans.rs::competing_backing` (including `same_address` via `native_operand`
+// and `field_overlaps`).
+public machine competing_backing(
+    left_access: u64,
+    left_backing: BackingSpec,
+    right_access: u64,
+    right_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> u64
+    requires field_overlap_count <= field_overlaps.length
+{
+    let same_address: bool = left_backing.has_native_operand && right_backing.has_native_operand && left_backing.native_operand == right_backing.native_operand;
+    let left_exclusive: bool = |conflicts_mod|::access_is_exclusive(left_access);
+    let right_exclusive: bool = |conflicts_mod|::access_is_exclusive(right_access);
+    let neither_exclusive: bool = !left_exclusive && !right_exclusive;
+    match neither_exclusive {
+        true -> |conflicts_mod|::CONFLICT_NONE,
+        false -> {
+            let regions_conflict: bool = same_address || backing_regions_overlap(left_backing, right_backing, segments, field_overlaps, field_overlap_count);
+            match regions_conflict {
+                false -> |conflicts_mod|::CONFLICT_NONE,
+                true ->
+                    match left_exclusive && right_exclusive {
+                        true -> |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE,
+                        false -> |conflicts_mod|::CONFLICT_EXCLUSIVE_AND_SHARED
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `loans.rs::competing_storage_or_provider`.
+public machine competing_storage_or_provider(
+    backing_access: u64,
+    backing: BackingSpec,
+    other_access: u64,
+    other_region: LoanRegionFullSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> u64
+    requires field_overlap_count <= field_overlaps.length
+{
+    match region_has_backing(other_region.kind) {
+        true -> competing_backing(backing_access, backing, other_access, other_region.backing, segments, field_overlaps, field_overlap_count),
+        false -> |conflicts_mod|::CONFLICT_NONE
+    }
+}
+
+machine provider_half_of_region(
+    region: LoanRegionFullSpec
+) -> LoanRegionFullSpec {
+    match region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+        true ->
+            LoanRegionFullSpec {
+                kind: |conflicts_mod|::REGION_PROVIDER,
+                provider_access: region.provider_access,
+                backing: empty_backing_spec(),
+                image_origin_start: 0u64,
+                image_origin_count: 0u64
+            },
+        false -> region
+    }
+}
+
+machine competing_non_composite_borrows(
+    left_access: u64,
+    left_region: LoanRegionFullSpec,
+    right_access: u64,
+    right_region: LoanRegionFullSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> u64
+    requires field_overlap_count <= field_overlaps.length
+{
+    let left_exclusive: bool = |conflicts_mod|::access_is_exclusive(left_access);
+    let right_exclusive: bool = |conflicts_mod|::access_is_exclusive(right_access);
+    let left_immutable_or_shared_provider: bool = left_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == |conflicts_mod|::REGION_PROVIDER
+        && left_region.provider_access == |conflicts_mod|::STRUCT_SHARED_BORROW);
+    let right_immutable_or_shared_provider: bool = right_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == |conflicts_mod|::REGION_PROVIDER
+        && right_region.provider_access == |conflicts_mod|::STRUCT_SHARED_BORROW);
+    match (left_immutable_or_shared_provider && left_exclusive) || (right_immutable_or_shared_provider && right_exclusive) {
+        true -> |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT,
+        false ->
+            match left_region.kind == |conflicts_mod|::REGION_PROVIDER && right_region.kind == |conflicts_mod|::REGION_PROVIDER {
+                true ->
+                    match left_exclusive && right_exclusive {
+                        true -> |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE,
+                        false ->
+                            match left_exclusive || right_exclusive {
+                                true -> |conflicts_mod|::CONFLICT_EXCLUSIVE_AND_SHARED,
+                                false -> |conflicts_mod|::CONFLICT_NONE
+                            }
+                    },
+                false ->
+                    match left_region.kind == |conflicts_mod|::REGION_STORAGE && right_region.kind == |conflicts_mod|::REGION_STORAGE {
+                        true ->
+                            competing_backing(
+                                left_access,
+                                left_region.backing,
+                                right_access,
+                                right_region.backing,
+                                segments,
+                                field_overlaps,
+                                field_overlap_count
+                            ),
+                        false -> |conflicts_mod|::CONFLICT_NONE
+                    }
+            }
+    }
+}
+
+// 1:1 port of `loans.rs::competing_borrows`.
+public machine competing_borrows(
+    left_access: u64,
+    left_region: LoanRegionFullSpec,
+    right_access: u64,
+    right_region: LoanRegionFullSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64
+) -> u64
+    requires field_overlap_count <= field_overlaps.length
+{
+    let left_provider_view: LoanRegionFullSpec = provider_half_of_region(left_region);
+    let right_provider_view: LoanRegionFullSpec = provider_half_of_region(right_region);
+    let provider_conflict: u64 = competing_non_composite_borrows(
+        left_access,
+        left_provider_view,
+        right_access,
+        right_provider_view,
+        segments,
+        field_overlaps,
+        field_overlap_count
+    );
+    match provider_conflict != |conflicts_mod|::CONFLICT_NONE {
+        true -> provider_conflict,
+        false ->
+            match left_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+                true ->
+                    competing_storage_or_provider(left_access, left_region.backing, right_access, right_region, segments, field_overlaps, field_overlap_count),
+                false ->
+                    match right_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+                        true ->
+                            competing_storage_or_provider(
+                                right_access,
+                                right_region.backing,
+                                left_access,
+                                left_region,
+                                segments,
+                                field_overlaps,
+                                field_overlap_count
+                            ),
+                        false -> |conflicts_mod|::CONFLICT_NONE
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: Reference Graph Demand, Reuse & `graph_refusal` (`loans.rs:468-597`)
+// ---------------------------------------------------------------------------
+
+machine find_structural_type_index_step(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_index: u64,
+    target_type: u64
+) -> u64
+    requires type_count <= type_nodes.length
+    requires type_index <= type_count
+    terminates by type_count - type_index
+{
+    match type_index < type_count {
+        false -> |conflicts_mod|::ABSENT_U64,
+        true -> {
+            let current_node: StructuralTypeNode = type_nodes[type_index];
+            match current_node.type_identifier == target_type {
+                true -> type_index,
+                false -> find_structural_type_index_step(type_nodes, type_count, type_index + 1u64, target_type)
+            }
+        }
+    }
+}
+
+machine push_type_children_step(
+    type_children: @[StructuralTypeChild],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    worklist: @mutable [u64],
+    worklist_length: u64
+) -> u64
+    requires child_start <= type_children.length
+    requires child_count <= type_children.length - child_start
+    requires child_offset <= child_count
+    requires worklist_length <= worklist.length
+    ensures result <= worklist.length
+    terminates by child_count - child_offset
+{
+    match child_offset < child_count && worklist_length < worklist.length {
+        false -> worklist_length,
+        true -> {
+            let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
+            worklist[worklist_length] = child_entry.child_type_identifier;
+            push_type_children_step(type_children, child_start, child_count, child_offset + 1u64, worklist, worklist_length + 1u64)
+        }
+    }
+}
+
+machine push_node_children_if_valid(
+    type_children: @[StructuralTypeChild],
+    child_start: u64,
+    child_count: u64,
+    worklist: @mutable [u64],
+    worklist_length: u64
+) -> u64
+    requires worklist_length <= worklist.length
+    ensures result <= worklist.length
+{
+    match child_start <= type_children.length {
+        false -> worklist_length,
+        true ->
+            match child_count <= type_children.length - child_start {
+                false -> worklist_length,
+                true -> push_type_children_step(type_children, child_start, child_count, 0u64, worklist, worklist_length)
+            }
+    }
+}
+
+machine borrowed_storage_worklist_step(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    worklist: @mutable [u64],
+    worklist_length: u64,
+    steps_remaining: u64
+) -> bool
+    requires type_count <= type_nodes.length
+    requires worklist_length <= worklist.length
+    terminates by steps_remaining
+{
+    match worklist_length == 0u64 {
+        true -> false,
+        false ->
+            match steps_remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_index: u64 = worklist_length - 1u64;
+                    let current_type: u64 = worklist[top_index];
+                    let node_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, current_type);
+                    match node_index < type_count {
+                        false -> borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, top_index, steps_remaining - 1u64),
+                        true -> {
+                            let current_node: StructuralTypeNode = type_nodes[node_index];
+                            match current_node.shape_kind == SHAPE_REFERENCE || current_node.shape_kind == SHAPE_ELEMENT_VIEW {
+                                true -> true,
+                                false -> {
+                                    let next_length: u64 = push_node_children_if_valid(
+                                        type_children,
+                                        current_node.child_start,
+                                        current_node.child_count,
+                                        worklist,
+                                        top_index
+                                    );
+                                    borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, next_length, steps_remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine structural_type_has_borrowed_storage(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    target_type: u64
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    mutable worklist: [u64; 64];
+    worklist[0u64] = target_type;
+    borrowed_storage_worklist_step(type_nodes, type_count, type_children, @mutable worklist[..], 1u64, 64u64)
+}
+
+machine find_child_field_type_step(
+    type_children: @[StructuralTypeChild],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    target_field: u64
+) -> u64
+    requires child_start <= type_children.length
+    requires child_count <= type_children.length - child_start
+    requires child_offset <= child_count
+    terminates by child_count - child_offset
+{
+    match child_offset < child_count {
+        false -> |conflicts_mod|::ABSENT_U64,
+        true -> {
+            let child_entry: StructuralTypeChild = type_children[child_start + child_offset];
+            match child_entry.field_ordinal == target_field {
+                true -> child_entry.child_type_identifier,
+                false -> find_child_field_type_step(type_children, child_start, child_count, child_offset + 1u64, target_field)
+            }
+        }
+    }
+}
+
+machine canonical_path_tip_step(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    write_fields: @[u64],
+    field_start: u64,
+    field_count: u64,
+    field_offset: u64,
+    current_type: u64
+) -> u64
+    requires type_count <= type_nodes.length
+    requires field_start <= write_fields.length
+    requires field_count <= write_fields.length - field_start
+    requires field_offset <= field_count
+    terminates by field_count - field_offset
+{
+    match field_offset < field_count {
+        false -> current_type,
+        true -> {
+            let node_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, current_type);
+            match node_index < type_count {
+                false -> |conflicts_mod|::ABSENT_U64,
+                true -> {
+                    let current_node: StructuralTypeNode = type_nodes[node_index];
+                    match current_node.child_start <= type_children.length {
+                        false -> |conflicts_mod|::ABSENT_U64,
+                        true ->
+                            match current_node.child_count <= type_children.length - current_node.child_start {
+                                false -> |conflicts_mod|::ABSENT_U64,
+                                true -> {
+                                    let field_ordinal: u64 = write_fields[field_start + field_offset];
+                                    let next_type: u64 = find_child_field_type_step(
+                                        type_children,
+                                        current_node.child_start,
+                                        current_node.child_count,
+                                        0u64,
+                                        field_ordinal
+                                    );
+                                    match next_type == |conflicts_mod|::ABSENT_U64 {
+                                        true -> |conflicts_mod|::ABSENT_U64,
+                                        false ->
+                                            canonical_path_tip_step(
+                                                type_nodes,
+                                                type_count,
+                                                type_children,
+                                                write_fields,
+                                                field_start,
+                                                field_count,
+                                                field_offset + 1u64,
+                                                next_type
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_structural_path_tip_is_sum(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    start_type: u64,
+    write_fields: @[u64],
+    field_start: u64,
+    field_count: u64
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    match field_start <= write_fields.length {
+        false -> false,
+        true ->
+            match field_count <= write_fields.length - field_start {
+                false -> false,
+                true -> {
+                    let tip_type: u64 = canonical_path_tip_step(type_nodes, type_count, type_children, write_fields, field_start, field_count, 0u64, start_type);
+                    match tip_type == |conflicts_mod|::ABSENT_U64 {
+                        true -> false,
+                        false -> {
+                            let tip_index: u64 = find_structural_type_index_step(type_nodes, type_count, 0u64, tip_type);
+                            match tip_index < type_count {
+                                false -> false,
+                                true -> {
+                                    let tip_node: StructuralTypeNode = type_nodes[tip_index];
+                                    tip_node.shape_kind == SHAPE_SUM
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine find_graph_machine_index_step(
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_index: u64,
+    target_machine: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires machine_index <= machine_count
+    terminates by machine_count - machine_index
+{
+    match machine_index < machine_count {
+        false -> |conflicts_mod|::ABSENT_U64,
+        true -> {
+            let candidate_machine: GraphMachineSpec = machines[machine_index];
+            match candidate_machine.machine_identifier == target_machine {
+                true -> machine_index,
+                false -> find_graph_machine_index_step(machines, machine_count, machine_index + 1u64, target_machine)
+            }
+        }
+    }
+}
+
+machine published_writes_include_sum_step(
+    callee_machine: GraphMachineSpec,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_start: u64,
+    write_count: u64,
+    write_offset: u64,
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires write_start <= published_writes.length
+    requires write_count <= published_writes.length - write_start
+    requires write_offset <= write_count
+    requires type_count <= type_nodes.length
+    terminates by write_count - write_offset
+{
+    match write_offset < write_count {
+        false -> false,
+        true -> {
+            let write_row: GraphPublishedWrite = published_writes[write_start + write_offset];
+            let valid_structural_formal: bool = write_row.boundary_param_kind == BOUNDARY_PARAM_STRUCTURAL && write_row.formal_position < callee_machine.param_count;
+            let row_is_sum: bool = match valid_structural_formal {
+                false -> false,
+                true -> check_published_write_formal_is_sum(callee_machine, write_row, machine_params, write_fields, type_nodes, type_count, type_children)
+            };
+            match row_is_sum {
+                true -> true,
+                false ->
+                    published_writes_include_sum_step(
+                        callee_machine,
+                        machine_params,
+                        published_writes,
+                        write_start,
+                        write_count,
+                        write_offset + 1u64,
+                        write_fields,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+        }
+    }
+}
+
+machine check_published_write_formal_is_sum(
+    callee_machine: GraphMachineSpec,
+    write_row: GraphPublishedWrite,
+    machine_params: @[GraphMachineParam],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    match callee_machine.param_start <= machine_params.length {
+        false -> false,
+        true ->
+            match write_row.formal_position < machine_params.length - callee_machine.param_start {
+                false -> false,
+                true -> {
+                    let formal_param: GraphMachineParam = machine_params[callee_machine.param_start + write_row.formal_position];
+                    match formal_param.is_structural {
+                        false -> false,
+                        true ->
+                            canonical_structural_path_tip_is_sum(
+                                type_nodes,
+                                type_count,
+                                type_children,
+                                formal_param.structural_type,
+                                write_fields,
+                                write_row.field_path_start,
+                                write_row.field_path_count
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `callee_publishes_sum_write` inside `loans.rs::reference_graph_with_generic_calls`.
+public machine callee_publishes_sum_write(
+    callee_machine_identifier: u64,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+{
+    let callee_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, callee_machine_identifier);
+    match callee_index < machine_count {
+        false -> false,
+        true -> {
+            let callee_machine: GraphMachineSpec = machines[callee_index];
+            match callee_machine.block_count == 0u64 || callee_machine.published_write_count == 0u64 {
+                true -> false,
+                false ->
+                    match callee_machine.published_write_start <= published_writes.length {
+                        false -> false,
+                        true ->
+                            match callee_machine.published_write_count <= published_writes.length - callee_machine.published_write_start {
+                                false -> false,
+                                true ->
+                                    published_writes_include_sum_step(
+                                        callee_machine,
+                                        machine_params,
+                                        published_writes,
+                                        callee_machine.published_write_start,
+                                        callee_machine.published_write_count,
+                                        0u64,
+                                        write_fields,
+                                        type_nodes,
+                                        type_count,
+                                        type_children
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine machine_params_have_borrowed_storage_step(
+    machine_params: @[GraphMachineParam],
+    param_start: u64,
+    param_count: u64,
+    param_offset: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires param_start <= machine_params.length
+    requires param_count <= machine_params.length - param_start
+    requires param_offset <= param_count
+    requires type_count <= type_nodes.length
+    terminates by param_count - param_offset
+{
+    match param_offset < param_count {
+        false -> false,
+        true -> {
+            let param_entry: GraphMachineParam = machine_params[param_start + param_offset];
+            let has_borrowed: bool = param_entry.is_structural && structural_type_has_borrowed_storage(
+                type_nodes,
+                type_count,
+                type_children,
+                param_entry.structural_type
+            );
+            match has_borrowed {
+                true -> true,
+                false ->
+                    machine_params_have_borrowed_storage_step(
+                        machine_params,
+                        param_start,
+                        param_count,
+                        param_offset + 1u64,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+        }
+    }
+}
+
+machine place_types_have_borrowed_storage_step(
+    place_types: @[u64],
+    place_start: u64,
+    place_count: u64,
+    place_offset: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires place_start <= place_types.length
+    requires place_count <= place_types.length - place_start
+    requires place_offset <= place_count
+    requires type_count <= type_nodes.length
+    terminates by place_count - place_offset
+{
+    match place_offset < place_count {
+        false -> false,
+        true -> {
+            let produced_type: u64 = place_types[place_start + place_offset];
+            match structural_type_has_borrowed_storage(type_nodes, type_count, type_children, produced_type) {
+                true -> true,
+                false ->
+                    place_types_have_borrowed_storage_step(place_types, place_start, place_count, place_offset + 1u64, type_nodes, type_count, type_children)
+            }
+        }
+    }
+}
+
+machine block_params_demand_graph_step(
+    block_params: @[GraphBlockParam],
+    param_start: u64,
+    param_count: u64,
+    param_offset: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires param_start <= block_params.length
+    requires param_count <= block_params.length - param_start
+    requires param_offset <= param_count
+    requires type_count <= type_nodes.length
+    terminates by param_count - param_offset
+{
+    match param_offset < param_count {
+        false -> false,
+        true -> {
+            let block_param: GraphBlockParam = block_params[param_start + param_offset];
+            let demands_here: bool = block_param.access != |conflicts_mod|::STRUCT_OWNED || structural_type_has_borrowed_storage(
+                type_nodes,
+                type_count,
+                type_children,
+                block_param.structural_type
+            );
+            match demands_here {
+                true -> true,
+                false -> block_params_demand_graph_step(block_params, param_start, param_count, param_offset + 1u64, type_nodes, type_count, type_children)
+            }
+        }
+    }
+}
+
+machine operation_is_reference_or_view_op(
+    operation_kind: u64
+) -> bool {
+    operation_kind == |sources_formation_mod|::OP_ESTABLISH_REFERENCE || operation_kind == |sources_formation_mod|::OP_ESTABLISH_ACCESS_REFERENCE
+        || operation_kind == |sources_formation_mod|::OP_BORROW_AT || operation_kind == |sources_formation_mod|::OP_UPGRADE_MUTABILITY || operation_kind == |sources_formation_mod|::OP_ESTABLISH_ELEMENT_VIEW
+        || operation_kind == |sources_formation_mod|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || operation_kind == |sources_formation_mod|::OP_RELEASE_REFERENCE
+}
+
+machine block_ops_demand_graph_step(
+    operations: @[GraphOperationSpec],
+    op_start: u64,
+    op_count: u64,
+    op_offset: u64,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires op_start <= operations.length
+    requires op_count <= operations.length - op_start
+    requires op_offset <= op_count
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+    terminates by op_count - op_offset
+{
+    match op_offset < op_count {
+        false -> false,
+        true -> {
+            let current_op: GraphOperationSpec = operations[op_start + op_offset];
+            let demands_by_op: bool = operation_is_reference_or_view_op(current_op.operation_kind) || (current_op.operation_kind == OP_DIRECT_CALL
+                && current_op.has_direct_callee && callee_publishes_sum_write(
+                current_op.direct_callee_machine,
+                machines,
+                machine_count,
+                machine_params,
+                published_writes,
+                write_fields,
+                type_nodes,
+                type_count,
+                type_children
+            ));
+            match demands_by_op {
+                true -> true,
+                false ->
+                    block_ops_demand_graph_step(
+                        operations,
+                        op_start,
+                        op_count,
+                        op_offset + 1u64,
+                        machines,
+                        machine_count,
+                        machine_params,
+                        published_writes,
+                        write_fields,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+        }
+    }
+}
+
+machine check_single_block_demands_graph(
+    block_spec: GraphBlockSpec,
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+{
+    let params_demand: bool = match block_spec.param_start <= block_params.length {
+        false -> false,
+        true -> check_block_params_range_demand(block_params, block_spec.param_start, block_spec.param_count, type_nodes, type_count, type_children)
+    };
+    match params_demand {
+        true -> true,
+        false ->
+            match block_spec.op_start <= operations.length {
+                false -> false,
+                true ->
+                    check_block_ops_range_demand(
+                        operations,
+                        block_spec.op_start,
+                        block_spec.op_count,
+                        machines,
+                        machine_count,
+                        machine_params,
+                        published_writes,
+                        write_fields,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+    }
+}
+
+machine check_block_params_range_demand(
+    block_params: @[GraphBlockParam],
+    param_start: u64,
+    param_count: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires param_start <= block_params.length
+    requires type_count <= type_nodes.length
+{
+    match param_count <= block_params.length - param_start {
+        false -> false,
+        true -> block_params_demand_graph_step(block_params, param_start, param_count, 0u64, type_nodes, type_count, type_children)
+    }
+}
+
+machine check_block_ops_range_demand(
+    operations: @[GraphOperationSpec],
+    op_start: u64,
+    op_count: u64,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires op_start <= operations.length
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+{
+    match op_count <= operations.length - op_start {
+        false -> false,
+        true ->
+            block_ops_demand_graph_step(
+                operations,
+                op_start,
+                op_count,
+                0u64,
+                machines,
+                machine_count,
+                machine_params,
+                published_writes,
+                write_fields,
+                type_nodes,
+                type_count,
+                type_children
+            )
+    }
+}
+
+machine blocks_demand_graph_step(
+    blocks: @[GraphBlockSpec],
+    block_start: u64,
+    block_count: u64,
+    block_offset: u64,
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires block_start <=
+    blocks.length
+    requires block_count <=
+    blocks.length - block_start
+    requires block_offset <= block_count
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+    terminates by block_count - block_offset
+{
+    match block_offset < block_count {
+        false -> false,
+        true -> {
+            let block_spec: GraphBlockSpec = blocks[block_start + block_offset];
+            match check_single_block_demands_graph(
+                    block_spec,
+                    block_params,
+                    operations,
+                    machines,
+                    machine_count,
+                    machine_params,
+                    published_writes,
+                    write_fields,
+                    type_nodes,
+                    type_count,
+                    type_children
+                ) {
+                true -> true,
+                false ->
+                    blocks_demand_graph_step(
+                        blocks,
+                        block_start,
+                        block_count,
+                        block_offset + 1u64,
+                        block_params,
+                        operations,
+                        machines,
+                        machine_count,
+                        machine_params,
+                        published_writes,
+                        write_fields,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+        }
+    }
+}
+
+machine check_machine_params_range_demand(
+    machine_params: @[GraphMachineParam],
+    param_start: u64,
+    param_count: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    match param_start <= machine_params.length {
+        false -> false,
+        true ->
+            match param_count <= machine_params.length - param_start {
+                false -> false,
+                true -> machine_params_have_borrowed_storage_step(machine_params, param_start, param_count, 0u64, type_nodes, type_count, type_children)
+            }
+    }
+}
+
+machine check_place_types_range_demand(
+    place_types: @[u64],
+    place_start: u64,
+    place_count: u64,
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    match place_start <= place_types.length {
+        false -> false,
+        true ->
+            match place_count <= place_types.length - place_start {
+                false -> false,
+                true -> place_types_have_borrowed_storage_step(place_types, place_start, place_count, 0u64, type_nodes, type_count, type_children)
+            }
+    }
+}
+
+machine check_blocks_range_demand(
+    blocks: @[GraphBlockSpec],
+    block_start: u64,
+    block_count: u64,
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+{
+    match block_start <= blocks.length {
+        false -> false,
+        true ->
+            match block_count <= blocks.length - block_start {
+                false -> false,
+                true ->
+                    blocks_demand_graph_step(
+                        blocks,
+                        block_start,
+                        block_count,
+                        0u64,
+                        block_params,
+                        operations,
+                        machines,
+                        machine_count,
+                        machine_params,
+                        published_writes,
+                        write_fields,
+                        type_nodes,
+                        type_count,
+                        type_children
+                    )
+            }
+    }
+}
+
+// 1:1 port of the `demanded` check in `loans.rs::reference_graph_with_generic_calls`.
+public machine machine_demands_reference_graph(
+    lowered_machine: GraphMachineSpec,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    place_types: @[u64],
+    blocks: @[GraphBlockSpec],
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild]
+) -> bool
+    requires machine_count <= machines.length
+    requires type_count <= type_nodes.length
+{
+    let result_demands: bool = lowered_machine.has_structural_result && structural_type_has_borrowed_storage(
+        type_nodes,
+        type_count,
+        type_children,
+        lowered_machine.result_structural_type
+    );
+    match result_demands {
+        true -> true,
+        false ->
+            match check_machine_params_range_demand(
+                    machine_params,
+                    lowered_machine.param_start,
+                    lowered_machine.param_count,
+                    type_nodes,
+                    type_count,
+                    type_children
+                ) {
+                true -> true,
+                false ->
+                    match check_place_types_range_demand(
+                            place_types,
+                            lowered_machine.place_type_start,
+                            lowered_machine.place_type_count,
+                            type_nodes,
+                            type_count,
+                            type_children
+                        ) {
+                        true -> true,
+                        false ->
+                            check_blocks_range_demand(
+                                blocks,
+                                lowered_machine.block_start,
+                                lowered_machine.block_count,
+                                block_params,
+                                operations,
+                                machines,
+                                machine_count,
+                                machine_params,
+                                published_writes,
+                                write_fields,
+                                type_nodes,
+                                type_count,
+                                type_children
+                            )
+                    }
+            }
+    }
+}
+
+// 1:1 port of `owned_cleanup.rs::descriptor_graph_refusal_reason`.
+public machine descriptor_graph_refusal_reason(
+    error_spec: DescriptorGraphErrorSpec
+) -> u64 {
+    match error_spec.error_kind == GRAPH_ERR_MISSING_OR_AMBIGUOUS_MACHINE {
+        true -> REFUSAL_FOREIGN_IDENTITY,
+        false ->
+            match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE {
+                false -> REFUSAL_NONE,
+                true ->
+                    match error_spec.detail_category >= GRAPH_DETAIL_CALL_ORDINAL_OVERFLOWS && error_spec.detail_category <= GRAPH_DETAIL_DESCRIPTOR_CASE_OR_FLOW_MISMATCH {
+                        true -> REFUSAL_FOREIGN_IDENTITY,
+                        false -> REFUSAL_UNSUPPORTED
+                    }
+            }
+    }
+}
+
+machine find_operation_at_position_step(
+    operations: @[GraphOperationSpec],
+    operation_count: u64,
+    operation_index: u64,
+    target_block: u64,
+    target_position: u64
+) -> u64
+    requires operation_count <= operations.length
+    requires operation_index <= operation_count
+    terminates by operation_count - operation_index
+{
+    match operation_index < operation_count {
+        false -> |conflicts_mod|::ABSENT_U64,
+        true -> {
+            let current_op: GraphOperationSpec = operations[operation_index];
+            match current_op.block_identifier == target_block && current_op.operation_position == target_position {
+                true -> current_op.operation_identifier,
+                false -> find_operation_at_position_step(operations, operation_count, operation_index + 1u64, target_block, target_position)
+            }
+        }
+    }
+}
+
+// 1:1 port of `loans.rs::graph_refusal`.
+public machine graph_refusal(
+    error_spec: DescriptorGraphErrorSpec,
+    operations: @[GraphOperationSpec],
+    operation_count: u64
+) -> RefusalRecord
+    requires operation_count <= operations.length
+{
+    let reason: u64 = descriptor_graph_refusal_reason(error_spec);
+    let resolved_op_id: u64 = match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE && error_spec.has_position {
+        true -> find_operation_at_position_step(operations, operation_count, 0u64, error_spec.position_block, error_spec.position_index),
+        false -> |conflicts_mod|::ABSENT_U64
+    };
+    let construct_kind: u64 = match resolved_op_id != |conflicts_mod|::ABSENT_U64 {
+        true -> CONSTRUCT_OPERATION,
+        false -> CONSTRUCT_MACHINE
+    };
+    let construct_identifier: u64 = match resolved_op_id != |conflicts_mod|::ABSENT_U64 {
+        true -> resolved_op_id,
+        false -> error_spec.machine_identifier
+    };
+    RefusalRecord {
+        reason: reason,
+        conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+        machine_identifier: error_spec.machine_identifier,
+        construct_kind: construct_kind,
+        construct_identifier: construct_identifier,
+        detail_code: error_spec.detail_category
+    }
+}
+
+machine count_scoped_schemas_step(
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    schemas: @[StaticSchemaSpec],
+    schema_count: u64,
+    schema_index: u64,
+    matched_count: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires schema_count <= schemas.length
+    requires schema_index <= schema_count
+    requires matched_count <= schema_index
+    terminates by schema_count - schema_index
+{
+    match schema_index < schema_count {
+        false -> matched_count,
+        true -> {
+            let schema_entry: StaticSchemaSpec = schemas[schema_index];
+            let machine_slot: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, schema_entry.machine_identifier);
+            let next_matched: u64 = match machine_slot < machine_count {
+                true -> matched_count + 1u64,
+                false -> matched_count
+            };
+            count_scoped_schemas_step(machines, machine_count, schemas, schema_count, schema_index + 1u64, next_matched)
+        }
+    }
+}
+
+machine resolve_graph_outcome(
+    reused_analyses: bool,
+    scoped_address_count: u64,
+    computed_row_count: u64,
+    computed_error: DescriptorGraphErrorSpec,
+    operations: @[GraphOperationSpec],
+    operation_count: u64
+) -> ReferenceGraphResult
+    requires operation_count <= operations.length
+{
+    match computed_error.error_kind == GRAPH_ERR_NONE {
+        true ->
+            ReferenceGraphResult {
+                status: |sources_formation_mod|::STATUS_OK,
+                demanded: true,
+                reused_analyses: reused_analyses,
+                scoped_address_count: scoped_address_count,
+                row_count: computed_row_count,
+                refusal: empty_refusal_record()
+            },
+        false -> {
+            let refusal: RefusalRecord = graph_refusal(computed_error, operations, operation_count);
+            let status_code: u64 = match refusal.reason == REFUSAL_FOREIGN_IDENTITY {
+                true -> |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+                false -> |sources_formation_mod|::STATUS_UNSUPPORTED
+            };
+            ReferenceGraphResult {
+                status: status_code,
+                demanded: true,
+                reused_analyses: reused_analyses,
+                scoped_address_count: scoped_address_count,
+                row_count: 0u64,
+                refusal: refusal
+            }
+        }
+    }
+}
+
+// 1:1 port of `loans.rs::reference_graph_with_generic_calls`.
+public machine reference_graph_with_generic_calls(
+    module_identifier: u64,
+    target_machine: u64,
+    analyses: CachedModuleAnalyses,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    place_types: @[u64],
+    blocks: @[GraphBlockSpec],
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    operation_count: u64,
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    nominal_calls: @[NominalCallSpec],
+    nominal_call_count: u64,
+    schemas: @[StaticSchemaSpec],
+    schema_count: u64,
+    fresh_row_count: u64,
+    fresh_error: DescriptorGraphErrorSpec
+) -> ReferenceGraphResult
+    requires machine_count <= machines.length
+    requires operation_count <= operations.length
+    requires type_count <= type_nodes.length
+    requires nominal_call_count <= nominal_calls.length
+    requires schema_count <= schemas.length
+{
+    let machine_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, target_machine);
+    match machine_index < machine_count {
+        false ->
+            ReferenceGraphResult {
+                status: |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+                demanded: false,
+                reused_analyses: false,
+                scoped_address_count: 0u64,
+                row_count: 0u64,
+                refusal: RefusalRecord {
+                    reason: REFUSAL_FOREIGN_IDENTITY,
+                    conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                    machine_identifier: target_machine,
+                    construct_kind: CONSTRUCT_MACHINE,
+                    construct_identifier: target_machine,
+                    detail_code: DETAIL_MISSING_REFERENCE_MACHINE
+                }
+            },
+        true -> {
+            let lowered_machine: GraphMachineSpec = machines[machine_index];
+            let demanded: bool = machine_demands_reference_graph(
+                lowered_machine,
+                machines,
+                machine_count,
+                machine_params,
+                place_types,
+                blocks,
+                block_params,
+                operations,
+                published_writes,
+                write_fields,
+                type_nodes,
+                type_count,
+                type_children
+            );
+            match demanded {
+                false ->
+                    ReferenceGraphResult {
+                        status: |sources_formation_mod|::STATUS_OK,
+                        demanded: false,
+                        reused_analyses: false,
+                        scoped_address_count: 0u64,
+                        row_count: 0u64,
+                        refusal: empty_refusal_record()
+                    },
+                true -> {
+                    let scoped_count: u64 = count_scoped_schemas_step(machines, machine_count, schemas, schema_count, 0u64, 0u64);
+                    let can_reuse_analyses: bool = analyses.present && analyses.module_identifier == module_identifier && nominal_call_count == 0u64
+                        && scoped_count == 0u64;
+                    match can_reuse_analyses {
+                        true -> resolve_graph_outcome(true, scoped_count, analyses.cached_row_count, analyses.cached_error, operations, operation_count),
+                        false -> resolve_graph_outcome(false, scoped_count, fresh_row_count, fresh_error, operations, operation_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `loans.rs::reference_graph`.
+public machine reference_graph(
+    module_identifier: u64,
+    target_machine: u64,
+    machines: @[GraphMachineSpec],
+    machine_count: u64,
+    machine_params: @[GraphMachineParam],
+    place_types: @[u64],
+    blocks: @[GraphBlockSpec],
+    block_params: @[GraphBlockParam],
+    operations: @[GraphOperationSpec],
+    operation_count: u64,
+    published_writes: @[GraphPublishedWrite],
+    write_fields: @[u64],
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    fresh_row_count: u64,
+    fresh_error: DescriptorGraphErrorSpec
+) -> ReferenceGraphResult
+    requires machine_count <= machines.length
+    requires operation_count <= operations.length
+    requires type_count <= type_nodes.length
+{
+    let empty_analyses: CachedModuleAnalyses = CachedModuleAnalyses {
+        present: false,
+        module_identifier: 0u64,
+        cached_row_count: 0u64,
+        cached_error: empty_graph_error_spec()
+    };
+    let empty_nominal_calls: [NominalCallSpec; 1] = [NominalCallSpec { machine_identifier: 0u64, call_ordinal: 0u64, nominal_type: 0u64 }];
+    let empty_schemas: [StaticSchemaSpec; 1] = [StaticSchemaSpec { machine_identifier: 0u64, requirement_address: 0u64 }];
+    reference_graph_with_generic_calls(
+        module_identifier,
+        target_machine,
+        empty_analyses,
+        machines,
+        machine_count,
+        machine_params,
+        place_types,
+        blocks,
+        block_params,
+        operations,
+        operation_count,
+        published_writes,
+        write_fields,
+        type_nodes,
+        type_count,
+        type_children,
+        @empty_nominal_calls[..],
+        0u64,
+        @empty_schemas[..],
+        0u64,
+        fresh_row_count,
+        fresh_error
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: `loan_source_refusal` & Index Disjointness (`loans.rs:603-754`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `loans.rs::Storage::loan_source_refusal`.
+public machine loan_source_refusal(
+    machine_identifier: u64,
+    construct_kind: u64,
+    construct_identifier: u64,
+    reason_code: u64
+) -> RefusalRecord {
+    match reason_code == LOAN_SOURCE_ERR_BORROWED_SUCCESSOR_EXCEEDS_ACCESS {
+        true ->
+            RefusalRecord {
+                reason: REFUSAL_CONFLICTING_LOAN,
+                conflict_kind: |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT,
+                machine_identifier: machine_identifier,
+                construct_kind: construct_kind,
+                construct_identifier: construct_identifier,
+                detail_code: reason_code
+            },
+        false ->
+            match reason_code == LOAN_SOURCE_ERR_OWNED_VIEW_NOT_INCOMING {
+                true ->
+                    RefusalRecord {
+                        reason: REFUSAL_VIOLATION,
+                        conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                        machine_identifier: machine_identifier,
+                        construct_kind: construct_kind,
+                        construct_identifier: construct_identifier,
+                        detail_code: reason_code
+                    },
+                false ->
+                    match reason_code >= LOAN_SOURCE_ERR_AMBIGUOUS_IMMEDIATE_LOAN && reason_code <= LOAN_SOURCE_ERR_WRITABLE_PROVIDER_NEEDS_PAYLOAD {
+                        true ->
+                            RefusalRecord {
+                                reason: REFUSAL_UNSUPPORTED,
+                                conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                                machine_identifier: machine_identifier,
+                                construct_kind: construct_kind,
+                                construct_identifier: construct_identifier,
+                                detail_code: reason_code
+                            },
+                        false ->
+                            RefusalRecord {
+                                reason: REFUSAL_FOREIGN_IDENTITY,
+                                conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                                machine_identifier: machine_identifier,
+                                construct_kind: construct_kind,
+                                construct_identifier: construct_identifier,
+                                detail_code: reason_code
+                            }
+                    }
+            }
+    }
+}
+
+machine query_index_oracle_step(
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64,
+    entry_index: u64,
+    point_block: u64,
+    point_position: u64,
+    relation: u64,
+    left_selector: IndexSelectorSpec,
+    right_selector: IndexSelectorSpec
+) -> bool
+    requires oracle_count <= oracle_entries.length
+    requires entry_index <= oracle_count
+    terminates by oracle_count - entry_index
+{
+    match entry_index < oracle_count {
+        false -> false,
+        true -> {
+            let entry: IndexProofEntry = oracle_entries[entry_index];
+            let exact_match: bool = entry.point_block == point_block && entry.point_position == point_position && entry.relation == relation && entry.left_kind == left_selector.selector_kind
+                && entry.left_value == left_selector.selector_value && entry.right_kind == right_selector.selector_kind && entry.right_value == right_selector.selector_value;
+            match exact_match {
+                true -> entry.proved,
+                false ->
+                    query_index_oracle_step(
+                        oracle_entries,
+                        oracle_count,
+                        entry_index + 1u64,
+                        point_block,
+                        point_position,
+                        relation,
+                        left_selector,
+                        right_selector
+                    )
+            }
+        }
+    }
+}
+
+public machine query_index_oracle(
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64,
+    point_block: u64,
+    point_position: u64,
+    relation: u64,
+    left_selector: IndexSelectorSpec,
+    right_selector: IndexSelectorSpec
+) -> bool
+    requires oracle_count <= oracle_entries.length
+{
+    query_index_oracle_step(oracle_entries, oracle_count, 0u64, point_block, point_position, relation, left_selector, right_selector)
+}
+
+machine first_differing_segment_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    left_start: u64,
+    right_start: u64,
+    shared_length: u64,
+    segment_offset: u64
+) -> u64
+    requires left_start <= segments.length
+    requires shared_length <= segments.length - left_start
+    requires right_start <= segments.length
+    requires shared_length <= segments.length - right_start
+    requires segment_offset <= shared_length
+    terminates by shared_length - segment_offset
+{
+    match segment_offset < shared_length {
+        false -> |conflicts_mod|::ABSENT_U64,
+        true -> {
+            let left_segment: |conflicts_mod|::PathSegment = segments[left_start + segment_offset];
+            let right_segment: |conflicts_mod|::PathSegment = segments[right_start + segment_offset];
+            match left_segment.kind == right_segment.kind && left_segment.index_or_field == right_segment.index_or_field {
+                false -> segment_offset,
+                true -> first_differing_segment_step(segments, left_start, right_start, shared_length, segment_offset + 1u64)
+            }
+        }
+    }
+}
+
+machine prefix_all_inline_stable_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    path_start: u64,
+    prefix_length: u64,
+    segment_offset: u64
+) -> bool
+    requires path_start <= segments.length
+    requires prefix_length <= segments.length - path_start
+    requires segment_offset <= prefix_length
+    terminates by prefix_length - segment_offset
+{
+    match segment_offset < prefix_length {
+        false -> true,
+        true -> {
+            let current_segment: |conflicts_mod|::PathSegment = segments[path_start + segment_offset];
+            match current_segment.kind == |conflicts_mod|::SEG_FIELD || current_segment.kind == |conflicts_mod|::SEG_FIXED_INDEX {
+                false -> false,
+                true -> prefix_all_inline_stable_step(segments, path_start, prefix_length, segment_offset + 1u64)
+            }
+        }
+    }
+}
+
+machine suffix_all_fields_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    path_start: u64,
+    path_length: u64,
+    segment_offset: u64
+) -> bool
+    requires path_start <= segments.length
+    requires path_length <= segments.length - path_start
+    requires segment_offset <= path_length
+    terminates by path_length - segment_offset
+{
+    match segment_offset < path_length {
+        false -> true,
+        true -> {
+            let current_segment: |conflicts_mod|::PathSegment = segments[path_start + segment_offset];
+            match current_segment.kind == |conflicts_mod|::SEG_FIELD {
+                false -> false,
+                true -> suffix_all_fields_step(segments, path_start, path_length, segment_offset + 1u64)
+            }
+        }
+    }
+}
+
+machine segment_is_index_selector(
+    segment: |conflicts_mod|::PathSegment
+) -> bool {
+    segment.kind == |conflicts_mod|::SEG_FIXED_INDEX || segment.kind == |conflicts_mod|::SEG_RUNTIME_INDEX
+}
+
+machine segment_to_index_selector(
+    segment: |conflicts_mod|::PathSegment
+) -> IndexSelectorSpec {
+    let selector_kind: u64 = match segment.kind == |conflicts_mod|::SEG_FIXED_INDEX {
+        true -> SELECTOR_FIXED,
+        false -> SELECTOR_RUNTIME
+    };
+    IndexSelectorSpec {
+        selector_kind: selector_kind,
+        selector_value: segment.index_or_field
+    }
+}
+
+machine no_competing_indices(
+) -> CompetingIndicesResult {
+    CompetingIndicesResult {
+        found: false,
+        left_selector: empty_index_selector(),
+        right_selector: empty_index_selector()
+    }
+}
+
+machine resolve_competing_indices_at_diff(
+    left_backing: BackingSpec,
+    right_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    diff_offset: u64
+) -> CompetingIndicesResult
+    requires left_backing.path_start <= segments.length
+    requires left_backing.path_length <= segments.length - left_backing.path_start
+    requires right_backing.path_start <= segments.length
+    requires right_backing.path_length <= segments.length - right_backing.path_start
+    requires diff_offset < left_backing.path_length
+    requires diff_offset < right_backing.path_length
+{
+    let left_start: u64 = left_backing.path_start;
+    match diff_offset <= segments.length - left_start {
+        false -> no_competing_indices(),
+        true -> {
+            let prefix_ok: bool = prefix_all_inline_stable_step(segments, left_start, diff_offset, 0u64);
+            let left_suffix_ok: bool = suffix_all_fields_step(segments, left_backing.path_start, left_backing.path_length, diff_offset + 1u64);
+            let right_suffix_ok: bool = suffix_all_fields_step(segments, right_backing.path_start, right_backing.path_length, diff_offset + 1u64);
+            match prefix_ok && left_suffix_ok && right_suffix_ok {
+                false -> no_competing_indices(),
+                true -> {
+                    let left_segment: |conflicts_mod|::PathSegment = segments[left_backing.path_start + diff_offset];
+                    let right_segment: |conflicts_mod|::PathSegment = segments[right_backing.path_start + diff_offset];
+                    match segment_is_index_selector(left_segment) && segment_is_index_selector(right_segment) {
+                        false -> no_competing_indices(),
+                        true ->
+                            CompetingIndicesResult {
+                                found: true,
+                                left_selector: segment_to_index_selector(left_segment),
+                                right_selector: segment_to_index_selector(right_segment)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `backing.rs::Backing::competing_indices`.
+public machine backing_competing_indices(
+    left_backing: BackingSpec,
+    right_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment]
+) -> CompetingIndicesResult {
+    let eligible: bool = left_backing.place_is_exact && right_backing.place_is_exact && !left_backing.native_storage && !right_backing.native_storage
+        && !left_backing.index_can_change_on_reentry && !right_backing.index_can_change_on_reentry && left_backing.root_place == right_backing.root_place
+        && !left_backing.has_native_operand && !right_backing.has_native_operand;
+    match eligible && left_backing.path_start <= segments.length && right_backing.path_start <= segments.length {
+        false -> no_competing_indices(),
+        true ->
+            match left_backing.path_length <= segments.length - left_backing.path_start && right_backing.path_length <= segments.length - right_backing.path_start {
+                false -> no_competing_indices(),
+                true -> {
+                    let shared_length: u64 = match left_backing.path_length <= right_backing.path_length {
+                        true -> left_backing.path_length,
+                        false -> right_backing.path_length
+                    };
+                    let left_start: u64 = left_backing.path_start;
+                    let right_start: u64 = right_backing.path_start;
+                    match shared_length <= segments.length - left_start {
+                        false -> no_competing_indices(),
+                        true ->
+                            match shared_length <= segments.length - right_start {
+                                false -> no_competing_indices(),
+                                true -> {
+                                    let diff_offset: u64 = first_differing_segment_step(segments, left_start, right_start, shared_length, 0u64);
+                                    match diff_offset < shared_length {
+                                        false -> no_competing_indices(),
+                                        true -> resolve_competing_indices_at_diff(left_backing, right_backing, segments, diff_offset)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `loans.rs::Storage::selected_cells_are_disjoint`.
+public machine selected_cells_are_disjoint(
+    left_backing: BackingSpec,
+    right_backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    point_block: u64,
+    point_position: u64,
+    window_element_query: WindowElementQuery,
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64
+) -> bool
+    requires oracle_count <= oracle_entries.length
+{
+    let competing: CompetingIndicesResult = backing_competing_indices(left_backing, right_backing, segments);
+    match competing.found {
+        true ->
+            query_index_oracle(oracle_entries, oracle_count, point_block, point_position, INDEX_REL_DISTINCT, competing.left_selector, competing.right_selector),
+        false ->
+            match window_element_query.found {
+                false -> false,
+                true ->
+                    query_index_oracle(
+                        oracle_entries,
+                        oracle_count,
+                        window_element_query.eval_block,
+                        window_element_query.eval_position,
+                        INDEX_REL_LESS_THAN,
+                        window_element_query.element_selector,
+                        window_element_query.start_selector
+                    ) || query_index_oracle(
+                        oracle_entries,
+                        oracle_count,
+                        window_element_query.eval_block,
+                        window_element_query.eval_position,
+                        INDEX_REL_LESS_OR_EQUAL,
+                        window_element_query.end_selector,
+                        window_element_query.element_selector
+                    )
+            }
+    }
+}
+
+machine path_contains_referent_step(
+    segments: @[|conflicts_mod|::PathSegment],
+    path_start: u64,
+    path_length: u64,
+    segment_offset: u64
+) -> bool
+    requires path_start <= segments.length
+    requires path_length <= segments.length - path_start
+    requires segment_offset <= path_length
+    terminates by path_length - segment_offset
+{
+    match segment_offset < path_length {
+        false -> false,
+        true -> {
+            let current_segment: |conflicts_mod|::PathSegment = segments[path_start + segment_offset];
+            match current_segment.kind == |sources_formation_mod|::SEG_REFERENT {
+                true -> true,
+                false -> path_contains_referent_step(segments, path_start, path_length, segment_offset + 1u64)
+            }
+        }
+    }
+}
+
+machine path_has_referent(
+    backing: BackingSpec,
+    segments: @[|conflicts_mod|::PathSegment]
+) -> bool {
+    match backing.path_start <= segments.length {
+        false -> true,
+        true ->
+            match backing.path_length <= segments.length - backing.path_start {
+                false -> true,
+                true -> path_contains_referent_step(segments, backing.path_start, backing.path_length, 0u64)
+            }
+    }
+}
+
+machine advance_window_proof_position(
+    base_block: u64,
+    current_position: u64,
+    has_captured: bool,
+    captured_block: u64,
+    captured_position: u64
+) -> u64 {
+    match has_captured && captured_block == base_block && captured_position > current_position {
+        true -> captured_position,
+        false -> current_position
+    }
+}
+
+// 1:1 port of `loans.rs::Storage::proved_distinct_elements`.
+public machine proved_distinct_elements(
+    left_region: LoanRegionFullSpec,
+    right_region: LoanRegionFullSpec,
+    segments: @[|conflicts_mod|::PathSegment],
+    at_block: u64,
+    at_position: u64,
+    window_element_query: WindowElementQuery,
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64
+) -> bool
+    requires oracle_count <= oracle_entries.length
+{
+    match left_region.kind == |conflicts_mod|::REGION_STORAGE && right_region.kind == |conflicts_mod|::REGION_STORAGE {
+        false -> false,
+        true ->
+            match selected_cells_are_disjoint(
+                    left_region.backing,
+                    right_region.backing,
+                    segments,
+                    at_block,
+                    at_position,
+                    window_element_query,
+                    oracle_entries,
+                    oracle_count
+                ) {
+                true -> true,
+                false -> {
+                    let left_backing: BackingSpec = left_region.backing;
+                    let right_backing: BackingSpec = right_region.backing;
+                    let windows_eligible: bool = left_backing.has_window && right_backing.has_window && !left_backing.native_storage && !right_backing.native_storage
+                        && !left_backing.index_can_change_on_reentry && !right_backing.index_can_change_on_reentry && left_backing.root_place == right_backing.root_place
+                        && !left_backing.has_native_operand && !right_backing.has_native_operand && !path_has_referent(left_backing, segments)
+                        && !path_has_referent(right_backing, segments);
+                    match windows_eligible {
+                        false -> false,
+                        true -> {
+                            let position_after_left: u64 = advance_window_proof_position(
+                                at_block,
+                                at_position,
+                                left_backing.has_window_captured_at,
+                                left_backing.window_captured_block,
+                                left_backing.window_captured_position
+                            );
+                            let proof_position: u64 = advance_window_proof_position(
+                                at_block,
+                                position_after_left,
+                                right_backing.has_window_captured_at,
+                                right_backing.window_captured_block,
+                                right_backing.window_captured_position
+                            );
+                            let left_start_sel: IndexSelectorSpec = IndexSelectorSpec {
+                                selector_kind: SELECTOR_RUNTIME,
+                                selector_value: left_backing.window_start_value
+                            };
+                            let left_end_sel: IndexSelectorSpec = IndexSelectorSpec {
+                                selector_kind: SELECTOR_RUNTIME,
+                                selector_value: left_backing.window_end_value
+                            };
+                            let right_start_sel: IndexSelectorSpec = IndexSelectorSpec {
+                                selector_kind: SELECTOR_RUNTIME,
+                                selector_value: right_backing.window_start_value
+                            };
+                            let right_end_sel: IndexSelectorSpec = IndexSelectorSpec {
+                                selector_kind: SELECTOR_RUNTIME,
+                                selector_value: right_backing.window_end_value
+                            };
+                            query_index_oracle(oracle_entries, oracle_count, at_block, proof_position, INDEX_REL_LESS_OR_EQUAL, left_end_sel, right_start_sel)
+                                || query_index_oracle(
+                                oracle_entries,
+                                oracle_count,
+                                at_block,
+                                proof_position,
+                                INDEX_REL_LESS_OR_EQUAL,
+                                right_end_sel,
+                                left_start_sel
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: Address Header Pruning & Cleanup Liveness (`loans.rs:790-881`)
+// ---------------------------------------------------------------------------
+
+machine is_address_header_step(
+    address_headers: @[AddressHeaderSpec],
+    header_count: u64,
+    header_index: u64,
+    target_root: u64
+) -> bool
+    requires header_count <= address_headers.length
+    requires header_index <= header_count
+    terminates by header_count - header_index
+{
+    match header_index < header_count {
+        false -> false,
+        true -> {
+            let entry: AddressHeaderSpec = address_headers[header_index];
+            match entry.root_place == target_root {
+                true -> entry.is_address_header,
+                false -> is_address_header_step(address_headers, header_count, header_index + 1u64, target_root)
+            }
+        }
+    }
+}
+
+const LIVENESS_MISSING: u64 = 0u64;
+const LIVENESS_DEAD: u64 = 1u64;
+const LIVENESS_LIVE: u64 = 2u64;
+
+machine lookup_address_liveness_step(
+    liveness_rows: @[AddressHeaderLivenessRow],
+    liveness_count: u64,
+    row_index: u64,
+    target_root: u64,
+    target_block: u64,
+    target_position: u64
+) -> u64
+    requires liveness_count <= liveness_rows.length
+    requires row_index <= liveness_count
+    terminates by liveness_count - row_index
+{
+    match row_index < liveness_count {
+        false -> LIVENESS_MISSING,
+        true -> {
+            let row: AddressHeaderLivenessRow = liveness_rows[row_index];
+            match row.root_place == target_root && row.block_identifier == target_block && row.operation_position == target_position {
+                true ->
+                    match row.is_live {
+                        true -> LIVENESS_LIVE,
+                        false -> LIVENESS_DEAD
+                    },
+                false -> lookup_address_liveness_step(liveness_rows, liveness_count, row_index + 1u64, target_root, target_block, target_position)
+            }
+        }
+    }
+}
+
+machine prune_loan_holders_step(
+    holders: @mutable [|sources_formation_mod|::LifetimeHolderEntry],
+    holder_start: u64,
+    holder_count: u64,
+    holder_offset: u64,
+    address_headers: @[AddressHeaderSpec],
+    header_count: u64,
+    liveness_rows: @[AddressHeaderLivenessRow],
+    liveness_count: u64
+) -> bool
+    requires holder_start <= holders.length
+    requires holder_count <= holders.length - holder_start
+    requires holder_offset <= holder_count
+    requires header_count <= address_headers.length
+    requires liveness_count <= liveness_rows.length
+    terminates by holder_count - holder_offset
+{
+    match holder_offset < holder_count {
+        false -> true,
+        true -> {
+            let slot_index: u64 = holder_start + holder_offset;
+            let entry: |sources_formation_mod|::LifetimeHolderEntry = holders[slot_index];
+            let needs_check: bool = (entry.is_authorized || entry.is_surviving) && is_address_header_step(
+                address_headers,
+                header_count,
+                0u64,
+                entry.holder_place
+            );
+            match needs_check {
+                false ->
+                    prune_loan_holders_step(
+                        holders,
+                        holder_start,
+                        holder_count,
+                        holder_offset + 1u64,
+                        address_headers,
+                        header_count,
+                        liveness_rows,
+                        liveness_count
+                    ),
+                true -> {
+                    let liveness_state: u64 = lookup_address_liveness_step(
+                        liveness_rows,
+                        liveness_count,
+                        0u64,
+                        entry.holder_place,
+                        entry.block_identifier,
+                        entry.operation_position
+                    );
+                    match liveness_state == LIVENESS_MISSING {
+                        true -> false,
+                        false -> {
+                            let still_live: bool = liveness_state == LIVENESS_LIVE;
+                            holders[slot_index] = |sources_formation_mod|::LifetimeHolderEntry {
+                                block_identifier: entry.block_identifier,
+                                operation_position: entry.operation_position,
+                                holder_place: entry.holder_place,
+                                is_authorized: entry.is_authorized && still_live,
+                                is_surviving: entry.is_surviving && still_live
+                            };
+                            prune_loan_holders_step(
+                                holders,
+                                holder_start,
+                                holder_count,
+                                holder_offset + 1u64,
+                                address_headers,
+                                header_count,
+                                liveness_rows,
+                                liveness_count
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prune_single_loan_holders_if_in_bounds(
+    holders: @mutable [|sources_formation_mod|::LifetimeHolderEntry],
+    holder_start: u64,
+    holder_count: u64,
+    address_headers: @[AddressHeaderSpec],
+    header_count: u64,
+    liveness_rows: @[AddressHeaderLivenessRow],
+    liveness_count: u64
+) -> bool
+    requires header_count <= address_headers.length
+    requires liveness_count <= liveness_rows.length
+{
+    let holders_length: u64 = holders.length;
+    match holder_start <= holders_length {
+        false -> true,
+        true ->
+            match holder_count <= holders_length - holder_start {
+                false -> true,
+                true -> prune_loan_holders_step(holders, holder_start, holder_count, 0u64, address_headers, header_count, liveness_rows, liveness_count)
+            }
+    }
+}
+
+machine prune_loans_address_headers_step(
+    machine_identifier: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_count: u64,
+    loan_index: u64,
+    holders: @mutable [|sources_formation_mod|::LifetimeHolderEntry],
+    address_headers: @[AddressHeaderSpec],
+    header_count: u64,
+    liveness_rows: @[AddressHeaderLivenessRow],
+    liveness_count: u64
+) -> LoanVerificationSummary
+    requires formed_count <= formed_loans.length
+    requires loan_index <= formed_count
+    requires header_count <= address_headers.length
+    requires liveness_count <= liveness_rows.length
+    terminates by formed_count - loan_index
+{
+    match loan_index < formed_count {
+        false ->
+            LoanVerificationSummary {
+                status: |sources_formation_mod|::STATUS_OK,
+                verdict_count: formed_count,
+                conflict_count: 0u64,
+                fatal_refusal: empty_refusal_record()
+            },
+        true -> {
+            let current_loan: |sources_formation_mod|::FormedLoanRecord = formed_loans[loan_index];
+            let pruned_ok: bool = match current_loan.has_lifetime {
+                false -> true,
+                true ->
+                    prune_single_loan_holders_if_in_bounds(
+                        holders,
+                        current_loan.holder_start,
+                        current_loan.holder_count,
+                        address_headers,
+                        header_count,
+                        liveness_rows,
+                        liveness_count
+                    )
+            };
+            match pruned_ok {
+                true ->
+                    prune_loans_address_headers_step(
+                        machine_identifier,
+                        formed_loans,
+                        formed_count,
+                        loan_index + 1u64,
+                        holders,
+                        address_headers,
+                        header_count,
+                        liveness_rows,
+                        liveness_count
+                    ),
+                false ->
+                    LoanVerificationSummary {
+                        status: |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+                        verdict_count: 0u64,
+                        conflict_count: 0u64,
+                        fatal_refusal: RefusalRecord {
+                            reason: REFUSAL_FOREIGN_IDENTITY,
+                            conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                            machine_identifier: machine_identifier,
+                            construct_kind: CONSTRUCT_OBLIGATION,
+                            construct_identifier: current_loan.obligation,
+                            detail_code: DETAIL_ADDRESS_RETIREMENT_LOST_CUT
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `loans.rs:790-822` borrowed address-header pruning.
+public machine prune_borrowed_address_headers(
+    machine_identifier: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_count: u64,
+    holders: @mutable [|sources_formation_mod|::LifetimeHolderEntry],
+    address_headers: @[AddressHeaderSpec],
+    header_count: u64,
+    liveness_rows: @[AddressHeaderLivenessRow],
+    liveness_count: u64
+) -> LoanVerificationSummary
+    requires formed_count <= formed_loans.length
+    requires header_count <= address_headers.length
+    requires liveness_count <= liveness_rows.length
+{
+    prune_loans_address_headers_step(
+        machine_identifier,
+        formed_loans,
+        formed_count,
+        0u64,
+        holders,
+        address_headers,
+        header_count,
+        liveness_rows,
+        liveness_count
+    )
+}
+
+machine loan_has_live_holder_at_step(
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    holder_start: u64,
+    holder_count: u64,
+    holder_offset: u64,
+    target_block: u64,
+    target_position: u64
+) -> bool
+    requires holder_start <= holders.length
+    requires holder_count <= holders.length - holder_start
+    requires holder_offset <= holder_count
+    terminates by holder_count - holder_offset
+{
+    match holder_offset < holder_count {
+        false -> false,
+        true -> {
+            let entry: |sources_formation_mod|::LifetimeHolderEntry = holders[holder_start + holder_offset];
+            let live_here: bool = entry.block_identifier == target_block && entry.operation_position == target_position && (entry.is_authorized
+                || entry.is_surviving);
+            match live_here {
+                true -> true,
+                false -> loan_has_live_holder_at_step(holders, holder_start, holder_count, holder_offset + 1u64, target_block, target_position)
+            }
+        }
+    }
+}
+
+machine any_loan_live_at_terminator_step(
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_count: u64,
+    loan_index: u64,
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    target_block: u64,
+    target_position: u64
+) -> bool
+    requires formed_count <= formed_loans.length
+    requires loan_index <= formed_count
+    terminates by formed_count - loan_index
+{
+    match loan_index < formed_count {
+        false -> false,
+        true -> {
+            let current_loan: |sources_formation_mod|::FormedLoanRecord = formed_loans[loan_index];
+            let live_at_term: bool = match current_loan.has_lifetime && current_loan.holder_start <= holders.length {
+                false -> false,
+                true -> check_loan_holder_range_live_at(holders, current_loan.holder_start, current_loan.holder_count, target_block, target_position)
+            };
+            match live_at_term {
+                true -> true,
+                false -> any_loan_live_at_terminator_step(formed_loans, formed_count, loan_index + 1u64, holders, target_block, target_position)
+            }
+        }
+    }
+}
+
+machine check_loan_holder_range_live_at(
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    holder_start: u64,
+    holder_count: u64,
+    target_block: u64,
+    target_position: u64
+) -> bool
+    requires holder_start <= holders.length
+{
+    match holder_count <= holders.length - holder_start {
+        false -> false,
+        true -> loan_has_live_holder_at_step(holders, holder_start, holder_count, 0u64, target_block, target_position)
+    }
+}
+
+// 1:1 port of `loans.rs:848-881` cleanup call-flow gating:
+// skips dead or loan-free terminators so unreachable cleanups never fail.
+public machine block_cleanup_needs_flow(
+    block_spec: GraphBlockSpec,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_count: u64,
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry]
+) -> bool
+    requires formed_count <= formed_loans.length
+{
+    match block_spec.has_invoke_owned_cleanup {
+        false -> false,
+        true -> any_loan_live_at_terminator_step(formed_loans, formed_count, 0u64, holders, block_spec.block_identifier, block_spec.op_count)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 5: Main Loan Conflict & Verdict Verification (`loans.rs:914-1078`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `loans.rs:1046-1070` conflict detail classification.
+public machine conflict_detail_code(
+    conflict: u64
+) -> u64 {
+    match conflict == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE {
+        true -> DETAIL_TWICE_EXCLUSIVE,
+        false ->
+            match conflict == |conflicts_mod|::CONFLICT_EXCLUSIVE_AND_SHARED {
+                true -> DETAIL_EXCLUSIVE_AND_SHARED,
+                false ->
+                    match conflict == CONFLICT_EXCLUSIVE_OF_SHARED {
+                        true -> DETAIL_EXCLUSIVE_OF_SHARED,
+                        false ->
+                            match conflict == |conflicts_mod|::CONFLICT_OBSERVE_WHILE_EXCLUSIVE {
+                                true -> DETAIL_OBSERVE_WHILE_EXCLUSIVE,
+                                false ->
+                                    match conflict == |conflicts_mod|::CONFLICT_CHANGE_WHILE_BORROWED {
+                                        true -> DETAIL_CHANGE_WHILE_BORROWED,
+                                        false ->
+                                            match conflict == |conflicts_mod|::CONFLICT_RELEASE_BEFORE_CHILDREN {
+                                                true -> DETAIL_RELEASE_BEFORE_CHILDREN,
+                                                false ->
+                                                    match conflict == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT {
+                                                        true -> DETAIL_ACCESS_EXCEEDS_PARENT,
+                                                        false -> DETAIL_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+data EarlierScanOutcome [copy] {
+    status: u64;
+    found: bool;
+    with_position: u64;
+    has_earlier_loan: bool;
+    earlier_loan: u64;
+    conflict: u64;
+}
+
+machine no_earlier_conflict(
+) -> EarlierScanOutcome {
+    EarlierScanOutcome {
+        status: |sources_formation_mod|::STATUS_OK,
+        found: false,
+        with_position: 0u64,
+        has_earlier_loan: false,
+        earlier_loan: 0u64,
+        conflict: |conflicts_mod|::CONFLICT_NONE
+    }
+}
+
+machine ancestry_error_outcome(
+) -> EarlierScanOutcome {
+    EarlierScanOutcome {
+        status: |sources_formation_mod|::STATUS_FOREIGN_IDENTITY,
+        found: false,
+        with_position: 0u64,
+        has_earlier_loan: false,
+        earlier_loan: 0u64,
+        conflict: |conflicts_mod|::CONFLICT_NONE
+    }
+}
+
+machine holding_bucket_contains_step(
+    holding_indices: @[u64],
+    end_index: u64,
+    current_index: u64,
+    target_loan_index: u64
+) -> bool
+    requires end_index <= holding_indices.length
+    requires current_index <= end_index
+    terminates by end_index - current_index
+{
+    match current_index < end_index {
+        false -> false,
+        true ->
+            match holding_indices[current_index] == target_loan_index {
+                true -> true,
+                false -> holding_bucket_contains_step(holding_indices, end_index, current_index + 1u64, target_loan_index)
+            }
+    }
+}
+
+machine holding_at_contains(
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    target_block: u64,
+    target_position: u64,
+    target_loan_index: u64
+) -> bool
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+{
+    let bucket: |sources_formation_mod|::PositionBucketRange = |sources_formation_mod|::lookup_position_bucket(
+        holding_positions,
+        holding_ranges,
+        holding_bucket_count,
+        target_block,
+        target_position
+    );
+    match bucket.start_index <= bucket.end_index && bucket.end_index <= holding_indices.length {
+        false -> false,
+        true -> holding_bucket_contains_step(holding_indices, bucket.end_index, bucket.start_index, target_loan_index)
+    }
+}
+
+machine returned_by_pair(
+    region_loan: |sources_formation_mod|::FormedLoanRecord,
+    call_loan: |sources_formation_mod|::FormedLoanRecord
+) -> bool {
+    region_loan.has_returned_by && call_loan.has_invocation && region_loan.returned_by_invocation == call_loan.invocation_identifier
+}
+
+machine check_stored_input_sparing_pair(
+    first_loan: |sources_formation_mod|::FormedLoanRecord,
+    second_loan: |sources_formation_mod|::FormedLoanRecord,
+    first_hint: StoredInputSparingHint,
+    second_hint: StoredInputSparingHint,
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment]
+) -> bool {
+    let first_spares: bool = first_hint.has_hint && |sources_formation_mod|::borrows_stored_input_through(
+        first_loan,
+        second_loan,
+        contents_steps,
+        holders,
+        segments,
+        first_hint.parent_place,
+        first_hint.slot_place,
+        first_hint.target_place,
+        first_hint.parent_strictly_contains_slot
+    );
+    match first_spares {
+        true -> true,
+        false ->
+            second_hint.has_hint && |sources_formation_mod|::borrows_stored_input_through(
+                second_loan,
+                first_loan,
+                contents_steps,
+                holders,
+                segments,
+                second_hint.parent_place,
+                second_hint.slot_place,
+                second_hint.target_place,
+                second_hint.parent_strictly_contains_slot
+            )
+    }
+}
+
+machine scan_concurrent_earlier_step(
+    loan_index: u64,
+    current_loan: |sources_formation_mod|::FormedLoanRecord,
+    current_region: LoanRegionFullSpec,
+    earlier_candidates: @[u64],
+    candidate_count: u64,
+    candidate_offset: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_regions: @[LoanRegionFullSpec],
+    formed_nodes: @[|ancestry_mod|::FormedLoanNode],
+    formed_count: u64,
+    stored_input_hints: @[StoredInputSparingHint],
+    window_element_queries: @[WindowElementQuery],
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64,
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    visited: @mutable [u64],
+    dfs_stack: @mutable [|ancestry_mod|::DfsFrame],
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64
+) -> EarlierScanOutcome
+    requires candidate_count <= earlier_candidates.length
+    requires candidate_offset <= candidate_count
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= stored_input_hints.length
+    requires formed_count <= window_element_queries.length
+    requires formed_count <= visited.length
+    requires loan_index < formed_count
+    requires field_overlap_count <= field_overlaps.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires dfs_stack.length >= 1u64
+    requires oracle_count <= oracle_entries.length
+    terminates by candidate_count - candidate_offset
+{
+    match candidate_offset < candidate_count {
+        false -> no_earlier_conflict(),
+        true -> {
+            let earlier_index: u64 = earlier_candidates[candidate_offset];
+            match earlier_index < formed_count {
+                false ->
+                    scan_concurrent_earlier_step(
+                        loan_index,
+                        current_loan,
+                        current_region,
+                        earlier_candidates,
+                        candidate_count,
+                        candidate_offset + 1u64,
+                        formed_loans,
+                        formed_regions,
+                        formed_nodes,
+                        formed_count,
+                        stored_input_hints,
+                        window_element_queries,
+                        contents_steps,
+                        holders,
+                        segments,
+                        field_overlaps,
+                        field_overlap_count,
+                        holding_positions,
+                        holding_ranges,
+                        holding_indices,
+                        holding_bucket_count,
+                        selected_parents,
+                        by_obligation,
+                        visited,
+                        dfs_stack,
+                        oracle_entries,
+                        oracle_count
+                    ),
+                true ->
+                    match earlier_index < formed_loans.length {
+                        false -> no_earlier_conflict(),
+                        true -> {
+                            let earlier_loan: |sources_formation_mod|::FormedLoanRecord = formed_loans[earlier_index];
+                            match earlier_index < formed_regions.length {
+                                false -> no_earlier_conflict(),
+                                true -> {
+                                    let earlier_region: LoanRegionFullSpec = formed_regions[earlier_index];
+                                    let is_returned_pair: bool = returned_by_pair(current_loan, earlier_loan) || returned_by_pair(earlier_loan, current_loan);
+                                    match is_returned_pair {
+                                        true ->
+                                            scan_concurrent_earlier_step(
+                                                loan_index,
+                                                current_loan,
+                                                current_region,
+                                                earlier_candidates,
+                                                candidate_count,
+                                                candidate_offset + 1u64,
+                                                formed_loans,
+                                                formed_regions,
+                                                formed_nodes,
+                                                formed_count,
+                                                stored_input_hints,
+                                                window_element_queries,
+                                                contents_steps,
+                                                holders,
+                                                segments,
+                                                field_overlaps,
+                                                field_overlap_count,
+                                                holding_positions,
+                                                holding_ranges,
+                                                holding_indices,
+                                                holding_bucket_count,
+                                                selected_parents,
+                                                by_obligation,
+                                                visited,
+                                                dfs_stack,
+                                                oracle_entries,
+                                                oracle_count
+                                            ),
+                                        false -> {
+                                            let child_descends: u64 = |ancestry_mod|::check_loan_ancestry(
+                                                loan_index,
+                                                earlier_index,
+                                                false,
+                                                formed_nodes,
+                                                formed_count,
+                                                selected_parents,
+                                                by_obligation,
+                                                visited,
+                                                dfs_stack
+                                            );
+                                            match child_descends != |ancestry_mod|::ANC_OK_TRUE && child_descends != |ancestry_mod|::ANC_OK_FALSE {
+                                                true -> ancestry_error_outcome(),
+                                                false -> {
+                                                    let earlier_descends: u64 = match child_descends == |ancestry_mod|::ANC_OK_TRUE {
+                                                        true -> |ancestry_mod|::ANC_OK_TRUE,
+                                                        false ->
+                                                            |ancestry_mod|::check_loan_ancestry(
+                                                                earlier_index,
+                                                                loan_index,
+                                                                false,
+                                                                formed_nodes,
+                                                                formed_count,
+                                                                selected_parents,
+                                                                by_obligation,
+                                                                visited,
+                                                                dfs_stack
+                                                            )
+                                                    };
+                                                    match earlier_descends != |ancestry_mod|::ANC_OK_TRUE && earlier_descends != |ancestry_mod|::ANC_OK_FALSE {
+                                                        true -> ancestry_error_outcome(),
+                                                        false -> {
+                                                            let related_by_descent: bool = child_descends == |ancestry_mod|::ANC_OK_TRUE || earlier_descends == |ancestry_mod|::ANC_OK_TRUE;
+                                                            let raw_conflict: u64 = match related_by_descent {
+                                                                true -> |conflicts_mod|::CONFLICT_NONE,
+                                                                false ->
+                                                                    competing_borrows(
+                                                                        current_loan.access,
+                                                                        current_region,
+                                                                        earlier_loan.access,
+                                                                        earlier_region,
+                                                                        segments,
+                                                                        field_overlaps,
+                                                                        field_overlap_count
+                                                                    )
+                                                            };
+                                                            match raw_conflict == |conflicts_mod|::CONFLICT_NONE {
+                                                                true ->
+                                                                    scan_concurrent_earlier_step(
+                                                                        loan_index,
+                                                                        current_loan,
+                                                                        current_region,
+                                                                        earlier_candidates,
+                                                                        candidate_count,
+                                                                        candidate_offset + 1u64,
+                                                                        formed_loans,
+                                                                        formed_regions,
+                                                                        formed_nodes,
+                                                                        formed_count,
+                                                                        stored_input_hints,
+                                                                        window_element_queries,
+                                                                        contents_steps,
+                                                                        holders,
+                                                                        segments,
+                                                                        field_overlaps,
+                                                                        field_overlap_count,
+                                                                        holding_positions,
+                                                                        holding_ranges,
+                                                                        holding_indices,
+                                                                        holding_bucket_count,
+                                                                        selected_parents,
+                                                                        by_obligation,
+                                                                        visited,
+                                                                        dfs_stack,
+                                                                        oracle_entries,
+                                                                        oracle_count
+                                                                    ),
+                                                                false -> {
+                                                                    let current_hint: StoredInputSparingHint = stored_input_hints[loan_index];
+                                                                    match earlier_index < stored_input_hints.length {
+                                                                        false -> no_earlier_conflict(),
+                                                                        true -> {
+                                                                            let earlier_hint: StoredInputSparingHint = stored_input_hints[earlier_index];
+                                                                            let spared_by_stored_input: bool = check_stored_input_sparing_pair(
+                                                                                current_loan,
+                                                                                earlier_loan,
+                                                                                current_hint,
+                                                                                earlier_hint,
+                                                                                contents_steps,
+                                                                                holders,
+                                                                                segments
+                                                                            );
+                                                                            let spared_by_view: bool = spared_by_stored_input || |sources_formation_mod|::borrows_stored_view_through(
+                                                                                loan_index,
+                                                                                earlier_index,
+                                                                                formed_loans,
+                                                                                formed_nodes,
+                                                                                formed_count,
+                                                                                contents_steps,
+                                                                                holders,
+                                                                                selected_parents,
+                                                                                by_obligation,
+                                                                                visited,
+                                                                                dfs_stack
+                                                                            ) || |sources_formation_mod|::borrows_stored_view_through(
+                                                                                earlier_index,
+                                                                                loan_index,
+                                                                                formed_loans,
+                                                                                formed_nodes,
+                                                                                formed_count,
+                                                                                contents_steps,
+                                                                                holders,
+                                                                                selected_parents,
+                                                                                by_obligation,
+                                                                                visited,
+                                                                                dfs_stack
+                                                                            );
+                                                                            let spared_by_write_only: bool = spared_by_view || |sources_formation_mod|::write_only_call_spares(
+                                                                                current_loan,
+                                                                                earlier_loan,
+                                                                                contents_steps,
+                                                                                segments
+                                                                            ) || |sources_formation_mod|::write_only_call_spares(
+                                                                                earlier_loan,
+                                                                                current_loan,
+                                                                                contents_steps,
+                                                                                segments
+                                                                            );
+                                                                            let query_for_loan: WindowElementQuery = window_element_queries[loan_index];
+                                                                            let spared_by_index_proof: bool = spared_by_write_only || proved_distinct_elements(
+                                                                                current_region,
+                                                                                earlier_region,
+                                                                                segments,
+                                                                                current_loan.at_block,
+                                                                                current_loan.at_position,
+                                                                                query_for_loan,
+                                                                                oracle_entries,
+                                                                                oracle_count
+                                                                            );
+                                                                            match spared_by_index_proof {
+                                                                                true ->
+                                                                                    scan_concurrent_earlier_step(
+                                                                                        loan_index,
+                                                                                        current_loan,
+                                                                                        current_region,
+                                                                                        earlier_candidates,
+                                                                                        candidate_count,
+                                                                                        candidate_offset + 1u64,
+                                                                                        formed_loans,
+                                                                                        formed_regions,
+                                                                                        formed_nodes,
+                                                                                        formed_count,
+                                                                                        stored_input_hints,
+                                                                                        window_element_queries,
+                                                                                        contents_steps,
+                                                                                        holders,
+                                                                                        segments,
+                                                                                        field_overlaps,
+                                                                                        field_overlap_count,
+                                                                                        holding_positions,
+                                                                                        holding_ranges,
+                                                                                        holding_indices,
+                                                                                        holding_bucket_count,
+                                                                                        selected_parents,
+                                                                                        by_obligation,
+                                                                                        visited,
+                                                                                        dfs_stack,
+                                                                                        oracle_entries,
+                                                                                        oracle_count
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let record_earlier_loan: bool = !earlier_loan.has_invocation
+                                                                                        && earlier_loan.has_lifetime && holding_at_contains(
+                                                                                        holding_positions,
+                                                                                        holding_ranges,
+                                                                                        holding_indices,
+                                                                                        holding_bucket_count,
+                                                                                        current_loan.at_block,
+                                                                                        current_loan.at_position,
+                                                                                        earlier_index
+                                                                                    );
+                                                                                    let captured_earlier_obligation: u64 = match record_earlier_loan {
+                                                                                        true -> earlier_loan.obligation,
+                                                                                        false -> 0u64
+                                                                                    };
+                                                                                    EarlierScanOutcome {
+                                                                                        status: |sources_formation_mod|::STATUS_OK,
+                                                                                        found: true,
+                                                                                        with_position: earlier_loan.argument_position,
+                                                                                        has_earlier_loan: record_earlier_loan,
+                                                                                        earlier_loan: captured_earlier_obligation,
+                                                                                        conflict: raw_conflict
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_effective_used_conflict(
+    site_use: SiteUseConflictRecord,
+    escaped_callable: EscapedCallableRecord
+) -> SiteUseConflictRecord {
+    match site_use.has_conflict {
+        true -> site_use,
+        false ->
+            match escaped_callable.has_escaped {
+                true ->
+                    SiteUseConflictRecord {
+                        has_conflict: true,
+                        construct_kind: CONSTRUCT_EDGE,
+                        construct_identifier: escaped_callable.edge_identifier,
+                        conflict: |conflicts_mod|::CONFLICT_RELEASE_BEFORE_CHILDREN,
+                        retained_access: empty_retained_access()
+                    },
+                false -> empty_site_use_conflict()
+            }
+    }
+}
+
+machine verify_loans_loop_step(
+    machine_identifier: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_regions: @[LoanRegionFullSpec],
+    formed_nodes: @[|ancestry_mod|::FormedLoanNode],
+    formed_count: u64,
+    loan_index: u64,
+    site_use_conflicts: @[SiteUseConflictRecord],
+    escaped_callables: @[EscapedCallableRecord],
+    stored_input_hints: @[StoredInputSparingHint],
+    window_element_queries: @[WindowElementQuery],
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64,
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    formed_positions: @[|sources_formation_mod|::DescriptorPosition],
+    formed_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    formed_indices: @[u64],
+    formed_bucket_count: u64,
+    by_invocation: @[|sources_formation_mod|::InvocationLoanPair],
+    invocation_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    earlier_scratch: @mutable [u64],
+    visited: @mutable [u64],
+    dfs_stack: @mutable [|ancestry_mod|::DfsFrame],
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64,
+    out_verdicts: @mutable [LoanVerdictRecord],
+    out_conflicts: @mutable [ConflictingLoanRecord],
+    conflict_count: u64
+) -> LoanVerificationSummary
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= site_use_conflicts.length
+    requires formed_count <= escaped_callables.length
+    requires formed_count <= stored_input_hints.length
+    requires formed_count <= window_element_queries.length
+    requires formed_count <= visited.length
+    requires formed_count <= out_verdicts.length
+    requires loan_index <= formed_count
+    requires conflict_count <= out_conflicts.length
+    requires field_overlap_count <= field_overlaps.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires formed_bucket_count <= formed_positions.length
+    requires formed_bucket_count <= formed_ranges.length
+    requires invocation_count <= by_invocation.length
+    requires dfs_stack.length >= 1u64
+    requires oracle_count <= oracle_entries.length
+    terminates by formed_count - loan_index
+{
+    match loan_index < formed_count {
+        false ->
+            LoanVerificationSummary {
+                status: |sources_formation_mod|::STATUS_OK,
+                verdict_count: formed_count,
+                conflict_count: conflict_count,
+                fatal_refusal: empty_refusal_record()
+            },
+        true -> {
+            let current_loan: |sources_formation_mod|::FormedLoanRecord = formed_loans[loan_index];
+            let current_region: LoanRegionFullSpec = formed_regions[loan_index];
+            let used_conflict: SiteUseConflictRecord = resolve_effective_used_conflict(site_use_conflicts[loan_index], escaped_callables[loan_index]);
+            let exclusive_of_shared: bool = |conflicts_mod|::access_is_exclusive(current_loan.access) && !current_loan.upgrades_shared && current_loan.has_parent_access
+                && current_loan.parent_access == |conflicts_mod|::REF_SHARED;
+            let not_permitted: bool = !exclusive_of_shared && !current_loan.permitted;
+            let scan_outcome: EarlierScanOutcome = match exclusive_of_shared || not_permitted {
+                true -> no_earlier_conflict(),
+                false ->
+                    run_earlier_scan_for_loan(
+                        loan_index,
+                        current_loan,
+                        current_region,
+                        formed_loans,
+                        formed_regions,
+                        formed_nodes,
+                        formed_count,
+                        stored_input_hints,
+                        window_element_queries,
+                        live_positions,
+                        contents_steps,
+                        holders,
+                        segments,
+                        field_overlaps,
+                        field_overlap_count,
+                        holding_positions,
+                        holding_ranges,
+                        holding_indices,
+                        holding_bucket_count,
+                        formed_positions,
+                        formed_ranges,
+                        formed_indices,
+                        formed_bucket_count,
+                        by_invocation,
+                        invocation_count,
+                        selected_parents,
+                        by_obligation,
+                        earlier_scratch,
+                        visited,
+                        dfs_stack,
+                        oracle_entries,
+                        oracle_count
+                    )
+            };
+            match scan_outcome.status != |sources_formation_mod|::STATUS_OK {
+                true ->
+                    LoanVerificationSummary {
+                        status: scan_outcome.status,
+                        verdict_count: loan_index,
+                        conflict_count: conflict_count,
+                        fatal_refusal: RefusalRecord {
+                            reason: REFUSAL_FOREIGN_IDENTITY,
+                            conflict_kind: |conflicts_mod|::CONFLICT_NONE,
+                            machine_identifier: machine_identifier,
+                            construct_kind: CONSTRUCT_OBLIGATION,
+                            construct_identifier: current_loan.obligation,
+                            detail_code: DETAIL_ANCESTRY_DEFECT
+                        }
+                    },
+                false -> {
+                    let has_primary_conflict: bool = exclusive_of_shared || not_permitted || scan_outcome.found;
+                    let has_any_conflict: bool = has_primary_conflict || used_conflict.has_conflict;
+                    match has_any_conflict {
+                        false -> {
+                            out_verdicts[loan_index] = LoanVerdictRecord {
+                                obligation: current_loan.obligation,
+                                accepted: true,
+                                refusal: empty_refusal_record()
+                            };
+                            verify_loans_loop_step(
+                                machine_identifier,
+                                formed_loans,
+                                formed_regions,
+                                formed_nodes,
+                                formed_count,
+                                loan_index + 1u64,
+                                site_use_conflicts,
+                                escaped_callables,
+                                stored_input_hints,
+                                window_element_queries,
+                                live_positions,
+                                contents_steps,
+                                holders,
+                                segments,
+                                field_overlaps,
+                                field_overlap_count,
+                                holding_positions,
+                                holding_ranges,
+                                holding_indices,
+                                holding_bucket_count,
+                                formed_positions,
+                                formed_ranges,
+                                formed_indices,
+                                formed_bucket_count,
+                                by_invocation,
+                                invocation_count,
+                                selected_parents,
+                                by_obligation,
+                                earlier_scratch,
+                                visited,
+                                dfs_stack,
+                                oracle_entries,
+                                oracle_count,
+                                out_verdicts,
+                                out_conflicts,
+                                conflict_count
+                            )
+                        },
+                        true -> {
+                            let resolved_conflict: u64 = choose_conflict_kind(exclusive_of_shared, not_permitted, scan_outcome, used_conflict);
+                            let use_site_fallback: bool = !has_primary_conflict && used_conflict.has_conflict;
+                            let site_kind: u64 = match use_site_fallback {
+                                true -> used_conflict.construct_kind,
+                                false -> CONSTRUCT_OBLIGATION
+                            };
+                            let site_identifier: u64 = match use_site_fallback {
+                                true -> used_conflict.construct_identifier,
+                                false -> current_loan.obligation
+                            };
+                            let retained_access: RetainedAccessRecord = match use_site_fallback {
+                                true -> used_conflict.retained_access,
+                                false -> empty_retained_access()
+                            };
+                            let has_with_position: bool = !exclusive_of_shared && !not_permitted && scan_outcome.found;
+                            let with_position: u64 = match has_with_position {
+                                true -> scan_outcome.with_position,
+                                false -> 0u64
+                            };
+                            let has_earlier_loan: bool = has_with_position && scan_outcome.has_earlier_loan;
+                            let earlier_loan_ob: u64 = match has_earlier_loan {
+                                true -> scan_outcome.earlier_loan,
+                                false -> 0u64
+                            };
+                            out_verdicts[loan_index] = LoanVerdictRecord {
+                                obligation: current_loan.obligation,
+                                accepted: false,
+                                refusal: RefusalRecord {
+                                    reason: REFUSAL_CONFLICT,
+                                    conflict_kind: resolved_conflict,
+                                    machine_identifier: machine_identifier,
+                                    construct_kind: CONSTRUCT_OBLIGATION,
+                                    construct_identifier: current_loan.obligation,
+                                    detail_code: conflict_detail_code(resolved_conflict)
+                                }
+                            };
+                            match conflict_count < out_conflicts.length {
+                                false ->
+                                    LoanVerificationSummary {
+                                        status: |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL,
+                                        verdict_count: loan_index + 1u64,
+                                        conflict_count: conflict_count,
+                                        fatal_refusal: empty_refusal_record()
+                                    },
+                                true -> {
+                                    out_conflicts[conflict_count] = ConflictingLoanRecord {
+                                        loan_obligation: current_loan.obligation,
+                                        has_invocation: current_loan.has_invocation,
+                                        invocation_identifier: current_loan.invocation_identifier,
+                                        argument_position: current_loan.argument_position,
+                                        has_with_position: has_with_position,
+                                        with_position: with_position,
+                                        has_earlier_loan: has_earlier_loan,
+                                        earlier_loan: earlier_loan_ob,
+                                        retained_access: retained_access,
+                                        conflict: resolved_conflict,
+                                        construct_kind: site_kind,
+                                        construct_identifier: site_identifier
+                                    };
+                                    verify_loans_loop_step(
+                                        machine_identifier,
+                                        formed_loans,
+                                        formed_regions,
+                                        formed_nodes,
+                                        formed_count,
+                                        loan_index + 1u64,
+                                        site_use_conflicts,
+                                        escaped_callables,
+                                        stored_input_hints,
+                                        window_element_queries,
+                                        live_positions,
+                                        contents_steps,
+                                        holders,
+                                        segments,
+                                        field_overlaps,
+                                        field_overlap_count,
+                                        holding_positions,
+                                        holding_ranges,
+                                        holding_indices,
+                                        holding_bucket_count,
+                                        formed_positions,
+                                        formed_ranges,
+                                        formed_indices,
+                                        formed_bucket_count,
+                                        by_invocation,
+                                        invocation_count,
+                                        selected_parents,
+                                        by_obligation,
+                                        earlier_scratch,
+                                        visited,
+                                        dfs_stack,
+                                        oracle_entries,
+                                        oracle_count,
+                                        out_verdicts,
+                                        out_conflicts,
+                                        conflict_count + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine choose_conflict_kind(
+    exclusive_of_shared: bool,
+    not_permitted: bool,
+    scan_outcome: EarlierScanOutcome,
+    used_conflict: SiteUseConflictRecord
+) -> u64 {
+    match exclusive_of_shared {
+        true -> CONFLICT_EXCLUSIVE_OF_SHARED,
+        false ->
+            match not_permitted {
+                true -> |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT,
+                false ->
+                    match scan_outcome.found {
+                        true -> scan_outcome.conflict,
+                        false -> used_conflict.conflict
+                    }
+            }
+    }
+}
+
+machine run_earlier_scan_for_loan(
+    loan_index: u64,
+    current_loan: |sources_formation_mod|::FormedLoanRecord,
+    current_region: LoanRegionFullSpec,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_regions: @[LoanRegionFullSpec],
+    formed_nodes: @[|ancestry_mod|::FormedLoanNode],
+    formed_count: u64,
+    stored_input_hints: @[StoredInputSparingHint],
+    window_element_queries: @[WindowElementQuery],
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64,
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    formed_positions: @[|sources_formation_mod|::DescriptorPosition],
+    formed_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    formed_indices: @[u64],
+    formed_bucket_count: u64,
+    by_invocation: @[|sources_formation_mod|::InvocationLoanPair],
+    invocation_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    earlier_scratch: @mutable [u64],
+    visited: @mutable [u64],
+    dfs_stack: @mutable [|ancestry_mod|::DfsFrame],
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64
+) -> EarlierScanOutcome
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= stored_input_hints.length
+    requires formed_count <= window_element_queries.length
+    requires formed_count <= visited.length
+    requires loan_index < formed_count
+    requires field_overlap_count <= field_overlaps.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires formed_bucket_count <= formed_positions.length
+    requires formed_bucket_count <= formed_ranges.length
+    requires invocation_count <= by_invocation.length
+    requires dfs_stack.length >= 1u64
+    requires oracle_count <= oracle_entries.length
+{
+    let candidate_count: u64 = |sources_formation_mod|::collect_concurrent_earlier_loans(
+        loan_index,
+        current_loan,
+        live_positions,
+        holders,
+        holding_positions,
+        holding_ranges,
+        holding_indices,
+        holding_bucket_count,
+        formed_positions,
+        formed_ranges,
+        formed_indices,
+        formed_bucket_count,
+        by_invocation,
+        invocation_count,
+        earlier_scratch
+    );
+    scan_concurrent_earlier_step(
+        loan_index,
+        current_loan,
+        current_region,
+        earlier_scratch,
+        candidate_count,
+        0u64,
+        formed_loans,
+        formed_regions,
+        formed_nodes,
+        formed_count,
+        stored_input_hints,
+        window_element_queries,
+        contents_steps,
+        holders,
+        segments,
+        field_overlaps,
+        field_overlap_count,
+        holding_positions,
+        holding_ranges,
+        holding_indices,
+        holding_bucket_count,
+        selected_parents,
+        by_obligation,
+        visited,
+        dfs_stack,
+        oracle_entries,
+        oracle_count
+    )
+}
+
+// 1:1 port of `loans.rs::Storage::loans_with_index_proof` verdict & conflict verification.
+public machine verify_loans_with_index_proof(
+    machine_identifier: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_regions: @[LoanRegionFullSpec],
+    formed_nodes: @[|ancestry_mod|::FormedLoanNode],
+    formed_count: u64,
+    site_use_conflicts: @[SiteUseConflictRecord],
+    escaped_callables: @[EscapedCallableRecord],
+    stored_input_hints: @[StoredInputSparingHint],
+    window_element_queries: @[WindowElementQuery],
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64,
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    formed_positions: @[|sources_formation_mod|::DescriptorPosition],
+    formed_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    formed_indices: @[u64],
+    formed_bucket_count: u64,
+    by_invocation: @[|sources_formation_mod|::InvocationLoanPair],
+    invocation_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    earlier_scratch: @mutable [u64],
+    visited: @mutable [u64],
+    dfs_stack: @mutable [|ancestry_mod|::DfsFrame],
+    oracle_entries: @[IndexProofEntry],
+    oracle_count: u64,
+    out_verdicts: @mutable [LoanVerdictRecord],
+    out_conflicts: @mutable [ConflictingLoanRecord]
+) -> LoanVerificationSummary
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= site_use_conflicts.length
+    requires formed_count <= escaped_callables.length
+    requires formed_count <= stored_input_hints.length
+    requires formed_count <= window_element_queries.length
+    requires formed_count <= visited.length
+    requires formed_count <= out_verdicts.length
+    requires field_overlap_count <= field_overlaps.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires formed_bucket_count <= formed_positions.length
+    requires formed_bucket_count <= formed_ranges.length
+    requires invocation_count <= by_invocation.length
+    requires dfs_stack.length >= 1u64
+    requires oracle_count <= oracle_entries.length
+{
+    verify_loans_loop_step(
+        machine_identifier,
+        formed_loans,
+        formed_regions,
+        formed_nodes,
+        formed_count,
+        0u64,
+        site_use_conflicts,
+        escaped_callables,
+        stored_input_hints,
+        window_element_queries,
+        live_positions,
+        contents_steps,
+        holders,
+        segments,
+        field_overlaps,
+        field_overlap_count,
+        holding_positions,
+        holding_ranges,
+        holding_indices,
+        holding_bucket_count,
+        formed_positions,
+        formed_ranges,
+        formed_indices,
+        formed_bucket_count,
+        by_invocation,
+        invocation_count,
+        selected_parents,
+        by_obligation,
+        earlier_scratch,
+        visited,
+        dfs_stack,
+        oracle_entries,
+        oracle_count,
+        out_verdicts,
+        out_conflicts,
+        0u64
+    )
+}
+
+// 1:1 port of `loans.rs::Storage::loans` (`NoIndexProof` default).
+public machine verify_loans(
+    machine_identifier: u64,
+    formed_loans: @[|sources_formation_mod|::FormedLoanRecord],
+    formed_regions: @[LoanRegionFullSpec],
+    formed_nodes: @[|ancestry_mod|::FormedLoanNode],
+    formed_count: u64,
+    site_use_conflicts: @[SiteUseConflictRecord],
+    escaped_callables: @[EscapedCallableRecord],
+    stored_input_hints: @[StoredInputSparingHint],
+    window_element_queries: @[WindowElementQuery],
+    live_positions: @[|sources_formation_mod|::DescriptorPosition],
+    contents_steps: @[|sources_formation_mod|::DescriptorContentsStep],
+    holders: @[|sources_formation_mod|::LifetimeHolderEntry],
+    segments: @[|conflicts_mod|::PathSegment],
+    field_overlaps: @[FieldOverlapPair],
+    field_overlap_count: u64,
+    holding_positions: @[|sources_formation_mod|::DescriptorPosition],
+    holding_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    formed_positions: @[|sources_formation_mod|::DescriptorPosition],
+    formed_ranges: @[|sources_formation_mod|::PositionBucketRange],
+    formed_indices: @[u64],
+    formed_bucket_count: u64,
+    by_invocation: @[|sources_formation_mod|::InvocationLoanPair],
+    invocation_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    earlier_scratch: @mutable [u64],
+    visited: @mutable [u64],
+    dfs_stack: @mutable [|ancestry_mod|::DfsFrame],
+    out_verdicts: @mutable [LoanVerdictRecord],
+    out_conflicts: @mutable [ConflictingLoanRecord]
+) -> LoanVerificationSummary
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= site_use_conflicts.length
+    requires formed_count <= escaped_callables.length
+    requires formed_count <= stored_input_hints.length
+    requires formed_count <= window_element_queries.length
+    requires formed_count <= visited.length
+    requires formed_count <= out_verdicts.length
+    requires field_overlap_count <= field_overlaps.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires formed_bucket_count <= formed_positions.length
+    requires formed_bucket_count <= formed_ranges.length
+    requires invocation_count <= by_invocation.length
+    requires dfs_stack.length >= 1u64
+{
+    let empty_oracle: [IndexProofEntry; 1] = [IndexProofEntry { point_block: 0u64, point_position: 0u64, relation: INDEX_REL_DISTINCT, left_kind: SELECTOR_FIXED, left_value: 0u64, right_kind: SELECTOR_FIXED, right_value: 0u64, proved: false }];
+    verify_loans_with_index_proof(
+        machine_identifier,
+        formed_loans,
+        formed_regions,
+        formed_nodes,
+        formed_count,
+        site_use_conflicts,
+        escaped_callables,
+        stored_input_hints,
+        window_element_queries,
+        live_positions,
+        contents_steps,
+        holders,
+        segments,
+        field_overlaps,
+        field_overlap_count,
+        holding_positions,
+        holding_ranges,
+        holding_indices,
+        holding_bucket_count,
+        formed_positions,
+        formed_ranges,
+        formed_indices,
+        formed_bucket_count,
+        by_invocation,
+        invocation_count,
+        selected_parents,
+        by_obligation,
+        earlier_scratch,
+        visited,
+        dfs_stack,
+        @empty_oracle[..],
+        0u64,
+        out_verdicts,
+        out_conflicts
+    )
+}

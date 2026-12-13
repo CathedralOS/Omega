@@ -1,0 +1,1606 @@
+// Unit tests for Stage 06 storage loans top-level reference graph,
+// region/backing conflict classification, index disjointness proofs,
+// address-header pruning, cleanup gating, and full loan verification.
+//
+// Mirrors positive and negative twins from:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/tests.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
+
+use conflicts.omg as conflicts_mod;
+use ancestry.omg as ancestry_mod;
+use sources_and_formation.omg as sources_formation_mod;
+use loans_verification.omg as verify_mod;
+
+public trait LoansVerificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_storage_backing(
+    root_place: u64,
+    path_start: u64,
+    path_length: u64
+) -> |verify_mod|::BackingSpec {
+    |verify_mod|::BackingSpec {
+        root_place: root_place,
+        path_start: path_start,
+        path_length: path_length,
+        has_native_operand: false,
+        native_operand: 0u64,
+        place_is_exact: true,
+        native_storage: false,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    }
+}
+
+machine make_storage_region(
+    root_place: u64,
+    path_start: u64,
+    path_length: u64
+) -> |verify_mod|::LoanRegionFullSpec {
+    |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing: make_storage_backing(root_place, path_start, path_length),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+machine make_default_node(
+    obligation: u64,
+    access: u64
+) -> |ancestry_mod|::FormedLoanNode {
+    |ancestry_mod|::FormedLoanNode {
+        obligation: obligation,
+        access: access,
+        upgrades_shared: false,
+        lender_kind: |conflicts_mod|::LENDER_OWNER,
+        parent_obligation: 0u64,
+        selected_start: 0u64,
+        selected_count: 0u64,
+        co_live_mask: 63u64
+    }
+}
+
+public machine test_reference_access_loan_lender_and_competing_borrows_match_rust()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // `reference_access` maps StructuralAccess -> ReferenceAccess 1:1.
+    assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_SHARED_BORROW) == |conflicts_mod|::REF_SHARED);
+    assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_MUTABLE_BORROW) == |conflicts_mod|::REF_MUTABLE);
+    assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_WRITE_ONLY_BORROW) == |conflicts_mod|::REF_WRITE_ONLY);
+    assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_OWNED) == |conflicts_mod|::REF_NONE);
+
+    // `loan_lender` maps BorrowedLoanSource -> Lender 1:1.
+    let owner_lender: |verify_mod|::LoanLenderSpec = |verify_mod|::loan_lender(|verify_mod|::BORROWED_SOURCE_OWNER, 0u64);
+    let incoming_lender: |verify_mod|::LoanLenderSpec = |verify_mod|::loan_lender(|verify_mod|::BORROWED_SOURCE_INCOMING, 0u64);
+    let child_lender: |verify_mod|::LoanLenderSpec = |verify_mod|::loan_lender(|verify_mod|::BORROWED_SOURCE_LOAN, 42u64);
+    let provider_lender: |verify_mod|::LoanLenderSpec = |verify_mod|::loan_lender(|verify_mod|::BORROWED_SOURCE_PROVIDER, 0u64);
+    assert_true(owner_lender.lender_kind == |conflicts_mod|::LENDER_OWNER);
+    assert_true(incoming_lender.lender_kind == |conflicts_mod|::LENDER_INCOMING);
+    assert_true(child_lender.lender_kind == |conflicts_mod|::LENDER_LOAN && child_lender.parent_obligation == 42u64);
+    assert_true(provider_lender.lender_kind == |conflicts_mod|::LENDER_PROVIDER);
+
+    let segments: [|conflicts_mod|::PathSegment; 3] = [
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 2u64 }
+    ];
+    let overlaps: [|verify_mod|::FieldOverlapPair; 1] = [|verify_mod|::FieldOverlapPair { left_field: 1u64, right_field: 2u64 }];
+
+    let field_zero_backing: |verify_mod|::BackingSpec = make_storage_backing(10u64, 0u64, 1u64);
+    let field_one_backing: |verify_mod|::BackingSpec = make_storage_backing(10u64, 1u64, 1u64);
+    let field_two_backing: |verify_mod|::BackingSpec = make_storage_backing(10u64, 2u64, 1u64);
+
+    // Positive twin: disjoint fields (0 vs 1) allow simultaneous exclusive loans.
+    assert_true(|verify_mod|::competing_backing(
+        |conflicts_mod|::REF_MUTABLE,
+        field_zero_backing,
+        |conflicts_mod|::REF_MUTABLE,
+        field_one_backing,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_NONE);
+
+    // Negative twin 1: overlapping record fields (1 vs 2 in `field_overlaps`) conflict.
+    assert_true(|verify_mod|::competing_backing(
+        |conflicts_mod|::REF_MUTABLE,
+        field_one_backing,
+        |conflicts_mod|::REF_MUTABLE,
+        field_two_backing,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
+
+    // Negative twin 2: different roots sharing the same `native_operand` conflict (`same_address`).
+    let native_left: |verify_mod|::BackingSpec = |verify_mod|::BackingSpec {
+        root_place: 10u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: true,
+        native_operand: 777u64,
+        place_is_exact: true,
+        native_storage: true,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    };
+    let native_right: |verify_mod|::BackingSpec = |verify_mod|::BackingSpec {
+        root_place: 20u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: true,
+        native_operand: 777u64,
+        place_is_exact: true,
+        native_storage: true,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    };
+    assert_true(|verify_mod|::competing_backing(
+        |conflicts_mod|::REF_MUTABLE,
+        native_left,
+        |conflicts_mod|::REF_SHARED,
+        native_right,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_EXCLUSIVE_AND_SHARED);
+
+    // `competing_storage_or_provider` & `competing_borrows` with ProviderAndStorage and ImmutableImageBytes.
+    let field_zero_region: |verify_mod|::LoanRegionFullSpec = make_storage_region(10u64, 0u64, 1u64);
+    let field_one_region: |verify_mod|::LoanRegionFullSpec = make_storage_region(10u64, 1u64, 1u64);
+    let provider_and_field_zero: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER_AND_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        backing: field_zero_backing,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let shared_provider_and_field_zero: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER_AND_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: field_zero_backing,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let immutable_image_region: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+
+    assert_true(|verify_mod|::competing_storage_or_provider(
+        |conflicts_mod|::REF_MUTABLE,
+        field_zero_backing,
+        |conflicts_mod|::REF_SHARED,
+        provider_and_field_zero,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_EXCLUSIVE_AND_SHARED);
+    assert_true(|verify_mod|::competing_storage_or_provider(
+        |conflicts_mod|::REF_MUTABLE,
+        field_zero_backing,
+        |conflicts_mod|::REF_SHARED,
+        immutable_image_region,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_NONE);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_MUTABLE,
+        provider_and_field_zero,
+        |conflicts_mod|::REF_MUTABLE,
+        field_one_region,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_NONE);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_MUTABLE,
+        shared_provider_and_field_zero,
+        |conflicts_mod|::REF_SHARED,
+        field_zero_region,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_MUTABLE,
+        immutable_image_region,
+        |conflicts_mod|::REF_SHARED,
+        immutable_image_region,
+        @segments[..],
+        @overlaps[..],
+        1u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+}
+
+public machine test_loan_region_respects_parent_and_can_govern_same_use()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // Sorted image origins: parent = [(1, 10), (1, 20), (2, 5)], child_ok = [(1, 20), (2, 5)], child_bad = [(1, 15)].
+    let image_origins: [|verify_mod|::ImageBytesOrigin; 6] = [
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 1u64, place_identifier: 10u64 },
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 1u64, place_identifier: 20u64 },
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 2u64, place_identifier: 5u64 },
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 1u64, place_identifier: 20u64 },
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 2u64, place_identifier: 5u64 },
+        |verify_mod|::ImageBytesOrigin { machine_identifier: 1u64, place_identifier: 15u64 }
+    ];
+    let segments: [|conflicts_mod|::PathSegment; 4] = [
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 100u64
+        },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIXED_INDEX, index_or_field: 2u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 }
+    ];
+    let empty_overlaps: [|verify_mod|::FieldOverlapPair; 1] = [|verify_mod|::FieldOverlapPair { left_field: 0u64, right_field: 0u64 }];
+
+    let parent_img: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 3u64
+    };
+    let child_img_ok: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 3u64,
+        image_origin_count: 2u64
+    };
+    let child_img_bad: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 5u64,
+        image_origin_count: 1u64
+    };
+
+    // Positive & negative twins for joined byte-literal reborrow origin containment.
+    assert_true(|verify_mod|::loan_region_respects_parent(child_img_ok, parent_img, @image_origins[..], @segments[..]));
+    assert_true(!|verify_mod|::loan_region_respects_parent(child_img_bad, parent_img, @image_origins[..], @segments[..]));
+
+    // Positive & negative twins for Storage containment and Provider attenuation.
+    let parent_dyn_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 0u64, 1u64);
+    let child_fixed_elem_field: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 1u64, 2u64);
+    assert_true(|verify_mod|::loan_region_respects_parent(child_fixed_elem_field, parent_dyn_elem, @image_origins[..], @segments[..]));
+    assert_true(!|verify_mod|::loan_region_respects_parent(parent_dyn_elem, child_fixed_elem_field, @image_origins[..], @segments[..]));
+
+    let parent_mut_prov: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER,
+        provider_access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let child_shared_prov: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER,
+        provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    assert_true(|verify_mod|::loan_region_respects_parent(child_shared_prov, parent_mut_prov, @image_origins[..], @segments[..]));
+    assert_true(!|verify_mod|::loan_region_respects_parent(parent_mut_prov, child_shared_prov, @image_origins[..], @segments[..]));
+
+    // `formed_can_govern_same_use`: disjoint fields or disjoint arm lifetimes return false.
+    let live_positions: [|sources_formation_mod|::DescriptorPosition; 2] = [
+        |sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 2u64 },
+        |sources_formation_mod|::DescriptorPosition { block_identifier: 2u64, operation_position: 4u64 }
+    ];
+    let empty_holders: [|sources_formation_mod|::LifetimeHolderEntry; 1] = [|sources_formation_mod|::LifetimeHolderEntry { block_identifier: 0u64, operation_position: 0u64, holder_place: 0u64, is_authorized: false, is_surviving: false }];
+    let base_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    let arm_one_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::FormedLoanRecord {
+        obligation: 1u64,
+        has_invocation: false,
+        invocation_identifier: 0u64,
+        argument_position: 0u64,
+        access: |conflicts_mod|::REF_SHARED,
+        region_kind: |conflicts_mod|::REGION_STORAGE,
+        region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        region_root_place: 5u64,
+        region_path_start: 2u64,
+        region_path_length: 1u64,
+        has_single_place: true,
+        has_runtime_index: false,
+        has_single_window: false,
+        has_native_operand: false,
+        has_parent_access: false,
+        parent_access: |conflicts_mod|::REF_NONE,
+        lender_kind: |conflicts_mod|::LENDER_OWNER,
+        lender_loan: 0u64,
+        has_from_query: false,
+        from_root_place: 0u64,
+        from_step_start: 0u64,
+        from_step_count: 0u64,
+        from_slot_is_view_descriptor: false,
+        upgrades_shared: false,
+        permitted: true,
+        at_block: 1u64,
+        at_position: 1u64,
+        formed_in_block: 1u64,
+        has_lifetime: true,
+        live_start: 0u64,
+        live_count: 1u64,
+        holder_start: 0u64,
+        holder_count: 0u64,
+        reborrows_previous: false,
+        has_returned_by: false,
+        returned_by_invocation: 0u64,
+        has_holder: false,
+        holder_place: 0u64
+    };
+    let arm_two_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::FormedLoanRecord {
+        obligation: 2u64,
+        has_invocation: base_loan.has_invocation,
+        invocation_identifier: 0u64,
+        argument_position: 0u64,
+        access: |conflicts_mod|::REF_SHARED,
+        region_kind: |conflicts_mod|::REGION_STORAGE,
+        region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        region_root_place: 5u64,
+        region_path_start: 2u64,
+        region_path_length: 1u64,
+        has_single_place: true,
+        has_runtime_index: false,
+        has_single_window: false,
+        has_native_operand: false,
+        has_parent_access: false,
+        parent_access: |conflicts_mod|::REF_NONE,
+        lender_kind: |conflicts_mod|::LENDER_OWNER,
+        lender_loan: 0u64,
+        has_from_query: false,
+        from_root_place: 0u64,
+        from_step_start: 0u64,
+        from_step_count: 0u64,
+        from_slot_is_view_descriptor: false,
+        upgrades_shared: false,
+        permitted: true,
+        at_block: 2u64,
+        at_position: 3u64,
+        formed_in_block: 2u64,
+        has_lifetime: true,
+        live_start: 1u64,
+        live_count: 1u64,
+        holder_start: 0u64,
+        holder_count: 0u64,
+        reborrows_previous: false,
+        has_returned_by: false,
+        returned_by_invocation: 0u64,
+        has_holder: false,
+        holder_place: 0u64
+    };
+    let field_zero_reg: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 2u64, 1u64);
+    let field_one_reg: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 3u64, 1u64);
+    // Disjoint arm lifetimes on same backing -> cannot govern same use.
+    assert_true(!|verify_mod|::formed_can_govern_same_use(
+        arm_one_loan,
+        arm_two_loan,
+        field_zero_reg,
+        field_zero_reg,
+        @live_positions[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64
+    ));
+    // Same block but disjoint fields -> cannot govern same use.
+    assert_true(!|verify_mod|::formed_can_govern_same_use(
+        arm_one_loan,
+        arm_one_loan,
+        field_zero_reg,
+        field_one_reg,
+        @live_positions[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64
+    ));
+    // Same block and same backing -> can govern same use.
+    assert_true(|verify_mod|::formed_can_govern_same_use(
+        arm_one_loan,
+        arm_one_loan,
+        field_zero_reg,
+        field_zero_reg,
+        @live_positions[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64
+    ));
+}
+
+public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // Type graph:
+    //   type 1: scalar u64
+    //   type 2: sum (e.g. Option)
+    //   type 3: record { field 0 -> type 2 (sum) }
+    //   type 4: reference
+    //   type 5: record { field 0 -> type 4 (borrowed storage) }
+    let type_nodes: [|verify_mod|::StructuralTypeNode; 5] = [
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 1u64,
+            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 2u64,
+            shape_kind: |verify_mod|::SHAPE_SUM,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 3u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 4u64,
+            shape_kind: |verify_mod|::SHAPE_REFERENCE,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 5u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 1u64,
+            child_count: 1u64
+        }
+    ];
+    let type_children: [|verify_mod|::StructuralTypeChild; 2] = [
+        |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 2u64 },
+        |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 4u64 }
+    ];
+    let machine_params: [|verify_mod|::GraphMachineParam; 2] = [
+        |verify_mod|::GraphMachineParam {
+            structural_type: 1u64,
+            access: |conflicts_mod|::STRUCT_OWNED,
+            is_structural: true
+        },
+        |verify_mod|::GraphMachineParam {
+            structural_type: 3u64,
+            access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+            is_structural: true
+        }
+    ];
+    let place_types: [u64; 1] = [1u64];
+    let block_params: [|verify_mod|::GraphBlockParam; 1] = [|verify_mod|::GraphBlockParam { access: |conflicts_mod|::STRUCT_OWNED, structural_type: 1u64 }];
+    let write_fields: [u64; 1] = [0u64];
+    let published_writes: [|verify_mod|::GraphPublishedWrite; 1] = [|verify_mod|::GraphPublishedWrite { write_ordinal: 0u64, boundary_param_kind: |verify_mod|::BOUNDARY_PARAM_STRUCTURAL, formal_position: 0u64, field_path_start: 0u64, field_path_count: 1u64 }];
+    let operations: [|verify_mod|::GraphOperationSpec; 2] = [
+        |verify_mod|::GraphOperationSpec {
+            operation_identifier: 100u64,
+            block_identifier: 10u64,
+            operation_position: 0u64,
+            operation_kind: |sources_formation_mod|::OP_INTEGER_CONSTANT,
+            has_direct_callee: false,
+            direct_callee_machine: 0u64
+        },
+        |verify_mod|::GraphOperationSpec {
+            operation_identifier: 200u64,
+            block_identifier: 20u64,
+            operation_position: 0u64,
+            operation_kind: |verify_mod|::OP_DIRECT_CALL,
+            has_direct_callee: true,
+            direct_callee_machine: 3u64
+        }
+    ];
+    let blocks: [|verify_mod|::GraphBlockSpec; 3] = [
+        |verify_mod|::GraphBlockSpec {
+            block_identifier: 10u64,
+            param_start: 0u64,
+            param_count: 1u64,
+            op_start: 0u64,
+            op_count: 1u64,
+            has_invoke_owned_cleanup: false
+        },
+        |verify_mod|::GraphBlockSpec {
+            block_identifier: 20u64,
+            param_start: 0u64,
+            param_count: 0u64,
+            op_start: 1u64,
+            op_count: 1u64,
+            has_invoke_owned_cleanup: false
+        },
+        |verify_mod|::GraphBlockSpec {
+            block_identifier: 30u64,
+            param_start: 0u64,
+            param_count: 0u64,
+            op_start: 0u64,
+            op_count: 1u64,
+            has_invoke_owned_cleanup: false
+        }
+    ];
+    // Machine 1: pure scalar (not demanded).
+    // Machine 2: calls Machine 3 which publishes a sum write on formal 0 field 0 (demanded!).
+    // Machine 3: callee publishing sum write.
+    let machines: [|verify_mod|::GraphMachineSpec; 3] = [
+        |verify_mod|::GraphMachineSpec {
+            machine_identifier: 1u64,
+            has_structural_result: false,
+            result_structural_type: 0u64,
+            param_start: 0u64,
+            param_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 1u64,
+            block_start: 0u64,
+            block_count: 1u64,
+            published_write_start: 0u64,
+            published_write_count: 0u64
+        },
+        |verify_mod|::GraphMachineSpec {
+            machine_identifier: 2u64,
+            has_structural_result: false,
+            result_structural_type: 0u64,
+            param_start: 0u64,
+            param_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64,
+            block_start: 1u64,
+            block_count: 1u64,
+            published_write_start: 0u64,
+            published_write_count: 0u64
+        },
+        |verify_mod|::GraphMachineSpec {
+            machine_identifier: 3u64,
+            has_structural_result: false,
+            result_structural_type: 0u64,
+            param_start: 1u64,
+            param_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64,
+            block_start: 2u64,
+            block_count: 1u64,
+            published_write_start: 0u64,
+            published_write_count: 1u64
+        }
+    ];
+    let no_error: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::empty_graph_error_spec();
+
+    // Transitive borrowed-storage detection on type 5 vs type 3.
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 5u64, @type_children[..], 5u64));
+    assert_true(!|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 5u64, @type_children[..], 3u64));
+
+    // Positive twin 1: pure scalar machine 1 does not demand a reference graph.
+    let res_undemanded: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        1u64,
+        @machines[..],
+        3u64,
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        2u64,
+        @published_writes[..],
+        @write_fields[..],
+        @type_nodes[..],
+        5u64,
+        @type_children[..],
+        12u64,
+        no_error
+    );
+    assert_true(res_undemanded.status == |sources_formation_mod|::STATUS_OK && !res_undemanded.demanded && res_undemanded.row_count == 0u64);
+
+    // Positive twin 2: machine 2 demands graph via callee 3's sum write and reuses matching cached analyses when generic calls/schemas are empty.
+    let cached: |verify_mod|::CachedModuleAnalyses = |verify_mod|::CachedModuleAnalyses {
+        present: true,
+        module_identifier: 99u64,
+        cached_row_count: 7u64,
+        cached_error: no_error
+    };
+    let nominal_calls: [|verify_mod|::NominalCallSpec; 1] = [|verify_mod|::NominalCallSpec { machine_identifier: 2u64, call_ordinal: 0u64, nominal_type: 5u64 }];
+    let schemas: [|verify_mod|::StaticSchemaSpec; 1] = [|verify_mod|::StaticSchemaSpec { machine_identifier: 2u64, requirement_address: 50u64 }];
+    let res_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph_with_generic_calls(
+        99u64,
+        2u64,
+        cached,
+        @machines[..],
+        3u64,
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        2u64,
+        @published_writes[..],
+        @write_fields[..],
+        @type_nodes[..],
+        5u64,
+        @type_children[..],
+        @nominal_calls[..],
+        0u64,
+        @schemas[..],
+        0u64,
+        12u64,
+        no_error
+    );
+    assert_true(res_reused.status == |sources_formation_mod|::STATUS_OK && res_reused.demanded && res_reused.reused_analyses && res_reused.row_count == 7u64);
+
+    // With scoped schema present, bypasses cached analyses and computes fresh rows.
+    let res_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph_with_generic_calls(
+        99u64,
+        2u64,
+        cached,
+        @machines[..],
+        3u64,
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        2u64,
+        @published_writes[..],
+        @write_fields[..],
+        @type_nodes[..],
+        5u64,
+        @type_children[..],
+        @nominal_calls[..],
+        0u64,
+        @schemas[..],
+        1u64,
+        12u64,
+        no_error
+    );
+    assert_true(res_fresh.status == |sources_formation_mod|::STATUS_OK && !res_fresh.reused_analyses && res_fresh.scoped_address_count == 1u64
+        && res_fresh.row_count == 12u64);
+
+    // Negative twin 1: missing machine returns ForeignIdentity at CONSTRUCT_MACHINE.
+    let res_missing: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+        99u64,
+        999u64,
+        @machines[..],
+        3u64,
+        @machine_params[..],
+        @place_types[..],
+        @blocks[..],
+        @block_params[..],
+        @operations[..],
+        2u64,
+        @published_writes[..],
+        @write_fields[..],
+        @type_nodes[..],
+        5u64,
+        @type_children[..],
+        12u64,
+        no_error
+    );
+    assert_true(res_missing.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && res_missing.refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY
+        && res_missing.refusal.construct_kind == |verify_mod|::CONSTRUCT_MACHINE);
+
+    // Negative twin 2: `graph_refusal` distinguishes foreign-identity IR corruption vs unsupported semantics
+    // and resolves operation coordinates to CONSTRUCT_OPERATION.
+    let op_foreign_err: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::DescriptorGraphErrorSpec {
+        error_kind: |verify_mod|::GRAPH_ERR_INCOMPLETE_MACHINE,
+        machine_identifier: 2u64,
+        has_position: true,
+        position_block: 20u64,
+        position_index: 0u64,
+        detail_category: |verify_mod|::GRAPH_DETAIL_RETURNED_REF_BINDING_MISMATCH
+    };
+    let foreign_refusal: |verify_mod|::RefusalRecord = |verify_mod|::graph_refusal(op_foreign_err, @operations[..], 2u64);
+    assert_true(foreign_refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY && foreign_refusal.construct_kind == |verify_mod|::CONSTRUCT_OPERATION
+        && foreign_refusal.construct_identifier == 200u64);
+
+    let term_unsupported_err: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::DescriptorGraphErrorSpec {
+        error_kind: |verify_mod|::GRAPH_ERR_INCOMPLETE_MACHINE,
+        machine_identifier: 2u64,
+        has_position: true,
+        position_block: 20u64,
+        position_index: 9u64,
+        detail_category: |verify_mod|::GRAPH_DETAIL_UNSUPPORTED_OTHER
+    };
+    let unsup_refusal: |verify_mod|::RefusalRecord = |verify_mod|::graph_refusal(term_unsupported_err, @operations[..], 2u64);
+    assert_true(unsup_refusal.reason == |verify_mod|::REFUSAL_UNSUPPORTED && unsup_refusal.construct_kind == |verify_mod|::CONSTRUCT_MACHINE && unsup_refusal.construct_identifier == 2u64);
+}
+
+public machine test_loan_source_refusal_and_malformed_ir_classifications()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // Mirrors `loans.rs::loan_source_refusal` exact four-way classification.
+    let exceeds_refusal: |verify_mod|::RefusalRecord = |verify_mod|::loan_source_refusal(
+        1u64,
+        |verify_mod|::CONSTRUCT_EDGE,
+        10u64,
+        |verify_mod|::LOAN_SOURCE_ERR_BORROWED_SUCCESSOR_EXCEEDS_ACCESS
+    );
+    assert_true(exceeds_refusal.reason == |verify_mod|::REFUSAL_CONFLICTING_LOAN && exceeds_refusal.conflict_kind == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+
+    let violation_refusal: |verify_mod|::RefusalRecord = |verify_mod|::loan_source_refusal(
+        1u64,
+        |verify_mod|::CONSTRUCT_OPERATION,
+        11u64,
+        |verify_mod|::LOAN_SOURCE_ERR_OWNED_VIEW_NOT_INCOMING
+    );
+    assert_true(violation_refusal.reason == |verify_mod|::REFUSAL_VIOLATION);
+
+    let unsupported_refusal: |verify_mod|::RefusalRecord = |verify_mod|::loan_source_refusal(
+        1u64,
+        |verify_mod|::CONSTRUCT_OPERATION,
+        12u64,
+        |verify_mod|::LOAN_SOURCE_ERR_WRITABLE_PROVIDER_NEEDS_PAYLOAD
+    );
+    assert_true(unsupported_refusal.reason == |verify_mod|::REFUSAL_UNSUPPORTED);
+
+    let foreign_refusal: |verify_mod|::RefusalRecord = |verify_mod|::loan_source_refusal(
+        1u64,
+        |verify_mod|::CONSTRUCT_OPERATION,
+        13u64,
+        |verify_mod|::LOAN_SOURCE_ERR_OTHER_FOREIGN
+    );
+    assert_true(foreign_refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Mirrors `tests.rs::representation_view_validity_failures_reject_as_violations_not_unsupported`
+    // and `malformed_release_reference_crossing_referent_is_foreign_identity`.
+    assert_true(|sources_formation_mod|::classify_reference_view_refusal(|sources_formation_mod|::REF_VIEW_REASON_TARGET_VALIDITY_NOT_ESTABLISHED) == |sources_formation_mod|::STATUS_VIOLATION);
+    assert_true(|sources_formation_mod|::classify_reference_view_refusal(|sources_formation_mod|::REF_VIEW_REASON_WRITABLE_CANNOT_PRESERVE_VALIDITY) == |sources_formation_mod|::STATUS_VIOLATION);
+    assert_true(|sources_formation_mod|::classify_reference_view_refusal(|sources_formation_mod|::REF_VIEW_REASON_FOREIGN_OTHER) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    let bad_release_segs: [|conflicts_mod|::PathSegment; 1] = [|conflicts_mod|::PathSegment { kind: |sources_formation_mod|::SEG_REFERENT, index_or_field: 0u64 }];
+    let bad_release_lineage: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 1u64,
+        segment_start: 0u64,
+        segment_count: 1u64
+    };
+    assert_true(|sources_formation_mod|::validate_released_reference(|conflicts_mod|::STRUCT_OWNED, bad_release_lineage, @bad_release_segs[..], true) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+}
+
+public machine test_selected_cells_and_proved_distinct_elements_for_indexed_views_and_windows()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // Paths:
+    //   [0..2]: RuntimeIndex(101), Field(0)
+    //   [2..4]: RuntimeIndex(102), Field(0)
+    //   [4..5]: Referent
+    let segments: [|conflicts_mod|::PathSegment; 5] = [
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 101u64
+        },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 102u64
+        },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
+        |conflicts_mod|::PathSegment {
+            kind: |sources_formation_mod|::SEG_REFERENT,
+            index_or_field: 0u64
+        }
+    ];
+    let left_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 0u64, 2u64);
+    let right_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 2u64, 2u64);
+    let empty_win_query: |verify_mod|::WindowElementQuery = |verify_mod|::empty_window_element_query();
+
+    // Oracle proves:
+    //   1) at (block 1, pos 3): Distinct(Runtime 101, Runtime 102)
+    //   2) at (block 2, pos 6): LessOrEqual(Runtime 202 (left_end), Runtime 203 (right_start))
+    let oracle: [|verify_mod|::IndexProofEntry; 2] = [
+        |verify_mod|::IndexProofEntry {
+            point_block: 1u64,
+            point_position: 3u64,
+            relation: |verify_mod|::INDEX_REL_DISTINCT,
+            left_kind: |verify_mod|::SELECTOR_RUNTIME,
+            left_value: 101u64,
+            right_kind: |verify_mod|::SELECTOR_RUNTIME,
+            right_value: 102u64,
+            proved: true
+        },
+        |verify_mod|::IndexProofEntry {
+            point_block: 2u64,
+            point_position: 6u64,
+            relation: |verify_mod|::INDEX_REL_LESS_OR_EQUAL,
+            left_kind: |verify_mod|::SELECTOR_RUNTIME,
+            left_value: 202u64,
+            right_kind: |verify_mod|::SELECTOR_RUNTIME,
+            right_value: 203u64,
+            proved: true
+        }
+    ];
+
+    // Positive twin 1: runtime-indexed elements proved distinct at (1, 3).
+    assert_true(|verify_mod|::proved_distinct_elements(left_elem, right_elem, @segments[..], 1u64, 3u64, empty_win_query, @oracle[..], 2u64));
+    // Negative twin 1: without matching oracle point, fails closed.
+    assert_true(!|verify_mod|::proved_distinct_elements(left_elem, right_elem, @segments[..], 1u64, 4u64, empty_win_query, @oracle[..], 2u64));
+
+    // Positive twin 2: competing windows advance proof_pos from (2, 4) to max captured position (2, 6) in same block.
+    let left_window_region: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing: |verify_mod|::BackingSpec {
+            root_place: 8u64,
+            path_start: 0u64,
+            path_length: 0u64,
+            has_native_operand: false,
+            native_operand: 0u64,
+            place_is_exact: true,
+            native_storage: false,
+            index_can_change_on_reentry: false,
+            has_window: true,
+            window_start_value: 201u64,
+            window_end_value: 202u64,
+            has_window_captured_at: true,
+            window_captured_block: 2u64,
+            window_captured_position: 5u64
+        },
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let right_window_region: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing: |verify_mod|::BackingSpec {
+            root_place: 8u64,
+            path_start: 0u64,
+            path_length: 0u64,
+            has_native_operand: false,
+            native_operand: 0u64,
+            place_is_exact: true,
+            native_storage: false,
+            index_can_change_on_reentry: false,
+            has_window: true,
+            window_start_value: 203u64,
+            window_end_value: 204u64,
+            has_window_captured_at: true,
+            window_captured_block: 2u64,
+            window_captured_position: 6u64
+        },
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    assert_true(|verify_mod|::proved_distinct_elements(left_window_region, right_window_region, @segments[..], 2u64, 4u64, empty_win_query, @oracle[..], 2u64));
+
+    // Negative twin 2: a window crossing `SEG_REFERENT` cannot be proved disjoint.
+    let referent_window_region: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing: |verify_mod|::BackingSpec {
+            root_place: 8u64,
+            path_start: 4u64,
+            path_length: 1u64,
+            has_native_operand: false,
+            native_operand: 0u64,
+            place_is_exact: true,
+            native_storage: false,
+            index_can_change_on_reentry: false,
+            has_window: true,
+            window_start_value: 203u64,
+            window_end_value: 204u64,
+            has_window_captured_at: true,
+            window_captured_block: 2u64,
+            window_captured_position: 6u64
+        },
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    assert_true(!|verify_mod|::proved_distinct_elements(
+        left_window_region,
+        referent_window_region,
+        @segments[..],
+        2u64,
+        4u64,
+        empty_win_query,
+        @oracle[..],
+        2u64
+    ));
+}
+
+public machine test_prune_borrowed_address_headers_and_cleanup_flow_gating()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    let base: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    let formed_loans: [|sources_formation_mod|::FormedLoanRecord; 1] = [|sources_formation_mod|::FormedLoanRecord { obligation: 77u64, has_invocation: false, invocation_identifier: 0u64, argument_position: 0u64, access: |conflicts_mod|::REF_MUTABLE, region_kind: |conflicts_mod|::REGION_STORAGE, region_provider_access: |conflicts_mod|::STRUCT_OWNED, region_root_place: 10u64, region_path_start: 0u64, region_path_length: 0u64, has_single_place: true, has_runtime_index: false, has_single_window: false, has_native_operand: false, has_parent_access: false, parent_access: |conflicts_mod|::REF_NONE, lender_kind: |conflicts_mod|::LENDER_OWNER, lender_loan: 0u64, has_from_query: false, from_root_place: 0u64, from_step_start: 0u64, from_step_count: 0u64, from_slot_is_view_descriptor: false, upgrades_shared: false, permitted: true, at_block: 1u64, at_position: 0u64, formed_in_block: 1u64, has_lifetime: true, live_start: 0u64, live_count: 0u64, holder_start: 0u64, holder_count: 2u64, reborrows_previous: false, has_returned_by: false, returned_by_invocation: 0u64, has_holder: base.has_holder, holder_place: 0u64 }];
+    let headers: [|verify_mod|::AddressHeaderSpec; 2] = [
+        |verify_mod|::AddressHeaderSpec { root_place: 50u64, is_address_header: true },
+        |verify_mod|::AddressHeaderSpec { root_place: 51u64, is_address_header: false }
+    ];
+    let liveness_complete: [|verify_mod|::AddressHeaderLivenessRow; 1] = [|verify_mod|::AddressHeaderLivenessRow { root_place: 50u64, block_identifier: 1u64, operation_position: 3u64, is_live: false }];
+    mutable holders: [|sources_formation_mod|::LifetimeHolderEntry; 2] = [
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 3u64,
+            holder_place: 50u64,
+            is_authorized: true,
+            is_surviving: true
+        },
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 5u64,
+            holder_place: 51u64,
+            is_authorized: true,
+            is_surviving: false
+        }
+    ];
+
+    // Positive twin: dead address header at (1, 3) is pruned; regular descriptor holder at (1, 5) survives.
+    let prune_ok: |verify_mod|::LoanVerificationSummary = |verify_mod|::prune_borrowed_address_headers(
+        1u64,
+        @formed_loans[..],
+        1u64,
+        @mutable holders[..],
+        @headers[..],
+        2u64,
+        @liveness_complete[..],
+        1u64
+    );
+    assert_true(prune_ok.status == |sources_formation_mod|::STATUS_OK);
+    assert_true(!holders[0u64].is_authorized && !holders[0u64].is_surviving);
+    assert_true(holders[1u64].is_authorized);
+
+    // Cleanup flow gating: block with InvokeOwned at op_count == 5 needs flow; block with op_count == 3 (pruned!) does not.
+    let live_cleanup_block: |verify_mod|::GraphBlockSpec = |verify_mod|::GraphBlockSpec {
+        block_identifier: 1u64,
+        param_start: 0u64,
+        param_count: 0u64,
+        op_start: 0u64,
+        op_count: 5u64,
+        has_invoke_owned_cleanup: true
+    };
+    let dead_cleanup_block: |verify_mod|::GraphBlockSpec = |verify_mod|::GraphBlockSpec {
+        block_identifier: 1u64,
+        param_start: 0u64,
+        param_count: 0u64,
+        op_start: 0u64,
+        op_count: 3u64,
+        has_invoke_owned_cleanup: true
+    };
+    assert_true(|verify_mod|::block_cleanup_needs_flow(live_cleanup_block, @formed_loans[..], 1u64, @holders[..]));
+    assert_true(!|verify_mod|::block_cleanup_needs_flow(dead_cleanup_block, @formed_loans[..], 1u64, @holders[..]));
+
+    // Negative twin: missing liveness cut for an address header fails as ForeignIdentity at CONSTRUCT_OBLIGATION(77).
+    holders[0u64] = |sources_formation_mod|::LifetimeHolderEntry {
+        block_identifier: 1u64,
+        operation_position: 3u64,
+        holder_place: 50u64,
+        is_authorized: true,
+        is_surviving: true
+    };
+    let prune_missing: |verify_mod|::LoanVerificationSummary = |verify_mod|::prune_borrowed_address_headers(
+        1u64,
+        @formed_loans[..],
+        1u64,
+        @mutable holders[..],
+        @headers[..],
+        2u64,
+        @liveness_complete[..],
+        0u64
+    );
+    assert_true(prune_missing.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && prune_missing.fatal_refusal.construct_kind == |verify_mod|::CONSTRUCT_OBLIGATION
+        && prune_missing.fatal_refusal.construct_identifier == 77u64 && prune_missing.fatal_refusal.detail_code == |verify_mod|::DETAIL_ADDRESS_RETIREMENT_LOST_CUT);
+}
+
+public machine test_verify_loans_end_to_end_conflicts_index_proof_and_escaped_callables()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // 4 formed loans:
+    //   0 (ob 10): call 5 arg 0 -> mutable rows[idx_a]
+    //   1 (ob 11): call 5 arg 1 -> mutable rows[idx_b] (conflicts with 0 without oracle; accepted WITH oracle!)
+    //   2 (ob 12): exclusive reborrow of shared parent without upgrades_shared -> CONFLICT_EXCLUSIVE_OF_SHARED
+    //   3 (ob 13): escaped callable edge 88 -> CONFLICT_RELEASE_BEFORE_CHILDREN at CONSTRUCT_EDGE(88)
+    let segments: [|conflicts_mod|::PathSegment; 2] = [
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 501u64
+        },
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 502u64
+        }
+    ];
+    let formed_loans: [|sources_formation_mod|::FormedLoanRecord; 4] = [
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 10u64,
+            has_invocation: true,
+            invocation_identifier: 5u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 1u64,
+            region_path_start: 0u64,
+            region_path_length: 1u64,
+            has_single_place: true,
+            has_runtime_index: true,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 2u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        },
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 11u64,
+            has_invocation: true,
+            invocation_identifier: 5u64,
+            argument_position: 1u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 1u64,
+            region_path_start: 1u64,
+            region_path_length: 1u64,
+            has_single_place: true,
+            has_runtime_index: true,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 2u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        },
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 12u64,
+            has_invocation: false,
+            invocation_identifier: 0u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 2u64,
+            region_path_start: 0u64,
+            region_path_length: 0u64,
+            has_single_place: true,
+            has_runtime_index: false,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: true,
+            parent_access: |conflicts_mod|::REF_SHARED,
+            lender_kind: |conflicts_mod|::LENDER_INCOMING,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 4u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        },
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 13u64,
+            has_invocation: false,
+            invocation_identifier: 0u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_SHARED,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 3u64,
+            region_path_start: 0u64,
+            region_path_length: 0u64,
+            has_single_place: true,
+            has_runtime_index: false,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 5u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        }
+    ];
+    let formed_regions: [|verify_mod|::LoanRegionFullSpec; 4] = [
+        make_storage_region(1u64, 0u64, 1u64),
+        make_storage_region(1u64, 1u64, 1u64),
+        make_storage_region(2u64, 0u64, 0u64),
+        make_storage_region(3u64, 0u64, 0u64)
+    ];
+    let formed_nodes: [|ancestry_mod|::FormedLoanNode; 4] = [
+        make_default_node(10u64, |conflicts_mod|::REF_MUTABLE),
+        make_default_node(11u64, |conflicts_mod|::REF_MUTABLE),
+        make_default_node(12u64, |conflicts_mod|::REF_MUTABLE),
+        make_default_node(13u64, |conflicts_mod|::REF_SHARED)
+    ];
+    let site_uses: [|verify_mod|::SiteUseConflictRecord; 4] = [
+        |verify_mod|::empty_site_use_conflict(),
+        |verify_mod|::empty_site_use_conflict(),
+        |verify_mod|::empty_site_use_conflict(),
+        |verify_mod|::empty_site_use_conflict()
+    ];
+    let escaped: [|verify_mod|::EscapedCallableRecord; 4] = [
+        |verify_mod|::empty_escaped_callable(),
+        |verify_mod|::empty_escaped_callable(),
+        |verify_mod|::empty_escaped_callable(),
+        |verify_mod|::EscapedCallableRecord { has_escaped: true, edge_identifier: 88u64 }
+    ];
+    let hints: [|verify_mod|::StoredInputSparingHint; 4] = [
+        |verify_mod|::empty_stored_input_hint(),
+        |verify_mod|::empty_stored_input_hint(),
+        |verify_mod|::empty_stored_input_hint(),
+        |verify_mod|::empty_stored_input_hint()
+    ];
+    let win_queries: [|verify_mod|::WindowElementQuery; 4] = [
+        |verify_mod|::empty_window_element_query(),
+        |verify_mod|::empty_window_element_query(),
+        |verify_mod|::empty_window_element_query(),
+        |verify_mod|::empty_window_element_query()
+    ];
+    let empty_live: [|sources_formation_mod|::DescriptorPosition; 1] = [|sources_formation_mod|::empty_descriptor_position()];
+    let empty_steps: [|sources_formation_mod|::DescriptorContentsStep; 1] = [|sources_formation_mod|::DescriptorContentsStep { step_kind: 0u64, segment_kind: 0u64, segment_value: 0u64 }];
+    let empty_holders: [|sources_formation_mod|::LifetimeHolderEntry; 1] = [|sources_formation_mod|::LifetimeHolderEntry { block_identifier: 0u64, operation_position: 0u64, holder_place: 0u64, is_authorized: false, is_surviving: false }];
+    let empty_overlaps: [|verify_mod|::FieldOverlapPair; 1] = [|verify_mod|::FieldOverlapPair { left_field: 0u64, right_field: 0u64 }];
+    let empty_ranges: [|sources_formation_mod|::PositionBucketRange; 1] = [|sources_formation_mod|::empty_position_bucket_range()];
+    let empty_indices: [u64; 1] = [0u64];
+    let by_invocation: [|sources_formation_mod|::InvocationLoanPair; 2] = [
+        |sources_formation_mod|::InvocationLoanPair { invocation_identifier: 5u64, loan_index: 0u64 },
+        |sources_formation_mod|::InvocationLoanPair { invocation_identifier: 5u64, loan_index: 1u64 }
+    ];
+    let selected_parents: [u64; 1] = [0u64];
+    mutable by_obligation: [u64; 16];
+    let _built_ob: u64 = |ancestry_mod|::build_obligation_index(@formed_nodes[..], 4u64, @mutable by_obligation[..]);
+    mutable earlier_scratch: [u64; 8];
+    mutable visited: [u64; 8];
+    mutable dfs_stack: [|ancestry_mod|::DfsFrame; 8] = [
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame()
+    ];
+    mutable out_verdicts: [|verify_mod|::LoanVerdictRecord; 4] = [
+        |verify_mod|::empty_loan_verdict(),
+        |verify_mod|::empty_loan_verdict(),
+        |verify_mod|::empty_loan_verdict(),
+        |verify_mod|::empty_loan_verdict()
+    ];
+    mutable out_conflicts: [|verify_mod|::ConflictingLoanRecord; 4] = [
+        |verify_mod|::empty_conflicting_loan(),
+        |verify_mod|::empty_conflicting_loan(),
+        |verify_mod|::empty_conflicting_loan(),
+        |verify_mod|::empty_conflicting_loan()
+    ];
+
+    // Negative twin: `verify_loans` (NoIndexProof) reports 3 conflicts:
+    //   loan 11 (TwiceExclusive with arg 0), loan 12 (ExclusiveOfShared), loan 13 (ReleaseBeforeChildren at edge 88).
+    let no_proof_summary: |verify_mod|::LoanVerificationSummary = |verify_mod|::verify_loans(
+        1u64,
+        @formed_loans[..],
+        @formed_regions[..],
+        @formed_nodes[..],
+        4u64,
+        @site_uses[..],
+        @escaped[..],
+        @hints[..],
+        @win_queries[..],
+        @empty_live[..],
+        @empty_steps[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64,
+        @empty_live[..],
+        @empty_ranges[..],
+        @empty_indices[..],
+        0u64,
+        @empty_live[..],
+        @empty_ranges[..],
+        @empty_indices[..],
+        0u64,
+        @by_invocation[..],
+        2u64,
+        @selected_parents[..],
+        @by_obligation[..],
+        @mutable earlier_scratch[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @mutable out_verdicts[..],
+        @mutable out_conflicts[..]
+    );
+    assert_true(no_proof_summary.status == |sources_formation_mod|::STATUS_OK && no_proof_summary.verdict_count == 4u64 && no_proof_summary.conflict_count == 3u64);
+    assert_true(out_verdicts[0u64].accepted);
+    assert_true(!out_verdicts[1u64].accepted && out_conflicts[0u64].loan_obligation == 11u64 && out_conflicts[0u64].has_with_position && out_conflicts[0u64].with_position == 0u64
+        && out_conflicts[0u64].conflict == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
+    assert_true(!out_verdicts[2u64].accepted && out_conflicts[1u64].loan_obligation == 12u64 && out_conflicts[1u64].conflict == |verify_mod|::CONFLICT_EXCLUSIVE_OF_SHARED
+        && out_verdicts[2u64].refusal.detail_code == |verify_mod|::DETAIL_EXCLUSIVE_OF_SHARED);
+    assert_true(!out_verdicts[3u64].accepted && out_conflicts[2u64].loan_obligation == 13u64 && out_conflicts[2u64].conflict == |conflicts_mod|::CONFLICT_RELEASE_BEFORE_CHILDREN
+        && out_conflicts[2u64].construct_kind == |verify_mod|::CONSTRUCT_EDGE && out_conflicts[2u64].construct_identifier == 88u64);
+
+    // Positive twin: supplying index proof `Distinct(502, 501)` at (1, 2) clears loan 11's conflict!
+    let oracle: [|verify_mod|::IndexProofEntry; 1] = [|verify_mod|::IndexProofEntry { point_block: 1u64, point_position: 2u64, relation: |verify_mod|::INDEX_REL_DISTINCT, left_kind: |verify_mod|::SELECTOR_RUNTIME, left_value: 502u64, right_kind: |verify_mod|::SELECTOR_RUNTIME, right_value: 501u64, proved: true }];
+    let proved_summary: |verify_mod|::LoanVerificationSummary = |verify_mod|::verify_loans_with_index_proof(
+        1u64,
+        @formed_loans[..],
+        @formed_regions[..],
+        @formed_nodes[..],
+        4u64,
+        @site_uses[..],
+        @escaped[..],
+        @hints[..],
+        @win_queries[..],
+        @empty_live[..],
+        @empty_steps[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64,
+        @empty_live[..],
+        @empty_ranges[..],
+        @empty_indices[..],
+        0u64,
+        @empty_live[..],
+        @empty_ranges[..],
+        @empty_indices[..],
+        0u64,
+        @by_invocation[..],
+        2u64,
+        @selected_parents[..],
+        @by_obligation[..],
+        @mutable earlier_scratch[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @oracle[..],
+        1u64,
+        @mutable out_verdicts[..],
+        @mutable out_conflicts[..]
+    );
+    assert_true(proved_summary.status == |sources_formation_mod|::STATUS_OK && proved_summary.conflict_count == 2u64);
+    assert_true(out_verdicts[0u64].accepted && out_verdicts[1u64].accepted);
+}
+
+public machine test_verify_loans_returned_region_sparing_and_retained_earlier_loan()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // 3 formed loans:
+    //   0 (ob 20): retained mutable loan held at (block 1, pos 3) on place 9
+    //   1 (ob 21): call 7 arg 0 on place 9 at (block 1, pos 3) -> conflicts with retained loan 0, recording earlier_loan == 20!
+    //   2 (ob 22): narrower region returned_by call 7 on place 9 at (block 1, pos 3) -> spared vs loan 1 (same call 7), still conflicts with loan 0 if holding;
+    //              here test returned-region sparing between loan 1 and loan 2 when loan 0 is NOT holding!
+    let segments: [|conflicts_mod|::PathSegment; 1] = [|conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 }];
+    let formed_loans: [|sources_formation_mod|::FormedLoanRecord; 3] = [
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 20u64,
+            has_invocation: false,
+            invocation_identifier: 0u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 9u64,
+            region_path_start: 0u64,
+            region_path_length: 0u64,
+            has_single_place: true,
+            has_runtime_index: false,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 1u64,
+            formed_in_block: 1u64,
+            has_lifetime: true,
+            live_start: 0u64,
+            live_count: 1u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        },
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 21u64,
+            has_invocation: true,
+            invocation_identifier: 7u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 9u64,
+            region_path_start: 0u64,
+            region_path_length: 0u64,
+            has_single_place: true,
+            has_runtime_index: false,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 3u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: false,
+            returned_by_invocation: 0u64,
+            has_holder: false,
+            holder_place: 0u64
+        },
+        |sources_formation_mod|::FormedLoanRecord {
+            obligation: 22u64,
+            has_invocation: true,
+            invocation_identifier: 7u64,
+            argument_position: 0u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            region_kind: |conflicts_mod|::REGION_STORAGE,
+            region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+            region_root_place: 9u64,
+            region_path_start: 0u64,
+            region_path_length: 1u64,
+            has_single_place: true,
+            has_runtime_index: false,
+            has_single_window: false,
+            has_native_operand: false,
+            has_parent_access: false,
+            parent_access: |conflicts_mod|::REF_NONE,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64,
+            has_from_query: false,
+            from_root_place: 0u64,
+            from_step_start: 0u64,
+            from_step_count: 0u64,
+            from_slot_is_view_descriptor: false,
+            upgrades_shared: false,
+            permitted: true,
+            at_block: 1u64,
+            at_position: 4u64,
+            formed_in_block: 1u64,
+            has_lifetime: false,
+            live_start: 0u64,
+            live_count: 0u64,
+            holder_start: 0u64,
+            holder_count: 0u64,
+            reborrows_previous: false,
+            has_returned_by: true,
+            returned_by_invocation: 7u64,
+            has_holder: false,
+            holder_place: 0u64
+        }
+    ];
+    let formed_regions: [|verify_mod|::LoanRegionFullSpec; 3] = [
+        make_storage_region(9u64, 0u64, 0u64),
+        make_storage_region(9u64, 0u64, 0u64),
+        make_storage_region(9u64, 0u64, 1u64)
+    ];
+    let formed_nodes: [|ancestry_mod|::FormedLoanNode; 3] = [
+        make_default_node(20u64, |conflicts_mod|::REF_MUTABLE),
+        make_default_node(21u64, |conflicts_mod|::REF_MUTABLE),
+        make_default_node(22u64, |conflicts_mod|::REF_MUTABLE)
+    ];
+    let site_uses: [|verify_mod|::SiteUseConflictRecord; 3] = [
+        |verify_mod|::empty_site_use_conflict(),
+        |verify_mod|::empty_site_use_conflict(),
+        |verify_mod|::empty_site_use_conflict()
+    ];
+    let escaped: [|verify_mod|::EscapedCallableRecord; 3] = [
+        |verify_mod|::empty_escaped_callable(),
+        |verify_mod|::empty_escaped_callable(),
+        |verify_mod|::empty_escaped_callable()
+    ];
+    let hints: [|verify_mod|::StoredInputSparingHint; 3] = [
+        |verify_mod|::empty_stored_input_hint(),
+        |verify_mod|::empty_stored_input_hint(),
+        |verify_mod|::empty_stored_input_hint()
+    ];
+    let win_queries: [|verify_mod|::WindowElementQuery; 3] = [
+        |verify_mod|::empty_window_element_query(),
+        |verify_mod|::empty_window_element_query(),
+        |verify_mod|::empty_window_element_query()
+    ];
+    let live_positions: [|sources_formation_mod|::DescriptorPosition; 1] = [|sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 3u64 }];
+    let holding_positions: [|sources_formation_mod|::DescriptorPosition; 1] = [|sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 3u64 }];
+    let holding_ranges: [|sources_formation_mod|::PositionBucketRange; 1] = [|sources_formation_mod|::PositionBucketRange { start_index: 0u64, end_index: 1u64 }];
+    let holding_indices: [u64; 1] = [0u64];
+    let by_invocation: [|sources_formation_mod|::InvocationLoanPair; 2] = [
+        |sources_formation_mod|::InvocationLoanPair { invocation_identifier: 7u64, loan_index: 1u64 },
+        |sources_formation_mod|::InvocationLoanPair { invocation_identifier: 7u64, loan_index: 2u64 }
+    ];
+    let empty_steps: [|sources_formation_mod|::DescriptorContentsStep; 1] = [|sources_formation_mod|::DescriptorContentsStep { step_kind: 0u64, segment_kind: 0u64, segment_value: 0u64 }];
+    let empty_holders: [|sources_formation_mod|::LifetimeHolderEntry; 1] = [|sources_formation_mod|::LifetimeHolderEntry { block_identifier: 0u64, operation_position: 0u64, holder_place: 0u64, is_authorized: false, is_surviving: false }];
+    let empty_overlaps: [|verify_mod|::FieldOverlapPair; 1] = [|verify_mod|::FieldOverlapPair { left_field: 0u64, right_field: 0u64 }];
+    let empty_ranges: [|sources_formation_mod|::PositionBucketRange; 1] = [|sources_formation_mod|::empty_position_bucket_range()];
+    let empty_indices: [u64; 1] = [0u64];
+    let selected_parents: [u64; 1] = [0u64];
+    mutable by_obligation: [u64; 32];
+    let _built_ob: u64 = |ancestry_mod|::build_obligation_index(@formed_nodes[..], 3u64, @mutable by_obligation[..]);
+    mutable earlier_scratch: [u64; 8];
+    mutable visited: [u64; 8];
+    mutable dfs_stack: [|ancestry_mod|::DfsFrame; 8] = [
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame()
+    ];
+    mutable out_verdicts: [|verify_mod|::LoanVerdictRecord; 3] = [
+        |verify_mod|::empty_loan_verdict(),
+        |verify_mod|::empty_loan_verdict(),
+        |verify_mod|::empty_loan_verdict()
+    ];
+    mutable out_conflicts: [|verify_mod|::ConflictingLoanRecord; 3] = [
+        |verify_mod|::empty_conflicting_loan(),
+        |verify_mod|::empty_conflicting_loan(),
+        |verify_mod|::empty_conflicting_loan()
+    ];
+
+    let summary: |verify_mod|::LoanVerificationSummary = |verify_mod|::verify_loans(
+        1u64,
+        @formed_loans[..],
+        @formed_regions[..],
+        @formed_nodes[..],
+        3u64,
+        @site_uses[..],
+        @escaped[..],
+        @hints[..],
+        @win_queries[..],
+        @live_positions[..],
+        @empty_steps[..],
+        @empty_holders[..],
+        @segments[..],
+        @empty_overlaps[..],
+        0u64,
+        @holding_positions[..],
+        @holding_ranges[..],
+        @holding_indices[..],
+        1u64,
+        @live_positions[..],
+        @empty_ranges[..],
+        @empty_indices[..],
+        0u64,
+        @by_invocation[..],
+        2u64,
+        @selected_parents[..],
+        @by_obligation[..],
+        @mutable earlier_scratch[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @mutable out_verdicts[..],
+        @mutable out_conflicts[..]
+    );
+    // Loan 0 accepted; loan 1 conflicts with retained loan 0 (recording earlier_loan == 20);
+    // loan 2 (returned_by == 7) is spared from conflicting with call 7's argument loan 1 and accepted!
+    assert_true(summary.status == |sources_formation_mod|::STATUS_OK && summary.verdict_count == 3u64 && summary.conflict_count == 1u64);
+    assert_true(out_verdicts[0u64].accepted);
+    assert_true(!out_verdicts[1u64].accepted && out_conflicts[0u64].loan_obligation == 21u64 && out_conflicts[0u64].has_earlier_loan && out_conflicts[0u64].earlier_loan == 20u64
+        && out_conflicts[0u64].conflict == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
+    assert_true(out_verdicts[2u64].accepted);
+}
