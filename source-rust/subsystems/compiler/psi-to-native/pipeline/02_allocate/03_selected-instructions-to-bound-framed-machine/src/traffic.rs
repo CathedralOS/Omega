@@ -124,6 +124,7 @@ pub(crate) fn capture(
 
 #[derive(Default)]
 struct Totals {
+    speculative: bool,
     spills: Traffic,
     spill_bytes: usize,
     frame_bytes: usize,
@@ -142,6 +143,10 @@ impl Totals {
     }
 
     fn finish(&mut self, requests: &mut Vec<Request>, machine: u64, block: u32) {
+        if self.speculative {
+            requests.clear();
+            return;
+        }
         if requests.is_empty() {
             return;
         }
@@ -177,7 +182,20 @@ impl Totals {
 }
 
 fn measure(function: &SelectedFunction) -> Totals {
-    let mut totals = Totals::default();
+    measure_function(function, false)
+}
+
+/// A speculative candidate must never contribute to the admitted traffic log.
+pub(crate) fn candidate_bytes(function: &SelectedFunction) -> Option<usize> {
+    let totals = measure_function(function, true);
+    (totals.unresolved == 0).then_some(totals.spill_bytes)
+}
+
+fn measure_function(function: &SelectedFunction, speculative: bool) -> Totals {
+    let mut totals = Totals {
+        speculative,
+        ..Totals::default()
+    };
     for block in &function.blocks {
         let stream = block
             .instructions
@@ -199,11 +217,15 @@ fn measure_block<'program>(
     let mut stream = instructions.peekable();
     while let Some(instruction) = stream.next() {
         let kind = instruction.kind;
+        let speculative = totals.speculative;
         let record = |access: &SelectedInstruction,
                       slot: u32,
                       writes: bool,
                       bytes: usize,
                       indirect: bool| {
+            if speculative {
+                return;
+            }
             let operation = if writes { "store" } else { "reload" };
             crate::record(
                 "transfers.csv",

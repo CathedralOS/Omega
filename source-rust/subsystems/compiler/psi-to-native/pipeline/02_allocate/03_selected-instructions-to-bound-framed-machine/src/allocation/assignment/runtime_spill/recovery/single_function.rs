@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[cfg(feature = "allocation-research")]
+#[path = "frontier.rs"]
+mod frontier;
+
 pub(crate) struct SingleFunctionNoCandidateRecovered {
     pub(super) func_idx: usize,
     pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
@@ -209,23 +213,44 @@ pub(super) fn recover_with_callees(
     budget: OptimizationWorkBudget,
     callees: Callees<'_>,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let try_shared =
+        |scope, #[cfg(feature = "allocation-research")] priorities: &[VirtualRegisterId]| {
+            let mut spilled = false;
+            let result = recover_single_function_pass(
+                func_idx,
+                initial_program.clone(),
+                initial_facts.clone(),
+                initial_failure.clone(),
+                pending_pressure.clone(),
+                environment,
+                availability,
+                budget,
+                scope,
+                callees,
+                true,
+                &mut spilled,
+                #[cfg(feature = "allocation-research")]
+                priorities,
+            );
+            (result, spilled)
+        };
+    #[cfg(feature = "allocation-research")]
     let try_shared = |scope| {
-        let mut spilled = false;
-        let result = recover_single_function_pass(
-            func_idx,
-            initial_program.clone(),
-            initial_facts.clone(),
-            initial_failure.clone(),
-            pending_pressure.clone(),
-            environment,
-            availability,
-            budget,
-            scope,
-            callees,
-            true,
-            &mut spilled,
-        );
-        (result, spilled)
+        if matches!(scope, RewriteScope::FailedDomain)
+            && let Some(mode) = frontier::Mode::requested()
+        {
+            return frontier::compare(
+                mode,
+                &initial_program,
+                &initial_facts,
+                &initial_failure,
+                &pending_pressure,
+                environment,
+                callees,
+                |priorities| try_shared(scope, priorities),
+            );
+        }
+        try_shared(scope, &[])
     };
     // Rewriting neighbors of several failed homes can leave every original
     // failure in place. Try splitting or rematerializing their members first.
@@ -262,6 +287,8 @@ pub(super) fn recover_with_callees(
                 callees,
                 false,
                 &mut retry_spilled,
+                #[cfg(feature = "allocation-research")]
+                &[],
             )
         }
         (Err(error), _) => Err(error),
@@ -361,6 +388,7 @@ fn recover_single_function_pass(
     callees: Callees<'_>,
     allow_shared: bool,
     performed_spill: &mut bool,
+    #[cfg(feature = "allocation-research")] priorities: &[VirtualRegisterId],
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     #[cfg(feature = "allocation-research")]
     super::trace::event(format_args!(
@@ -426,6 +454,10 @@ fn recover_single_function_pass(
         })
     };
     loop {
+        #[cfg(feature = "allocation-research")]
+        if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
+            return Err(RuntimeSpillAllocationError::Homes(failure));
+        }
         let selected = current.selected();
         let failure_function = match &failure {
             crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
@@ -512,6 +544,10 @@ fn recover_single_function_pass(
                 environment.target().architecture,
             )
         });
+        #[cfg(feature = "allocation-research")]
+        if !priorities.is_empty() && roster.priorities.is_empty() {
+            roster.priorities.extend_from_slice(priorities);
+        }
         #[cfg(feature = "allocation-research")]
         super::trace::event(format_args!(
             "focus function={func_idx} virtuals={old_vreg_len} shared={allow_shared} recorded={} failure={failure:?} pending={} queued={} members={:?}",

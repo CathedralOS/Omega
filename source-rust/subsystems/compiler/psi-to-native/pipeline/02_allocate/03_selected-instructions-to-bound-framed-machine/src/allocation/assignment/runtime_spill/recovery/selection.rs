@@ -711,6 +711,8 @@ const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
 const REMAT_FRAME_ADDRESS: u8 = 5;
 
 pub(super) struct FunctionRoster {
+    #[cfg(feature = "allocation-research")]
+    pub(super) priorities: Vec<VirtualRegisterId>,
     function: usize,
     architecture: target::Architecture,
     entries: Vec<(usize, VirtualRegisterId)>,
@@ -742,6 +744,8 @@ impl FunctionRoster {
         }
         Self {
             function,
+            #[cfg(feature = "allocation-research")]
+            priorities: Vec::new(),
             architecture: target::Architecture::Aarch64,
             entries,
             pos_by_reg,
@@ -1103,7 +1107,11 @@ pub(super) fn select_roster_candidate(
     #[cfg(not(feature = "allocation-research"))]
     let price_reloads = true;
     #[cfg(feature = "allocation-research")]
-    let priorities = super::trace::priorities();
+    let priorities = if roster.priorities.is_empty() {
+        super::trace::priorities()
+    } else {
+        roster.priorities.clone()
+    };
     #[cfg(feature = "allocation-research")]
     let mut preferred = None;
     let mut ordinary = None;
@@ -1458,6 +1466,18 @@ fn is_single_halfword_immediate(value: u64) -> bool {
 #[inline]
 fn is_cheap_x86_64_immediate(bits: u64) -> bool {
     bits <= u64::from(u32::MAX) || (bits as i32 as i64 as u64) == bits
+}
+
+#[cfg(feature = "allocation-research")]
+pub(super) fn cheap_frame(
+    body: &selected_instructions::SelectedFunction,
+    architecture: target::Architecture,
+    register: VirtualRegisterId,
+) -> bool {
+    matches!(
+        rematerializable_kind(body, architecture, register),
+        Some(RematerializableKind::CheapFrameAddress)
+    )
 }
 
 fn rematerializable_kind(

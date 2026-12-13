@@ -1,0 +1,332 @@
+//! Research only. Certify a shortage from the incoming ranges independently
+//! of placement. Never reuse the certificate to admit a rewritten program.
+use super::*;
+use crate::allocation::RegisterHomeError;
+use crate::allocation::home_assignment::compute::ipra;
+use register_homes::FunctionAllocationLegality;
+use selected_instructions::{FunctionLiveRanges, SelectedFunction};
+use std::cmp::Reverse;
+
+pub(super) const MAX_STEPS: usize = 8;
+const MAX_PEERS: usize = 64;
+const MAX_REGISTERS: usize = 2048;
+const MAX_EDGES: usize = 32768;
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Mode {
+    Obstruction,
+    Rematerialize,
+    Retain,
+    Predict,
+}
+
+impl Mode {
+    pub(super) fn requested() -> Option<Self> {
+        match std::env::var("OMEGA_RECOVERY_FRONTIER").ok()?.as_str() {
+            "obstruction" => Some(Self::Obstruction),
+            "rematerialize" => Some(Self::Rematerialize),
+            "retain" => Some(Self::Retain),
+            "predict" => Some(Self::Predict),
+            _ => None,
+        }
+    }
+}
+
+type Register = VirtualRegisterId;
+type Trial = (
+    Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
+    bool,
+);
+
+struct Certificate {
+    members: Vec<Register>,
+    capacity: usize,
+    obstruction: Vec<Register>,
+    rematerialize: Vec<Register>,
+}
+
+fn failed(error: &RegisterHomeError) -> Option<Register> {
+    match error {
+        RegisterHomeError::NoCompatibleHome {
+            function: 0,
+            register,
+        } => Some(VirtualRegisterId(*register)),
+        _ => None,
+    }
+}
+
+/// Start with the failed values. A greedy extension can miss a witness but
+/// every returned set has an ordinary interference edge for every pair.
+fn clique(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<usize>> {
+    if capacity == 0 || adjacency.len() > MAX_PEERS || seeds.is_empty() {
+        return None;
+    }
+    let mut chosen = 0u64;
+    let mut members = Vec::new();
+    for &seed in seeds {
+        if adjacency.get(seed)? & chosen != chosen || chosen & (1 << seed) != 0 {
+            return None;
+        }
+        chosen |= 1 << seed;
+        members.push(seed);
+    }
+    let mut order: Vec<_> = (0..adjacency.len()).collect();
+    order.sort_unstable_by_key(|&index| (Reverse(adjacency[index].count_ones()), index));
+    for index in order {
+        if chosen & (1 << index) == 0 && adjacency[index] & chosen == chosen {
+            chosen |= 1 << index;
+            members.push(index);
+        }
+    }
+    (members.len() > capacity).then_some(members)
+}
+
+fn certify(
+    function: &SelectedFunction,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    failures: &[Register],
+    architecture: target::Architecture,
+) -> Option<Certificate> {
+    if !ranges.consecutive_tuples.is_empty()
+        || legality.virtual_registers.len() > MAX_REGISTERS
+        || ranges.interference.len() > MAX_EDGES
+        || failures.len() > MAX_STEPS
+    {
+        return None;
+    }
+    let mut domains = Vec::new();
+    for row in &legality.virtual_registers {
+        let Some(first) = row.spans.first() else {
+            continue;
+        };
+        if first.candidates.len() > MAX_PEERS || !row.entry_transitions.is_empty() {
+            return None;
+        }
+        let mut views: Vec<_> = first
+            .candidates
+            .iter()
+            .filter(|view| {
+                row.spans.iter().all(|span| span.candidates.contains(view))
+                    && row
+                        .early_clobber_points
+                        .iter()
+                        .all(|point| point.candidates.contains(view))
+            })
+            .map(|view| view.0)
+            .collect();
+        views.sort_unstable();
+        views.dedup();
+        domains.push((row.virtual_register, views));
+    }
+    let seed = failures.first()?;
+    let palette = &domains.iter().find(|(register, _)| register == seed)?.1;
+    // Distinct view IDs give an upper bound even if physical units alias.
+    let peers: Vec<_> = domains
+        .iter()
+        .filter(|(_, views)| !views.is_empty() && views.iter().all(|view| palette.contains(view)))
+        .map(|(register, _)| *register)
+        .collect();
+    if peers.len() <= palette.len() || peers.len() > MAX_PEERS {
+        return None;
+    }
+    let mut index = vec![None; function.virtual_registers.len()];
+    for (position, register) in peers.iter().enumerate() {
+        *index.get_mut(register.0 as usize)? = Some(position);
+    }
+    let position = |register: Register| index.get(register.0 as usize).copied().flatten();
+    let mut adjacency = vec![0u64; peers.len()];
+    for edge in &ranges.interference {
+        if let (Some(left), Some(right)) = (position(edge.lower), position(edge.higher)) {
+            adjacency[left] |= 1 << right;
+            adjacency[right] |= 1 << left;
+        }
+    }
+    let seeds = failures
+        .iter()
+        .copied()
+        .map(position)
+        .collect::<Option<Vec<_>>>()?;
+    let members: Vec<_> = clique(&adjacency, &seeds, palette.len())?
+        .into_iter()
+        .map(|member| peers[member])
+        .collect();
+    let deficit = members.len() - palette.len();
+    if deficit > MAX_STEPS {
+        return None;
+    }
+    let eligible = |register: &Register| {
+        function
+            .virtual_register(*register)
+            .is_some_and(|value| is_recovery_candidate(function, value))
+    };
+    let obstruction: Vec<_> = members
+        .iter()
+        .copied()
+        .filter(eligible)
+        .take(deficit)
+        .collect();
+    if obstruction.len() != deficit {
+        return None;
+    }
+    let mut rematerialize: Vec<_> = members
+        .iter()
+        .copied()
+        .filter(eligible)
+        .filter(|&register| selection::cheap_frame(function, architecture, register))
+        .take(deficit)
+        .collect();
+    for &register in &obstruction {
+        if rematerialize.len() < deficit && !rematerialize.contains(&register) {
+            rematerialize.push(register);
+        }
+    }
+    Some(Certificate {
+        members,
+        capacity: palette.len(),
+        obstruction,
+        rematerialize,
+    })
+}
+
+fn ids(registers: &[Register]) -> String {
+    registers
+        .iter()
+        .map(|register| register.0.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
+    Some((
+        crate::traffic::candidate_bytes(&recovered.function)?,
+        recovered.function.instructions_and_terminators().count(),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compare(
+    mode: Mode,
+    program: &selected_instructions::SelectedProgram,
+    facts: &UnsealedRecoveryFacts,
+    failure: &RegisterHomeError,
+    pending: &[RegisterHomeError],
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    callees: Callees<'_>,
+    mut recover: impl FnMut(&[Register]) -> Trial,
+) -> Trial {
+    let start = std::time::Instant::now();
+    let proof = (|| {
+        let function = program.plan.functions.first()?;
+        let ranges = facts.range_functions().first()?;
+        let legality = facts.legality_functions().first()?;
+        if pending.len() >= MAX_STEPS
+            || function.virtual_registers.len() > MAX_REGISTERS
+            || ranges.interference.len() > MAX_EDGES
+        {
+            return None;
+        }
+        let failures = std::iter::once(failure)
+            .chain(pending.iter().rev())
+            .map(failed)
+            .collect::<Option<Vec<_>>>()?;
+        let refined = callees.map(|(context, summary)| {
+            ipra::refine_caller_legality(
+                function,
+                legality,
+                ranges,
+                environment.physical(),
+                context,
+                summary,
+            )
+        });
+        certify(
+            function,
+            refined.as_deref().unwrap_or(legality),
+            ranges,
+            &failures,
+            environment.target().architecture,
+        )
+    })();
+    let certify_ns = start.elapsed().as_nanos();
+    let Some(proof) = proof else {
+        return recover(&[]);
+    };
+    let machine = program.plan.functions[0].machine.get();
+    if crate::measurements::enabled() {
+        crate::record(
+            "obstructions.csv",
+            "machine,capacity,clique,obstruction,rematerialize,certify_ns",
+            &format!(
+                "{machine},{},{},{},{},{certify_ns}",
+                proof.capacity,
+                ids(&proof.members),
+                ids(&proof.obstruction),
+                ids(&proof.rematerialize)
+            ),
+        );
+    }
+    let run = |name: &str, plan: &[Register]| {
+        let start = std::time::Instant::now();
+        let trial = recover(plan);
+        let cost = trial.0.as_ref().ok().and_then(score);
+        if crate::measurements::enabled() {
+            let fields = cost.map_or_else(
+                || String::from(","),
+                |(bytes, instructions)| format!("{bytes},{instructions}"),
+            );
+            crate::record(
+                "alternatives.csv",
+                "machine,route,completed,bytes,instructions,elapsed_ns",
+                &format!(
+                    "{machine},{name},{},{fields},{}",
+                    trial.0.is_ok(),
+                    start.elapsed().as_nanos()
+                ),
+            );
+        }
+        (trial, cost)
+    };
+    choose(mode, &proof, run)
+}
+
+fn choose(
+    mode: Mode,
+    proof: &Certificate,
+    mut run: impl FnMut(&str, &[Register]) -> (Trial, Option<(usize, usize)>),
+) -> Trial {
+    if mode != Mode::Retain {
+        let (name, plan) = match mode {
+            Mode::Obstruction => ("obstruction", &proof.obstruction),
+            Mode::Predict if proof.rematerialize == proof.obstruction => {
+                ("obstruction", &proof.obstruction)
+            }
+            _ => ("rematerialize", &proof.rematerialize),
+        };
+        let (trial, cost) = run(name, plan);
+        if cost.is_some() {
+            return trial;
+        }
+        return run("ordinary", &[]).0;
+    }
+    let (mut winner, baseline) = run("ordinary", &[]);
+    let Some(mut best) = baseline else {
+        return winner;
+    };
+    for (name, plan) in [
+        ("obstruction", &proof.obstruction),
+        ("rematerialize", &proof.rematerialize),
+    ] {
+        if name == "rematerialize" && proof.obstruction == proof.rematerialize {
+            continue;
+        }
+        let (candidate, cost) = run(name, plan);
+        if let Some(cost) = cost
+            && cost < best
+        {
+            best = cost;
+            winner = candidate;
+        }
+    }
+    winner
+}
