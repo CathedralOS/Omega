@@ -333,6 +333,10 @@ pub(in crate::proofs::prove) struct BoundFacts {
     by_value: ValueFactCsr,
     disjunctions_by_value: ValueFactCsr,
     all_disjunctions: Vec<usize>,
+    exact_cast_definitions: Vec<usize>,
+    ieee_float_facts: Vec<usize>,
+    math_equalities: Vec<usize>,
+    non_axiom_facts: Vec<usize>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
 
@@ -355,11 +359,32 @@ impl BoundFacts {
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
         let mut disjunction_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut all_disjunctions: Vec<usize> = Vec::new();
+        let mut exact_cast_definitions: Vec<usize> = Vec::new();
+        let mut ieee_float_facts: Vec<usize> = Vec::new();
+        let mut math_equalities: Vec<usize> = Vec::new();
+        let mut non_axiom_facts: Vec<usize> = Vec::new();
         let mut fallback = Vec::new();
         let mut seen_slot_stamp: Vec<u32> = vec![0; member_count];
         let mut fact_stamp: u32 = 0;
 
         for (index, fact) in facts.iter().enumerate() {
+            if fact.axiom.is_none() {
+                non_axiom_facts.push(index);
+            }
+            match fact.proposition() {
+                Proposition::ScalarIeeeFloatComparison { .. } => {
+                    ieee_float_facts.push(index);
+                }
+                Proposition::Implication { premise, .. }
+                    if matches!(
+                        premise.as_ref(),
+                        Proposition::ScalarIeeeFloatComparison { .. }
+                    ) =>
+                {
+                    ieee_float_facts.push(index);
+                }
+                _ => {}
+            }
             if let Proposition::Disjunction(arms) = fact.proposition() {
                 all_disjunctions.push(index);
                 if !arms.is_empty() && arms.len() <= 64 {
@@ -396,6 +421,17 @@ impl BoundFacts {
                     | Proposition::IntegerMathLessThan(..)
             ) {
                 continue;
+            }
+            if matches!(
+                fact.proposition(),
+                Proposition::Equal(
+                    ScalarTerm::Value { .. },
+                    ScalarTerm::IntegerExactCast { .. }
+                )
+            ) {
+                exact_cast_definitions.push(index);
+            } else if matches!(fact.proposition(), Proposition::IntegerMathEqual(..)) {
+                math_equalities.push(index);
             }
             has_mixed_or_shifted_order |= match fact.proposition() {
                 Proposition::IntegerMathEqual(..)
@@ -451,9 +487,33 @@ impl BoundFacts {
                 disjunction_overflow,
             ),
             all_disjunctions,
+            exact_cast_definitions,
+            ieee_float_facts,
+            math_equalities,
+            non_axiom_facts,
             family,
             fallback,
         }
+    }
+
+    pub(in crate::proofs::prove) fn tracks_value(&self, value: ValueId) -> bool {
+        self.family.contains_in_namespace(value)
+    }
+
+    pub(in crate::proofs::prove) fn exact_cast_definitions(&self) -> &[usize] {
+        &self.exact_cast_definitions
+    }
+
+    pub(in crate::proofs::prove) fn ieee_float_facts(&self) -> &[usize] {
+        &self.ieee_float_facts
+    }
+
+    pub(in crate::proofs::prove) fn math_equalities(&self) -> &[usize] {
+        &self.math_equalities
+    }
+
+    pub(in crate::proofs::prove) fn non_axiom_facts(&self) -> &[usize] {
+        &self.non_axiom_facts
     }
 
     pub(in crate::proofs::prove) fn non_empty_member_values(
@@ -896,5 +956,72 @@ mod csr_tests {
         ];
         // Stack traversal pops conjunction parts from right to left (v3, v2, v1); v3 drops out.
         assert_eq!(super::unanimous_disjunction_bound_values(&arms), &[v2, v1]);
+    }
+
+    #[test]
+    fn bound_facts_indexes_subclasses_and_non_axiom_facts() {
+        use super::BoundFacts;
+        use crate::known::Known;
+        use semantic_vocabulary::{
+            IeeeFloatComparisonKind, IeeeFloatFormat, IntegerMathLiteral, IntegerMathTerm,
+            IntegerSign, IntegerType, PropositionContext,
+        };
+
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let v4 = ValueId::new(4).unwrap();
+        let cast_prop = Proposition::Equal(
+            ScalarTerm::value(v2, ScalarType::Integer(u64_ty)),
+            ScalarTerm::IntegerExactCast {
+                source_type: u32_ty,
+                target_type: u64_ty,
+                operand: Box::new(ScalarTerm::value(v1, ScalarType::Integer(u32_ty))),
+            },
+        );
+        let math_eq_prop = Proposition::IntegerMathEqual(
+            IntegerMathTerm::MathValue {
+                source_type: u64_ty,
+                value: v2,
+            },
+            IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(false, 7).unwrap()),
+        );
+        let float_prop = Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::LessThan,
+            format: IeeeFloatFormat::Binary64,
+            left: ScalarTerm::value(v3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            right: ScalarTerm::value(v4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+        };
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(u32_ty)),
+            (v2, ScalarType::Integer(u64_ty)),
+            (v3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            (v4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+        ])
+        .unwrap();
+        let assumptions = [math_eq_prop, float_prop];
+        let axioms = [cast_prop];
+        let known = Known::prepare(
+            &context,
+            assumptions.iter(),
+            &axioms,
+            &RangeValues(1, 4),
+            None,
+        );
+        let bound_facts = BoundFacts::new(&known.facts, &known.definitions);
+        assert!(bound_facts.tracks_value(v1));
+        assert!(bound_facts.tracks_value(v2));
+        assert_eq!(bound_facts.exact_cast_definitions().len(), 1);
+        assert_eq!(bound_facts.math_equalities().len(), 1);
+        assert_eq!(bound_facts.ieee_float_facts().len(), 1);
+        assert!(
+            bound_facts
+                .non_axiom_facts()
+                .iter()
+                .all(|&idx| known.facts[idx].axiom.is_none())
+        );
+        assert!(bound_facts.non_axiom_facts().len() >= 2);
     }
 }

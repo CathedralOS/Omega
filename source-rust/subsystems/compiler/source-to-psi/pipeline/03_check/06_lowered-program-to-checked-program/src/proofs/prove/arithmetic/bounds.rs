@@ -106,6 +106,21 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Option<Bound> {
         let mut best: Option<Bound> = None;
+        if let ScalarTerm::Value { id, .. } = term
+            && self.bound_facts.tracks_value(*id)
+        {
+            let mut cursor = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(*id, &mut cursor) {
+                let current = best.as_ref().map(|bound| &bound.literal);
+                if let Some(next) =
+                    self.literal_bound_from_fact(index, term, integer, direction, current)
+                    && direction.improves(integer, &next, best.as_ref())
+                {
+                    best = Some(next);
+                }
+            }
+            return best;
+        }
         for index in 0..self.facts.len() {
             let current = best.as_ref().map(|bound| &bound.literal);
             if let Some(next) =

@@ -78,11 +78,13 @@ impl<'a> Prover<'a> {
         // Facts stay fixed during this search. Build a candidate's proof
         // only after its opposite succeeds; a failed search cannot use it.
         // Keep orders, literal equalities and guards in the same order.
+        let non_axiom_count = self.bound_facts.non_axiom_facts().len();
         let mut local_has_order = false;
-        for index in 0..self.facts.len() {
+        for pos in 0..non_axiom_count {
             if self.steps_exhausted {
                 return None;
             }
+            let index = self.bound_facts.non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -100,9 +102,8 @@ impl<'a> Prover<'a> {
             {
                 local_has_order = true;
             }
-            if fact.axiom.is_some()
-                || (order_with_closed_endpoint(fact.proposition()).is_none()
-                    && math_order_with_closed_endpoint(fact.proposition()).is_none())
+            if order_with_closed_endpoint(fact.proposition()).is_none()
+                && math_order_with_closed_endpoint(fact.proposition()).is_none()
             {
                 continue;
             }
@@ -117,17 +118,17 @@ impl<'a> Prover<'a> {
         }
         // An equality with a literal supplies both directions. Either can
         // contradict another bound, so try each before the next equality.
-        for index in 0..self.facts.len() {
+        for pos in 0..non_axiom_count {
             if self.steps_exhausted {
                 return None;
             }
+            let index = self.bound_facts.non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
             }
-            if fact.axiom.is_some()
-                || !matches!(fact.proposition(), Proposition::Equal(left, right)
-                    if left.integer_value().is_some() != right.integer_value().is_some())
+            if !matches!(fact.proposition(), Proposition::Equal(left, right)
+                if left.integer_value().is_some() != right.integer_value().is_some())
             {
                 continue;
             }
@@ -157,15 +158,16 @@ impl<'a> Prover<'a> {
                 return Some(refuted);
             }
         }
-        for index in 0..self.facts.len() {
+        for pos in 0..non_axiom_count {
             if self.steps_exhausted {
                 return None;
             }
+            let index = self.bound_facts.non_axiom_facts()[pos];
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
             }
-            if fact.axiom.is_some() || !is_branch_fact(fact.proposition()) {
+            if !is_branch_fact(fact.proposition()) {
                 continue;
             }
             let taken = fact.proposition().clone();
@@ -191,10 +193,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        for index in 0..self.facts.len() {
-            if self.facts[index].axiom.is_some() {
-                continue;
-            }
+        let non_axiom_count = self.bound_facts.non_axiom_facts().len();
+        for pos in 0..non_axiom_count {
+            let index = self.bound_facts.non_axiom_facts()[pos];
             if local_only && !self.is_local_fact(&self.facts[index]) {
                 continue;
             }
