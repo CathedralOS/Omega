@@ -81,6 +81,30 @@ fn clique(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<usi
     (members.len() > capacity).then_some(members)
 }
 
+/// Pending failures can come from different cliques. A conflicting seed
+/// must not hide a valid witness rooted at another failure.
+fn witness(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<usize>> {
+    if let Some(members) = clique(adjacency, seeds, capacity) {
+        return Some(members);
+    }
+    let mut best = seeds
+        .iter()
+        .filter_map(|&seed| clique(adjacency, &[seed], capacity))
+        .max_by_key(|members| {
+            (
+                members.len(),
+                members.iter().filter(|index| seeds.contains(index)).count(),
+            )
+        })?;
+    best.sort_by_key(|member| {
+        seeds
+            .iter()
+            .position(|seed| seed == member)
+            .unwrap_or(seeds.len())
+    });
+    Some(best)
+}
+
 fn certify(
     function: &SelectedFunction,
     legality: &FunctionAllocationLegality,
@@ -147,7 +171,7 @@ fn certify(
         .copied()
         .map(position)
         .collect::<Option<Vec<_>>>()?;
-    let members: Vec<_> = clique(&adjacency, &seeds, palette.len())?
+    let members: Vec<_> = witness(&adjacency, &seeds, palette.len())?
         .into_iter()
         .map(|member| peers[member])
         .collect();
@@ -290,11 +314,11 @@ pub(super) fn compare(
     choose(mode, &proof, run)
 }
 
-fn choose(
+fn choose<Outcome>(
     mode: Mode,
     proof: &Certificate,
-    mut run: impl FnMut(&str, &[Register]) -> (Trial, Option<(usize, usize)>),
-) -> Trial {
+    mut run: impl FnMut(&str, &[Register]) -> (Outcome, Option<(usize, usize)>),
+) -> Outcome {
     if mode != Mode::Retain {
         let (name, plan) = match mode {
             Mode::Obstruction => ("obstruction", &proof.obstruction),

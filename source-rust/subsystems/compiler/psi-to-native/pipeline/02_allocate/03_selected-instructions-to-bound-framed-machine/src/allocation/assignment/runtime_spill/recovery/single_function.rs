@@ -1145,6 +1145,10 @@ fn recover_single_function_pass(
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
         {
+            #[cfg(feature = "allocation-research")]
+            if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
+                return Err(RuntimeSpillAllocationError::Homes(failure));
+            }
             let headroom_target = if batch_spills >= 16 { 3 } else { 2 };
             let headroom = select_cold_headroom_candidates(domain, roster, 16);
             let mut applied = 0usize;
