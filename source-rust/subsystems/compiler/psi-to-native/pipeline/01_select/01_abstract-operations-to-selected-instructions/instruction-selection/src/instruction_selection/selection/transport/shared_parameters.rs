@@ -756,11 +756,12 @@ fn analyze_slots(
         Vec::new()
     };
 
+    let block_parameter_lookup = BlockParameterDeclarationIndex::new(function);
     for local_slot in &function.local_storage_slots {
         let LocalStorageSlotId::StructuralBlockParameter { block, place } = local_slot.id else {
             continue;
         };
-        let Some(decl) = declaration(function, block, place) else {
+        let Some(decl) = block_parameter_lookup.find(block, place) else {
             continue;
         };
         let Some(b_idx) = source_block_idx
@@ -2068,6 +2069,8 @@ fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved 
     let mut dissolved = Dissolved::default();
     // Nothing renames a slot until the loop ends, so one table serves it.
     let addresses = WholeSlotAddresses::new(function);
+    let block_parameter_lookup = BlockParameterDeclarationIndex::new(function);
+    let local_slot_sizes = LocalSlotByteSizeLookup::new(&function.local_storage_slots);
     for copy in copies {
         let Some(
             from @ LocalStorageSlotId::StructuralBlockParameter {
@@ -2078,18 +2081,13 @@ fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved 
         else {
             continue;
         };
-        let owned = declaration(function, block, from_place)
+        let owned = block_parameter_lookup
+            .find(block, from_place)
             .is_some_and(|row| row.access == StructuralAccess::Owned);
-        let size = |id: LocalStorageSlotId| {
-            function
-                .local_storage_slots
-                .iter()
-                .find(|slot| slot.id == id)
-                .map(|slot| slot.byte_size)
-        };
+        let from_size = local_slot_sizes.byte_size(from);
         if !owned
-            || size(from).is_none()
-            || size(from) != size(copy.slot)
+            || from_size.is_none()
+            || from_size != local_slot_sizes.byte_size(copy.slot)
             || !copying_only(function, copy)
             || !copy_unwritten(function, copy)
             || !unwritten(
@@ -2293,16 +2291,87 @@ fn rename(function: &mut SelectedFunction, shared: &[(LocalStorageSlotId, LocalS
     }
 }
 
-fn declaration(
-    function: &SelectedFunction,
-    block: BlockId,
-    place: PlaceId,
-) -> Option<&StructuralParameterDeclaration> {
-    let (_, rows) = function
-        .structural_block_parameters
-        .iter()
-        .find(|(owner, _)| *owner == block)?;
-    rows.iter().find(|row| row.place == place)
+const SHARED_PARAMETER_LOOKUP_INLINE_THRESHOLD: usize = 16;
+
+struct BlockParameterDeclarationIndex<'a> {
+    function: &'a SelectedFunction,
+    sorted: Vec<((BlockId, PlaceId), &'a StructuralParameterDeclaration)>,
+}
+
+impl<'a> BlockParameterDeclarationIndex<'a> {
+    fn new(function: &'a SelectedFunction) -> Self {
+        let total_parameters: usize = function
+            .structural_block_parameters
+            .iter()
+            .map(|(_, rows)| rows.len())
+            .sum();
+        if total_parameters <= SHARED_PARAMETER_LOOKUP_INLINE_THRESHOLD {
+            return Self {
+                function,
+                sorted: Vec::new(),
+            };
+        }
+        let mut sorted = Vec::with_capacity(total_parameters);
+        for (block, rows) in &function.structural_block_parameters {
+            for row in rows.iter() {
+                sorted.push(((*block, row.place), row));
+            }
+        }
+        // Stable sort preserves first-match semantics if a key appears more than once.
+        sorted.sort_by_key(|&(key, _)| key);
+        sorted.dedup_by_key(|(key, _)| *key);
+        Self { function, sorted }
+    }
+
+    fn find(&self, block: BlockId, place: PlaceId) -> Option<&'a StructuralParameterDeclaration> {
+        if self.sorted.is_empty() {
+            let (_, rows) = self
+                .function
+                .structural_block_parameters
+                .iter()
+                .find(|(owner, _)| *owner == block)?;
+            return rows.iter().find(|row| row.place == place);
+        }
+        self.sorted
+            .binary_search_by_key(&(block, place), |&(key, _)| key)
+            .ok()
+            .map(|entry_index| self.sorted[entry_index].1)
+    }
+}
+
+struct LocalSlotByteSizeLookup<'a> {
+    slots: &'a [selected_instructions::SelectedLocalStorageSlot],
+    sorted: Vec<(LocalStorageSlotId, u32)>,
+}
+
+impl<'a> LocalSlotByteSizeLookup<'a> {
+    fn new(slots: &'a [selected_instructions::SelectedLocalStorageSlot]) -> Self {
+        if slots.len() <= SHARED_PARAMETER_LOOKUP_INLINE_THRESHOLD {
+            return Self {
+                slots,
+                sorted: Vec::new(),
+            };
+        }
+        let mut sorted: Vec<(LocalStorageSlotId, u32)> =
+            slots.iter().map(|slot| (slot.id, slot.byte_size)).collect();
+        sorted.sort_by_key(|&(slot_id, _)| slot_id);
+        sorted.dedup_by_key(|(slot_id, _)| *slot_id);
+        Self { slots, sorted }
+    }
+
+    fn byte_size(&self, slot_id: LocalStorageSlotId) -> Option<u32> {
+        if self.sorted.is_empty() {
+            return self
+                .slots
+                .iter()
+                .find(|slot| slot.id == slot_id)
+                .map(|slot| slot.byte_size);
+        }
+        self.sorted
+            .binary_search_by_key(&slot_id, |&(existing_id, _)| existing_id)
+            .ok()
+            .map(|entry_index| self.sorted[entry_index].1)
+    }
 }
 
 /// The local slot each instruction addresses at offset 0 when it is a
@@ -3500,5 +3569,42 @@ mod tests {
             edge: semantic_vocabulary::EdgeId::new(9999).unwrap(),
         };
         assert_eq!(table.get(missing), None);
+    }
+
+    #[test]
+    fn local_slot_byte_size_lookup_preserves_first_match_for_inline_and_sorted_paths() {
+        let make_slot =
+            |raw: u64, byte_size: u32| selected_instructions::SelectedLocalStorageSlot {
+                id: LocalStorageSlotId::InvocationResult {
+                    edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
+                },
+                byte_size,
+                alignment: 8,
+            };
+        let small = vec![make_slot(5, 16), make_slot(2, 8), make_slot(5, 64)];
+        let small_lookup = LocalSlotByteSizeLookup::new(&small);
+        assert!(small_lookup.sorted.is_empty());
+        assert_eq!(small_lookup.byte_size(small[0].id), Some(16));
+        assert_eq!(small_lookup.byte_size(small[1].id), Some(8));
+
+        let mut large: Vec<_> = (1u64..=24)
+            .rev()
+            .map(|k| make_slot(k, (k as u32) * 8))
+            .collect();
+        large.push(make_slot(7, 999));
+        let large_lookup = LocalSlotByteSizeLookup::new(&large);
+        assert!(!large_lookup.sorted.is_empty());
+        assert_eq!(
+            large_lookup.byte_size(LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(7).unwrap(),
+            }),
+            Some(56)
+        );
+        assert_eq!(
+            large_lookup.byte_size(LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(99).unwrap(),
+            }),
+            None
+        );
     }
 }
