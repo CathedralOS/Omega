@@ -726,7 +726,7 @@ machine summaries(
                     graph.rows[row_index].first_call = first;
                     graph.rows[row_index].call_count = count;
                     graph.call_count = first + count;
-                    transition summary_calls(bytes, p, graph, row_index, first, first + count) && count_is(bytes, p, 0) {
+                    transition summary_calls(bytes, p, graph, first, first + count) && count_is(bytes, p, 0) {
                         true -> summaries(bytes, p, graph, row_index + 1),
                         _ -> false
                     }
@@ -736,11 +736,12 @@ machine summaries(
     }
 }
 
+// Bind every in-range ordinal, including the caller's own. Checking a
+// recursive edge requires the complete graph and the caller's return.
 machine summary_calls(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    owner: u64,
     site_index: u64,
     end: u64
 ) -> bool
@@ -754,12 +755,11 @@ machine summary_calls(
             let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             let ordinal: u64 = target.value as u64;
             transition {
-                !target.ok || ordinal == 0 || (ordinal - 1) == owner || ordinal > graph.count || ordinal > graph.rows.length || !empty_lists(bytes, p, 3) ->
-                    false,
+                !target.ok || ordinal == 0 || ordinal > graph.count || ordinal > graph.rows.length || !empty_lists(bytes, p, 3) -> false,
                 _ -> {
                     graph.sites[site_index].callee = graph.rows[ordinal - 1].decl.
                     machine;
-                    summary_calls(bytes, p, graph, owner, site_index + 1, end)
+                    summary_calls(bytes, p, graph, site_index + 1, end)
                 }
             }
         }

@@ -134,9 +134,10 @@ machine close_scalar(
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
+            mutable reach: Reachability;
             transition {
                 !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) -> Inspection::UnsupportedShape,
-                !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph) -> Inspection::UnsupportedShape,
+                !call_rows(@graph, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) -> Inspection::UnsupportedShape,
                 _ -> Inspection::Program { summary: move summary }
             }
         }
@@ -502,6 +503,7 @@ public machine validate_attached_publication(
 
 machine linked(
     graph: @|scope|::ScalarGraph,
+    reach: @Reachability,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -518,6 +520,7 @@ machine linked(
             let row: MachineSummary = summary.machines[machine_index];
             transition row.first_operation <= ops.length && row.first_parameter <= params.length && check_calls(
                     graph,
+                    reach,
                     summary,
                     params,
                     @params[row.first_parameter..params.length],
@@ -526,7 +529,7 @@ machine linked(
                     row,
                     0
                 ) {
-                true -> linked(graph, summary, params, ops, arguments, machine_index + 1),
+                true -> linked(graph, reach, summary, params, ops, arguments, machine_index + 1),
                 _ -> false
             }
         }
@@ -537,6 +540,7 @@ machine linked(
 // every call with the scope, retained behavior and authored formation records.
 machine check_calls(
     graph: @|scope|::ScalarGraph,
+    reach: @Reachability,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
@@ -554,18 +558,21 @@ machine check_calls(
         // Tags 1 through 20 are internal scalar leaves. A new observable
         // operation needs its own profile rows before it can be admitted.
         caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN ->
-            check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
+            check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
             let target: u64 = |scope|::machine_index(graph, op.callee);
+            let source: u64 = |scope|::machine_index(graph, caller.id);
 
             transition {
-                target >= graph.count || target >= summary.machines.length -> false,
+                source >= graph.rows.length || target >= graph.count || target >= summary.machines.length -> false,
                 _ -> {
                     let callee: MachineSummary = summary.machines[target];
+                    let recursive: bool = reaches_machine(reach.rows[target], source);
                     let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;
-                    transition crashes_covered && callee.first_parameter <= params.length && |scalar|::call_at(
+                    transition crashes_covered && (!recursive || !graph.rows[source].decl.envelope_terminates) && callee.first_parameter <= params.length
+                            && |scalar|::call_at(
                             caller.body,
                             callee.body,
                             @summary.blocks,
@@ -573,9 +580,10 @@ machine check_calls(
                             caller_ops,
                             @params[callee.first_parameter..params.length],
                             arguments,
-                            operation_index
+                            operation_index,
+                            recursive
                         ) {
-                        true -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
+                        true -> check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
                         _ -> false
                     }
                 }
@@ -584,62 +592,50 @@ machine check_calls(
     }
 }
 
-// The scalar subset carries neither recursion evidence nor a block ranking.
-// The call graph contains indices, never external machine IDs.
-data Reachability {
-    cyclic: bool;
-    count: u64;
-    used: u64;
-    ends: [u64; 512];
-    targets: [u64; 1024];
-    marks: [u8; 512];
-    stack: [u64; 512];
-    next: [u64; 512];
-    finished: u64;
+// A direct call is recursive exactly when its target can reach the caller.
+// A DFS back edge alone would miss the other calls in the same cycle.
+// Two words cover the scalar catalog's 128 machine indices.
+data CallTargets [copy] {
+    low: u64;
+    high: u64;
 }
 
-// Check targets in every body. A caller promising termination can only
-// depend on callees with that guarantee, so any cycle involving a promise
-// lies entirely in the graph of guaranteed calls. This scalar profile has
-// no ranking evidence for such a cycle. Unpromised calls may recur.
-machine valid_call_graph(
-    graph: @|scope|::ScalarGraph
+data Reachability {
+    rows: [CallTargets; 128];
+}
+
+machine reaches_machine(
+    row: CallTargets,
+    target: u64
 ) -> bool {
-    mutable walk: Reachability;
-    walk.count = graph.count;
-    walk.cyclic = false;
-    walk.used = 0;
-    walk.finished = 0;
-    call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0) && !walk.cyclic
+    let bits: u64 = match target < 64 {
+        true -> row.low,
+        _ -> row.high
+    };
+    (bits & (1u64 <<% target)) != 0
 }
 
 machine call_rows(
     graph: @|scope|::ScalarGraph,
-    walk: @mutable Reachability,
+    reach: @mutable Reachability,
     index: u64
 ) -> bool
     requires index <= 128
     terminates by 128 - index
 {
     transition {
-        index == graph.count -> true,
+        index == graph.count -> close_paths(reach, graph.count, 0),
         index >= 128 -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
-            transition calls(graph, walk, row.first_call, row.call_count, row.decl.envelope_terminates) {
-                true -> {
-                    walk.marks[index] = 0;
-                    walk.ends[index] = walk.used;
-                    call_rows(graph, walk, index + 1)
-                },
-                _ -> false
-            }
+            reach.rows[index] = CallTargets { .. };
+            calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) && call_rows(graph, reach, index + 1)
         }
     }
 
     machine calls(
         graph: @|scope|::ScalarGraph,
-        walk: @mutable Reachability,
+        targets: @mutable CallTargets,
         site: u64,
         remaining: u64,
         needs_progress: bool
@@ -653,112 +649,67 @@ machine call_rows(
                 let target: u64 = |scope|::machine_index(graph, graph.sites[site].callee);
                 transition {
                     target >= graph.count || target >= graph.rows.length -> false,
-                    needs_progress && (!graph.rows[target].decl.envelope_terminates || !append_target(walk, target)) -> false,
-                    _ -> calls(graph, walk, site + 1, remaining - 1, needs_progress)
-                }
-            }
-        }
-    }
-}
-
-machine append_target(
-    walk: @mutable Reachability,
-    target: u64
-) -> bool {
-    let i: u64 = walk.used;
-    transition i < walk.targets.length && target < walk.count {
-        true -> {
-            walk.targets[i] = target;
-            walk.used = i + 1;
-            true
-        },
-        _ -> false
-    }
-}
-
-machine visit_components(
-    walk: @mutable Reachability,
-    index: u64
-) -> bool
-    requires index <= 512
-    terminates by 512 - index
-{
-    transition {
-        index == walk.count -> (walk.finished == walk.count),
-        index >= 512 -> false,
-        walk.marks[index] != 2 && !start_component(walk, index) -> false,
-        _ -> visit_components(walk, index + 1)
-    }
-}
-
-machine start_component(
-    walk: @mutable Reachability,
-    root: u64
-) -> bool {
-    transition {
-        root >= walk.count || root >= 512 || walk.marks[root] != 0 -> false,
-        _ -> {
-            push(walk, 0, root);
-            // Each edge advances once. Each visited node pops once.
-            walk_graph(walk, 1, 1536)
-        }
-    }
-}
-
-machine push(
-    walk: @mutable Reachability,
-    index: u64,
-    node: u64
-)
-    requires index < 512, node < 512
-{
-    walk.marks[node] = 1;
-    walk.stack[index] = node;
-    walk.next[index] = match node == 0 {
-        true -> 0,
-        _ -> walk.ends[node - 1]
-    };
-}
-
-machine walk_graph(
-    walk: @mutable Reachability,
-    depth: u64,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition {
-        depth == 0 -> true,
-        depth > 512 || remaining == 0 -> false,
-        _ -> {
-            let top: u64 = depth - 1;
-            let node: u64 = walk.stack[top];
-            let next: u64 = walk.next[top];
-            transition {
-                node >= 512 -> false,
-                next == walk.ends[node] && walk.finished < walk.count -> {
-                    walk.marks[node] = 2;
-                    walk.finished = walk.finished + 1;
-                    walk_graph(walk, top, remaining - 1)
-                },
-                next >= walk.ends[node] || next >= walk.targets.length -> false,
-                _ -> {
-                    let target: u64 = walk.targets[next];
-                    walk.next[top] = next + 1;
-                    transition {
-                        target >= 512 -> false,
-                        walk.marks[target] != 0 -> {
-                            walk.cyclic = walk.cyclic || walk.marks[target] == 1;
-                            walk_graph(walk, depth, remaining - 1)
-                        },
-                        depth >= 512 -> false,
-                        _ -> {
-                            push(walk, depth, target);
-                            walk_graph(walk, depth + 1, remaining - 1)
-                        }
+                    needs_progress && !graph.rows[target].decl.envelope_terminates -> false,
+                    _ -> {
+                        let bit: u64 = 1u64 <<% target;
+                        match target < 64 {
+                            true -> {
+                                targets.low = targets.low | bit;
+                            },
+                            _ -> {
+                                targets.high = targets.high | bit;
+                            }
+                        };
+                        calls(graph, targets, site + 1, remaining - 1, needs_progress)
                     }
                 }
             }
+        }
+    }
+}
+
+// Warshall's algorithm. After pivot k each row contains all paths whose
+// intermediate vertices are in 0..=k. No implicit zero-length paths.
+machine close_paths(
+    reach: @mutable Reachability,
+    count: u64,
+    pivot: u64
+) -> bool
+    requires pivot <= 128
+    terminates by 128 - pivot
+{
+    transition {
+        pivot == count -> true,
+        pivot >= 128 || count > 128 -> false,
+        _ -> {
+            let via: CallTargets = reach.rows[pivot];
+            extend(reach, count, pivot, via, 0);
+            close_paths(reach, count, pivot + 1)
+        }
+    }
+
+    machine extend(
+        reach: @mutable Reachability,
+        count: u64,
+        pivot: u64,
+        via: CallTargets,
+        index: u64
+    )
+        requires index <= 128, count <= 128
+        terminates by 128 - index
+    {
+        transition index < count {
+            true -> {
+                let row: CallTargets = reach.rows[index];
+                match reaches_machine(row, pivot) {
+                    true -> {
+                        reach.rows[index] = CallTargets { low: row.low | via.low, high: row.high | via.high };
+                    },
+                    _ -> {}
+                };
+                extend(reach, count, pivot, via, index + 1)
+            },
+            _ -> {}
         }
     }
 }
