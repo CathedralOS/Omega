@@ -1,0 +1,10 @@
+const BASE: u64 = 4294967296;
+
+machine run(value: u64) -> u64 {
+    let divisor: u64 = BASE;
+    value / divisor + BASE
+}
+
+machine main() -> u8 {
+    transition run(18446744073709551615) == 8589934591 { true -> 42, _ -> 0 }
+}
