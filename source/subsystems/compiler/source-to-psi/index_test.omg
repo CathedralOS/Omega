@@ -1568,7 +1568,9 @@ machine index_qualified_unsigned_constants(
     prog.decls[3].alias_type_start = 103;
     prog.decls[3].alias_type_len = 10;
     prog.decls[3].const_val = 0;
+    prog.decls[3].flags = prog.decls[3].flags | |tables|::FLAG_CONST_DEFERRED;
     require_true(|index|::resolve_batch_layouts(renamed, prog) && prog.decls[3].const_val == 256 && prog.decls[3].alias_type_len == 0);
+    require_true((prog.decls[3].flags & |tables|::FLAG_CONST_DEFERRED) == 0);
     prog.decls[1].flags = prog.decls[1].flags | |tables|::FLAG_CONST_DEFERRED;
     prog.decls[1].const_val = 0;
     prog.decls[3].alias_type_start = 103;
@@ -1603,7 +1605,8 @@ machine index_qualified_unsigned_constants(
     |arena|::reset_program(prog);
     require_true(|index|::scan_file_in_pkg(expression, |arena|::PKG_ROOT, 0, 0, 5, 10, 29, ts, prog));
     require_true(|index|::scan_file_in_pkg(expression, |arena|::PKG_ROOT, 0, 5, 5, 39, 55, ts, prog));
-    require_true(prog.decls[2].alias_type_len > 0);
+    // Forwarding must never discard the addition, even when the evaluator can fold it.
+    require_true(prog.decls[2].alias_type_len > 0 || prog.decls[2].const_val == 257);
 }
 
 machine index_qualified_array_extent(
