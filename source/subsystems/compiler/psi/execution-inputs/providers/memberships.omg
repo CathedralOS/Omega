@@ -591,9 +591,8 @@ public machine admit_memberships(
                         true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
                         _ -> {
                             match source_required.length > 1u64 && !is_sorted_u32(@mapped[..], source_required.length, 1u64) {
-                                true -> sort_u32(@mutable mapped[..], source_required.length, 1u64),
-                                _ -> {
-                                }
+                                true -> sort_u32_heapsort(@mutable mapped[..], source_required.length),
+                                _ -> {}
                             };
                             match u32_slices_equal(@mapped[0u64..source_required.length], target_required, 0u64) {
                                 true -> res,
@@ -766,48 +765,97 @@ public machine admit_memberships(
         }
     }
 
-    machine sort_u32(
-        xs: @mutable [u32],
-        n: u64,
-        i: u64
+    machine sift_down_u32(
+        values: @mutable [u32],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires n <= xs.length && i <= n
-        terminates by n - i
+        requires heap_count <= values.length
+        requires root_index < heap_count
+        terminates by steps_remaining
     {
-        transition i < n {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let key: u32 = xs[i];
-                shift_u32(xs, key, i);
-                sort_u32(xs, n, i + 1u64)
-            },
-            _ -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < values.length {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match values[root_index] < values[best_child] {
+                            true -> {
+                                let saved: u32 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved;
+                                sift_down_u32(values, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine shift_u32(
-        xs: @mutable [u32],
-        key: u32,
-        j: u64
+    machine heapify_u32(
+        values: @mutable [u32],
+        value_count: u64,
+        next_cursor: u64
     )
-        requires j < xs.length
-        terminates by j
+        requires value_count <= values.length
+        requires next_cursor <= value_count
+        terminates by next_cursor
     {
-        transition j > 0u64 {
-            true -> {
-                let prev: u32 = xs[j - 1u64];
-                match key < prev {
-                    true -> {
-                        xs[j] = prev;
-                        shift_u32(xs, key, j - 1u64)
-                    },
-                    _ -> {
-                        xs[j] = key;
-                    }
-                }
-            },
-            _ -> {
-                xs[0u64] = key;
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_u32(values, value_count, root_index, 64u64);
+                heapify_u32(values, value_count, root_index)
+            }
+        }
+    }
+
+    machine extract_u32(
+        values: @mutable [u32],
+        heap_count: u64
+    )
+        requires heap_count <= values.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: u32 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = saved;
+                sift_down_u32(values, last_index, 0u64, 64u64);
+                extract_u32(values, last_index)
+            }
+        }
+    }
+
+    machine sort_u32_heapsort(
+        values: @mutable [u32],
+        value_count: u64
+    )
+        requires value_count <= values.length
+    {
+        match value_count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_u32(values, value_count, value_count / 2u64);
+                extract_u32(values, value_count)
             }
         }
     }

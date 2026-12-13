@@ -326,7 +326,7 @@ public machine order_selected_provider_roots(
             match is_roots_sorted(@out[..], collected.count, 1u64) {
                 true -> collected,
                 _ -> {
-                    sort_roots(out, collected.count, 1u64);
+                    sort_roots_heapsort(out, collected.count);
                     collected
                 }
             }
@@ -485,47 +485,97 @@ public machine order_selected_provider_roots(
         a_cf < b_cf || (a_cf == b_cf && (a.boundary < b.boundary || (a.boundary == b.boundary && a.machine_id < b.machine_id)))
     }
 
-    machine sort_roots(
-        xs: @mutable [CallableBoundaryImpl],
-        n: u64,
-        i: u64
+    machine sift_down_root(
+        rows: @mutable [CallableBoundaryImpl],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires n <= xs.length && i <= n
-        terminates by n - i
+        requires heap_count <= rows.length
+        requires root_index < heap_count
+        terminates by steps_remaining
     {
-        transition i < n {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let key: CallableBoundaryImpl = xs[i];
-                shift_root(xs, key, i);
-                sort_roots(xs, n, i + 1u64)
-            },
-            _ -> done()
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < rows.length {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                            true ->
+                                match root_lt(rows[left_child], rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match root_lt(rows[root_index], rows[best_child]) {
+                            true -> {
+                                let saved: CallableBoundaryImpl = rows[root_index];
+                                rows[root_index] = rows[best_child];
+                                rows[best_child] = saved;
+                                sift_down_root(rows, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
         }
     }
 
-    machine shift_root(
-        xs: @mutable [CallableBoundaryImpl],
-        key: CallableBoundaryImpl,
-        j: u64
+    machine heapify_roots(
+        rows: @mutable [CallableBoundaryImpl],
+        row_count: u64,
+        next_cursor: u64
     )
-        requires j < xs.length
-        terminates by j
+        requires row_count <= rows.length
+        requires next_cursor <= row_count
+        terminates by next_cursor
     {
-        transition j > 0u64 {
-            true -> {
-                let prev: CallableBoundaryImpl = xs[j - 1u64];
-                match root_lt(key, prev) {
-                    true -> {
-                        xs[j] = prev;
-                        shift_root(xs, key, j - 1u64)
-                    },
-                    _ -> {
-                        xs[j] = key;
-                    }
-                }
-            },
-            _ -> {
-                xs[0u64] = key;
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_root(rows, row_count, root_index, 64u64);
+                heapify_roots(rows, row_count, root_index)
+            }
+        }
+    }
+
+    machine extract_roots(
+        rows: @mutable [CallableBoundaryImpl],
+        heap_count: u64
+    )
+        requires heap_count <= rows.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: CallableBoundaryImpl = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = saved;
+                sift_down_root(rows, last_index, 0u64, 64u64);
+                extract_roots(rows, last_index)
+            }
+        }
+    }
+
+    machine sort_roots_heapsort(
+        rows: @mutable [CallableBoundaryImpl],
+        row_count: u64
+    )
+        requires row_count <= rows.length
+    {
+        match row_count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_roots(rows, row_count, row_count / 2u64);
+                extract_roots(rows, row_count)
             }
         }
     }

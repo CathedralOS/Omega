@@ -522,7 +522,7 @@ public machine finalize_caller_edges(
             transition is_sorted_edges(@edges[..], limit, 1u64) {
                 true -> dedup_sorted_edges(edges, limit, 1u64, 1u64),
                 _ -> {
-                    sort_edges(edges, limit, 1u64);
+                    sort_edges_heapsort(edges, limit);
                     dedup_sorted_edges(edges, limit, 1u64, 1u64)
                 }
             }
@@ -547,48 +547,98 @@ public machine finalize_caller_edges(
         }
     }
 
-    machine shift_edge(
+    machine sift_down_edge(
         rows: @mutable [CallTargetOriginEdge],
-        key: CallTargetOriginEdge,
-        slot_index: u64
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires slot_index < rows.length
-        terminates by slot_index
+        requires heap_count <= rows.length
+        requires root_index < heap_count
+        terminates by steps_remaining
     {
-        transition slot_index > 0u64 {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let prev_index: u64 = slot_index - 1u64;
-                transition call_target_origin_gt(rows[prev_index], key) {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < rows.length {
+                    false -> {},
                     true -> {
-                        rows[slot_index] = rows[prev_index];
-                        shift_edge(rows, key, prev_index)
-                    },
-                    _ -> {
-                        rows[slot_index] = key;
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                            true ->
+                                match call_target_origin_gt(rows[right_child], rows[left_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match call_target_origin_gt(rows[best_child], rows[root_index]) {
+                            true -> {
+                                let saved: CallTargetOriginEdge = rows[root_index];
+                                rows[root_index] = rows[best_child];
+                                rows[best_child] = saved;
+                                sift_down_edge(rows, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                rows[0u64] = key;
             }
         }
     }
 
-    machine sort_edges(
+    machine heapify_edges(
         rows: @mutable [CallTargetOriginEdge],
         limit: u64,
-        edge_index: u64
+        next_cursor: u64
     )
-        requires edge_index >= 1u64 && edge_index <= limit && limit <= rows.length
-        terminates by limit - edge_index
+        requires limit <= rows.length
+        requires next_cursor <= limit
+        terminates by next_cursor
     {
-        transition edge_index < limit {
-            true -> {
-                let key: CallTargetOriginEdge = rows[edge_index];
-                shift_edge(rows, key, edge_index);
-                sort_edges(rows, limit, edge_index + 1u64)
-            },
-            _ -> {}
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_edge(rows, limit, root_index, 64u64);
+                heapify_edges(rows, limit, root_index)
+            }
+        }
+    }
+
+    machine extract_edges(
+        rows: @mutable [CallTargetOriginEdge],
+        heap_count: u64
+    )
+        requires heap_count <= rows.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: CallTargetOriginEdge = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = saved;
+                sift_down_edge(rows, last_index, 0u64, 64u64);
+                extract_edges(rows, last_index)
+            }
+        }
+    }
+
+    machine sort_edges_heapsort(
+        rows: @mutable [CallTargetOriginEdge],
+        limit: u64
+    )
+        requires limit <= rows.length
+    {
+        match limit <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_edges(rows, limit, limit / 2u64);
+                extract_edges(rows, limit)
+            }
         }
     }
 
@@ -633,7 +683,7 @@ public machine normalize_accessor_boundaries(
             transition is_sorted_u32(@boundaries[..], limit, 1u64) {
                 true -> dedup_sorted_u32(boundaries, limit, 1u64, 1u64),
                 _ -> {
-                    sort_u32(boundaries, limit, 1u64);
+                    sort_u32_heapsort(boundaries, limit);
                     dedup_sorted_u32(boundaries, limit, 1u64, 1u64)
                 }
             }
@@ -658,48 +708,98 @@ public machine normalize_accessor_boundaries(
         }
     }
 
-    machine shift_u32(
-        xs: @mutable [u32],
-        key: u32,
-        j: u64
+    machine sift_down_u32(
+        values: @mutable [u32],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires j < xs.length
-        terminates by j
+        requires heap_count <= values.length
+        requires root_index < heap_count
+        terminates by steps_remaining
     {
-        transition j > 0u64 {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                transition xs[prev] > key {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < values.length {
+                    false -> {},
                     true -> {
-                        xs[j] = xs[prev];
-                        shift_u32(xs, key, prev)
-                    },
-                    _ -> {
-                        xs[j] = key;
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match values[root_index] < values[best_child] {
+                            true -> {
+                                let saved: u32 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved;
+                                sift_down_u32(values, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                xs[0u64] = key;
             }
         }
     }
 
-    machine sort_u32(
-        xs: @mutable [u32],
-        n: u64,
-        i: u64
+    machine heapify_u32(
+        values: @mutable [u32],
+        value_count: u64,
+        next_cursor: u64
     )
-        requires i >= 1u64 && i <= n && n <= xs.length
-        terminates by n - i
+        requires value_count <= values.length
+        requires next_cursor <= value_count
+        terminates by next_cursor
     {
-        transition i < n {
-            true -> {
-                let key: u32 = xs[i];
-                shift_u32(xs, key, i);
-                sort_u32(xs, n, i + 1u64)
-            },
-            _ -> {}
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_u32(values, value_count, root_index, 64u64);
+                heapify_u32(values, value_count, root_index)
+            }
+        }
+    }
+
+    machine extract_u32(
+        values: @mutable [u32],
+        heap_count: u64
+    )
+        requires heap_count <= values.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: u32 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = saved;
+                sift_down_u32(values, last_index, 0u64, 64u64);
+                extract_u32(values, last_index)
+            }
+        }
+    }
+
+    machine sort_u32_heapsort(
+        values: @mutable [u32],
+        value_count: u64
+    )
+        requires value_count <= values.length
+    {
+        match value_count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_u32(values, value_count, value_count / 2u64);
+                extract_u32(values, value_count)
+            }
         }
     }
 
