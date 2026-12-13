@@ -144,6 +144,7 @@ fn scalar_and_vector_homes_only_interfere_with_their_own_bank() {
     for (arch, scalar) in [("x86_64", 3u32), ("arm64", 4)] {
         let vector = vector_copy_bytes(arch).unwrap();
         assert_eq!(vector, 4);
+        assert_eq!(encoded_vector_copy_bytes(arch), Some(vector));
         for (key, cutoffs, scalar_copies, vector_copies, saves) in [
             ("0,1 input~0@0|vector~0@0", ",0,0", 1, 1, 0),
             ("0,1 vector~0@0|vector~0@0", ",0,0", 0, 3, 1),
@@ -389,8 +390,15 @@ fn price_destinations(graph: &mut Graph, prices: CopyBytes) {
     }
 }
 
-#[cfg(feature = "dag-bytes")]
+// Distinct low vector registers use a four-byte packed move on x86-64
+// and one four-byte instruction on AArch64. Keep the encoder as a
+// differential check only, outside the independent placement oracle.
 fn vector_copy_bytes(arch: &str) -> Option<u32> {
+    matches!(arch, "x86_64" | "arm64").then_some(4)
+}
+
+#[cfg(feature = "dag-bytes")]
+fn encoded_vector_copy_bytes(arch: &str) -> Option<u32> {
     use super::{
         EmitRows, SelectedInstructionId, SelectedInstructionProvenance, VirtualRegisterId,
     };
@@ -414,11 +422,6 @@ fn vector_copy_bytes(arch: &str) -> Option<u32> {
         SelectedInstructionProvenance::default(),
     )?;
     super::byte_cost::encoded_bytes(target.architecture, &row)
-}
-
-#[cfg(not(feature = "dag-bytes"))]
-fn vector_copy_bytes(_arch: &str) -> Option<u32> {
-    None
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
