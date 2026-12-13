@@ -48,7 +48,7 @@ struct Plan {
 }
 
 impl Trace {
-    // Budget in trace rows. One construction and one independent replay, no search.
+    // Budget in trace rows. One construction and one independent check.
     fn fits(&self, budget: usize) -> bool {
         self.events.len() <= MAX_EVENTS
             && (2..=MAX_TERMS).contains(&self.tests.len())
@@ -84,10 +84,15 @@ fn schedule(trace: &Trace, budget: usize) -> Option<Plan> {
     (after < before).then_some(plan)
 }
 
-// Independent replay counts the old snapshots and the new live words at each
-// call. With k ready leading tests, at most k - 1 words can be retired by any
-// left prefix. A hole is a barrier even if later tests have already completed.
 fn verify(trace: &Trace, plan: &Plan, budget: usize) -> Option<(usize, usize)> {
+    let (before, after, minimum) = check(trace, plan, budget)?;
+    (after == minimum).then_some((before, after))
+}
+
+// Check legality independently of the cost target. With k ready leading
+// tests, at most k - 1 words can be retired by any left prefix. A hole is a
+// barrier even if later tests have already completed.
+fn check(trace: &Trace, plan: &Plan, budget: usize) -> Option<(usize, usize, usize)> {
     if !trace.fits(budget)
         || plan.steps.len() != trace.events.len() + trace.tests.len()
         || trace.operator != plan.operator
@@ -114,7 +119,7 @@ fn verify(trace: &Trace, plan: &Plan, budget: usize) -> Option<(usize, usize)> {
         identities[test.event] = 1 << index;
     }
     let (mut next, mut consumed, mut ready) = (0, 0_usize, 0_u64);
-    let (mut before, mut after) = (0, 0);
+    let (mut before, mut after, mut minimum) = (0, 0, 0);
     for &step in &plan.steps {
         match step {
             Step::Original(position) => {
@@ -125,9 +130,7 @@ fn verify(trace: &Trace, plan: &Plan, budget: usize) -> Option<(usize, usize)> {
                     Event::Call => {
                         let available = ready.count_ones() as usize;
                         let live = available - consumed.saturating_sub(1);
-                        if live != available - (ready.trailing_ones() as usize).saturating_sub(1) {
-                            return None;
-                        }
+                        minimum += available - (ready.trailing_ones() as usize).saturating_sub(1);
                         before += available;
                         after += live;
                     }
@@ -149,7 +152,8 @@ fn verify(trace: &Trace, plan: &Plan, budget: usize) -> Option<(usize, usize)> {
             }
         }
     }
-    (next == trace.events.len() && consumed == trace.tests.len()).then_some((before, after))
+    (next == trace.events.len() && consumed == trace.tests.len())
+        .then_some((before, after, minimum))
 }
 
 // Test input uses zero-based event positions. 'b' and 'w' seal an immutable
@@ -312,6 +316,64 @@ fn test_order_is_independent_of_completion_order() {
     // A late first term prevents any reduction before the final call.
     let blocked = parse("&& bcbcbcb 6 0 2 4 |").unwrap();
     assert!(schedule(&blocked, MAX_ROWS).is_none());
+}
+
+// One early reduction, followed by the remaining terms at their original
+// guard. Keep the suffix opaque. An unavailable leading value blocks the cut.
+fn single_cut(trace: &Trace, count: usize) -> Option<Plan> {
+    if !trace.fits(MAX_ROWS) || !(2..trace.tests.len()).contains(&count) {
+        return None;
+    }
+    let (prefix, rest) = trace.tests.split_at(count);
+    let position = prefix.iter().map(|term| term.event).max()?;
+    let mut steps = Vec::new();
+    for index in 0..trace.events.len() {
+        steps.push(Step::Original(index));
+        if index == position {
+            steps.extend(prefix.iter().copied().map(Step::Consume));
+        }
+    }
+    steps.extend(rest.iter().copied().map(Step::Consume));
+    Some(Plan {
+        steps,
+        operator: trace.operator,
+        lazy: trace.lazy.clone(),
+    })
+}
+
+#[test]
+fn equal_exposure_can_hide_a_spill_regression() {
+    let trace = parse(SEARCH).unwrap();
+    // masked_pattern_search, before the two lazy reads. Each target pair
+    // records (static spill bytes, encoded text) from the measurement compiler.
+    let original = [(48, 2817), (16, 2136)];
+    let cuts = [
+        (2, 74, [(32, 2817), (0, 2120)]),
+        (3, 62, [(0, 2833), (0, 2120)]),
+        (4, 54, [(0, 2817), (0, 2136)]),
+        (5, 50, [(0, 2833), (0, 2136)]),
+        (6, 50, [(0, 2849), (0, 2152)]),
+        (7, 54, [(0, 2849), (0, 2152)]),
+        (8, 62, [(0, 2881), (0, 2168)]),
+        (9, 74, [(352, 3121), (0, 2184)]),
+    ];
+    let mut admissible = Vec::new();
+    for (count, expected, costs) in cuts {
+        let plan = single_cut(&trace, count).unwrap();
+        // A delayed prefix is legal here but cannot certify minimum exposure.
+        assert_eq!(check(&trace, &plan, MAX_ROWS), Some((90, expected, 18)));
+        assert_eq!(verify(&trace, &plan, MAX_ROWS), None);
+        if costs
+            .iter()
+            .zip(original)
+            .all(|(&(spill, text), (old_spill, old_text))| spill < old_spill && text <= old_text)
+        {
+            admissible.push((costs[0].0 + costs[1].0, count));
+        }
+    }
+    // Compare complete measurements before selecting a common source cut.
+    assert_eq!(admissible, [(32, 2), (0, 4)]);
+    assert_eq!(admissible.into_iter().min(), Some((0, 4)));
 }
 
 #[test]
