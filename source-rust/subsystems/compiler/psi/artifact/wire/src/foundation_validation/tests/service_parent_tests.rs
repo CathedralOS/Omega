@@ -92,3 +92,28 @@ fn deep_inheritance_distinguishes_a_back_edge_from_missing_closure() {
         ))
     );
 }
+
+#[test]
+fn service_identities_must_name_distinct_live_table_entries() {
+    let mut module = TerminalModule::declarations();
+    module.identities = identity_table(5);
+    module.interfaces.services = (1..=5).map(|id| service(id, &[])).collect();
+
+    // The last live entry is valid both in order and after a permutation.
+    for order in [[1, 2, 3, 4, 5], [1, 4, 3, 2, 5]] {
+        for (service, id) in module.interfaces.services.iter_mut().zip(order) {
+            service.identity = TerminalIdentityIndex(id);
+        }
+        receive(&module).unwrap();
+        for bad in [6, u32::MAX, 0, 1, 4] {
+            module.interfaces.services[4].identity = TerminalIdentityIndex(bad);
+            assert_eq!(
+                receive(&module),
+                Err(CodecError::MalformedStructuralFoundation(
+                    "service identity"
+                )),
+                "invalid identity {bad} in {order:?}"
+            );
+        }
+    }
+}

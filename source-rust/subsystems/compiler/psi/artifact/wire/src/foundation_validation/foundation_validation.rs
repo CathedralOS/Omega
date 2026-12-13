@@ -185,6 +185,7 @@ fn proof_values(machine: &TerminalMachine) -> impl Iterator<Item = &ValueDeclara
 
 pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(), CodecError> {
     require_unique_nonempty_identities(
+        &module.identities,
         module
             .types
             .structural_types
@@ -408,6 +409,7 @@ pub(crate) fn validate_structural_foundation(
         }
     }
     require_unique_nonempty_identities(
+        &module.identities,
         module
             .types
             .structural_domains
@@ -416,6 +418,7 @@ pub(crate) fn validate_structural_foundation(
         "structural domain identity",
     )?;
     require_unique_nonempty_identities(
+        &module.identities,
         module
             .interfaces
             .services
@@ -424,6 +427,7 @@ pub(crate) fn validate_structural_foundation(
         "service identity",
     )?;
     require_unique_nonempty_identities(
+        &module.identities,
         module
             .interfaces
             .boundary_machines
@@ -921,52 +925,26 @@ fn require_known_services(
 }
 
 fn require_unique_nonempty_identities(
-    mut identities: impl Iterator<Item = TerminalIdentityIndex>,
+    table: &terminal_psi::TerminalIdentityTable,
+    identities: impl Iterator<Item = TerminalIdentityIndex> + Clone,
     label: &'static str,
 ) -> Result<(), CodecError> {
-    let Some(first) = identities.next() else {
-        return Ok(());
-    };
-    if first.is_absent() {
-        return Err(CodecError::MalformedStructuralFoundation(label));
-    }
-    let Some(second) = identities.next() else {
-        return Ok(());
-    };
-    if second.is_absent() || second == first {
-        return Err(CodecError::MalformedStructuralFoundation(label));
-    }
-    let Some(third) = identities.next() else {
-        return Ok(());
-    };
-    if third.is_absent() || third == first || third == second {
-        return Err(CodecError::MalformedStructuralFoundation(label));
-    }
-    let mut seen = Vec::with_capacity(identities.size_hint().0.saturating_add(3));
-    seen.push(first);
-    seen.push(second);
-    seen.push(third);
-    let mut strictly_increasing = first < second && second < third;
-    let mut prev = third;
-    for identity in identities {
-        if identity.is_absent() {
-            return Err(CodecError::MalformedStructuralFoundation(label));
+    // As in Omega's foundation validator, ordered rows need only the previous
+    // index. A declaration can legitimately reuse an earlier interned name.
+    let mut previous = TerminalIdentityIndex::ABSENT;
+    let mut ordered = true;
+    for identity in identities.clone() {
+        if identity.is_absent() || identity == previous || table.text(identity).is_none() {
+            return malformed(label);
         }
-        if strictly_increasing {
-            if identity == prev {
-                return Err(CodecError::MalformedStructuralFoundation(label));
-            }
-            if identity < prev {
-                strictly_increasing = false;
-            }
-            prev = identity;
-        }
-        seen.push(identity);
+        ordered &= previous < identity;
+        previous = identity;
     }
-    if !strictly_increasing {
+    if !ordered {
+        let mut seen: Vec<_> = identities.collect();
         seen.sort_unstable();
         if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(CodecError::MalformedStructuralFoundation(label));
+            return malformed(label);
         }
     }
     Ok(())
