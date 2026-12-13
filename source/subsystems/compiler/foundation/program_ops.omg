@@ -137,6 +137,7 @@ public data ProgramArena {
     psi_optimizations: u32;
     remainder_mask: bool;
     x86_elide_fallthrough: bool;
+    x86_thread_branches: bool;
     // Written by Pass 1, read-only afterward:
     files: [|ptab|::SourceFile; 256]; // :ProgramSentinelZero â€” live entries 1..=file_count.
     file_count: u64; // Always <= 255.

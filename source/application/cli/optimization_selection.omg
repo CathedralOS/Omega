@@ -36,6 +36,14 @@ public machine remainder_mask(
     (authored & ~disabled & |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)) != 0
 }
 
+public machine thread_direct_branches(
+    authored: u64,
+    disabled: u64
+) -> bool {
+    let selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored & ~disabled };
+    |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES)
+}
+
 public machine elide_fallthrough_jumps(
     authored: u64,
     disabled: u64

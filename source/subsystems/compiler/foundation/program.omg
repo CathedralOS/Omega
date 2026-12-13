@@ -529,6 +529,7 @@ machine reset_program_ex(
             prog.psi_optimizations = 0;
             prog.remainder_mask = false;
             prog.x86_elide_fallthrough = false;
+            prog.x86_thread_branches = false;
         },
         _ -> {}
     };

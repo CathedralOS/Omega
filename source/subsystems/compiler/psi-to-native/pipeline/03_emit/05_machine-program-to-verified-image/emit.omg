@@ -11,6 +11,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xpln;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_threading.omg as threading;
 
 // --- Low-level byte writers (little-endian) ---
 
@@ -4032,7 +4033,7 @@ public machine emit_x64_with_ready_plan(
     {
         transition blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
             true -> emit_one_block(prog, ir, plan, blk_id, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
-            _ -> |xops|::patch_block_fixups(out, start_fix)
+            _ -> (!prog.x86_thread_branches || |threading|::redirect_branches(out, start_fix, ir.block_count)) && |xops|::patch_block_fixups(out, start_fix)
         }
     }
 
