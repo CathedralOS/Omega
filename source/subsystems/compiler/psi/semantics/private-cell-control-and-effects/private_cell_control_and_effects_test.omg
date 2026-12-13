@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -240,4 +239,78 @@ public machine test_flat_sync_frontier_stable_words_and_incoming()
     assert_true(|fst|::incoming_release_edge(@mutable inc, 40u64));
     assert_true(|fst|::incoming_release_edge(@mutable inc, 10u64));
     assert_true(!|fst|::incoming_release_edge(@mutable inc, 99u64));
+}
+
+machine make_visited_coord_key(
+    step: u64
+) -> |ccf|::VisitedCoordinateKey
+    requires step <= 1024u64
+{
+    |ccf|::VisitedCoordinateKey {
+        head_frame: |ccf|::FramePos {
+            machine_id: (step % 7u64) + 1u64,
+            block_rank: step % 5u64,
+            operation: step,
+            cleanup: 0u64,
+            has_arm: true,
+            arm: step % 3u64,
+            has_arrival: false,
+            arrival: 0u64
+        },
+        stack_depth: (step % 4u64) + 1u64,
+        step_tag: step % 4u64
+    }
+}
+
+machine insert_visited_coords_loop(
+    set: @mutable |ccf|::VisitedCoordinateSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: |ccf|::VisitedCoordinateKey = make_visited_coord_key(step);
+            assert_true(!|ccf|::visited_coordinate_set_contains(set, key));
+            assert_true(|ccf|::visited_coordinate_set_insert(set, key));
+            assert_true(|ccf|::visited_coordinate_set_contains(set, key));
+            assert_true(!|ccf|::visited_coordinate_set_insert(set, key));
+            insert_visited_coords_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_visited_coords_loop(
+    set: @|ccf|::VisitedCoordinateSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            assert_true(|ccf|::visited_coordinate_set_contains(set, make_visited_coord_key(step)));
+            verify_visited_coords_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_visited_coordinate_set_promotes_past_inline_threshold()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    mutable visited: |ccf|::VisitedCoordinateSet = |ccf|::visited_coordinate_set_new();
+    insert_visited_coords_loop(@mutable visited, 0u64, 16u64);
+    assert_true(!visited.promoted && visited.entry_count == 16u64);
+    insert_visited_coords_loop(@mutable visited, 16u64, 32u64);
+    assert_true(visited.promoted && visited.entry_count == 32u64);
+    verify_visited_coords_loop(@visited, 0u64, 32u64);
+    assert_true(!|ccf|::visited_coordinate_set_contains(@visited, make_visited_coord_key(999u64)));
 }
