@@ -915,7 +915,6 @@ machine dispatch_project(
         transition {
             len == 0 -> true,
             start <= 2048 && len <= 2048 - start -> {
-                let path: @[u8] = @av.buf[start..start + len];
                 mutable report: |build_report|::Report;
                 let ok: bool = |build_report|::render(
                     input,
@@ -929,17 +928,9 @@ machine dispatch_project(
                     @mutable report
                 );
                 let count: u64 = report.len;
-                transition ok && count <= |build_report|::CAPACITY && |bytes|::no_nul(path) {
-                    true -> {
-                        let written: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(path as + |fshost|::Path, @report.bytes[0..count]);
-                        transition written {
-                            |fs|::UnitResult::Ok -> true,
-                            _ -> {
-                                |lr_hlp|::report_err_simple("--report-file", path, "cannot write report file");
-                                false
-                            }
-                        }
-                    },
+                let path: @[u8] = @av.buf[start..start + len];
+                transition ok && count <= |build_report|::CAPACITY {
+                    true -> blocks? write_path(path, @report.bytes[0..count]),
                     _ -> {
                         |lr_hlp|::report_err_simple("--report-file", path, "cannot encode report");
                         false
@@ -947,6 +938,41 @@ machine dispatch_project(
                 }
             },
             _ -> false
+        }
+
+        machine write_path(
+            path: @[u8],
+            data: @[u8]
+        ) -> bool
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            transition |bytes|::no_nul(path) {
+                true -> blocks? emit_report(path, data),
+                _ -> {
+                    |lr_hlp|::report_err_simple("--report-file", path, "path contains NUL");
+                    false
+                }
+            }
+        }
+        machine emit_report(
+            path: @[u8],
+            data: @[u8]
+        ) -> bool
+            requires |bytes|::no_nul(path)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            let written: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(path as + |fshost|::Path, data);
+            transition written {
+                |fs|::UnitResult::Ok -> true,
+                _ -> {
+                    |lr_hlp|::report_err_simple("--report-file", path, "cannot write report file");
+                    false
+                }
+            }
         }
     }
 
