@@ -2468,6 +2468,7 @@ dependencies = [
  "operation-evidence",
  "operation-operands",
  "optimization-core",
+ "psi-declaration-encoding",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2479,6 +2480,7 @@ dependencies = [
  "target",
  "target-vocabulary",
  "terminal-psi",
+ "wire",
  "worker-budget",
 ]
 

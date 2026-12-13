@@ -230,3 +230,24 @@ block IDs or terminator source IDs. A bypass contributes to separate counts
 and checks the site and operation roster without claiming operand evidence.
 These checks do not verify ABI assignments, effects, argument bounds or the
 proofs named by the references. They never change the correspondence count.
+
+### Replay execution summaries
+
+With invocation capture enabled, set `OMEGA_DAG_REQUIRE_SEALED=1` on
+replay to check each input stage. This option is independent of visit
+replay. The reader checks chunk order and lengths, the BLAKE3 digest of
+the entire execution record and the version 2 framing. It decodes each
+canonical summary with the Psi declaration codec, checks root membership
+and matches each projected invocation to its ordinal, site, target,
+position, successor and ordered scalar arguments. The target label must
+describe a hosted profile with the stage architecture.
+
+Counts include each invocation once per scope. Two roots can reach the
+same site. The unresolved column counts rows for which the execution
+summary lacks a resolved target set. An opaque target supplies no evidence
+of the absence of a call.
+
+A matching digest establishes internal consistency. It cannot authenticate
+the checked program or the target label. Replay does not recompute callable
+reach from Psi, check argument bounds or verify the structural operands
+omitted from the projection. This option adds no semantic or fact credit.
