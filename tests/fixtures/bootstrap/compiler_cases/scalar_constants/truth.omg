@@ -1,0 +1,3 @@
+const ANSWER: bool = true;
+
+machine main() -> u8 { transition ANSWER { true -> 42, _ -> 0 } }

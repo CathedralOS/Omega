@@ -1,0 +1,5 @@
+const ANSWER: u64 = 42;
+
+machine main() -> u8 { take(ANSWER) }
+
+machine take(value: u8) -> u8 { value }

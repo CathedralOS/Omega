@@ -1,0 +1,3 @@
+const ANSWER: u32 = 4294967295;
+
+machine main() -> u8 { transition ANSWER == 4294967295 { true -> 42, _ -> 0 } }

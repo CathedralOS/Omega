@@ -1,0 +1,3 @@
+const ANSWER: u32 = 42;
+
+machine main() -> u8 { let value: u8 = ANSWER; value }

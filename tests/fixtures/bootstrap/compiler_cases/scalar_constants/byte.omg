@@ -1,0 +1,3 @@
+const ANSWER: u8 = 42;
+
+machine main() -> u8 { ANSWER }

@@ -1,0 +1,3 @@
+const ANSWER: u64 = 256;
+
+machine main() -> u8 { ANSWER as u8 }
