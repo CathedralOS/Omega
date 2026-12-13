@@ -1,0 +1,12 @@
+use item.omg;
+data Choice {
+    case Stored(item: |item|::Item, code: u8);
+    case Empty;
+}
+machine main() -> u8 {
+    let choice: Choice = Choice::Stored { item: |item|::Item { value: 9 }, code: 42 };
+    transition choice {
+        Choice::Stored { item as _, code } -> code,
+        _ -> 0
+    }
+}

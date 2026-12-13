@@ -703,6 +703,15 @@ and must initialize every field of their selected case once unless a final
 marker separately at each nesting level. Zero storage establishes the first
 case with zero-initialized payload fields.
 
+An affine sum can own a sized affine record or another inhabited sum in
+its active case. For example, the hosted CLI stores a `ScalarProgram` in
+`SavedInput::Portable` and a `Refusal` in `SavedInput::Refused`. Layout
+checks the nested type before reserving space. An unrestricted sum still
+requires every payload field to be copyable. An arm can waive an owned
+field and bind a copyable sibling. Binding the affine field itself remains
+`Incomplete` because arm capture would copy it.
+[Affine payload checks](../../../tests/fixtures/bootstrap/compiler_cases/affine_payloads/cases.tsv)
+
 Case transitions evaluate the subject once. A braced arm can bind a field by
 its own name, rename it with `field as name`, or waive it with `field as _`.
 An explicit `..` waives remaining fields. The checker resolves the source

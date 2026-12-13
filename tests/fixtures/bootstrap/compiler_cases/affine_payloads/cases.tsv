@@ -1,0 +1,18 @@
+imported	exit	42
+waived	exit	42
+rest	exit	42
+nested	exit	42
+returned	exit	42
+omission	exit	42
+copyable	exit	42
+capture	refuse	2	0	item, code }
+copy-owner	refuse	2	0	item: Item
+copy-nested	refuse	2	0	item: Box
+linear-field	refuse	2	0	item: Item
+linear-owner	refuse	2	0	data Choice
+implicit	refuse	2
+reference	refuse	2	0	item: @Item
+cycle	refuse	2
+wrong	refuse	1	0	false
+missing	refuse	1	0	Choice::Stored {
+duplicate	refuse	1	0	item: Item { value: 4
