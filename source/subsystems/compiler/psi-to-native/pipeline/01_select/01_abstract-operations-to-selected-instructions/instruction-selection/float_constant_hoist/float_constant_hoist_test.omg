@@ -1,0 +1,879 @@
+use float_constant_hoist.omg as fch;
+
+public trait FloatConstantHoistTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine default_register_meta(
+    register_class: u32,
+    scalar_type_tag: u32,
+    is_float_or_wide_vector: bool,
+    use_count: u32
+) -> |fch|::RegisterMetadata {
+    |fch|::RegisterMetadata {
+        register_class: register_class,
+        scalar_type_tag: scalar_type_tag,
+        is_float_or_wide_vector: is_float_or_wide_vector,
+        is_ssa_value: true,
+        use_count: use_count,
+        is_entry_fixed: false,
+        is_edge_transported: false,
+        has_tied_use: false,
+        has_fixed_operand: false,
+        is_block_parameter: false,
+        block_parameter_block: 0u32
+    }
+}
+
+machine default_instruction_meta(
+    instruction_id: u32,
+    kind: u8
+) -> |fch|::InstructionMetadata {
+    |fch|::InstructionMetadata {
+        instruction_id: instruction_id,
+        kind: kind,
+        float_format_tag: |fch|::FLOAT_FORMAT_BINARY64,
+        constant_bits: 0u64,
+        has_valid_constant_bits: false,
+        operand_count: 0u32,
+        source_register: 0u32,
+        source_is_use: false,
+        destination_register: 0u32,
+        has_single_unpinned_def: false,
+        destination_is_def: false,
+        has_clobbers: false,
+        clobber_count: 0u32,
+        has_implicit_defs: false,
+        has_implicit_uses: false,
+        has_memory_accesses: false,
+        is_foreign_call_operation: false,
+        has_provenance_edges: false,
+        has_provenance_obligations: false,
+        has_provenance_work: false,
+        has_provenance_operations_or_values: false,
+        has_pinned_or_tied_operand: false
+    }
+}
+
+public machine test_dead_pure_materializations()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    let blocks: [|fch|::CfgBlockSpan; 2] = [
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 0u32,
+            successor_start: 0u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 1u32,
+            successor_start: 1u32,
+            successor_count: 0u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: false
+        }
+    ];
+    let block_spans: [|fch|::BlockInstructionSpan; 2] = [
+        |fch|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 3u32 },
+        |fch|::BlockInstructionSpan { instruction_start: 3u32, instruction_count: 2u32 }
+    ];
+
+    // Reg 0: dead SSA -> deleted; Reg 1: live (1 use) -> kept; Reg 2: edge-transported -> kept;
+    // Reg 3: dead SSA with provenance work in block 1 (terminator rejects provenance) -> kept;
+    // Reg 4: dead SSA with empty provenance in block 1 -> deleted.
+    mutable registers: [|fch|::RegisterMetadata; 5] = [
+        default_register_meta(0u32, 0u32, false, 0u32),
+        default_register_meta(0u32, 0u32, false, 1u32),
+        default_register_meta(0u32, 0u32, false, 0u32),
+        default_register_meta(0u32, 0u32, false, 0u32),
+        default_register_meta(0u32, 0u32, false, 0u32)
+    ];
+    registers[2u64].is_edge_transported = true;
+
+    mutable inst0: |fch|::InstructionMetadata = default_instruction_meta(0u32, |fch|::INST_MATERIALIZE_I64);
+    inst0.destination_register = 0u32;
+    inst0.has_single_unpinned_def = true;
+    inst0.has_provenance_work = true;
+
+    mutable inst1: |fch|::InstructionMetadata = default_instruction_meta(1u32, |fch|::INST_MATERIALIZE_I64);
+    inst1.destination_register = 1u32;
+    inst1.has_single_unpinned_def = true;
+
+    mutable inst2: |fch|::InstructionMetadata = default_instruction_meta(2u32, |fch|::INST_MATERIALIZE_I64);
+    inst2.destination_register = 2u32;
+    inst2.has_single_unpinned_def = true;
+
+    mutable inst3: |fch|::InstructionMetadata = default_instruction_meta(3u32, |fch|::INST_MATERIALIZE_I64);
+    inst3.destination_register = 3u32;
+    inst3.has_single_unpinned_def = true;
+    inst3.has_provenance_work = true;
+
+    mutable inst4: |fch|::InstructionMetadata = default_instruction_meta(4u32, |fch|::INST_MATERIALIZE_I64);
+    inst4.destination_register = 4u32;
+    inst4.has_single_unpinned_def = true;
+
+    let instructions: [|fch|::InstructionMetadata; 5] = [inst0, inst1, inst2, inst3, inst4];
+    mutable deleted_flags: [bool; 5];
+    mutable merged_prov: [bool; 2];
+
+    let summary: |fch|::DeadMaterializeSummary = |fch|::plan_dead_pure_materialization_deletions(
+        @blocks[..],
+        @block_spans[..],
+        @instructions[..],
+        @registers[..],
+        @mutable deleted_flags[..],
+        @mutable merged_prov[..]
+    );
+    require_true(summary.deleted_count == 2u64 && summary.merged_provenance_count == 1u64);
+    require_true(deleted_flags[0u64] && !deleted_flags[1u64] && !deleted_flags[2u64] && !deleted_flags[3u64] && deleted_flags[4u64]);
+    require_true(merged_prov[0u64] && !merged_prov[1u64]);
+}
+
+public machine test_natural_loop_collection_preheader_and_barriers()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    // Fast pre-scan gates.
+    require_true(|fch|::should_run_float_constant_hoist(2u64, 4u64, true, true, true));
+    require_true(!|fch|::should_run_float_constant_hoist(1u64, 4u64, true, true, true));
+    require_true(!|fch|::should_run_float_constant_hoist(2u64, 0u64, true, true, true));
+    require_true(!|fch|::should_run_float_constant_hoist(2u64, 4u64, false, true, true));
+    require_true(!|fch|::should_run_float_constant_hoist(2u64, 4u64, true, false, true));
+    require_true(!|fch|::should_run_float_constant_hoist(2u64, 4u64, true, true, false));
+
+    // Nested loop CFG:
+    // B0 (entry Jump -> B1)
+    // B1 (outer header -> B2, B4)
+    // B2 (inner header -> B3)
+    // B3 (inner latch -> B2, B4)
+    // B4 (outer latch -> B1, exit B5)
+    // B5 (exit)
+    let blocks: [|fch|::CfgBlockSpan; 6] = [
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 0u32,
+            successor_start: 0u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 2u32,
+            successor_start: 1u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 2u32,
+            predecessor_count: 2u32,
+            successor_start: 2u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 4u32,
+            predecessor_count: 1u32,
+            successor_start: 3u32,
+            successor_count: 2u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 5u32,
+            predecessor_count: 1u32,
+            successor_start: 5u32,
+            successor_count: 2u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 6u32,
+            predecessor_count: 1u32,
+            successor_start: 7u32,
+            successor_count: 0u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: true
+        }
+    ];
+    let predecessor_pool: [u64; 7] = [0u64, 4u64, 1u64, 3u64, 2u64, 3u64, 4u64];
+    let dominators: [|fch|::DominatorInterval; 6] = [
+        |fch|::DominatorInterval {
+            immediate_dominator: 0u64,
+            tour_enter: 1u32,
+            tour_exit: 6u32,
+            in_loop: false
+        },
+        |fch|::DominatorInterval {
+            immediate_dominator: 0u64,
+            tour_enter: 2u32,
+            tour_exit: 6u32,
+            in_loop: true
+        },
+        |fch|::DominatorInterval {
+            immediate_dominator: 1u64,
+            tour_enter: 3u32,
+            tour_exit: 6u32,
+            in_loop: true
+        },
+        |fch|::DominatorInterval {
+            immediate_dominator: 2u64,
+            tour_enter: 4u32,
+            tour_exit: 6u32,
+            in_loop: true
+        },
+        |fch|::DominatorInterval {
+            immediate_dominator: 3u64,
+            tour_enter: 5u32,
+            tour_exit: 6u32,
+            in_loop: true
+        },
+        |fch|::DominatorInterval {
+            immediate_dominator: 4u64,
+            tour_enter: 6u32,
+            tour_exit: 6u32,
+            in_loop: false
+        }
+    ];
+    let block_has_float_const: [bool; 6] = [false, false, false, true, false, false];
+    mutable in_body: [bool; 6];
+    mutable worklist: [u64; 6];
+    mutable body_pool: [u64; 16];
+    mutable loops: [|fch|::NaturalLoopRange; 6];
+
+    let loop_count: u64 = |fch|::collect_natural_loops(
+        @blocks[..],
+        @predecessor_pool[..],
+        @dominators[..],
+        @block_has_float_const[..],
+        @mutable in_body[..],
+        @mutable worklist[..],
+        @mutable body_pool[..],
+        @mutable loops[..]
+    );
+    // Inner loop (header 2, body [2, 3], size 2) MUST precede outer loop (header 1, body [1, 2, 3, 4], size 4).
+    require_true(loop_count == 2u64);
+    require_true(loops[0u64].header_block == 2u32 && loops[0u64].body_count == 2u32);
+    require_true(loops[1u64].header_block == 1u32 && loops[1u64].body_count == 4u32);
+    let inner_start: u64 = loops[0u64].body_start as u64;
+    let inner_body_matches: bool = match inner_start < 15u64 {
+        true -> body_pool[inner_start] == 2u64 && body_pool[inner_start + 1u64] == 3u64,
+        false -> false
+    };
+    require_true(inner_body_matches);
+
+    // Unique Jump preheader check for inner loop: B1 is the unique outside Jump predecessor of B2.
+    let inner_loop_pos: [u32; 6] = [
+        |fch|::NO_SLOT,
+        |fch|::NO_SLOT,
+        0u32,
+        1u32,
+        |fch|::NO_SLOT,
+        |fch|::NO_SLOT
+    ];
+    let inner_preheader: u64 = |fch|::find_unique_jump_preheader(2u64, 0u64, @blocks[..], @predecessor_pool[..], @dominators[..], @inner_loop_pos[..]);
+    require_true(inner_preheader == 1u64);
+    // Header == entry must return NO_BLOCK.
+    let entry_preheader: u64 = |fch|::find_unique_jump_preheader(0u64, 0u64, @blocks[..], @predecessor_pool[..], @dominators[..], @inner_loop_pos[..]);
+    require_true(entry_preheader == |fch|::NO_BLOCK);
+
+    // Barrier scanning: ordinary machine call allowed on Win64/AArch64 (callee_saved > 0), rejected on SysV x86-64 (0).
+    let call_loop_blocks: [u64; 1] = [0u64];
+    let call_block_spans: [|fch|::BlockInstructionSpan; 1] = [|fch|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 2u32 }];
+    mutable machine_call_inst: |fch|::InstructionMetadata = default_instruction_meta(1u32, |fch|::INST_MACHINE_CALL);
+    machine_call_inst.clobber_count = 8u32;
+    let call_instructions: [|fch|::InstructionMetadata; 2] = [
+        default_instruction_meta(0u32, |fch|::INST_OTHER),
+        machine_call_inst
+    ];
+    let win64_barriers: |fch|::LoopBarrierSummary = |fch|::scan_loop_call_barriers(@call_loop_blocks[..], @call_block_spans[..], @call_instructions[..], 10u64);
+    require_true(win64_barriers.loop_has_machine_call && !win64_barriers.loop_has_unsafe_barrier && !win64_barriers.hoisting_disallowed);
+    let sysv_barriers: |fch|::LoopBarrierSummary = |fch|::scan_loop_call_barriers(@call_loop_blocks[..], @call_block_spans[..], @call_instructions[..], 0u64);
+    require_true(sysv_barriers.loop_has_machine_call && !sysv_barriers.loop_has_unsafe_barrier && sysv_barriers.hoisting_disallowed);
+
+    // Unsafe barrier (foreign/hosted call or >2 clobbers on non-call) always disallows hoisting.
+    let unsafe_instructions: [|fch|::InstructionMetadata; 2] = [
+        default_instruction_meta(0u32, |fch|::INST_OTHER),
+        default_instruction_meta(1u32, |fch|::INST_UNSAFE_BARRIER)
+    ];
+    let unsafe_barriers: |fch|::LoopBarrierSummary = |fch|::scan_loop_call_barriers(
+        @call_loop_blocks[..],
+        @call_block_spans[..],
+        @unsafe_instructions[..],
+        8u64
+    );
+    require_true(unsafe_barriers.loop_has_unsafe_barrier && unsafe_barriers.hoisting_disallowed);
+}
+
+public machine test_block_param_csr_and_candidate_discovery()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    // Build block-parameter CSR across 3 blocks.
+    mutable registers: [|fch|::RegisterMetadata; 6] = [
+        default_register_meta(0u32, 0u32, false, 1u32),
+        default_register_meta(1u32, 1u32, true, 3u32),
+        default_register_meta(1u32, 1u32, true, 2u32),
+        default_register_meta(0u32, 0u32, false, 2u32),
+        default_register_meta(1u32, 1u32, true, 1u32),
+        default_register_meta(1u32, 2u32, true, 4u32)
+    ];
+    registers[1u64].is_block_parameter = true;
+    registers[1u64].block_parameter_block = 2u32;
+    registers[2u64].is_block_parameter = true;
+    registers[2u64].block_parameter_block = 1u32;
+    registers[4u64].is_block_parameter = true;
+    registers[4u64].block_parameter_block = 2u32;
+
+    mutable csr_offsets: [u64; 4];
+    mutable csr_cursors: [u64; 3];
+    mutable csr_params: [u32; 6];
+    let param_total: u64 = |fch|::build_block_parameter_csr(3u64, @registers[..], @mutable csr_offsets[..], @mutable csr_cursors[..], @mutable csr_params[..]);
+    require_true(param_total == 3u64);
+    require_true(csr_offsets[0u64] == 0u64 && csr_offsets[1u64] == 0u64 && csr_offsets[2u64] == 1u64 && csr_offsets[3u64] == 3u64);
+    require_true(csr_params[0u64] == 2u32 && csr_params[1u64] == 1u32 && csr_params[2u64] == 4u32);
+
+    // Candidate discovery inside loop block 0:
+    // pos 0: MaterializeI64 reg 0 (1 use, bits 0x3fd0...)
+    // pos 1: BitsToFloat64 src=0 -> dst=1 (accepted as paired candidate!)
+    // pos 2: MaterializeI64 reg 3 (2 uses -> NOT single-use, rejected for pairing!)
+    // pos 3: BitsToFloat64 src=3 -> dst=4 (rejected because src 3 wasn't recorded!)
+    // pos 4: MaterializeScalarFloatImmediate dst=5 (splat f32 bits -> accepted!)
+    let blocks: [|fch|::CfgBlockSpan; 1] = [|fch|::CfgBlockSpan { predecessor_start: 0u32, predecessor_count: 0u32, successor_start: 0u32, successor_count: 0u32, is_jump_terminator: false, terminator_accepts_merged_provenance: true }];
+    let block_spans: [|fch|::BlockInstructionSpan; 1] = [|fch|::BlockInstructionSpan { instruction_start: 0u32, instruction_count: 5u32 }];
+
+    mutable mat_single: |fch|::InstructionMetadata = default_instruction_meta(0u32, |fch|::INST_MATERIALIZE_I64);
+    mat_single.operand_count = 1u32;
+    mat_single.destination_register = 0u32;
+    mat_single.has_single_unpinned_def = true;
+    mat_single.has_valid_constant_bits = true;
+    mat_single.constant_bits = 4598175219545276416u64;
+
+    mutable conv_paired: |fch|::InstructionMetadata = default_instruction_meta(1u32, |fch|::INST_BITS_TO_FLOAT64);
+    conv_paired.operand_count = 2u32;
+    conv_paired.source_register = 0u32;
+    conv_paired.source_is_use = true;
+    conv_paired.destination_register = 1u32;
+    conv_paired.destination_is_def = true;
+
+    mutable mat_multi_use: |fch|::InstructionMetadata = default_instruction_meta(2u32, |fch|::INST_MATERIALIZE_I64);
+    mat_multi_use.operand_count = 1u32;
+    mat_multi_use.destination_register = 3u32;
+    mat_multi_use.has_single_unpinned_def = true;
+    mat_multi_use.has_valid_constant_bits = true;
+    mat_multi_use.constant_bits = 4607182418800017408u64;
+
+    mutable conv_unpaired: |fch|::InstructionMetadata = default_instruction_meta(3u32, |fch|::INST_BITS_TO_FLOAT64);
+    conv_unpaired.operand_count = 2u32;
+    conv_unpaired.source_register = 3u32;
+    conv_unpaired.source_is_use = true;
+    conv_unpaired.destination_register = 4u32;
+    conv_unpaired.destination_is_def = true;
+
+    mutable splat_imm: |fch|::InstructionMetadata = default_instruction_meta(4u32, |fch|::INST_MATERIALIZE_FLOAT_IMMEDIATE);
+    splat_imm.operand_count = 1u32;
+    splat_imm.destination_register = 5u32;
+    splat_imm.has_single_unpinned_def = true;
+    splat_imm.float_format_tag = |fch|::FLOAT_FORMAT_SPLAT_F32;
+    splat_imm.constant_bits = 1065353216u64;
+
+    let instructions: [|fch|::InstructionMetadata; 5] = [
+        mat_single,
+        conv_paired,
+        mat_multi_use,
+        conv_unpaired,
+        splat_imm
+    ];
+    let loop_blocks: [u64; 1] = [0u64];
+    mutable local_mat_regs: [u32; 8];
+    mutable local_mat_pos: [u32; 8];
+    mutable local_mat_bits: [u64; 8];
+    mutable candidates: [|fch|::FloatConstantCandidate; 8];
+
+    let candidate_count: u64 = |fch|::collect_loop_float_constant_candidates(
+        @loop_blocks[..],
+        @blocks[..],
+        @block_spans[..],
+        @instructions[..],
+        @registers[..],
+        @mutable local_mat_regs[..],
+        @mutable local_mat_pos[..],
+        @mutable local_mat_bits[..],
+        @mutable candidates[..]
+    );
+    require_true(candidate_count == 2u64);
+    require_true(candidates[0u64].has_materialize_pair && candidates[0u64].materialize_position == 0u32 && candidates[0u64].conversion_position == 1u32);
+    require_true(candidates[0u64].format_tag == |fch|::FLOAT_FORMAT_BINARY64 && candidates[0u64].constant_bits == 4598175219545276416u64);
+    require_true(!candidates[1u64].has_materialize_pair && candidates[1u64].materialize_position == |fch|::NO_POSITION && candidates[1u64].conversion_position == 4u32);
+    require_true(candidates[1u64].format_tag == |fch|::FLOAT_FORMAT_SPLAT_F32 && candidates[1u64].constant_bits == 1065353216u64);
+}
+
+machine init_70_fp_liveness_data(
+    registers: @mutable [|fch|::RegisterMetadata],
+    liveness_instructions: @mutable [|fch|::LivenessInstructionSpan],
+    operands: @mutable [|fch|::OperandRef],
+    pair_index: u64
+)
+    requires
+    registers.length == 70u64 && liveness_instructions.length == 140u64 && operands.length == 140u64
+    requires pair_index <= 70u64
+    terminates by 70u64 - pair_index
+{
+    transition pair_index < 70u64 {
+        false -> {},
+        true -> {
+            registers[pair_index] = default_register_meta(1u32, 1u32, true, 1u32);
+            let mat_inst_index: u64 = pair_index * 2u64;
+            let use_inst_index: u64 = mat_inst_index + 1u64;
+            liveness_instructions[mat_inst_index] = |fch|::LivenessInstructionSpan {
+                operand_start: mat_inst_index as u32,
+                operand_count: 1u32,
+                is_machine_call: false
+            };
+            liveness_instructions[use_inst_index] = |fch|::LivenessInstructionSpan {
+                operand_start: use_inst_index as u32,
+                operand_count: 1u32,
+                is_machine_call: false
+            };
+            operands[mat_inst_index] = |fch|::OperandRef {
+                virtual_register: pair_index as u32,
+                is_use: false,
+                is_def: true,
+                is_pure_def: true
+            };
+            operands[use_inst_index] = |fch|::OperandRef {
+                virtual_register: pair_index as u32,
+                is_use: true,
+                is_def: false,
+                is_pure_def: false
+            };
+            init_70_fp_liveness_data(registers, liveness_instructions, operands, pair_index + 1u64)
+        }
+    }
+}
+
+machine verify_slots_all_reset(
+    slots: @[u32],
+    slot_index: u64
+) -> bool
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> true,
+        true ->
+            match slots[slot_index] == |fch|::NO_SLOT {
+                false -> false,
+                true -> verify_slots_all_reset(slots, slot_index + 1u64)
+            }
+    }
+}
+
+public machine test_multi_word_bitset_liveness_and_block_params()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    // Part A: 2-block loop B1 -> B2 -> B1 with machine call in B1 and block-parameter masking in B2.
+    let small_blocks: [|fch|::CfgBlockSpan; 3] = [
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 0u32,
+            successor_start: 0u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 2u32,
+            successor_start: 1u32,
+            successor_count: 1u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 2u32,
+            predecessor_count: 1u32,
+            successor_start: 2u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        }
+    ];
+    let small_succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let small_block_to_loop: [u32; 3] = [|fch|::NO_SLOT, 0u32, 1u32];
+    let small_loop_blocks: [u64; 2] = [1u64, 2u64];
+    let small_regs: [|fch|::RegisterMetadata; 3] = [
+        default_register_meta(1u32, 1u32, true, 1u32),
+        default_register_meta(1u32, 1u32, true, 1u32),
+        default_register_meta(1u32, 1u32, true, 1u32)
+    ];
+    // B1: inst0 uses reg0; inst1 is machine call. B2: inst2 uses reg1 and defines reg2.
+    let small_live_blocks: [|fch|::LivenessBlockSpan; 3] = [
+        |fch|::LivenessBlockSpan {
+            block_index: 0u32,
+            instruction_start: 0u32,
+            instruction_count: 0u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        },
+        |fch|::LivenessBlockSpan {
+            block_index: 1u32,
+            instruction_start: 0u32,
+            instruction_count: 2u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        },
+        |fch|::LivenessBlockSpan {
+            block_index: 2u32,
+            instruction_start: 2u32,
+            instruction_count: 1u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        }
+    ];
+    let small_live_insts: [|fch|::LivenessInstructionSpan; 3] = [
+        |fch|::LivenessInstructionSpan {
+            operand_start: 0u32,
+            operand_count: 1u32,
+            is_machine_call: false
+        },
+        |fch|::LivenessInstructionSpan {
+            operand_start: 1u32,
+            operand_count: 0u32,
+            is_machine_call: true
+        },
+        |fch|::LivenessInstructionSpan {
+            operand_start: 1u32,
+            operand_count: 2u32,
+            is_machine_call: false
+        }
+    ];
+    let small_operands: [|fch|::OperandRef; 3] = [
+        |fch|::OperandRef {
+            virtual_register: 0u32,
+            is_use: true,
+            is_def: false,
+            is_pure_def: false
+        },
+        |fch|::OperandRef {
+            virtual_register: 1u32,
+            is_use: true,
+            is_def: false,
+            is_pure_def: false
+        },
+        |fch|::OperandRef {
+            virtual_register: 2u32,
+            is_use: false,
+            is_def: true,
+            is_pure_def: true
+        }
+    ];
+    let empty_u32: [u32; 1] = [0u32];
+    let param_offsets_masked: [u64; 4] = [0u64, 0u64, 0u64, 1u64];
+    let param_regs_masked: [u32; 1] = [1u32];
+
+    mutable small_slots: [u32; 3];
+    |fch|::init_fp_register_slots(@mutable small_slots[..]);
+    mutable small_touched: [u64; 3];
+    mutable small_param_bits: [u64; 4];
+    mutable small_use_bits: [u64; 4];
+    mutable small_def_bits: [u64; 4];
+    mutable small_edge_bits: [u64; 4];
+    mutable small_live_in: [u64; 4];
+    mutable small_live_out: [u64; 4];
+    mutable small_live_words: [u64; 2];
+
+    let unmasked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @small_loop_blocks[..],
+        @small_blocks[..],
+        @small_succ_pool[..],
+        @small_block_to_loop[..],
+        false,
+        @param_offsets_masked[..],
+        @param_regs_masked[..],
+        @small_live_blocks[..],
+        @small_live_insts[..],
+        @small_operands[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @small_regs[..],
+        1u32,
+        @mutable small_slots[..],
+        @mutable small_touched[..],
+        @mutable small_param_bits[..],
+        @mutable small_use_bits[..],
+        @mutable small_def_bits[..],
+        @mutable small_edge_bits[..],
+        @mutable small_live_in[..],
+        @mutable small_live_out[..],
+        @mutable small_live_words[..]
+    );
+    require_true(unmasked_peaks.word_count == 1u64 && unmasked_peaks.peak_live_fp == 2u64 && unmasked_peaks.peak_live_across_call == 2u64);
+    require_true(verify_slots_all_reset(@small_slots[..], 0u64));
+
+    // When reg 1 is a block parameter of B2, it does NOT propagate back across the call in B1.
+    let masked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @small_loop_blocks[..],
+        @small_blocks[..],
+        @small_succ_pool[..],
+        @small_block_to_loop[..],
+        true,
+        @param_offsets_masked[..],
+        @param_regs_masked[..],
+        @small_live_blocks[..],
+        @small_live_insts[..],
+        @small_operands[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @small_regs[..],
+        1u32,
+        @mutable small_slots[..],
+        @mutable small_touched[..],
+        @mutable small_param_bits[..],
+        @mutable small_use_bits[..],
+        @mutable small_def_bits[..],
+        @mutable small_edge_bits[..],
+        @mutable small_live_in[..],
+        @mutable small_live_out[..],
+        @mutable small_live_words[..]
+    );
+    require_true(masked_peaks.peak_live_across_call == 1u64 && masked_peaks.peak_live_fp == 2u64);
+    require_true(verify_slots_all_reset(@small_slots[..], 0u64));
+
+    // Part B: 70 short-lived FP registers in a self-loop -> exercises multi-word (word_count == 2) bitsets!
+    let wide_blocks: [|fch|::CfgBlockSpan; 2] = [
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 0u32,
+            successor_start: 0u32,
+            successor_count: 1u32,
+            is_jump_terminator: true,
+            terminator_accepts_merged_provenance: true
+        },
+        |fch|::CfgBlockSpan {
+            predecessor_start: 0u32,
+            predecessor_count: 2u32,
+            successor_start: 1u32,
+            successor_count: 1u32,
+            is_jump_terminator: false,
+            terminator_accepts_merged_provenance: true
+        }
+    ];
+    let wide_succ_pool: [u64; 2] = [1u64, 1u64];
+    let wide_block_to_loop: [u32; 2] = [|fch|::NO_SLOT, 0u32];
+    let wide_loop_blocks: [u64; 1] = [1u64];
+    let wide_live_blocks: [|fch|::LivenessBlockSpan; 2] = [
+        |fch|::LivenessBlockSpan {
+            block_index: 0u32,
+            instruction_start: 0u32,
+            instruction_count: 0u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        },
+        |fch|::LivenessBlockSpan {
+            block_index: 1u32,
+            instruction_start: 0u32,
+            instruction_count: 140u32,
+            terminator_use_start: 0u32,
+            terminator_use_count: 0u32,
+            edge_argument_start: 0u32,
+            edge_argument_count: 0u32
+        }
+    ];
+    mutable wide_regs: [|fch|::RegisterMetadata; 70];
+    mutable wide_insts: [|fch|::LivenessInstructionSpan; 140];
+    mutable wide_ops: [|fch|::OperandRef; 140];
+    init_70_fp_liveness_data(@mutable wide_regs[..], @mutable wide_insts[..], @mutable wide_ops[..], 0u64);
+
+    mutable wide_slots: [u32; 70];
+    |fch|::init_fp_register_slots(@mutable wide_slots[..]);
+    mutable wide_touched: [u64; 70];
+    mutable wide_param_bits: [u64; 4];
+    mutable wide_use_bits: [u64; 4];
+    mutable wide_def_bits: [u64; 4];
+    mutable wide_edge_bits: [u64; 4];
+    mutable wide_live_in: [u64; 4];
+    mutable wide_live_out: [u64; 4];
+    mutable wide_live_words: [u64; 4];
+    let wide_empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+        @wide_loop_blocks[..],
+        @wide_blocks[..],
+        @wide_succ_pool[..],
+        @wide_block_to_loop[..],
+        false,
+        @wide_empty_offsets[..],
+        @empty_u32[..],
+        @wide_live_blocks[..],
+        @wide_insts[..],
+        @wide_ops[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @wide_regs[..],
+        1u32,
+        @mutable wide_slots[..],
+        @mutable wide_touched[..],
+        @mutable wide_param_bits[..],
+        @mutable wide_use_bits[..],
+        @mutable wide_def_bits[..],
+        @mutable wide_edge_bits[..],
+        @mutable wide_live_in[..],
+        @mutable wide_live_out[..],
+        @mutable wide_live_words[..]
+    );
+    require_true(wide_peaks.word_count == 2u64 && wide_peaks.peak_live_fp == 1u64 && wide_peaks.peak_live_across_call == 0u64);
+    require_true(verify_slots_all_reset(@wide_slots[..], 0u64));
+}
+
+public machine test_budget_priority_dedup_rewrites_and_compaction()
+    satisfies FloatConstantHoistTests::run
+    crashes? Trap
+{
+    // Target FP headroom budgets matching float_constant_hoist.rs lines 691-702.
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    require_true(|fch|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+    require_true(|fch|::compute_float_hoist_budget(false, 8u64, 17u64, 0u64) == 3u64);
+    require_true(|fch|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+
+    // 4 registers: regs 0, 1, 2 share (class 1, f64 tag 1); reg 3 has (class 1, f32 tag 0).
+    let registers: [|fch|::RegisterMetadata; 4] = [
+        default_register_meta(1u32, 1u32, true, 5u32),
+        default_register_meta(1u32, 1u32, true, 1u32),
+        default_register_meta(1u32, 1u32, true, 2u32),
+        default_register_meta(1u32, 0u32, true, 3u32)
+    ];
+
+    // Candidates with budget = 1:
+    // cand 0: immediate f64 1.0, uses=5 (block 1, pos 0)
+    // cand 1: paired MaterializeI64+BitsToFloat64 f64 2.0, uses=1 (block 1, mat=1, conv=2) -> prioritized FIRST!
+    // cand 2: immediate f64 2.0, uses=2 (block 1, pos 4) -> deduplicated onto cand 1 (reg 2 -> reg 1)!
+    // cand 3: immediate f32 with same low bits as 2.0, uses=3 (block 1, pos 5) -> distinct format tag, skipped by budget=1!
+    mutable candidates: [|fch|::FloatConstantCandidate; 4] = [
+        |fch|::FloatConstantCandidate {
+            block_index: 1u32,
+            has_materialize_pair: false,
+            materialize_position: |fch|::NO_POSITION,
+            conversion_position: 0u32,
+            format_tag: |fch|::FLOAT_FORMAT_BINARY64,
+            constant_bits: 4607182418800017408u64,
+            destination_register: 0u32,
+            register_class: 1u32,
+            scalar_type_tag: 1u32,
+            use_count: 5u32
+        },
+        |fch|::FloatConstantCandidate {
+            block_index: 1u32,
+            has_materialize_pair: true,
+            materialize_position: 1u32,
+            conversion_position: 2u32,
+            format_tag: |fch|::FLOAT_FORMAT_BINARY64,
+            constant_bits: 4611686018427387904u64,
+            destination_register: 1u32,
+            register_class: 1u32,
+            scalar_type_tag: 1u32,
+            use_count: 1u32
+        },
+        |fch|::FloatConstantCandidate {
+            block_index: 1u32,
+            has_materialize_pair: false,
+            materialize_position: |fch|::NO_POSITION,
+            conversion_position: 4u32,
+            format_tag: |fch|::FLOAT_FORMAT_BINARY64,
+            constant_bits: 4611686018427387904u64,
+            destination_register: 2u32,
+            register_class: 1u32,
+            scalar_type_tag: 1u32,
+            use_count: 2u32
+        },
+        |fch|::FloatConstantCandidate {
+            block_index: 1u32,
+            has_materialize_pair: false,
+            materialize_position: |fch|::NO_POSITION,
+            conversion_position: 5u32,
+            format_tag: |fch|::FLOAT_FORMAT_BINARY32,
+            constant_bits: 4611686018427387904u64,
+            destination_register: 3u32,
+            register_class: 1u32,
+            scalar_type_tag: 0u32,
+            use_count: 3u32
+        }
+    ];
+    mutable actions: [|fch|::FloatHoistRewriteAction; 8];
+    mutable removals: [|fch|::RemovalPosition; 8];
+    mutable substitutions: [|fch|::RegisterSubstitution; 8];
+
+    let plan: |fch|::HoistPlanSummary = |fch|::plan_float_constant_hoist_rewrites(
+        @mutable candidates[..],
+        4u64,
+        1u64,
+        @registers[..],
+        @mutable actions[..],
+        @mutable removals[..],
+        @mutable substitutions[..]
+    );
+    require_true(plan.hoisted_distinct_count == 1u64);
+    require_true(plan.action_count == 2u64);
+    require_true(plan.substitution_count == 1u64);
+    require_true(plan.preheader_instruction_count == 2u64);
+    require_true(plan.removal_count == 3u64);
+
+    require_true(actions[0u64].action_kind == |fch|::HOIST_ACTION_MOVE_TO_PREHEADER && actions[0u64].destination_register == 1u32);
+    require_true(actions[1u64].action_kind == |fch|::HOIST_ACTION_REUSE_HOISTED && actions[1u64].destination_register == 2u32 && actions[1u64].reuse_register == 1u32);
+    require_true(substitutions[0u64].original_register == 2u32 && substitutions[0u64].replacement_register == 1u32);
+    require_true(removals[0u64].instruction_position == 1u32 && removals[1u64].instruction_position == 2u32 && removals[2u64].instruction_position == 4u32);
+
+    // Compact block 1 instructions [10, 11, 12, 13, 14, 15] removing positions 1, 2, 4 -> [10, 13, 15].
+    mutable block_inst_ids: [u32; 6] = [10u32, 11u32, 12u32, 13u32, 14u32, 15u32];
+    match plan.removal_count <= 8u64 {
+        true -> {
+            let retained_count: u64 = |fch|::compact_block_instructions_excluding_removals(
+                @mutable block_inst_ids[..],
+                6u64,
+                1u32,
+                @removals[..],
+                plan.removal_count
+            );
+            require_true(retained_count == 3u64);
+            require_true(block_inst_ids[0u64] == 10u32 && block_inst_ids[1u64] == 13u32 && block_inst_ids[2u64] == 15u32);
+        },
+        false -> require_true(false)
+    };
+}
