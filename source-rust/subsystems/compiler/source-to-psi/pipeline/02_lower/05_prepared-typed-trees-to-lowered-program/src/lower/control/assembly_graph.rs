@@ -83,6 +83,185 @@ impl ClauseBindings for AssemblyClauseBindings<'_> {
     }
 }
 
+fn build_directed_edge_csr(
+    node_count: usize,
+    directed_edges: &mut Vec<(usize, usize)>,
+) -> (Vec<usize>, Vec<usize>) {
+    directed_edges.sort_unstable();
+    directed_edges.dedup();
+    let mut offsets = vec![0usize; node_count + 1];
+    for &(source_node, _) in directed_edges.iter() {
+        offsets[source_node + 1] += 1;
+    }
+    for node_index in 0..node_count {
+        offsets[node_index + 1] += offsets[node_index];
+    }
+    let targets = directed_edges
+        .iter()
+        .map(|&(_, target_node)| target_node)
+        .collect();
+    (offsets, targets)
+}
+
+/// Marks every reachable block that lies on at least one directed cycle
+/// (either via a self-loop or membership in an SCC of size >= 2) in O(B + E)
+/// using iterative Tarjan SCC.
+fn mark_cyclic_reachable_blocks_scc(
+    block_count: usize,
+    reachable: &[bool],
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+) -> Vec<bool> {
+    let mut disc = vec![0u32; block_count];
+    let mut low = vec![0u32; block_count];
+    let mut on_stack = vec![false; block_count];
+    let mut on_cycle = vec![false; block_count];
+    let mut tarjan_stack = Vec::with_capacity(block_count);
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::with_capacity(block_count);
+    let mut next_time = 1u32;
+
+    for start_block in 0..block_count {
+        if !reachable[start_block] || disc[start_block] != 0 {
+            continue;
+        }
+        disc[start_block] = next_time;
+        low[start_block] = next_time;
+        next_time += 1;
+        on_stack[start_block] = true;
+        tarjan_stack.push(start_block);
+        dfs_stack.push((start_block, succ_offsets[start_block]));
+
+        while let Some(&(block_index, edge_index)) = dfs_stack.last() {
+            if edge_index < succ_offsets[block_index + 1] {
+                dfs_stack.last_mut().expect("non-empty dfs stack").1 = edge_index + 1;
+                let target_block = succ_targets[edge_index];
+                if !reachable[target_block] {
+                    continue;
+                }
+                if target_block == block_index {
+                    on_cycle[block_index] = true;
+                }
+                if disc[target_block] == 0 {
+                    disc[target_block] = next_time;
+                    low[target_block] = next_time;
+                    next_time += 1;
+                    on_stack[target_block] = true;
+                    tarjan_stack.push(target_block);
+                    dfs_stack.push((target_block, succ_offsets[target_block]));
+                } else if on_stack[target_block] {
+                    low[block_index] = low[block_index].min(disc[target_block]);
+                }
+            } else {
+                dfs_stack.pop();
+                if let Some(&(parent_block, _)) = dfs_stack.last() {
+                    low[parent_block] = low[parent_block].min(low[block_index]);
+                }
+                if low[block_index] == disc[block_index] {
+                    let mut scc_start = tarjan_stack.len();
+                    while scc_start > 0 {
+                        scc_start -= 1;
+                        let member_block = tarjan_stack[scc_start];
+                        on_stack[member_block] = false;
+                        if member_block == block_index {
+                            break;
+                        }
+                    }
+                    if tarjan_stack.len() - scc_start > 1 {
+                        for &member_block in &tarjan_stack[scc_start..] {
+                            on_cycle[member_block] = true;
+                        }
+                    }
+                    tarjan_stack.truncate(scc_start);
+                }
+            }
+        }
+    }
+    on_cycle
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_assembly_must_init_worklist(
+    block_count: usize,
+    word_count: usize,
+    all_scratch: &[u64],
+    reachable: &[bool],
+    block_gen: &[u64],
+    block_kill: &[u64],
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    pred_offsets: &[usize],
+    pred_sources: &[usize],
+) -> Vec<u64> {
+    let mut in_init = vec![0u64; block_count * word_count];
+    let mut out_init = vec![0u64; block_count * word_count];
+    let mut in_worklist = vec![false; block_count];
+    let mut worklist = Vec::with_capacity(block_count);
+
+    for (block_index, &is_reachable) in reachable.iter().enumerate().take(block_count) {
+        if !is_reachable {
+            continue;
+        }
+        let base = block_index * word_count;
+        if block_index > 0 {
+            in_init[base..base + word_count].copy_from_slice(all_scratch);
+        }
+        for word in 0..word_count {
+            out_init[base + word] =
+                (in_init[base + word] & !block_kill[base + word]) | block_gen[base + word];
+        }
+    }
+    for block_index in (1..block_count).rev() {
+        if reachable[block_index] {
+            in_worklist[block_index] = true;
+            worklist.push(block_index);
+        }
+    }
+
+    let mut next_in = vec![0u64; word_count];
+    while let Some(block_index) = worklist.pop() {
+        in_worklist[block_index] = false;
+        let pred_start = pred_offsets[block_index];
+        let pred_end = pred_offsets[block_index + 1];
+        if pred_start < pred_end {
+            let first_base = pred_sources[pred_start] * word_count;
+            next_in.copy_from_slice(&out_init[first_base..first_base + word_count]);
+            for &pred_block in &pred_sources[pred_start + 1..pred_end] {
+                let pred_base = pred_block * word_count;
+                for word in 0..word_count {
+                    next_in[word] &= out_init[pred_base + word];
+                }
+            }
+        } else {
+            next_in.fill(0);
+        }
+
+        let base = block_index * word_count;
+        if next_in.as_slice() != &in_init[base..base + word_count] {
+            in_init[base..base + word_count].copy_from_slice(&next_in);
+            let mut out_changed = false;
+            for word in 0..word_count {
+                let next_out =
+                    (in_init[base + word] & !block_kill[base + word]) | block_gen[base + word];
+                if out_init[base + word] != next_out {
+                    out_init[base + word] = next_out;
+                    out_changed = true;
+                }
+            }
+            if out_changed {
+                let succ_start = succ_offsets[block_index];
+                let succ_end = succ_offsets[block_index + 1];
+                for &succ_block in &succ_targets[succ_start..succ_end] {
+                    if succ_block > 0 && reachable[succ_block] && !in_worklist[succ_block] {
+                        in_worklist[succ_block] = true;
+                        worklist.push(succ_block);
+                    }
+                }
+            }
+        }
+    }
+    in_init
+}
+
 impl Lowering<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_assembly_graph(
@@ -101,9 +280,10 @@ impl Lowering<'_> {
             return Ok(Reached::Value(()));
         }
 
-        // 1. Reachability from block 0 and predecessor sets.
+        // 1. Reachability from block 0 and flat CSR successor/predecessor tables.
         let mut reachable = vec![false; count];
-        let mut predecessors = vec![Vec::<usize>::new(); count];
+        let mut forward_edges: Vec<(usize, usize)> = Vec::new();
+        let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
         let mut exit_reachable = false;
         let mut queue = VecDeque::new();
         reachable[0] = true;
@@ -111,9 +291,8 @@ impl Lowering<'_> {
         while let Some(index) = queue.pop_front() {
             let mut visit_edge = |target: Option<usize>| match target {
                 Some(next) => {
-                    if !predecessors[next].contains(&index) {
-                        predecessors[next].push(index);
-                    }
+                    forward_edges.push((index, next));
+                    reverse_edges.push((next, index));
                     if !reachable[next] {
                         reachable[next] = true;
                         queue.push_back(next);
@@ -132,40 +311,30 @@ impl Lowering<'_> {
                 AssemblyGraphExit::Return | AssemblyGraphExit::PrivilegeExit => {}
             }
         }
+        let (succ_offsets, succ_targets) = build_directed_edge_csr(count, &mut forward_edges);
+        let (pred_offsets, pred_sources) = build_directed_edge_csr(count, &mut reverse_edges);
 
         // A machine that promises termination owes a rank on every loop.
         // assembly.md, "Contracts and clobbers": each cyclic `asm machine`
         // block carries its own `terminates by`, where its registers are in
         // scope. Name the block that lacks one rather than the whole cycle.
         if self.signature.termination == crate::Termination::Promised {
+            let on_cycle =
+                mark_cyclic_reachable_blocks_scc(count, &reachable, &succ_offsets, &succ_targets);
             for (index, block) in blocks.iter().enumerate() {
-                if !reachable[index] || block.ranking.is_some() {
+                if !reachable[index] || block.ranking.is_some() || !on_cycle[index] {
                     continue;
                 }
-                let mut seen = vec![false; count];
-                let mut pending = predecessors[index].clone();
-                let mut cyclic = false;
-                while let Some(next) = pending.pop() {
-                    if next == index {
-                        cyclic = true;
-                        break;
-                    }
-                    if !std::mem::replace(&mut seen[next], true) {
-                        pending.extend(predecessors[next].iter().copied());
-                    }
-                }
-                if cyclic {
-                    return Err(crate::reject(
-                        self.id,
-                        block.source,
-                        format!(
-                            "assembly block `{}` is on a loop in a machine that promises termination: \
-                             give `asm machine {}` a `terminates by <register> -> |nat|::Nat::Descending` clause, \
-                             or write `terminates?` on the machine",
-                            block.label, block.label
-                        ),
-                    ));
-                }
+                return Err(crate::reject(
+                    self.id,
+                    block.source,
+                    format!(
+                        "assembly block `{}` is on a loop in a machine that promises termination: \
+                         give `asm machine {}` a `terminates by <register> -> |nat|::Nat::Descending` clause, \
+                         or write `terminates?` on the machine",
+                        block.label, block.label
+                    ),
+                ));
             }
         }
 
@@ -179,8 +348,7 @@ impl Lowering<'_> {
         }
         let word_count = sorted_scratch.len().div_ceil(64);
         let scratch_index = |slot: usize| sorted_scratch.binary_search(&slot).ok();
-        let mut in_init = vec![0u64; count * word_count];
-        if word_count > 0 {
+        let in_init = if word_count > 0 {
             let mut all_scratch = vec![0u64; word_count];
             for bit in 0..sorted_scratch.len() {
                 all_scratch[bit / 64] |= 1u64 << (bit % 64);
@@ -212,59 +380,21 @@ impl Lowering<'_> {
                     }
                 }
             }
-            let mut out_init = vec![0u64; count * word_count];
-            for (index, &is_reachable) in reachable.iter().enumerate().take(count).skip(1) {
-                if is_reachable {
-                    let base = index * word_count;
-                    in_init[base..base + word_count].copy_from_slice(&all_scratch);
-                }
-            }
-            for (index, &is_reachable) in reachable.iter().enumerate().take(count) {
-                if is_reachable {
-                    let base = index * word_count;
-                    for word in 0..word_count {
-                        out_init[base + word] = (in_init[base + word] & !block_kill[base + word])
-                            | block_gen[base + word];
-                    }
-                }
-            }
-            let mut next_in = vec![0u64; word_count];
-            loop {
-                let mut changed = false;
-                for index in 1..count {
-                    if !reachable[index] {
-                        continue;
-                    }
-                    let mut preds = predecessors[index].iter().copied();
-                    match preds.next() {
-                        Some(first) => {
-                            let pred_base = first * word_count;
-                            next_in.copy_from_slice(&out_init[pred_base..pred_base + word_count]);
-                        }
-                        None => next_in.fill(0),
-                    }
-                    for pred in preds {
-                        let pred_base = pred * word_count;
-                        for word in 0..word_count {
-                            next_in[word] &= out_init[pred_base + word];
-                        }
-                    }
-                    let base = index * word_count;
-                    if next_in.as_slice() != &in_init[base..base + word_count] {
-                        in_init[base..base + word_count].copy_from_slice(&next_in);
-                        for word in 0..word_count {
-                            out_init[base + word] = (in_init[base + word]
-                                & !block_kill[base + word])
-                                | block_gen[base + word];
-                        }
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
-        }
+            solve_assembly_must_init_worklist(
+                count,
+                word_count,
+                &all_scratch,
+                &reachable,
+                &block_gen,
+                &block_kill,
+                &succ_offsets,
+                &succ_targets,
+                &pred_offsets,
+                &pred_sources,
+            )
+        } else {
+            Vec::new()
+        };
 
         // 3. Collect outer scalar slots written inside any reachable block.
         let entry_slots = self.slots.clone();
@@ -1034,5 +1164,40 @@ impl Lowering<'_> {
             Reached::Value(value) => Ok(value),
             Reached::Ended(_) => Err(self.internal("loading assembly structural field terminated")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_directed_edge_csr, mark_cyclic_reachable_blocks_scc,
+        solve_assembly_must_init_worklist,
+    };
+
+    #[test]
+    fn tarjan_scc_and_must_init_worklist_handle_cycles_kills_and_unreachable_blocks() {
+        let reachable = [true, true, true, true, false];
+        let mut forward = vec![(0, 1), (1, 2), (1, 3), (2, 1), (3, 3), (4, 4), (1, 2)];
+        let mut reverse = forward.iter().map(|&(src, dst)| (dst, src)).collect();
+        let (succ_offsets, succ_targets) = build_directed_edge_csr(5, &mut forward);
+        let (pred_offsets, pred_sources) = build_directed_edge_csr(5, &mut reverse);
+
+        let on_cycle =
+            mark_cyclic_reachable_blocks_scc(5, &reachable, &succ_offsets, &succ_targets);
+        assert_eq!(on_cycle, vec![false, true, true, true, false]);
+
+        let in_init = solve_assembly_must_init_worklist(
+            5,
+            1,
+            &[7u64],
+            &reachable,
+            &[3u64, 0u64, 4u64, 0u64, 7u64],
+            &[0u64, 2u64, 0u64, 0u64, 0u64],
+            &succ_offsets,
+            &succ_targets,
+            &pred_offsets,
+            &pred_sources,
+        );
+        assert_eq!(in_init, vec![0u64, 1u64, 1u64, 1u64, 0u64]);
     }
 }
