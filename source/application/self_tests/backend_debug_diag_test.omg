@@ -713,6 +713,34 @@ machine m22_g8_e2e_multi_fn_unwind_line(
     |fix|::require_true(test_g8_e2e_multi_fn_unwind_line(ts, prog, ir, cs, out));
 }
 
+machine consumed_storage_sites(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    let parameter: @[u8] = "data Item { n:u64; } machine consume(x:Item, y:Item) {} machine receive(value:Item) { consume(value, value); }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("parameter.omg", parameter, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_USE_AFTER_MOVE
+        && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "unestablished storage: owned storage is used after its value was transferred or consumed in machine `receive`"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "cannot use"));
+    let local: @[u8] = "data Item { n:u64; } machine consume(x:Item, y:Item) {} machine receive() { let pending: Item = Item { n:1 }; consume(pending, pending); }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("local.omg", local, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_USE_AFTER_MOVE
+        && slice_contains(@buf.bytes[..], buf.len, "in machine `receive`: cannot use `pending`"));
+    let detail: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message("", detail, @mutable buf) && slice_contains(@buf.bytes[..], buf.len, "use of place after move")
+        && !slice_contains(@buf.bytes[..], buf.len, "receive"));
+    let reusable: @[u8] = "data Item [copy] { n:u64; } machine consume(x:Item, y:Item) {} machine receive(value:Item) { consume(value, value); }";
+    |fix|::require_true(|cli|::cli_check_source_diag("copy.omg", reusable, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
+}
+
 machine contract_failure_sites(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
