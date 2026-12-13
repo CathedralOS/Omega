@@ -223,6 +223,30 @@ pairs contracts by instruction ID and checks direct targets or indirect
 contract IDs. A selected indirect target omits the callee value. The reader
 can check its spelling in the contract but cannot verify its identity.
 
+Replay also requires the initial and final DAGFUNC1, DAGABI1, DAGCALL1
+and DAGCONTRACT1 snapshots. Each function roster precedes its instructions
+and ends with its ABI row. Check instruction IDs, traversal order, body or
+terminator location and the complete ordered operation list. Match each
+call to its contract. A call's owner must occur in its provenance. Rewrites
+can add other operations, so membership alone cannot prove identity.
+
+For each visit, find the enclosing call in the input snapshot. Follow each
+inline step through its direct machine target and the indicated operation
+in that machine. A copied call consumes its parent. Reject duplicate paths
+and retained prefixes in a single function. Compare the six fields from
+source through effect with the input contract at the end of that path.
+Replay stores a domain-separated digest of their exact bytes, including
+argument order and multiplicity. At the last visit require the output
+snapshot to retain each path, payload, call position and contract index.
+Instruction IDs can differ between observations.
+
+This detects a one-sided substitution even when two calls share a target
+and placements. It assumes the input snapshot as a reference and cannot
+authenticate coordinated changes to multiple records. It does not prove
+that every removed call could be inlined, identify each reaching scalar
+definition or establish bounds on incoming values. Keep the sealed summary
+check and instruction correspondence counts separate.
+
 For a full pass, replay checks opcode, ordered uses and definitions,
 declarations, and ordered operation, value and obligation references. The
 terminators determine block groups. The pass does not carry numeric selected

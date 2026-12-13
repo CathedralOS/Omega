@@ -1,6 +1,7 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
+mod origins;
 mod sealed;
 mod visits;
 
@@ -55,6 +56,7 @@ impl std::fmt::Display for Evidence {
 #[derive(Default)]
 pub(super) struct Coverage {
     calls: Option<visits::Visits>,
+    origins: Option<origins::Audit>,
     sealed: sealed::Audit,
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
@@ -234,6 +236,7 @@ impl Coverage {
     }
     pub(super) fn require_call_rosters(&mut self) {
         self.calls = Some(Default::default());
+        self.origins = Some(Default::default());
     }
     fn visit(&mut self, visit: usize, target: usize, machine: u64, sites: &str) {
         self.serials.push(visit);
@@ -320,6 +323,19 @@ impl Coverage {
         {
             self.sealed.record(line);
             return None;
+        }
+        if let Some(origins) = &mut self.origins
+            && [
+                "DAGCONTRACT",
+                "DAGVISITCONTRACT",
+                "DAGVISITCALL",
+                "DAGCALL",
+                "DAGABI",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+        {
+            origins.record(line);
         }
         if line.starts_with("DAGVISIT") {
             if let Some(calls) = &mut self.calls {
@@ -431,7 +447,11 @@ impl Coverage {
             let machine = fields.next().unwrap().parse().unwrap();
             let mut function = Function::new(serial, machine);
             let mut complete = true;
-            for (kind, operations) in instructions(fields.next().unwrap()) {
+            let sites = fields.next().unwrap();
+            if let Some(origins) = &mut self.origins {
+                origins.snapshot(serial, machine, sites);
+            }
+            for (kind, operations) in instructions(sites) {
                 assert!(matches!(kind, b'i' | b't'));
                 function.instructions += 1;
                 function.operations.extend(operations);
@@ -623,6 +643,9 @@ impl Coverage {
         self.reconcile_plans();
         std::mem::take(&mut self.sealed).finish();
         self.compare_operations();
+        if let Some(origins) = self.origins.take() {
+            origins.finish(&self.plans, &self.functions, &self.passes);
+        }
         self.expected.sort_unstable();
         self.observed.sort_unstable();
         assert_eq!(self.expected.len(), self.observed.len(), "missing region");
