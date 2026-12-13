@@ -398,8 +398,31 @@ machine OmegaScalarCompiler::share_record_layout(@mutable self, slot: i32, owner
     self.data_copy[slot] = self.data_copy[owner];
 }
 
-// The optional family is part of the argument identity. Each of the
-// 4096 families occupies a band wider than the largest record carrier.
+// A dependency can attach an unindexed marker to one record. Save its
+// spelling while this file is loaded. Resolve it in the declaring file
+// once the directory is complete, including forward declarations.
+machine OmegaScalarCompiler::marker_carrier(@mutable self, row: OmegaDomainSyntax) -> OmegaRelativeSpan {
+    transition (row.access_policy < 0) && (row.requirement_count == 0) && (row.static_parameter_count == 0) &&
+        (row.application < 0) && (row.carrier >= 0) {
+        true -> carrier(self.parser.type_references[row.carrier])
+        _ -> span(0, 0)
+    }
+    machine carrier(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> span(ref.payload0, ref.payload1)
+            _ -> span(0, 0)
+        }
+    }
+    machine span(start: i32, end: i32) {
+        let result: OmegaRelativeSpan = row.name;
+        result.start = start;
+        result.end = end;
+        return result;
+    }
+}
+
+// The optional domain is part of the argument identity. Each of the
+// 4096 domains occupies a band wider than the largest record carrier.
 // Negative means a private name escaped. Zero means unsupported.
 machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8], index: i32, expose: i32) -> i32 {
     transition index < 0 { true -> return 1 _ -> argument(self.parser.type_references[index]) }
@@ -423,7 +446,32 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
         }
     }
     machine family(ref: OmegaTypeReferenceSyntax, selected: i32) {
-        transition (selected >= 0) && (self.family_policy(source, selected) > 0) {
+        transition selected >= 0 { true -> policy(ref, selected) _ -> return 0 }
+    }
+    machine policy(ref: OmegaTypeReferenceSyntax, selected: i32) {
+        transition self.family_policy(source, selected) > 0 {
+            true -> visible(ref, selected)
+            _ -> marker(ref, selected)
+        }
+    }
+    // Only use a marker to distinguish static arguments. It establishes
+    // no membership on a value and supplies no access to storage.
+    machine marker(ref: OmegaTypeReferenceSyntax, selected: i32) {
+        transition self.construction.active {
+            1 -> carrier(ref, selected, self.construction.marker_carriers[selected])
+            _ -> carrier(ref, selected, self.marker_carrier(self.parser.domains[selected]))
+        }
+    }
+    machine carrier(ref: OmegaTypeReferenceSyntax, selected: i32, span: OmegaRelativeSpan) {
+        transition (span.end > span.start) && (self.parser.sources.identifier(source, span) == 1) &&
+            (self.scalar_name(source, ref.payload0, ref.payload1) == 0) {
+            true -> declared(ref, selected, self.resolve_declaration(source, span.start, span.end, OmegaDeclarationKind::Data))
+            _ -> return 0
+        }
+    }
+    machine declared(ref: OmegaTypeReferenceSyntax, selected: i32, owner: i32) {
+        transition (owner >= 0) && (self.resolve_declaration(source, ref.payload0, ref.payload1,
+            OmegaDeclarationKind::Data) == owner) {
             true -> visible(ref, selected)
             _ -> return 0
         }
