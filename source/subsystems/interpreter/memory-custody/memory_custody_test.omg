@@ -481,6 +481,24 @@ machine test_argument_binding_scalar_structural_and_retained_lenders()
     );
     assert_true(retained_ok.status == |ab|::BIND_OK && retained_ok.bound_count == 2u64);
 
+    mutable distinct_sources: [|ab|::StructuralArgumentSource; 2] = retained_sources;
+    distinct_sources[1u64].place_id = 6u64;
+    mutable projected: [|ab|::StructuralArgumentProvenance; 2] = retained_provs;
+    projected[1u64].has_reference_projection = true;
+    projected[1u64].reference_identity = 42u64;
+    projected[1u64].reference_path = field_0_path;
+    assert_true(|ab|::retains_source_lender_pair(@lender_params[..], @overlap_args[..], @distinct_sources[..], @projected[..], true, 0u64, 1u64));
+    projected[1u64].reference_identity = 43u64;
+    assert_true(!|ab|::retains_source_lender_pair(@lender_params[..], @overlap_args[..], @distinct_sources[..], @projected[..], true, 0u64, 1u64));
+    projected[1u64].reference_identity = 42u64;
+    projected[1u64].reference_path = field_1_path;
+    assert_true(!|ab|::retains_source_lender_pair(@lender_params[..], @overlap_args[..], @distinct_sources[..], @projected[..], true, 0u64, 1u64));
+    projected[1u64].reference_path = empty_path;
+    assert_true(!|ab|::retains_source_lender_pair(@lender_params[..], @overlap_args[..], @distinct_sources[..], @projected[..], true, 0u64, 1u64));
+    projected[1u64].has_parameter = true;
+    projected[1u64].parameter_access = |af|::ACCESS_SHARED_BORROW;
+    assert_true(|ab|::retains_source_lender_pair(@lender_params[..], @overlap_args[..], @distinct_sources[..], @projected[..], true, 0u64, 1u64));
+
     // Disjoint sibling fields on same identity never alias
     let disjoint_args: [|ab|::StructuralArgumentValue; 2] = [
         |ab|::StructuralArgumentValue {

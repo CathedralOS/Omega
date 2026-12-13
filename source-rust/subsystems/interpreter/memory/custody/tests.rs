@@ -1174,6 +1174,60 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
     );
 }
 
+#[test]
+fn retained_lender_requires_the_exact_projected_child_for_distinct_sources() {
+    let mut parameters = [
+        parameter(1, 0, 1, StructuralMultiplicity::Affine),
+        parameter(2, 1, 2, StructuralMultiplicity::Unrestricted),
+    ];
+    parameters[1].access = StructuralAccess::SharedBorrow;
+    let values = [value(7, 1, Vec::new()), value(7, 2, vec![field("left")])];
+    let sources = [
+        StructuralArgument {
+            place: place(50),
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        },
+        StructuralArgument {
+            place: place(51),
+            path: vec![StructuralPathSegment::Referent],
+            access: StructuralAccess::SharedBorrow,
+        },
+    ];
+    let bind = |identity, path| {
+        let provenance = [
+            super::StructuralArgumentProvenance::default(),
+            super::StructuralArgumentProvenance {
+                parameter: None,
+                reference_projection: Some(super::StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path,
+                }),
+            },
+        ];
+        super::bind_active_retained_arguments(
+            &parameters,
+            &sources,
+            &values,
+            &provenance,
+            &|_, _| Ok(true),
+            &crate::embedding::program::ProgramDeclarations::new(&[]),
+            None,
+        )
+    };
+    assert_eq!(bind(7, vec![field("left")]).unwrap().len(), 2);
+    for (identity, path) in [
+        (8, vec![field("left")]),
+        (7, vec![field("right")]),
+        (7, Vec::new()),
+    ] {
+        assert_eq!(
+            bind(identity, path).unwrap_err(),
+            TerminalInterpretError::StructuralArgumentAliasing(7)
+        );
+    }
+}
+
 fn mutable_lender_pair(
     root_shape: terminal_psi::StructuralTypeShape,
     child_path: Vec<StructuralPathSegment>,
