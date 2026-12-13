@@ -1,0 +1,15 @@
+; Move from a nonempty frame to zero arguments, then from an empty
+; frame to five arguments. The destination overlaps the argument list.
+(def expand () Int
+  (consume (pair 1 2) 3 (pair 4 5) 6 (pair 7 8)))
+
+(def consume ((a Int) (b Int) (c Int) (d Int) (e Int)) Int
+  (+ (+ (first a) (second a))
+     (+ b (+ (+ (first c) (second c)) (+ d (+ (first e) (second e)))))))
+
+(def shrink ((unused Int)) Int (expand))
+
+(def main () Int
+  (let ((saved Int (pair 2 4))
+        (result Int (shrink saved)))
+    (+ result (+ (first saved) (second saved)))))
