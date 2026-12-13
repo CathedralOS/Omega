@@ -1401,7 +1401,7 @@ public machine check_op_conformance_chain(
             impl_did
         );
         transition {
-            is_wc -> check_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
+            is_wc -> check_op_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
             ret_ok && rd.first_param <= |arena|::MAX_PARAMS && id.first_param <= |arena|::MAX_PARAMS && rd.param_count <= 255 ->
                 do_params_and_contracts(
                     src,
@@ -1440,7 +1440,7 @@ public machine check_op_conformance_chain(
         requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS
     {
         transition check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, 0) {
-            true -> check_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
+            true -> check_op_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
             _ -> false
         }
     }
@@ -1492,6 +1492,22 @@ public machine check_op_conformance_chain(
             _ -> true
         }
     }
+}
+
+// Direct and streamed signatures use different type encodings. After
+// matching types, both have ordinary declarations and the same obligations.
+machine check_op_contracts(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    req_did: u64,
+    impl_did: u64,
+    trait_did: u64,
+    t_args_s: u64,
+    t_args_l: u64
+) -> bool
+    requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS
+{
+    check_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l)
 
     machine check_contracts(
         src: @[u8],
@@ -3019,39 +3035,16 @@ public machine resolve_one_decl_ref(
     ) -> bool
         requires i < |arena|::MAX_DECLS, s0 < e, e <= src.length
     {
-        let has_p: bool = src[s0] == 124; // '|'
-        let p2: u64 = match has_p && s0 < 1000000000 && s0 + 1 < e {
-            true -> |icor|::find_byte_in_span(src, s0 + 1, e, 124),
-            _ -> e
-        };
-        let has_cc: bool = p2 < e && p2 < 1000000000 && p2 + 3 < e && src[p2 + 1] == 58 && src[p2 + 2] == 58;
-        let s: u64 = match has_cc {
-            true -> p2 + 3,
-            _ -> s0
-        };
-        let col: u64 = find_colon2_top(src, s, e);
-        let sp: |icor|::NameArgsSpan = match col > s && col >= s0 {
-            true -> |icor|::split_name_and_args(src, s0, col - s0),
-            _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
-        };
+        let target: RequirementTarget = split_requirement(src, s0, e);
+        let sp: |icor|::NameArgsSpan = target.owner;
+        let op_s: u64 = target.op_start;
+        let op_l: u64 = target.op_len;
         // The qualifier belongs to this machine's source file. Keep it in the
         // owner span so another file's same-spelling trait cannot supply the edge.
         let tdid: u64 = match {
-            has_p && has_cc && prog.decls[i].file_id > 0 -> |icor|::lookup_trait_or_boundary_in_file(src, prog, prog.decls[i].file_id, sp.name_s, sp.name_l),
-            has_p -> 0,
+            target.qualified && prog.decls[i].file_id > 0 -> |icor|::lookup_trait_or_boundary_in_file(src, prog, prog.decls[i].file_id, sp.name_s, sp.name_l),
+            src[s0] == 124 -> 0,
             _ -> |ityp|::lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l)
-        };
-        let op_s: u64 = match col < e && col <= 18446744073709551600u64 && e - col > 2 {
-            true -> col + 2,
-            _ -> s
-        };
-        let op_end: u64 = match col < e && e - col > 2 {
-            true -> scan_op_ident_end(src, op_s, e),
-            _ -> op_s
-        };
-        let op_l: u64 = match op_end >= op_s {
-            true -> op_end - op_s,
-            _ -> 0
         };
         let req_did: u64 = match tdid > 0 && op_l > 0 {
             true -> |arena|::lookup_decl_scoped(src, prog, tdid, 0, |arena|::DECL_MACHINE, false, op_s, op_l),
@@ -3063,6 +3056,67 @@ public machine resolve_one_decl_ref(
             _ -> |arena|::fail_program(prog, s0)
         }
     }
+    machine write_edge(
+        prog: @mutable |pops|::ProgramArena,
+        i: u64,
+        req_did: u64
+    ) -> bool
+        requires i < |arena|::MAX_DECLS
+    {
+        prog.decls[i].const_val = req_did;
+        true
+    }
+}
+
+// Keep the import qualifier with the owner when splitting a machine edge.
+data RequirementTarget [copy] {
+    owner: |icor|::NameArgsSpan;
+    op_start: u64;
+    op_len: u64;
+    qualified: bool;
+}
+
+machine split_requirement(
+    src: @[u8],
+    s0: u64,
+    e: u64
+) -> RequirementTarget
+    requires s0 < e, e <= src.length
+{
+    let has_p: bool = src[s0] == 124; // '|'
+    let p2: u64 = match has_p && s0 < 1000000000 && s0 + 1 < e {
+        true -> |icor|::find_byte_in_span(src, s0 + 1, e, 124),
+        _ -> e
+    };
+    let has_cc: bool = p2 < e && p2 < 1000000000 && p2 + 3 < e && src[p2 + 1] == 58 && src[p2 + 2] == 58;
+    let s: u64 = match has_cc {
+        true -> p2 + 3,
+        _ -> s0
+    };
+    let col: u64 = find_colon2_top(src, s, e);
+    let sp: |icor|::NameArgsSpan = match col > s && col >= s0 {
+        true -> |icor|::split_name_and_args(src, s0, col - s0),
+        _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
+    };
+    let op_s: u64 = match col < e && col <= 18446744073709551600u64 && e - col > 2 {
+        true -> col + 2,
+        _ -> s
+    };
+    let op_end: u64 = match col < e && e - col > 2 {
+        true -> scan_op_ident_end(src, op_s, e),
+        _ -> op_s
+    };
+    let op_l: u64 = match op_end >= op_s {
+        true -> op_end - op_s,
+        _ -> 0
+    };
+    RequirementTarget {
+        owner: sp,
+        op_start: op_s,
+        op_len: op_l,
+        qualified: has_p && has_cc
+    }
+
     machine scan_op_ident_end(
         src: @[u8],
         s: u64,
@@ -3094,16 +3148,6 @@ public machine resolve_one_decl_ref(
                 _ -> i
             }
         }
-    }
-    machine write_edge(
-        prog: @mutable |pops|::ProgramArena,
-        i: u64,
-        req_did: u64
-    ) -> bool
-        requires i < |arena|::MAX_DECLS
-    {
-        prog.decls[i].const_val = req_did;
-        true
     }
     machine find_colon2_top(
         src: @[u8],
@@ -5727,7 +5771,9 @@ public machine validate_stream_sat_sidx(
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> {
                 let d: |ptab|::Decl = prog.decls[i];
-                let need: bool = d.kind == |arena|::DECL_SATISFIES && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 && d.const_val == 0;
+                let row: bool = d.kind == |arena|::DECL_SATISFIES && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0;
+                let edge: bool = d.kind == |arena|::DECL_MACHINE && d.alias_type_len > 0;
+                let need: bool = (row || edge) && d.const_val == 0;
                 let ok: bool = match need {
                     true -> chk_one(src, prog, sidx, i),
                     _ -> true
@@ -5894,7 +5940,19 @@ public machine validate_stream_sat_sidx(
         requires sat_did < |arena|::MAX_DECLS
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let sp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, sd.alias_type_start, sd.alias_type_len);
+        let start: u64 = sd.alias_type_start;
+        let len: u64 = sd.alias_type_len;
+        let edge: bool = sd.kind == |arena|::DECL_MACHINE;
+        let target: RequirementTarget = match edge && len > 0 && start <= src.length && len <= src.length - start {
+            true -> split_requirement(src, start, start + len),
+            _ -> RequirementTarget {
+                    owner: |icor|::split_name_and_args(src, start, len),
+                    op_start: 0,
+                    op_len: 0,
+                    qualified: false
+                }
+        };
+        let sp: |icor|::NameArgsSpan = target.owner;
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, sp.name_s, sp.name_l);
         let cur_pkg: u16 = match sd.file_id > 0 && sd.file_id < |arena|::MAX_FILES {
             true -> prog.mods.file_pkg_id[sd.file_id],
@@ -5951,26 +6009,70 @@ public machine validate_stream_sat_sidx(
             true -> |arena|::fnv1a_span(src, ns, nl),
             _ -> 0
         };
-        let alias_ok: bool = !qn.is_qual || imp > 0;
+        let alias_ok: bool = !qn.is_qual || (imp > 0 && fhash != 0);
         let t_eslot0: u64 = match alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_TRAIT, false),
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_TRAIT, tgt_pkg != cur_pkg),
             _ -> 0
         };
         let t_eslot: u64 = match t_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_TRAIT, false),
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_TRAIT, tgt_pkg != cur_pkg),
             _ -> t_eslot0
         };
         let b_eslot0: u64 = match alias_ok && t_eslot == 0 && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_BOUNDARY, false),
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
             _ -> t_eslot
         };
         let eslot: u64 = match b_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_BOUNDARY, false),
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
             _ -> b_eslot0
         };
-        transition eslot > 0 && eslot < |arena|::MAX_STREAM_DECLS {
-            true -> chk_entry(src, prog, sidx, sat_did, eslot, sp.args_s, sp.args_l),
+        transition eslot > 0 && eslot < |arena|::MAX_STREAM_DECLS && (!edge || target.op_len > 0) {
+            true -> {
+                let file: u64 = match qn.is_qual {
+                    true -> |arena|::ensure_stub_file(src, prog, tgt_pkg, rel_s_chk, rel_l_chk),
+                    _ -> sd.file_id
+                };
+                let entry: |ptab|::StreamDeclSummary = sidx.entries[eslot];
+                let owner: u64 = restore_owner(src, prog, entry, file, ns, nl);
+                transition owner > 0 && owner < |arena|::MAX_DECLS {
+                    true -> chk_entry(src, prog, sidx, sat_did, eslot, owner, target),
+                    _ -> |arena|::fail_program(prog, sd.name_start)
+                }
+            },
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, sd.name_start)
+        }
+    }
+
+    machine restore_owner(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        entry: |ptab|::StreamDeclSummary,
+        file: u64,
+        ns: u64,
+        nl: u64
+    ) -> u64 {
+        let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, file, entry.kind, false, ns, nl);
+        transition {
+            file == 0 || file >= |arena|::MAX_FILES -> 0,
+            did > 0 -> did,
+            _ -> {
+                mutable owner: |ptab|::Decl;
+                owner.kind = entry.kind;
+                owner.file_id = file;
+                owner.name_start = ns;
+                owner.name_len = nl;
+                owner.flags = entry.flags;
+                transition |arena|::push_decl(prog, owner, ns) {
+                    true -> {
+                        let id: u64 = prog.decl_count;
+                        match |arena|::index_decl(src, prog, id) {
+                            true -> id,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
         }
     }
 
@@ -5980,11 +6082,13 @@ public machine validate_stream_sat_sidx(
         sidx: @|pops|::StreamDeclIndex,
         sat_did: u64,
         eslot: u64,
-        t_as: u64,
-        t_al: u64
+        owner: u64,
+        target: RequirementTarget
     ) -> bool
         requires sat_did < |arena|::MAX_DECLS, eslot < |arena|::MAX_STREAM_DECLS
     {
+        let t_as: u64 = target.owner.args_s;
+        let t_al: u64 = target.owner.args_l;
         let te: |ptab|::StreamDeclSummary = sidx.entries[eslot];
         let sat_pos: u64 = prog.decls[sat_did].name_start;
         let req_gcnt: u64 = match te.ret_valid != 0 {
@@ -6010,9 +6114,46 @@ public machine validate_stream_sat_sidx(
                 }
         };
         let is_gen: bool = t_al > 0 || (te.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 || req_gcnt > 0;
-        transition arity_ok {
-            true -> walk_ops(src, prog, sidx, sat_did, te.first_sub as u64, te.sub_count as u64, is_gen, t_as, t_al, 0),
-            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_GENERIC_ARITY, sat_pos)
+        transition {
+            !arity_ok -> |arena|::fail_program_kind(prog, |arena|::CHK_GENERIC_ARITY, sat_pos),
+            target.op_len > 0 -> bind_member(src, prog, sidx, sat_did, owner, target, te, is_gen),
+            _ -> {
+                prog.decls[sat_did].const_val = owner;
+                prog.decls[sat_did].alias_type_start = t_as;
+                prog.decls[sat_did].alias_type_len = t_al;
+                walk_ops(src, prog, sidx, sat_did, te.first_sub as u64, te.sub_count as u64, is_gen, t_as, t_al, 0)
+            }
+        }
+    }
+
+    machine bind_member(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        impl: u64,
+        owner: u64,
+        target: RequirementTarget,
+        entry: |ptab|::StreamDeclSummary,
+        is_gen: bool
+    ) -> bool
+        requires impl < |arena|::MAX_DECLS
+    {
+        let pos: u64 = target.op_start;
+        let len: u64 = target.op_len;
+        let slot: u64 = |arena|::stream_operation_slot(sidx, entry, |arena|::fnv1a_span(src, pos, len));
+        transition slot > 0 && slot <= |ptab|::MAX_STREAM_OPERATIONS {
+            true -> {
+                let op: |ptab|::StreamOperation = sidx.operations[slot - 1];
+                let member: u64 = |arena|::restore_stream_operation(src, prog, sidx, owner, op, pos, len);
+                transition member > 0 && member < |arena|::MAX_DECLS {
+                    true -> {
+                        prog.decls[impl].const_val = member;
+                        chk_sigs(src, prog, sidx, impl, op, is_gen, target.owner.args_s, target.owner.args_l)
+                    },
+                    _ -> |arena|::fail_program(prog, pos)
+                }
+            },
+            _ -> |arena|::fail_program(prog, pos)
         }
     }
 
@@ -6082,10 +6223,25 @@ public machine validate_stream_sat_sidx(
     ) -> bool
         requires rslot < |arena|::MAX_SAT_ROWS
     {
-        let impl_did: u64 = prog.sat_rows[rslot].impl_decl;
-        transition impl_did > 0 && impl_did < |arena|::MAX_DECLS {
-            true -> chk_sigs(src, prog, sidx, impl_did, op, is_gen, t_as, t_al),
-            _ -> true
+        let row: |ptab|::SatisfiesRow = prog.sat_rows[rslot];
+        let impl_did: u64 = row.impl_decl;
+        let owner: u64 = match row.sat_decl > 0 && row.sat_decl < |arena|::MAX_DECLS {
+            true -> prog.decls[row.sat_decl].const_val,
+            _ -> 0
+        };
+        transition {
+            impl_did == 0 -> true,
+            impl_did < |arena|::MAX_DECLS && owner > 0 && owner < |arena|::MAX_DECLS && chk_sigs(src, prog, sidx, impl_did, op, is_gen, t_as, t_al) -> {
+                let member: u64 = |arena|::restore_stream_operation(src, prog, sidx, owner, op, row.op_name_start, row.op_name_len);
+                transition member > 0 && member < |arena|::MAX_DECLS {
+                    true -> {
+                        prog.sat_rows[rslot].trait_op_decl = member;
+                        check_op_contracts(src, prog, member, impl_did, owner, t_as, t_al)
+                    },
+                    _ -> |arena|::fail_program(prog, row.op_name_start)
+                }
+            },
+            _ -> false
         }
     }
 
@@ -6153,65 +6309,8 @@ public machine validate_stream_sat_sidx(
         };
         let sig_ok: bool = op.signature_valid && id.param_count == op.param_count && impl_op_gcnt == op.generic_count && rty_ok && pty_ok;
         transition sig_ok {
-            true -> chk_contracts(src, prog, id, op),
-            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
-        }
-    }
-
-    machine chk_contracts(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        id: |ptab|::Decl,
-        op: |ptab|::StreamOperation
-    ) -> bool {
-        let impl_ecnt: u64 = |arena|::count_decl_contracts(prog, id, |arena|::CONTRACT_ENSURES);
-        let impl_ehash: u64 = |arena|::hash_decl_contracts(src, prog, id, |arena|::CONTRACT_ENSURES);
-        let clauses: u64 = |arena|::count_decl_contracts(prog, id, |arena|::CONTRACT_REQUIRES);
-        let impl_rhash: u64 = |arena|::hash_decl_contracts(src, prog, id, |arena|::CONTRACT_REQUIRES);
-        let ens_hash_ok: bool = match {
-            op.is_boundary -> true,
-            op.ensures_count == 0 -> true,
-            op.ensures_count == 1 -> impl_has_ensures_hash(src, prog, id, op.ensures_hash),
-            _ -> impl_ecnt == op.ensures_count && impl_ehash == op.ensures_hash
-        };
-        let ens_ok: bool = op.is_boundary || (impl_ecnt >= op.ensures_count && ens_hash_ok);
-        let req_ok: bool = (id.req_count == 0 && clauses == 0) || (id.req_count <= op.requires_count && clauses == op.requires_count - id.req_count
-            && impl_rhash == op.requires_hash);
-        transition ens_ok && req_ok {
             true -> true,
-            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_CONTRACT_MISMATCH, id.name_start)
-        }
-    }
-
-    machine impl_has_ensures_hash(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        id: |ptab|::Decl,
-        want_hash: u64
-    ) -> bool {
-        walk_eh(src, prog, id.first_contract, id.contract_count, want_hash, 0)
-        machine walk_eh(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            fc: u64,
-            cc: u64,
-            want_hash: u64,
-            k: u64
-        ) -> bool
-            requires k <= |arena|::MAX_CONTRACTS
-            terminates by |arena|::MAX_CONTRACTS - k
-        {
-            transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
-                true -> {
-                    let c: |ptab|::ContractSpan = prog.contracts[fc + k];
-                    let hit: bool = c.kind == |arena|::CONTRACT_ENSURES && |arena|::fnv1a_nowhite_extend(src, c.start, c.len, 14695981039346656037u64) == want_hash;
-                    transition hit {
-                        true -> true,
-                        _ -> walk_eh(src, prog, fc, cc, want_hash, k + 1)
-                    }
-                },
-                _ -> false
-            }
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
         }
     }
 

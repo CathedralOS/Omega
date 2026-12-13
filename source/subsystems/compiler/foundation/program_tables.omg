@@ -2308,6 +2308,7 @@ public const MAX_STREAM_OPERATIONS: u64 = 8192;
 // first_sub is a zero-based u16. A single parameter can start at 65535.
 public const MAX_STREAM_PARAMS: u64 = 65536;
 
+public const MAX_STREAM_REQUIREMENTS: u64 = 8192;
 public const MAX_STREAM_CONTRACTS: u64 = 32768;
 
 // Names for contract substitution refer to retained source, never to a
@@ -2327,8 +2328,6 @@ public data StreamOperation [copy] {
     name_hash: u64;
     return_hash: u64;
     parameter_hash: u64;
-    requires_hash: u64;
-    ensures_hash: u64;
     return_data_hash: u64;
     return_domain_hash: u64;
     return_start: u64;
@@ -2337,9 +2336,11 @@ public data StreamOperation [copy] {
     parameter_length: u64;
     first_param: u64;
     param_count: u64;
-    requires_count: u64;
-    ensures_count: u64;
     generic_count: u64;
+    first_contract: u16;
+    contract_count: u16;
+    first_req: u16;
+    req_count: u16;
     return_type: u16;
     flags: u8;
     crashes_mask: u8;
@@ -2379,44 +2380,6 @@ public data StreamFieldSummary [copy] {
     elem_stride: u32; // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
     type_id: u16; // Resolved scalar/array(6)/slice(10)/data(100) TerminalMachine TypeId.
     elem_type_id: u16; // For TY_ARRAY: scalar TerminalMachine elem TypeId (or 100 if data elem).
-}
-
-public machine fnv1a_nowhite_extend(
-    src: @[u8],
-    start: u64,
-    len: u64,
-    init_h: u64
-) -> u64 {
-    transition start <= src.length && len <= src.length - start && len > 0 {
-        true -> walk(src, start, start + len, init_h),
-        _ -> init_h
-    }
-    machine walk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        h: u64
-    ) -> u64
-        requires i <= end, end <= src.length
-        terminates by end - i
-    {
-        transition i < end {
-            true -> {
-                let b: u8 = src[i];
-                let is_ws: bool = b == 32 || b == 9 || b == 10 || b == 13;
-                let nh: u64 = match is_ws {
-                    true -> h,
-                    _ -> {
-                        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-                        let x: u64 in |numeric_policy|::Wrapping = (h ^ (b as u64)) as + |numeric_policy|::Wrapping;
-                        (x * p) as - |numeric_policy|::Wrapping
-                    }
-                };
-                walk(src, i + 1, end, nh)
-            },
-            _ -> h
-        }
-    }
 }
 
 public const TPL_TAG_BYTE: u8 = 1;

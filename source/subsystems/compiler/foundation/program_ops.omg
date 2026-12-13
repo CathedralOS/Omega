@@ -3507,6 +3507,8 @@ public data StreamDeclIndex {
     parameters: [|ptab|::StreamParameter; |ptab|::MAX_STREAM_PARAMS];
     contracts: [|ptab|::ContractSpan; |ptab|::MAX_STREAM_CONTRACTS];
     contract_count: u64;
+    requirements: [|ptab|::ReqClause; |ptab|::MAX_STREAM_REQUIREMENTS];
+    requirement_count: u64;
     operations: [|ptab|::StreamOperation; |ptab|::MAX_STREAM_OPERATIONS];
     operation_count: u64;
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
@@ -3638,54 +3640,6 @@ public machine count_decl_contracts(
     }
 }
 
-public machine hash_decl_contracts(
-    src: @[u8],
-    prog: @ProgramArena,
-    d: |ptab|::Decl,
-    want_kind: u8
-) -> u64 {
-    walk(src, prog, d.first_contract, d.contract_count, want_kind, 0, 14695981039346656037u64)
-    machine walk(
-        src: @[u8],
-        prog: @ProgramArena,
-        fc: u64,
-        cc: u64,
-        wk: u8,
-        k: u64,
-        h: u64
-    ) -> u64
-        requires k <= |ptab|::MAX_CONTRACTS
-        terminates by 2 * (|ptab|::MAX_CONTRACTS - k) + 1
-    {
-        transition k < cc && fc <= |ptab|::MAX_CONTRACTS && k < |ptab|::MAX_CONTRACTS && fc + k < |ptab|::MAX_CONTRACTS {
-            true -> step(src, prog, fc, cc, wk, k, fc + k, h),
-            _ -> h
-        }
-    }
-    machine step(
-        src: @[u8],
-        prog: @ProgramArena,
-        fc: u64,
-        cc: u64,
-        wk: u8,
-        k: u64,
-        slot: u64,
-        h: u64
-    ) -> u64
-        requires k < |ptab|::MAX_CONTRACTS, slot < |ptab|::MAX_CONTRACTS
-        terminates by 2 * (|ptab|::MAX_CONTRACTS - k)
-    {
-        let c: |ptab|::ContractSpan = prog.contracts[slot];
-        let nh: u64 = match c.kind == wk {
-            true -> |ptab|::fnv1a_nowhite_extend(src, c.start, c.len, h),
-            _ -> h
-        };
-        transition {
-            _ -> walk(src, prog, fc, cc, wk, k + 1, nh)
-        }
-    }
-}
-
 public machine reset_stream_decl_index(
     sidx: @mutable StreamDeclIndex
 ) {
@@ -3695,6 +3649,7 @@ public machine reset_stream_decl_index(
     sidx.field_count = 0;
     sidx.param_ty_count = 0;
     sidx.contract_count = 0;
+    sidx.requirement_count = 0;
     sidx.operation_count = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;
