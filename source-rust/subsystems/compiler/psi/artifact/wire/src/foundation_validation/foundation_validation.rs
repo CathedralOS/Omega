@@ -803,39 +803,14 @@ fn find_service_slot(service_ids: &[ServiceId], id: ServiceId) -> usize {
         .expect("service parent targets were validated before graph traversal")
 }
 
-fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecError> {
-    fn visit(
-        module: &TerminalModule,
-        service_ids: &[ServiceId],
-        id: ServiceId,
-        states: &mut [u8],
-    ) -> Result<(), CodecError> {
-        let slot = find_service_slot(service_ids, id);
-        if states[slot] == 2 {
-            return Ok(());
-        }
-        if states[slot] == 1 {
-            return malformed("service parent graph contains a cycle");
-        }
-        states[slot] = 1;
-        let declaration = module
-            .service(id)
-            .expect("service parent targets were validated before graph traversal");
-        for parent in &declaration.parents {
-            visit(module, service_ids, *parent, states)?;
-        }
-        states[slot] = 2;
-        Ok(())
+fn check_service_cycles(module: &TerminalModule) -> Result<(), CodecError> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        Unseen,
+        Active,
+        Finished,
     }
 
-    if module
-        .interfaces
-        .services
-        .iter()
-        .all(|declaration| declaration.parents.is_empty())
-    {
-        return Ok(());
-    }
     let mut service_ids = module
         .interfaces
         .services
@@ -845,9 +820,54 @@ fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecErr
     if !service_ids.is_sorted() {
         service_ids.sort_unstable();
     }
-    let mut states = vec![0u8; service_ids.len()];
+    let mut states = vec![Visit::Unseen; service_ids.len()];
+    // Keep one parent iterator per active service. The depth of an incoming
+    // graph must not determine how much of the thread stack receipt uses.
+    let mut stack = Vec::new();
     for declaration in &module.interfaces.services {
-        visit(module, &service_ids, declaration.id, &mut states)?;
+        let root = find_service_slot(&service_ids, declaration.id);
+        if states[root] == Visit::Finished {
+            continue;
+        }
+        states[root] = Visit::Active;
+        stack.push((root, declaration.parents.iter()));
+        while let Some((slot, parents)) = stack.last_mut() {
+            let Some(&parent) = parents.next() else {
+                states[*slot] = Visit::Finished;
+                stack.pop();
+                continue;
+            };
+            let parent_slot = find_service_slot(&service_ids, parent);
+            match states[parent_slot] {
+                Visit::Active => return malformed("service parent graph contains a cycle"),
+                Visit::Finished => continue,
+                Visit::Unseen => {
+                    let parent = module
+                        .service(parent)
+                        .expect("service parent targets were validated before graph traversal");
+                    states[parent_slot] = Visit::Active;
+                    stack.push((parent_slot, parent.parents.iter()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecError> {
+    let mut descending = true;
+    for service in &module.interfaces.services {
+        for &parent in &service.parents {
+            if parent == service.id || !has_service(module, parent) {
+                return malformed("service references itself or an unknown parent");
+            }
+            descending &= parent < service.id;
+        }
+    }
+    // Strictly decreasing service IDs prove acyclicity, including for
+    // sparse IDs. Every nonempty row still needs the ancestor check.
+    if !descending {
+        check_service_cycles(module)?;
     }
     for declaration in &module.interfaces.services {
         if declaration.parents.is_empty() {
