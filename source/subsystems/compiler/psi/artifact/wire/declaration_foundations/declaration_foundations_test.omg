@@ -1,4 +1,5 @@
-use declaration_foundations.omg as df;
+use foundation_validation/foundation_validation.omg as fv;
+use declaration_foundations/declaration_foundations.omg as df;
 
 public trait DeclarationFoundationsTests {
     machine run()
@@ -12,8 +13,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -98,10 +98,11 @@ public machine test_domains_and_services()
     assert_eq_u32(|df|::validate_domains(@domains_bad_theory[..], @good_routes[..], @known_types[..]), |df|::ERR_DOMAIN_COMPLETE_THEORY);
 
     // Service validation + installation reach fast path & general union path.
-    let services: [|df|::ServiceDecl; 2] = [
-        |df|::ServiceDecl { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
-        |df|::ServiceDecl { id: 2u64, parent_start: 0u64, parent_count: 1u64 }
+    let services: [|fv|::ServiceNode; 2] = [
+        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |fv|::ServiceNode { id: 2u64, parent_start: 0u64, parent_count: 1u64 }
     ];
+    mutable visits: [|fv|::ServiceVisit; 2];
     let service_parents: [u64; 1] = [1u64];
     let root_concrete: [u64; 2] = [1u64, 2u64];
     let install_deps: [|df|::InstallDependency; 1] = [|df|::InstallDependency { requirement_identity: 55u64, upper_start: 0u64, upper_count: 2u64, }];
@@ -121,6 +122,7 @@ public machine test_domains_and_services()
         |df|::validate_services(
             @services[..],
             @service_parents[..],
+            @mutable visits[..],
             @root_concrete[..],
             @install_deps[..],
             @dep_upper_fast[..],
@@ -134,6 +136,7 @@ public machine test_domains_and_services()
         |df|::validate_services(
             @services[..],
             @service_parents[..],
+            @mutable visits[..],
             @root_concrete[..],
             @install_deps[..],
             @dep_upper_unsorted[..],
@@ -147,6 +150,7 @@ public machine test_domains_and_services()
         |df|::validate_services(
             @services[..],
             @service_parents[..],
+            @mutable visits[..],
             @root_concrete[..],
             @install_deps[..],
             @dep_upper_mismatch[..],
@@ -164,7 +168,7 @@ public machine test_boundary_and_provider()
 {
     let known_types: [u64; 2] = [10u64, 20u64];
     let domains: [|df|::DomainDecl; 1] = [|df|::DomainDecl { id: 100u64, carrier: 10u64, prereqs_well_formed: true, complete_predicate_theory: false, closure_complete: true, has_predicate: false, predicate_closed: true, route_start: 0u64, route_count: 0u64, }];
-    let services: [|df|::ServiceDecl; 1] = [|df|::ServiceDecl { id: 1u64, parent_start: 0u64, parent_count: 0u64 }];
+    let services: [|fv|::ServiceNode; 1] = [|fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 }];
     let params: [|df|::BoundaryParam; 1] = [|df|::BoundaryParam { position: 0u32, structural_type: 10u64, access: |df|::ACCESS_MUTABLE_BORROW, }];
     let reqs: [|df|::BoundaryQualClause; 1] = [|df|::BoundaryQualClause { argument_index: 0u32, domain_id: 100u64, has_resolved_carrier: true, resolved_carrier: 10u64, }];
     let empty_u64: [u64; 0] = [];
@@ -340,4 +344,43 @@ public machine test_boundary_and_provider()
         ),
         |df|::ERR_PROVIDER_REQUIRES_BEYOND
     );
+}
+
+public machine test_service_graph_precedes_root_reach()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    mutable services: [|fv|::ServiceNode; 3] = [
+        |fv|::ServiceNode { id: 2, parent_start: 0, parent_count: 1 },
+        |fv|::ServiceNode { id: 7, parent_start: 2, parent_count: 1 },
+        |fv|::ServiceNode { id: 11, parent_start: 3, parent_count: 0 }
+    ];
+    mutable parents: [u64; 4] = [7, 11, 11, 2];
+    mutable visits: [|fv|::ServiceVisit; 3];
+    let root: [u64; 1] = [17];
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::ERR_SERVICE_CLOSURE_INCOMPLETE);
+    services[2].parent_count = 1;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::ERR_SERVICE_CYCLE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_CYCLE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..2]), |df|::ERR_SERVICE_CAPACITY);
+    parents[3] = 17;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_SELF_OR_UNKNOWN_PARENT);
+    parents[3] = 11;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_SELF_OR_UNKNOWN_PARENT);
+    services[2].parent_count = 0;
+    services[0].parent_count = 2;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_UNKNOWN_SERVICE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::OK);
+
+    machine receive(
+        services: @[|fv|::ServiceNode],
+        parents: @[u64],
+        root: @[u64],
+        visits: @mutable [|fv|::ServiceVisit]
+    ) -> u32 {
+        let deps: [|df|::InstallDependency; 0] = [];
+        let boundaries: [|df|::BoundaryDecl; 0] = [];
+        let empty: [u64; 0] = [];
+        |df|::validate_services(services, parents, visits, root, @deps[..], @empty[..], @boundaries[..], @empty[..], @empty[..])
+    }
 }

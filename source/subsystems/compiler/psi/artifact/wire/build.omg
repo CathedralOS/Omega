@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use declaration_foundations/declaration_foundations_test.omg as dftest;
 use wire_test.omg as wtest;
 use structural_catalog_test.omg as catalog_tests;
 use service_reach_catalog_test.omg as service_reach_tests;
@@ -30,6 +31,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-selections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../callable-encoding" }));
+    _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
     _ = builder.tests.group::<|catalog_tests|::StructuralCatalogTests::run>();
     _ = builder.tests.group::<|service_reach_tests|::ServiceReachCatalogTests::run>();

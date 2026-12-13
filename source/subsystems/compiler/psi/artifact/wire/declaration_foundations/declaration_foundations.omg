@@ -4,6 +4,8 @@
 // Validates structural domain declarations, service parent graphs and installation reach bounds,
 // boundary machine declarations, and provider candidate conformances + scalar contracts.
 
+use foundation_validation/foundation_validation.omg as fv;
+
 public const OK: u32 = 0u32;
 public const ERR_DOMAIN_PREREQUISITES: u32 = 1u32;
 public const ERR_DOMAIN_COMPLETE_THEORY: u32 = 2u32;
@@ -46,6 +48,10 @@ public const ERR_PROVIDER_ENSURES_MISSING: u32 = 38u32;
 public const ERR_PROVIDER_SIG_UNKNOWN_TYPE: u32 = 39u32;
 public const ERR_PROVIDER_SIG_UNKNOWN_DOMAIN: u32 = 40u32;
 
+public const ERR_SERVICE_CYCLE: u32 = 41u32;
+public const ERR_SERVICE_CLOSURE_INCOMPLETE: u32 = 42u32;
+public const ERR_SERVICE_CAPACITY: u32 = 43u32;
+
 public const BOUNDARY_KIND_MACHINE: u8 = 0u8;
 public const BOUNDARY_KIND_TRAIT: u8 = 1u8;
 public const BOUNDARY_KIND_OTHER: u8 = 2u8;
@@ -76,12 +82,6 @@ public data DomainDecl [copy] {
     predicate_closed: bool;
     route_start: u64;
     route_count: u64;
-}
-
-public data ServiceDecl [copy] {
-    id: u64;
-    parent_start: u64;
-    parent_count: u64;
 }
 
 public data InstallDependency [copy] {
@@ -209,7 +209,7 @@ machine has_structural_type(
 }
 
 machine has_service(
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     service_id: u64,
     idx: u64
 ) -> bool
@@ -281,7 +281,7 @@ machine find_machine_by_id(
 }
 
 machine require_known_services_slice(
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     service_ids: @[u64],
     start: u64,
     rem: u64
@@ -440,56 +440,6 @@ public machine validate_domains(
 }
 
 // --- Service & installation reach validation ---
-
-machine check_service_parents(
-    services: @[ServiceDecl],
-    service_id: u64,
-    service_parents: @[u64],
-    start: u64,
-    rem: u64
-) -> u32
-    terminates by rem
-{
-    match rem == 0u64 {
-        true -> OK,
-        false ->
-            match start >= service_parents.length {
-                true -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
-                false -> {
-                    let parent: u64 = service_parents[start];
-                    match parent == service_id {
-                        true -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
-                        false ->
-                            match has_service(services, parent, 0u64) {
-                                false -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
-                                true -> check_service_parents(services, service_id, service_parents, start +% 1u64, rem - 1u64)
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine check_all_service_parents(
-    services: @[ServiceDecl],
-    service_parents: @[u64],
-    idx: u64
-) -> u32
-    requires idx <= services.length
-    terminates by services.length - idx
-{
-    match idx >= services.length {
-        true -> OK,
-        false -> {
-            let s: ServiceDecl = services[idx];
-            let code: u32 = check_service_parents(services, s.id, service_parents, s.parent_start, s.parent_count);
-            match code == OK {
-                false -> code,
-                true -> check_all_service_parents(services, service_parents, idx + 1u64)
-            }
-        }
-    }
-}
 
 data ExactBoundaryMatch [copy] {
     count: u64;
@@ -711,7 +661,7 @@ machine reach_union_matches_ceiling_general(
 }
 
 machine validate_install_deps_loop(
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     install_deps: @[InstallDependency],
     dep_upper_bounds: @[u64],
     boundaries: @[BoundaryDecl],
@@ -779,9 +729,12 @@ machine validate_install_deps_loop(
     }
 }
 
+// The wire catalog supplies strictly increasing service IDs. As in the Rust
+// receiver, validate the complete graph before consuming any reach rows.
 public machine validate_services(
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     service_parents: @[u64],
+    visits: @mutable [|fv|::ServiceVisit],
     root_concrete: @[u64],
     install_deps: @[InstallDependency],
     dep_upper_bounds: @[u64],
@@ -789,12 +742,15 @@ public machine validate_services(
     fixed_reaches: @[u64],
     pub_ceilings: @[u64]
 ) -> u32 {
-    let parent_code: u32 = check_all_service_parents(services, service_parents, 0u64);
-    match parent_code == OK {
-        false -> parent_code,
-        true -> {
+    let graph: u32 = |fv|::validate_service_parent_graph(services, service_parents, visits);
+    transition {
+        graph == |fv|::ERR_SERVICE_PARENT -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
+        graph == |fv|::ERR_SERVICE_CYCLE -> ERR_SERVICE_CYCLE,
+        graph == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE -> ERR_SERVICE_CLOSURE_INCOMPLETE,
+        graph != |fv|::ERR_OK -> ERR_SERVICE_CAPACITY,
+        _ -> {
             let root_code: u32 = require_known_services_slice(services, root_concrete, 0u64, root_concrete.length);
-            match root_code == OK {
+            transition root_code == OK {
                 false -> root_code,
                 true -> validate_install_deps_loop(services, install_deps, dep_upper_bounds, boundaries, fixed_reaches, pub_ceilings, 0u64)
             }
@@ -933,7 +889,7 @@ machine validate_boundary_normal_quals_loop(
 
 machine validate_boundary_tail(
     boundary: BoundaryDecl,
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     pub_ceilings: @[u64],
     fixed_reaches: @[u64],
     sync_entries: @[u64]
@@ -986,7 +942,7 @@ public machine validate_boundary_machine(
     boundary: BoundaryDecl,
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     params: @[BoundaryParam],
     req_clauses: @[BoundaryQualClause],
     norm_clauses: @[BoundaryQualClause],
@@ -1387,7 +1343,7 @@ public machine validate_provider_candidate(
     machines: @[MachineDecl],
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[ServiceDecl],
+    services: @[|fv|::ServiceNode],
     boundary_scalar_params: @[u64],
     machine_scalar_params: @[u64],
     boundary_struct_params: @[BoundaryParam],
