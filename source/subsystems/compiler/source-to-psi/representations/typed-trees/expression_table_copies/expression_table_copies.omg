@@ -109,8 +109,7 @@ public machine insert_contiguous_u32_span(
         terminates by input.length - idx
     {
         match idx < input.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 dst[base + idx] = input[idx];
                 copy_step(input, dst, base, idx + 1u64)
@@ -334,4 +333,148 @@ public machine node_remaps_without_node_clone(
     reaches none
 {
     node_kind == NODE_NAME || node_kind == NODE_BINARY
+}
+
+// Mirrors `table_copies.rs::handle_slot_hash`.
+public machine handle_key_slot_hash(
+    key: HandleKey
+) -> u64
+    reaches none
+{
+    let low: u64 = key.index & 4294967295u64;
+    let generation_part: u64 = key.generation & 4294967295u64;
+    let mixed_a: u64 = low ^ (low << 17u64) ^ (low >> 7u64) ^ (generation_part << 29u64) ^ (generation_part >> 3u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+machine probe_open_copy_lookup_step(
+    occupied: @[bool],
+    entries: @[SortedCopyEntry],
+    table_len: u64,
+    slot_index: u64,
+    original: HandleKey,
+    remaining_probes: u64
+) -> CopyLookupResult
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= entries.length
+    requires slot_index < table_len
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> CopyLookupResult {
+                found: false,
+                copied: HandleKey { index: 0u64, generation: 0u64 },
+                insert_position: slot_index
+            },
+        false ->
+            match occupied[slot_index] {
+                false -> CopyLookupResult {
+                        found: false,
+                        copied: HandleKey { index: 0u64, generation: 0u64 },
+                        insert_position: slot_index
+                    },
+                true ->
+                    match handle_key_equal(entries[slot_index].original, original) {
+                        true -> CopyLookupResult {
+                                found: true,
+                                copied: entries[slot_index].copied,
+                                insert_position: slot_index
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_open_copy_lookup_step(occupied, entries, table_len, next_slot, original, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `SmallHandleMap::Spilled::get` in `typed-trees/.../table_copies.rs`.
+public machine lookup_open_copy(
+    occupied: @[bool],
+    entries: @[SortedCopyEntry],
+    table_len: u64,
+    original: HandleKey
+) -> CopyLookupResult
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= entries.length
+    reaches none
+{
+    let start_slot: u64 = handle_key_slot_hash(original) % table_len;
+    probe_open_copy_lookup_step(occupied, entries, table_len, start_slot, original, table_len)
+}
+
+machine probe_open_copy_upsert_step(
+    occupied: @mutable [bool],
+    entries: @mutable [SortedCopyEntry],
+    table_len: u64,
+    slot_index: u64,
+    original: HandleKey,
+    copied: HandleKey,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= entries.length
+    requires slot_index < table_len
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match occupied[slot_index] {
+                false -> {
+                    occupied[slot_index] = true;
+                    entries[slot_index] = SortedCopyEntry { original: original, copied: copied };
+                    true
+                },
+                true ->
+                    match handle_key_equal(entries[slot_index].original, original) {
+                        true -> {
+                            entries[slot_index] = SortedCopyEntry { original: original, copied: copied };
+                            false
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_open_copy_upsert_step(occupied, entries, table_len, next_slot, original, copied, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `SmallHandleMap::upsert_into_slots` in `typed-trees/.../table_copies.rs`.
+public machine upsert_open_copy(
+    occupied: @mutable [bool],
+    entries: @mutable [SortedCopyEntry],
+    table_len: u64,
+    current_count: u64,
+    original: HandleKey,
+    copied: HandleKey
+) -> u64
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= entries.length
+    requires current_count < table_len
+    ensures result <= current_count + 1u64
+    ensures result <= table_len
+    reaches none
+{
+    let start_slot: u64 = handle_key_slot_hash(original) % table_len;
+    let inserted: bool = probe_open_copy_upsert_step(occupied, entries, table_len, start_slot, original, copied, table_len);
+    match inserted {
+        true -> current_count + 1u64,
+        false -> current_count
+    }
 }
