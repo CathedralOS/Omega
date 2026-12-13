@@ -1,5 +1,7 @@
 use {wire}/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
 use closed_module.omg as cm;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -1043,6 +1045,54 @@ machine check_unowned_seal(
         },
         _ -> require_ok(false)
     }
+}
+
+public machine test_publication_schema_owners(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    |publication|::pub_init(@mutable bufs.scratch.metadata, false);
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+
+    // Two targets share schema 7. Metadata holds one owner per declaration,
+    // in declaration order even when the targets are in a different order.
+    counts.program_entry_contract_count = 3;
+    tables.program_entry_contracts[0].schema_declaration = 7;
+    tables.program_entry_contracts[1].schema_declaration = 2;
+    tables.program_entry_contracts[2].schema_declaration = 7;
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.entry_custody_count = 2;
+    bufs.scratch.metadata.entry_custody[0].declaration = 2;
+    bufs.scratch.metadata.entry_custody[1].declaration = 7;
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.entry_custody[1].declaration = 2;
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.entry_custody[1].declaration = 7;
+
+    // Ignore a refused declaration. Keep a resolved declaration even if
+    // its instances were refused. A repeated lower key must not lose 9.
+    counts.calling_policy_request_count = 4;
+    tables.calling_policy_requests[0].declaration_ok = true;
+    tables.calling_policy_requests[0].declaration_identity = 9;
+    tables.calling_policy_requests[1].declaration_ok = false;
+    tables.calling_policy_requests[2].declaration_ok = true;
+    tables.calling_policy_requests[2].declaration_identity = 3;
+    tables.calling_policy_requests[2].instances_ok = false;
+    tables.calling_policy_requests[3] = tables.calling_policy_requests[2];
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.calling_custody_count = 2;
+    bufs.scratch.metadata.calling_custody[0].declaration = 3;
+    bufs.scratch.metadata.calling_custody[1].declaration = 9;
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.calling_custody[1].declaration = 7;
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    bufs.scratch.metadata.calling_custody[1].declaration = 9;
+    counts.calling_policy_request_count = 257;
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
 }
 
 // main() { sink(7u32); sink(9u32); } has four operations and two values.

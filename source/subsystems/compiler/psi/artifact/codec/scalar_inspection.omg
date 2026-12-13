@@ -135,8 +135,7 @@ machine close_scalar(
             summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
-                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) ->
-                    Inspection::UnsupportedShape,
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, 0, 0, 0, 0) -> Inspection::UnsupportedShape,
                 !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 _ -> Inspection::Program { summary: move summary }
             }
@@ -228,8 +227,7 @@ machine bodies(
     let oc: u64 = operations.length;
     transition {
         machine_index == graph.count -> true,
-        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc || first_operation > oc ->
-            false,
+        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc || first_operation > oc -> false,
         _ -> {
             let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
             let first: u64 = machine_row.first_call;
@@ -347,7 +345,8 @@ public machine validate_attached_publication(
         terminates by remaining
     {
         transition remaining == 0 {
-            true -> {},
+            true -> {
+            },
             _ -> {
                 let i: u64 = remaining - 1;
                 known[i] = tables.machines[i].body.machine_id;
