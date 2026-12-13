@@ -514,3 +514,175 @@ public machine check_interpreted_provider_admission(
             }
     }
 }
+
+// Dense 256-bit bitset plus zero-shift open-addressed overflow set mirroring
+// `logical_reach.rs::InvokedMachineSet`.
+public data InvokedMachineSet [copy] {
+    dense_words: [u64; 4];
+    has_overflow: bool;
+}
+
+public machine invoked_machine_set_new(
+) -> InvokedMachineSet {
+    InvokedMachineSet { dense_words: [0u64, 0u64, 0u64, 0u64], has_overflow: false }
+}
+
+machine hash_invoked_machine_id(
+    machine_id: u64
+) -> u64 {
+    let folded: u64 = (machine_id ^ (machine_id >> 32u64)) & 4294967295u64;
+    folded * 16777619u64
+}
+
+machine clear_invoked_overflow_loop(
+    overflow_slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= overflow_slots.length
+    terminates by overflow_slots.length - slot_index
+{
+    match slot_index < overflow_slots.length {
+        false -> {},
+        true -> {
+            overflow_slots[slot_index] = 0u64;
+            clear_invoked_overflow_loop(overflow_slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine probe_invoked_overflow_contains(
+    overflow_slots: @[u64],
+    machine_id: u64,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires machine_id >= 256u64
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    match probe_step == overflow_slots.length {
+        true -> false,
+        false -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u64 = overflow_slots[slot_position];
+            match existing == 0u64 {
+                true -> false,
+                false ->
+                    match existing == machine_id {
+                        true -> true,
+                        false -> probe_invoked_overflow_contains(overflow_slots, machine_id, start_slot, probe_step + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine probe_invoked_overflow_insert(
+    overflow_slots: @mutable [u64],
+    machine_id: u64,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires machine_id >= 256u64
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    match probe_step == overflow_slots.length {
+        true -> false,
+        false -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u64 = overflow_slots[slot_position];
+            match existing == 0u64 {
+                true -> {
+                    overflow_slots[slot_position] = machine_id;
+                    true
+                },
+                false ->
+                    match existing == machine_id {
+                        true -> true,
+                        false -> probe_invoked_overflow_insert(overflow_slots, machine_id, start_slot, probe_step + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine invoked_machine_set_clear(
+    invoked: @mutable InvokedMachineSet,
+    overflow_slots: @mutable [u64]
+) {
+    invoked.dense_words = [0u64, 0u64, 0u64, 0u64];
+    match invoked.has_overflow {
+        true -> {
+            clear_invoked_overflow_loop(overflow_slots, 0u64);
+            invoked.has_overflow = false;
+        },
+        false -> {}
+    };
+}
+
+public machine invoked_machine_set_contains(
+    invoked: @InvokedMachineSet,
+    overflow_slots: @[u64],
+    machine_id: u64
+) -> bool {
+    match machine_id < 256u64 {
+        true -> {
+            let word_index: u64 = machine_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (machine_id & 63u64);
+            (invoked.dense_words[word_index] & bit_mask) != 0u64
+        },
+        false ->
+            match !invoked.has_overflow || overflow_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    let start_slot: u64 = hash_invoked_machine_id(machine_id) % overflow_slots.length;
+                    probe_invoked_overflow_contains(overflow_slots, machine_id, start_slot, 0u64)
+                }
+            }
+    }
+}
+
+public machine invoked_machine_set_insert(
+    invoked: @mutable InvokedMachineSet,
+    overflow_slots: @mutable [u64],
+    machine_id: u64
+) -> bool {
+    match machine_id < 256u64 {
+        true -> {
+            let word_index: u64 = machine_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (machine_id & 63u64);
+            invoked.dense_words[word_index] = invoked.dense_words[word_index] | bit_mask;
+            true
+        },
+        false ->
+            match overflow_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    match !invoked.has_overflow {
+                        true -> {
+                            clear_invoked_overflow_loop(overflow_slots, 0u64);
+                            invoked.has_overflow = true;
+                        },
+                        false -> {}
+                    };
+                    let start_slot: u64 = hash_invoked_machine_id(machine_id) % overflow_slots.length;
+                    probe_invoked_overflow_insert(overflow_slots, machine_id, start_slot, 0u64)
+                }
+            }
+    }
+}

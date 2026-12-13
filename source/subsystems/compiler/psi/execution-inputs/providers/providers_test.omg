@@ -588,8 +588,7 @@ machine setup_domain_fixture(
         true -> {
             _ = |prov|::intern_identity(@mutable view.identities, @UNRELATED_TEXT[..]);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let carrier_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CARRIER_TEXT[..]);
     let ctrl_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CTRL_TEXT[..]);
@@ -918,4 +917,28 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     require_true(|dr|::lookup_declaration_header(@decls[..], 0u32) == 3u64);
     require_true(|dr|::lookup_declaration_header(@decls[..], 4u32) == 3u64);
     require_true(|dr|::lookup_declaration_header(@decls[..], 9u32) == 3u64);
+
+    // 5. Dense 256-bit bitset + open-addressed overflow InvokedMachineSet (mirrors logical_reach.rs).
+    mutable invoked: |lr|::InvokedMachineSet = |lr|::invoked_machine_set_new();
+    mutable overflow: [u64; 16];
+    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 1u64));
+    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 64u64));
+    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 255u64));
+    require_true(!invoked.has_overflow);
+    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 1u64));
+    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
+    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 255u64));
+    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 128u64));
+
+    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5000u64));
+    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5013u64));
+    require_true(invoked.has_overflow);
+    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
+    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5013u64));
+    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 9999u64));
+
+    |lr|::invoked_machine_set_clear(@mutable invoked, @mutable overflow[..]);
+    require_true(!invoked.has_overflow);
+    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
+    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
 }

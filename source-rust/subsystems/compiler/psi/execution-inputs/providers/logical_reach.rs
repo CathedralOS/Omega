@@ -425,65 +425,7 @@ fn close_roots_with_analyses(
         .max()
         .map_or(0, |max_id| max_id.saturating_add(1))
         .min(module.machines.len().saturating_mul(4).saturating_add(64));
-    let mut invoked_dense = vec![false; machine_id_bound];
-    let mut invoked_overflow = Vec::new();
-    let is_invoked = |id: semantic_vocabulary::MachineId,
-                      dense: &[bool],
-                      overflow: &[semantic_vocabulary::MachineId]| {
-        let raw = id.get() as usize;
-        if raw < dense.len() {
-            dense[raw]
-        } else if overflow.is_empty() {
-            false
-        } else {
-            let first = overflow[0];
-            if id <= first {
-                id == first
-            } else {
-                let last_index = overflow.len() - 1;
-                let last = overflow[last_index];
-                if id >= last {
-                    id == last
-                } else if last_index <= 1 {
-                    false
-                } else {
-                    overflow[1..last_index].binary_search(&id).is_ok()
-                }
-            }
-        }
-    };
-    let mark_invoked = |ids: &[semantic_vocabulary::MachineId],
-                        dense: &mut [bool],
-                        overflow: &mut Vec<semantic_vocabulary::MachineId>| {
-        for &id in ids {
-            let raw = id.get() as usize;
-            if raw < dense.len() {
-                dense[raw] = true;
-            } else if let Some(&last) = overflow.last() {
-                match last.cmp(&id) {
-                    std::cmp::Ordering::Less => overflow.push(id),
-                    std::cmp::Ordering::Equal => {}
-                    std::cmp::Ordering::Greater => {
-                        let first = overflow[0];
-                        if id < first {
-                            overflow.insert(0, id);
-                        } else if id > first {
-                            let last_index = overflow.len() - 1;
-                            if last_index == 1 {
-                                overflow.insert(1, id);
-                            } else if let Err(insert_index) =
-                                overflow[1..last_index].binary_search(&id)
-                            {
-                                overflow.insert(1 + insert_index, id);
-                            }
-                        }
-                    }
-                }
-            } else {
-                overflow.push(id);
-            }
-        }
-    };
+    let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
     loop {
         let reach = analyses
             .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
@@ -496,18 +438,13 @@ fn close_roots_with_analyses(
                 .map_err(|error| vec![error])
         };
         reached.clear();
-        invoked_dense.fill(false);
-        invoked_overflow.clear();
+        invoked_machines.clear();
         for &root in entry_roots {
-            if !is_invoked(root, &invoked_dense, &invoked_overflow) {
+            if !invoked_machines.contains(root) {
                 let sub = reach_from(root)?;
                 reached.extend(sub.boundaries);
                 if !sub.reached_machines.is_empty() {
-                    mark_invoked(
-                        &sub.reached_machines,
-                        &mut invoked_dense,
-                        &mut invoked_overflow,
-                    );
+                    invoked_machines.mark_all(&sub.reached_machines);
                 }
             }
         }
@@ -544,15 +481,11 @@ fn close_roots_with_analyses(
                 });
             }
             for (_, binding) in selected_bindings {
-                if !is_invoked(binding.machine, &invoked_dense, &invoked_overflow) {
+                if !invoked_machines.contains(binding.machine) {
                     let sub = reach_from(binding.machine)?;
                     reached.extend(sub.boundaries);
                     if !sub.reached_machines.is_empty() {
-                        mark_invoked(
-                            &sub.reached_machines,
-                            &mut invoked_dense,
-                            &mut invoked_overflow,
-                        );
+                        invoked_machines.mark_all(&sub.reached_machines);
                     }
                 }
             }
@@ -790,4 +723,154 @@ pub fn admit_interpreted_providers(
                 .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
         ]
     })
+}
+
+struct InvokedMachineSet {
+    dense_bound: usize,
+    dense_words: Vec<u64>,
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+}
+
+impl InvokedMachineSet {
+    fn with_dense_bound(dense_bound: usize) -> Self {
+        Self {
+            dense_bound,
+            dense_words: vec![0u64; dense_bound.div_ceil(64)],
+            overflow_slots: None,
+            overflow_count: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.dense_words.fill(0);
+        if self.overflow_count > 0 {
+            if let Some(slots) = &mut self.overflow_slots {
+                slots.fill(None);
+            }
+            self.overflow_count = 0;
+        }
+    }
+
+    #[inline]
+    fn contains(&self, id: semantic_vocabulary::MachineId) -> bool {
+        let raw = id.get();
+        if let Ok(index) = usize::try_from(raw)
+            && index < self.dense_bound
+        {
+            return (self.dense_words[index >> 6] & (1u64 << (index & 63))) != 0;
+        }
+        let Some(slots) = &self.overflow_slots else {
+            return false;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_machine_id_raw(raw) as usize) & slot_mask;
+        while let Some(existing) = slots[slot_position] {
+            if existing == raw {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn mark_all(&mut self, ids: &[semantic_vocabulary::MachineId]) {
+        for &id in ids {
+            let raw = id.get();
+            if let Ok(index) = usize::try_from(raw)
+                && index < self.dense_bound
+            {
+                self.dense_words[index >> 6] |= 1u64 << (index & 63);
+            } else {
+                self.insert_overflow(raw);
+            }
+        }
+    }
+
+    fn insert_overflow(&mut self, raw: u64) {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
+        }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow invoked machine table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_machine_id_raw(raw) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(raw);
+                    self.overflow_count += 1;
+                    return;
+                }
+                Some(existing) if existing == raw => return,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_machine_id_raw(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_machine_id_raw(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
+#[cfg(test)]
+mod invoked_machine_set_tests {
+    use super::InvokedMachineSet;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn invoked_machine_set_tracks_dense_bits_overflow_and_clear() {
+        let mut set = InvokedMachineSet::with_dense_bound(130);
+        let dense_ids: Vec<MachineId> = [1u64, 63, 64, 129]
+            .into_iter()
+            .map(|raw| MachineId::new(raw).unwrap())
+            .collect();
+        set.mark_all(&dense_ids);
+        assert!(set.overflow_slots.is_none());
+        for &id in &dense_ids {
+            assert!(set.contains(id));
+        }
+        assert!(!set.contains(MachineId::new(65).unwrap()));
+
+        let sparse_ids: Vec<MachineId> = (0..40u64)
+            .rev()
+            .map(|step| MachineId::new(5_000 + step * 13).unwrap())
+            .collect();
+        set.mark_all(&sparse_ids);
+        assert!(set.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        for &id in &sparse_ids {
+            assert!(set.contains(id));
+        }
+        assert!(!set.contains(MachineId::new(9_999).unwrap()));
+
+        set.clear();
+        assert_eq!(set.overflow_count, 0);
+        assert!(!set.contains(MachineId::new(64).unwrap()));
+        assert!(!set.contains(MachineId::new(5_000).unwrap()));
+    }
 }
