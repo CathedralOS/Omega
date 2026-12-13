@@ -85,10 +85,10 @@ public data GitPinInitResult [copy] {
 }
 
 public data GitExactRevisionResult [copy] {
-    status: u8;
     commit_id: u64;
-    has_tree: bool;
     tree_id: u64;
+    status: u8;
+    has_tree: bool;
     acquisition: u8;
 }
 
@@ -341,8 +341,7 @@ machine resolve_edge_targets_loop(
     terminates by edge_limit - edge_index
 {
     transition edge_index >= edge_limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             resolved_targets[edge_index] = lookup_node_position(nodes, node_count, strictly_sorted, edges[edge_index].target_key);
             resolve_edge_targets_loop(nodes, node_count, strictly_sorted, edges, edge_index + 1u64, edge_limit, resolved_targets)
@@ -490,8 +489,7 @@ machine mark_reachable_bfs_loop(
     terminates by MAX_NODES - q_head
 {
     transition q_head >= q_tail || q_head >= MAX_NODES {
-        true -> {
-        },
+        true -> {},
         false -> {
             let cur: u64 = queue[q_head];
             let next_tail: u64 = match cur < node_count {

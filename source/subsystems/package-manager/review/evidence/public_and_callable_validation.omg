@@ -51,21 +51,29 @@ public const PUB_ERR_TRAIT_STRUCTURAL_POS_OOB: u8 = 22u8;
 public const PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID: u8 = 23u8;
 
 public data CallablePolicyRow [copy] {
-    identity_owner_kind: u8;
     identity_owner_pkg: u64;
     identity_id: u64;
-    role: u8;
-    supply: u8;
-    has_declared_reach: bool;
     declared_reach_start: u64;
     declared_reach_len: u64;
-    has_checked_body_reach: bool;
     realized_reach_start: u64;
     realized_reach_len: u64;
     concrete_reach_start: u64;
     concrete_reach_len: u64;
     dep_concrete_start: u64;
     dep_concrete_len: u64;
+    unresolved_install_reach_len: u64;
+    req_realization_len: u64;
+    cap_flow_start: u64;
+    cap_flow_len: u64;
+    reach_cap_flow_start: u64;
+    reach_cap_flow_len: u64;
+    crash_route_start: u64;
+    crash_route_len: u64;
+    identity_owner_kind: u8;
+    role: u8;
+    supply: u8;
+    has_declared_reach: bool;
+    has_checked_body_reach: bool;
     has_declared_sync_invocations: bool;
     has_declared_may_suspend: bool;
     declared_may_suspend: bool;
@@ -74,16 +82,8 @@ public data CallablePolicyRow [copy] {
     declared_may_block: bool;
     checked_may_block: bool;
     has_declared_termination: bool;
-    unresolved_install_reach_len: u64;
-    req_realization_len: u64;
-    cap_flow_start: u64;
-    cap_flow_len: u64;
-    reach_cap_flow_start: u64;
-    reach_cap_flow_len: u64;
     crash_interface: u8;
     crash_inferred_kind: u8;
-    crash_route_start: u64;
-    crash_route_len: u64;
 }
 
 public data CrashRouteSummary [copy] {
@@ -98,14 +98,14 @@ public data CrashGuardSummary [copy] {
 }
 
 public data DataMemberSummary [copy] {
-    kind: u8;
     name_hash: u64;
-    has_identity: bool;
     identity: u64;
     payload_start: u64;
     payload_len: u64;
     retired_payload_start: u64;
     retired_payload_len: u64;
+    kind: u8;
+    has_identity: bool;
 }
 
 public data DataPayloadFieldSummary [copy] {
@@ -115,37 +115,37 @@ public data DataPayloadFieldSummary [copy] {
 }
 
 public data DomainPolicySummary [copy] {
-    predicate_present: bool;
     predicate_fact_len: u64;
-    requirements_kind: u8;
     constituent_len: u64;
+    access_plan_rule_count: u64;
+    semantic_role_len: u64;
+    predicate_present: bool;
+    requirements_kind: u8;
     has_issuance: bool;
     has_access_plan: bool;
-    access_plan_rule_count: u64;
     has_classification: bool;
-    semantic_role_len: u64;
 }
 
 public data TraitRequirementSummary [copy] {
-    trait_is_boundary: bool;
-    has_default_realization: bool;
     admitted_same_stack_bytes: u64;
-    service_reach_is_installation_bound: bool;
-    has_service_reach: bool;
-    has_return_type: bool;
     parameter_count: u64;
     struct_pos_start: u64;
     struct_pos_len: u64;
+    trait_is_boundary: bool;
+    has_default_realization: bool;
+    service_reach_is_installation_bound: bool;
+    has_service_reach: bool;
+    has_return_type: bool;
 }
 
 public data BorrowOriginSummary [copy] {
-    is_projected: bool;
-    has_param_index: bool;
-    param_index: u32;
-    has_projected_paths: bool;
     input_count: u64;
     result_path_start: u64;
     result_path_len: u64;
+    param_index: u32;
+    is_projected: bool;
+    has_param_index: bool;
+    has_projected_paths: bool;
 }
 
 machine u64_subset_sorted(
@@ -516,7 +516,8 @@ public machine validate_callable_policy(
 }
 
 // Mirrors `public_policy/validation/data.rs::validate` with `O(log R)` binary
-// searches into sorted retired identity tables.
+// searches into sorted retired identity tables and strictly-ascending fast
+// paths for member/payload name and identity deduplication.
 public machine validate_public_data(
     members: @[DataMemberSummary],
     retired_identities: @[u64],
@@ -525,75 +526,118 @@ public machine validate_public_data(
 ) -> u8
     reaches none
 {
-    let r_ord: bool = match retired_identities.length <= 1u64 {
+    let retired_ordered: bool = match retired_identities.length <= 1u64 {
         true -> true,
         false -> u64_strictly_ordered(retired_identities, 0u64, retired_identities.length, 1u64)
     };
-    match !r_ord {
+    match !retired_ordered {
         true -> PUB_ERR_UNORDERED,
-        false -> check_members(members, retired_identities, payload_fields, retired_payload_pool, 0u64)
+        false -> check_members(members, retired_identities, payload_fields, retired_payload_pool, 0u64, true, 0u64, true, false, 0u64)
     }
 
     machine u64_strictly_ordered(
         pool: @[u64],
-        start: u64,
-        len: u64,
-        idx: u64
+        range_start: u64,
+        range_len: u64,
+        entry_index: u64
     ) -> bool
-        requires start <= pool.length && len <= pool.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx
+        requires range_start <= pool.length && range_len <= pool.length - range_start && entry_index >= 1u64 && entry_index <= range_len
+        terminates by range_len - entry_index
     {
-        transition idx < len {
+        transition entry_index < range_len {
             false -> true,
             true ->
-                match pool[start + idx - 1u64] < pool[start + idx] {
+                match pool[range_start + entry_index - 1u64] < pool[range_start + entry_index] {
                     false -> false,
-                    true -> u64_strictly_ordered(pool, start, len, idx + 1u64)
+                    true -> u64_strictly_ordered(pool, range_start, range_len, entry_index + 1u64)
                 }
         }
     }
 
-    machine dup_member_prior(
+    machine dup_member_name_prior(
         members: @[DataMemberSummary],
-        curr: DataMemberSummary,
-        limit: u64,
-        idx: u64
+        target_name_hash: u64,
+        limit_index: u64,
+        scan_index: u64
     ) -> bool
-        requires limit <= members.length && idx <= limit
-        terminates by limit - idx
+        requires limit_index <= members.length && scan_index <= limit_index
+        terminates by limit_index - scan_index
     {
-        transition idx < limit {
+        transition scan_index < limit_index {
+            false -> false,
+            true ->
+                match members[scan_index].name_hash == target_name_hash {
+                    true -> true,
+                    false -> dup_member_name_prior(members, target_name_hash, limit_index, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine dup_member_identity_prior(
+        members: @[DataMemberSummary],
+        target_identity: u64,
+        limit_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires limit_index <= members.length && scan_index <= limit_index
+        terminates by limit_index - scan_index
+    {
+        transition scan_index < limit_index {
             false -> false,
             true -> {
-                let p: DataMemberSummary = members[idx];
-                match p.name_hash == curr.name_hash || (curr.has_identity && p.has_identity && p.identity == curr.identity) {
+                let prior_member: DataMemberSummary = members[scan_index];
+                match prior_member.has_identity && prior_member.identity == target_identity {
                     true -> true,
-                    false -> dup_member_prior(members, curr, limit, idx + 1u64)
+                    false -> dup_member_identity_prior(members, target_identity, limit_index, scan_index + 1u64)
                 }
             }
         }
     }
 
-    machine dup_payload_prior(
+    machine dup_payload_name_prior(
         fields: @[DataPayloadFieldSummary],
-        start: u64,
-        curr: DataPayloadFieldSummary,
-        limit: u64,
-        idx: u64
+        range_start: u64,
+        target_name_hash: u64,
+        limit_index: u64,
+        scan_index: u64
     ) -> bool
-        requires idx <= limit
-        terminates by limit - idx
+        requires scan_index <= limit_index
+        terminates by limit_index - scan_index
     {
-        transition idx < limit {
+        transition scan_index < limit_index {
             false -> false,
             true ->
-                match start <= fields.length && idx < fields.length - start {
+                match range_start <= fields.length && scan_index < fields.length - range_start {
+                    false -> false,
+                    true ->
+                        match fields[range_start + scan_index].name_hash == target_name_hash {
+                            true -> true,
+                            false -> dup_payload_name_prior(fields, range_start, target_name_hash, limit_index, scan_index + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine dup_payload_identity_prior(
+        fields: @[DataPayloadFieldSummary],
+        range_start: u64,
+        target_identity: u64,
+        limit_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= limit_index
+        terminates by limit_index - scan_index
+    {
+        transition scan_index < limit_index {
+            false -> false,
+            true ->
+                match range_start <= fields.length && scan_index < fields.length - range_start {
                     false -> false,
                     true -> {
-                        let p: DataPayloadFieldSummary = fields[start + idx];
-                        match p.name_hash == curr.name_hash || (curr.has_identity && p.has_identity && p.identity == curr.identity) {
+                        let prior_field: DataPayloadFieldSummary = fields[range_start + scan_index];
+                        match prior_field.has_identity && prior_field.identity == target_identity {
                             true -> true,
-                            false -> dup_payload_prior(fields, start, curr, limit, idx + 1u64)
+                            false -> dup_payload_identity_prior(fields, range_start, target_identity, limit_index, scan_index + 1u64)
                         }
                     }
                 }
@@ -602,27 +646,99 @@ public machine validate_public_data(
 
     machine check_payload(
         fields: @[DataPayloadFieldSummary],
-        p_start: u64,
-        p_len: u64,
+        payload_start: u64,
+        payload_len: u64,
         retired_pool: @[u64],
-        r_start: u64,
-        r_len: u64,
-        idx: u64
+        retired_start: u64,
+        retired_len: u64,
+        field_index: u64,
+        names_strictly_ascending: bool,
+        previous_name_hash: u64,
+        identities_strictly_ascending: bool,
+        has_previous_identity: bool,
+        previous_identity: u64
     ) -> u8
-        requires p_start <= fields.length && p_len <= fields.length - p_start && idx <= p_len
-        terminates by p_len - idx
+        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len
+        terminates by payload_len - field_index
     {
-        transition idx < p_len {
+        transition field_index < payload_len {
             false -> PUB_OK,
             true -> {
-                let f: DataPayloadFieldSummary = fields[p_start + idx];
-                match dup_payload_prior(fields, p_start, f, idx, 0u64) {
-                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                let current_field: DataPayloadFieldSummary = fields[payload_start + field_index];
+                let name_duplicated: bool = match field_index == 0u64 {
+                    true -> false,
                     false ->
-                        match f.has_identity && |bv|::binary_search_u64_slice(retired_pool, r_start, r_len, f.identity) {
-                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
-                            false -> check_payload(fields, p_start, p_len, retired_pool, r_start, r_len, idx + 1u64)
+                        match names_strictly_ascending {
+                            true ->
+                                match previous_name_hash < current_field.name_hash {
+                                    true -> false,
+                                    false ->
+                                        match previous_name_hash == current_field.name_hash {
+                                            true -> true,
+                                            false -> dup_payload_name_prior(fields, payload_start, current_field.name_hash, field_index, 0u64)
+                                        }
+                                },
+                            false -> dup_payload_name_prior(fields, payload_start, current_field.name_hash, field_index, 0u64)
                         }
+                };
+                match name_duplicated {
+                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                    false -> {
+                        let identity_duplicated: bool = match !current_field.has_identity || !has_previous_identity {
+                            true -> false,
+                            false ->
+                                match identities_strictly_ascending {
+                                    true ->
+                                        match previous_identity < current_field.identity {
+                                            true -> false,
+                                            false ->
+                                                match previous_identity == current_field.identity {
+                                                    true -> true,
+                                                    false -> dup_payload_identity_prior(fields, payload_start, current_field.identity, field_index, 0u64)
+                                                }
+                                        },
+                                    false -> dup_payload_identity_prior(fields, payload_start, current_field.identity, field_index, 0u64)
+                                }
+                        };
+                        match identity_duplicated {
+                            true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                            false ->
+                                match current_field.has_identity && |bv|::binary_search_u64_slice(
+                                        retired_pool,
+                                        retired_start,
+                                        retired_len,
+                                        current_field.identity
+                                    ) {
+                                    true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                                    false -> {
+                                        let next_names_ascending: bool = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
+                                        let next_has_previous_identity: bool = has_previous_identity || current_field.has_identity;
+                                        let next_previous_identity: u64 = match current_field.has_identity {
+                                            true -> current_field.identity,
+                                            false -> previous_identity
+                                        };
+                                        let next_identities_ascending: bool = match !current_field.has_identity {
+                                            true -> identities_strictly_ascending,
+                                            false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_field.identity)
+                                        };
+                                        check_payload(
+                                            fields,
+                                            payload_start,
+                                            payload_len,
+                                            retired_pool,
+                                            retired_start,
+                                            retired_len,
+                                            field_index + 1u64,
+                                            next_names_ascending,
+                                            current_field.name_hash,
+                                            next_identities_ascending,
+                                            next_has_previous_identity,
+                                            next_previous_identity
+                                        )
+                                    }
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -633,55 +749,147 @@ public machine validate_public_data(
         retired_identities: @[u64],
         payload_fields: @[DataPayloadFieldSummary],
         retired_payload_pool: @[u64],
-        idx: u64
+        member_index: u64,
+        names_strictly_ascending: bool,
+        previous_name_hash: u64,
+        identities_strictly_ascending: bool,
+        has_previous_identity: bool,
+        previous_identity: u64
     ) -> u8
-        requires idx <= members.length
-        terminates by members.length - idx
+        requires member_index <= members.length
+        terminates by members.length - member_index
     {
-        transition idx < members.length {
+        transition member_index < members.length {
             false -> PUB_OK,
             true -> {
-                let m: DataMemberSummary = members[idx];
-                match dup_member_prior(members, m, idx, 0u64) {
-                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                let current_member: DataMemberSummary = members[member_index];
+                let name_duplicated: bool = match member_index == 0u64 {
+                    true -> false,
                     false ->
-                        match m.has_identity && |bv|::binary_search_u64_slice(retired_identities, 0u64, retired_identities.length, m.identity) {
-                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
-                            false ->
-                                match m.kind != DATA_MEMBER_VARIANT {
-                                    true -> check_members(members, retired_identities, payload_fields, retired_payload_pool, idx + 1u64),
+                        match names_strictly_ascending {
+                            true ->
+                                match previous_name_hash < current_member.name_hash {
+                                    true -> false,
                                     false ->
-                                        match m.payload_start > payload_fields.length || m.payload_len > payload_fields.length - m.payload_start
-                                                || m.retired_payload_start > retired_payload_pool.length || m.retired_payload_len > retired_payload_pool.length - m.retired_payload_start {
-                                            true -> PUB_ERR_UNORDERED,
-                                            false -> {
-                                                let rp_ord: bool = match m.retired_payload_len <= 1u64 {
+                                        match previous_name_hash == current_member.name_hash {
+                                            true -> true,
+                                            false -> dup_member_name_prior(members, current_member.name_hash, member_index, 0u64)
+                                        }
+                                },
+                            false -> dup_member_name_prior(members, current_member.name_hash, member_index, 0u64)
+                        }
+                };
+                match name_duplicated {
+                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                    false -> {
+                        let identity_duplicated: bool = match !current_member.has_identity || !has_previous_identity {
+                            true -> false,
+                            false ->
+                                match identities_strictly_ascending {
+                                    true ->
+                                        match previous_identity < current_member.identity {
+                                            true -> false,
+                                            false ->
+                                                match previous_identity == current_member.identity {
                                                     true -> true,
-                                                    false -> u64_strictly_ordered(retired_payload_pool, m.retired_payload_start, m.retired_payload_len, 1u64)
-                                                };
-                                                match !rp_ord {
+                                                    false -> dup_member_identity_prior(members, current_member.identity, member_index, 0u64)
+                                                }
+                                        },
+                                    false -> dup_member_identity_prior(members, current_member.identity, member_index, 0u64)
+                                }
+                        };
+                        match identity_duplicated {
+                            true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                            false ->
+                                match current_member.has_identity && |bv|::binary_search_u64_slice(
+                                        retired_identities,
+                                        0u64,
+                                        retired_identities.length,
+                                        current_member.identity
+                                    ) {
+                                    true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                                    false -> {
+                                        let next_names_ascending: bool = member_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_member.name_hash);
+                                        let next_has_previous_identity: bool = has_previous_identity || current_member.has_identity;
+                                        let next_previous_identity: u64 = match current_member.has_identity {
+                                            true -> current_member.identity,
+                                            false -> previous_identity
+                                        };
+                                        let next_identities_ascending: bool = match !current_member.has_identity {
+                                            true -> identities_strictly_ascending,
+                                            false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_member.identity)
+                                        };
+                                        match current_member.kind != DATA_MEMBER_VARIANT {
+                                            true ->
+                                                check_members(
+                                                    members,
+                                                    retired_identities,
+                                                    payload_fields,
+                                                    retired_payload_pool,
+                                                    member_index + 1u64,
+                                                    next_names_ascending,
+                                                    current_member.name_hash,
+                                                    next_identities_ascending,
+                                                    next_has_previous_identity,
+                                                    next_previous_identity
+                                                ),
+                                            false ->
+                                                match current_member.payload_start > payload_fields.length || current_member.payload_len > payload_fields.length - current_member.payload_start
+                                                        || current_member.retired_payload_start > retired_payload_pool.length || current_member.retired_payload_len > retired_payload_pool.length - current_member.retired_payload_start {
                                                     true -> PUB_ERR_UNORDERED,
                                                     false -> {
-                                                        let pe: u8 = check_payload(
-                                                            payload_fields,
-                                                            m.payload_start,
-                                                            m.payload_len,
-                                                            retired_payload_pool,
-                                                            m.retired_payload_start,
-                                                            m.retired_payload_len,
-                                                            0u64
-                                                        );
-                                                        match pe != PUB_OK {
-                                                            true -> pe,
+                                                        let retired_payload_ordered: bool = match current_member.retired_payload_len <= 1u64 {
+                                                            true -> true,
                                                             false ->
-                                                                check_members(members, retired_identities, payload_fields, retired_payload_pool, idx + 1u64)
+                                                                u64_strictly_ordered(
+                                                                    retired_payload_pool,
+                                                                    current_member.retired_payload_start,
+                                                                    current_member.retired_payload_len,
+                                                                    1u64
+                                                                )
+                                                        };
+                                                        match !retired_payload_ordered {
+                                                            true -> PUB_ERR_UNORDERED,
+                                                            false -> {
+                                                                let payload_error: u8 = check_payload(
+                                                                    payload_fields,
+                                                                    current_member.payload_start,
+                                                                    current_member.payload_len,
+                                                                    retired_payload_pool,
+                                                                    current_member.retired_payload_start,
+                                                                    current_member.retired_payload_len,
+                                                                    0u64,
+                                                                    true,
+                                                                    0u64,
+                                                                    true,
+                                                                    false,
+                                                                    0u64
+                                                                );
+                                                                match payload_error != PUB_OK {
+                                                                    true -> payload_error,
+                                                                    false ->
+                                                                        check_members(
+                                                                            members,
+                                                                            retired_identities,
+                                                                            payload_fields,
+                                                                            retired_payload_pool,
+                                                                            member_index + 1u64,
+                                                                            next_names_ascending,
+                                                                            current_member.name_hash,
+                                                                            next_identities_ascending,
+                                                                            next_has_previous_identity,
+                                                                            next_previous_identity
+                                                                        )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
+                                    }
                                 }
                         }
+                    }
                 }
             }
         }

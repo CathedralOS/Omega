@@ -97,50 +97,50 @@ public data CtorParts [copy] {
 }
 
 public data RootItem [copy] {
-    kind: u8;
     name: TextSpan;
-    has_attached_data: bool;
     attached_data: TextSpan;
+    entry_param_count: u64;
+    param_referee_name: TextSpan;
+    param_name: TextSpan;
+    stmt_start: u64;
+    stmt_len: u64;
+    import_alias: TextSpan;
+    kind: u8;
+    has_attached_data: bool;
     bodyless: bool;
     boundary: bool;
     has_lifetime_params: bool;
     has_type_params: bool;
     has_entry: bool;
-    entry_param_count: u64;
     param_is_const: bool;
     param_is_ref: bool;
     param_has_lifetime: bool;
     param_is_exclusive: bool;
     param_is_readable: bool;
-    param_referee_name: TextSpan;
-    param_name: TextSpan;
-    stmt_start: u64;
-    stmt_len: u64;
     import_is_dependency_module: bool;
-    import_alias: TextSpan;
 }
 
 public data ExprNode [copy] {
-    kind: u8;
     name_seg_count: u64;
     name_first: TextSpan;
-    has_application: bool;
     str_val: TextSpan;
-    str_valid_utf8: bool;
     ctor_name: TextSpan;
     field_start: u64;
     field_len: u64;
-    receiver_valid: bool;
     receiver_expr: u64;
     target: TextSpan;
+    arg_start: u64;
+    arg_len: u64;
+    borrow_target: u64;
+    kind: u8;
+    has_application: bool;
+    str_valid_utf8: bool;
+    receiver_valid: bool;
     target_is_static: bool;
     has_machine_args: bool;
     has_evidence_args: bool;
     has_op_ack: bool;
-    arg_start: u64;
-    arg_len: u64;
     borrow_is_exclusive: bool;
-    borrow_target: u64;
 }
 
 public data StructFieldNode [copy] {
@@ -149,11 +149,11 @@ public data StructFieldNode [copy] {
 }
 
 public data StmtNode [copy] {
+    expr: u64;
+    local_name: TextSpan;
     kind: u8;
     expr_valid: bool;
-    expr: u64;
     discards_result: bool;
-    local_name: TextSpan;
     local_is_mutable: bool;
 }
 
@@ -167,10 +167,10 @@ public data BuildEntryProjection [copy] {
 }
 
 public data DependencyRow [copy] {
-    has_alias: bool;
     alias_expr: u64;
     source_expr: u64;
     calls: [u64; 3];
+    has_alias: bool;
     call_count: u8;
 }
 
@@ -444,8 +444,7 @@ public machine constructor_parts(
                         true -> {
                             let rem: u64 = l - off;
                             transition rem <= end {
-                                true ->
-                                    CtorParts {
+                                true -> CtorParts {
                                         owner: TextSpan { start: s, len: sep },
                                         has_case: true,
                                         case_name: TextSpan { start: end - rem, len: rem }
@@ -1535,13 +1534,13 @@ public machine project_package_selection(
 }
 
 data GitFieldsScan {
+    repo_expr: u64;
+    rev_expr: u64;
+    sel_expr: u64;
     err: u8;
     has_repo: bool;
-    repo_expr: u64;
     has_rev: bool;
-    rev_expr: u64;
     has_sel: bool;
-    sel_expr: u64;
 }
 
 // Single-pass Git field scan matching the Rust backport in `source_literal.rs`.
@@ -1574,8 +1573,7 @@ machine scan_git_fields_loop(
                         has_sel: has_sel,
                         sel_expr: sel_expr
                     },
-                false ->
-                    GitFieldsScan {
+                false -> GitFieldsScan {
                         err: ERR_WRONG_SOURCE_FIELDS,
                         has_repo: false,
                         repo_expr: 0,

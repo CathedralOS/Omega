@@ -65,13 +65,13 @@ public data AcceptanceRowSummary [copy] {
 }
 
 public data PolicyRowChangeSummary [copy] {
+    baseline_key: u64;
+    candidate_key: u64;
     change: u8;
     has_baseline: bool;
     baseline_kind: u8;
-    baseline_key: u64;
     has_candidate: bool;
     candidate_kind: u8;
-    candidate_key: u64;
     requires_decision: bool;
     audit_recommended: bool;
 }
@@ -83,12 +83,12 @@ public data MergeRowsResult [copy] {
 }
 
 public data SourceReplacementSummary [copy] {
-    site_kind: u8;
     requester_id: u64;
-    purpose: u8;
     alias_hash: u64;
     baseline_pkg: u64;
     candidate_pkg: u64;
+    site_kind: u8;
+    purpose: u8;
 }
 
 public machine purpose_mask_bit(
