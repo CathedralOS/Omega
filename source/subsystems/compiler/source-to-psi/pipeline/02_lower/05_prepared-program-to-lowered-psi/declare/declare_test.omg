@@ -517,3 +517,253 @@ public machine test_specializations_reverse_caller_worklist_two_phase()
     require_true(left2 == 0u64);
     require_true(rows[0u64].ops_concrete_mask == 3u8);
 }
+
+machine insert_reverse_commitments_step(
+    remaining: u64,
+    table: @mutable |spec|::TemplateCommitmentTable,
+    entries: @mutable [|spec|::TemplateCommitmentEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let arena_value: u32 = (remaining + 9u64) as u32;
+            _ = |spec|::template_commitment_insert(
+                table,
+                entries,
+                slots,
+                |spec|::TemplateCommitmentEntry {
+                    template_key: |spec|::TemplateCommitmentKey { arena_index: arena_value, generation: 1u32 },
+                    status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+                    digest_tag: (arena_value as u64) * 10u64
+                }
+            );
+            insert_reverse_commitments_step(remaining - 1u64, table, entries, slots)
+        }
+    }
+}
+
+public machine test_template_commitments_inline_and_open_spill()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    let empty_entry: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: |spec|::TemplateCommitmentKey { arena_index: 0u32, generation: 0u32 },
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_NONE,
+        digest_tag: 0u64
+    };
+    mutable entries: [|spec|::TemplateCommitmentEntry; 48] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let e: u64 = |spec|::TEMPLATE_COMMITMENT_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |spec|::TemplateCommitmentTable = |spec|::new_template_commitment_table();
+
+    // Inline fast path with out-of-order insertion and overwrite.
+    let key_two: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 2u32, generation: 1u32 };
+    let key_five: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 5u32, generation: 1u32 };
+    let key_three: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 3u32, generation: 0u32 };
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_two,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+            digest_tag: 2u64
+        }
+    ));
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_five,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+            digest_tag: 5u64
+        }
+    ));
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_five,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+            digest_tag: 55u64
+        }
+    ));
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_three,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+            digest_tag: 33u64
+        }
+    ));
+    require_true(!table.using_open_slots && table.entry_count == 3u64);
+    let hit_five: |spec|::TemplateCommitmentLookup = |spec|::template_commitment_lookup(table, @entries[..], @slots[..], key_five);
+    require_true(hit_five.found && hit_five.digest_tag == 55u64);
+
+    // Spill past 16 entries in reverse order.
+    _ = insert_reverse_commitments_step(30u64, @mutable table, @mutable entries[..], @mutable slots[..]);
+    require_true(table.using_open_slots && table.entry_count == 33u64);
+
+    // Overwrite spilled entry and distinguish identical arena_index with different generation.
+    let key_twenty: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 20u32, generation: 1u32 };
+    let key_twenty_gen2: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 20u32, generation: 2u32 };
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_twenty,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_ERROR,
+            digest_tag: 999u64
+        }
+    ));
+    require_true(|spec|::template_commitment_insert(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        |spec|::TemplateCommitmentEntry {
+            template_key: key_twenty_gen2,
+            status: |spec|::TEMPLATE_COMMITMENT_STATUS_NONE,
+            digest_tag: 0u64
+        }
+    ));
+    require_true(table.entry_count == 34u64);
+
+    let hit_two_after: |spec|::TemplateCommitmentLookup = |spec|::template_commitment_lookup(table, @entries[..], @slots[..], key_two);
+    let hit_twenty: |spec|::TemplateCommitmentLookup = |spec|::template_commitment_lookup(table, @entries[..], @slots[..], key_twenty);
+    let hit_twenty_gen2: |spec|::TemplateCommitmentLookup = |spec|::template_commitment_lookup(table, @entries[..], @slots[..], key_twenty_gen2);
+    let hit_thirty_five: |spec|::TemplateCommitmentLookup = |spec|::template_commitment_lookup(
+        table,
+        @entries[..],
+        @slots[..],
+        |spec|::TemplateCommitmentKey { arena_index: 35u32, generation: 1u32 }
+    );
+    require_true(hit_two_after.found && hit_two_after.digest_tag == 2u64);
+    require_true(hit_twenty.found && hit_twenty.status == |spec|::TEMPLATE_COMMITMENT_STATUS_ERROR && hit_twenty.digest_tag == 999u64);
+    require_true(hit_twenty_gen2.found && hit_twenty_gen2.status == |spec|::TEMPLATE_COMMITMENT_STATUS_NONE);
+    require_true(hit_thirty_five.found && hit_thirty_five.digest_tag == 350u64);
+    require_true(!|spec|::template_commitment_contains(table, @entries[..], @slots[..], |spec|::TemplateCommitmentKey { arena_index: 999u32, generation: 1u32 }));
+}

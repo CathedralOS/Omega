@@ -3,11 +3,55 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct TemplateCommitments {
     entries: Vec<((u32, u32), Result<Option<[u8; 32]>, &'static str>)>,
+    slots: Vec<Option<usize>>,
 }
 
 impl TemplateCommitments {
+    const INLINE_LIMIT: usize = 16;
+
     fn key(symbol: SymbolHandle) -> (u32, u32) {
         (symbol.arena_index(), symbol.generation())
+    }
+
+    fn key_hash(key: (u32, u32)) -> usize {
+        let arena_bits = u64::from(key.0);
+        let generation_bits = u64::from(key.1);
+        let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+        mixed ^= mixed >> 30;
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::key_hash(*entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn find_entry_index(&self, key: (u32, u32)) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == key {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
     }
 
     pub(crate) fn get(
@@ -18,17 +62,12 @@ impl TemplateCommitments {
     }
 
     fn get_key(&self, key: (u32, u32)) -> Option<&Result<Option<[u8; 32]>, &'static str>> {
-        self.entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-            .ok()
-            .map(|index| &self.entries[index].1)
+        self.find_entry_index(key)
+            .map(|entry_index| &self.entries[entry_index].1)
     }
 
     pub(crate) fn contains_key(&self, symbol: &SymbolHandle) -> bool {
-        let key = Self::key(*symbol);
-        self.entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-            .is_ok()
+        self.find_entry_index(Self::key(*symbol)).is_some()
     }
 
     pub(crate) fn insert(
@@ -40,28 +79,42 @@ impl TemplateCommitments {
     }
 
     fn insert_key(&mut self, key: (u32, u32), commitment: Result<Option<[u8; 32]>, &'static str>) {
-        if let Some((last_key, last_commitment)) = self.entries.last_mut() {
-            match key.cmp(last_key) {
-                std::cmp::Ordering::Greater => {
-                    self.entries.push((key, commitment));
-                    return;
-                }
-                std::cmp::Ordering::Equal => {
-                    *last_commitment = commitment;
-                    return;
-                }
-                std::cmp::Ordering::Less => {}
+        if self.slots.is_empty() {
+            if let Some(entry_index) = self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key)
+            {
+                self.entries[entry_index].1 = commitment;
+                return;
             }
-        } else {
             self.entries.push((key, commitment));
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
             return;
         }
-        match self
-            .entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(index) => self.entries[index].1 = commitment,
-            Err(index) => self.entries.insert(index, (key, commitment)),
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index].0 == key {
+                        self.entries[entry_index].1 = commitment;
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, commitment));
+                    self.slots[slot_index] = Some(entry_index);
+                    return;
+                }
+            }
         }
     }
 }
@@ -1367,12 +1420,14 @@ mod crash_bound_tests {
 
     #[test]
     fn template_commitments_monotonic_tail_and_out_of_order_inserts() {
+        use super::SymbolHandle;
+
         let mut table = super::TemplateCommitments::default();
         table.insert_key((2, 1), Ok(Some([2; 32])));
         table.insert_key((5, 1), Ok(Some([5; 32])));
-        // Tail overwrite hits O(1) path.
+        // Inline overwrite updates in place.
         table.insert_key((5, 1), Ok(Some([55; 32])));
-        // Out-of-order insert & overwrite fall back to binary search.
+        // Out-of-order insert & overwrite in inline fast path.
         table.insert_key((3, 0), Ok(Some([3; 32])));
         table.insert_key((3, 0), Ok(Some([33; 32])));
 
@@ -1380,5 +1435,40 @@ mod crash_bound_tests {
         assert_eq!(table.get_key((3, 0)), Some(&Ok(Some([33; 32]))));
         assert_eq!(table.get_key((5, 1)), Some(&Ok(Some([55; 32]))));
         assert_eq!(table.get_key((4, 0)), None);
+        assert!(table.slots.is_empty());
+
+        // Spill past the 16-entry inline threshold and trigger open-table growth.
+        for arena_index in (10u32..=90u32).rev() {
+            let symbol = SymbolHandle::from_parts(arena_index, 1);
+            let tag = arena_index as u8;
+            table.insert(symbol, Ok(Some([tag; 32])));
+        }
+        assert!(!table.slots.is_empty());
+
+        // Overwrite an existing spilled key and insert a distinct generation for the same arena index.
+        let overwritten = SymbolHandle::from_parts(42, 1);
+        table.insert(overwritten, Err("overwritten commitment"));
+        let distinct_generation = SymbolHandle::from_parts(42, 2);
+        table.insert(distinct_generation, Ok(None));
+
+        assert_eq!(table.get_key((2, 1)), Some(&Ok(Some([2; 32]))));
+        assert_eq!(table.get_key((3, 0)), Some(&Ok(Some([33; 32]))));
+        assert_eq!(table.get_key((5, 1)), Some(&Ok(Some([55; 32]))));
+        assert_eq!(
+            table.get(&overwritten),
+            Some(&Err("overwritten commitment"))
+        );
+        assert_eq!(table.get(&distinct_generation), Some(&Ok(None)));
+        assert!(table.contains_key(&overwritten));
+        assert!(table.contains_key(&distinct_generation));
+        assert!(!table.contains_key(&SymbolHandle::from_parts(999, 1)));
+        for arena_index in 10u32..=90u32 {
+            if arena_index == 42 {
+                continue;
+            }
+            let symbol = SymbolHandle::from_parts(arena_index, 1);
+            let tag = arena_index as u8;
+            assert_eq!(table.get(&symbol), Some(&Ok(Some([tag; 32]))));
+        }
     }
 }
