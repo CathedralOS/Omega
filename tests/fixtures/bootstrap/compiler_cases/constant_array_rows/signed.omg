@@ -1,0 +1,2 @@
+const A: [[i32; 2]; 2] = [[0, 1], [-1, -2]];
+machine main() -> u8 { let r: [i32; 2] = A[1]; transition r[1] == -2 { true -> 42, _ -> 1 } }

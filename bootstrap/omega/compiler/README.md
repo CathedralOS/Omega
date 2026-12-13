@@ -961,6 +961,15 @@ extent. Assigning the array to a mutable local copies its value. The lexer
 uses this form for its sixteen-byte scan tables.
 [Checking](checking/constant_arrays.epsilon) · [Array constant cases](../../../tests/fixtures/bootstrap/compiler_cases/constant_arrays)
 
+An array constant can also hold fixed rows of plain scalars. The compiler
+checks every row length and every scalar before publishing the image.
+Rows keep their own padding and interned shape across files. Copying one
+row into a local requires the same scalar type and logical length. A
+mutable copy never grants write access to the image. Use a local row
+before indexing its elements. Chained indexing and a third dimension
+remain outside this subset.
+[SIMD feature masks and row controls](../../../tests/fixtures/bootstrap/compiler_cases/constant_array_rows)
+
 The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)
 execute recursive aggregate locals, overlapping evaluation of by-value arguments

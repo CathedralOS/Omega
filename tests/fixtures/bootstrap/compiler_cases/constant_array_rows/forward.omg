@@ -1,0 +1,5 @@
+const A: [[u64; N]; M] = [[0, X], [1, 2]];
+const M: u64 = 2;
+const N: u64 = 2;
+const X: u64 = 42;
+machine main() -> u8 { let r: [u64; 2] = A[0]; transition r[1] == 42 { true -> 42, _ -> 0 } }

@@ -1,0 +1,2 @@
+const A: [[u32; 0]; 2] = [[], []];
+machine main() -> u8 { 42 }
