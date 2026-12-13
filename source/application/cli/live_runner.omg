@@ -296,7 +296,6 @@ machine run_project(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    mutable pool: |pl_pool|::ProjectPool;
     mutable ts: |lex|::TokenStream;
     transition {
         slots.length != 1 -> project_storage_error(path),
@@ -305,8 +304,8 @@ machine run_project(
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
             1
         },
-        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable slots[0].program),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable pool, @mutable ts, @mutable slots[0])
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable slots[0].pool, @mutable ts, @mutable slots[0].tables.program),
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable slots[0].pool, @mutable ts, @mutable slots[0].tables)
     }
 
     machine do_source_parse(
@@ -360,7 +359,7 @@ machine run_project(
         out_path: @[u8],
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable |lr_stm|::ProjectWorkspace
+        project: @mutable |lr_stm|::ProjectTables
     ) -> i32
         blocks?
         reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution

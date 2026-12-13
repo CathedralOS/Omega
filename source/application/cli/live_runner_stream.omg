@@ -122,8 +122,13 @@ machine read_and_exec(
 }
 
 // One page-backed allocation per command or input session. Project loading
-// resets both tables for each new root, including successive batch lines.
+// resets the source pool and both tables for each new root.
 public data ProjectWorkspace {
+    pool: |pl_pool|::ProjectPool;
+    tables: ProjectTables;
+}
+
+public data ProjectTables {
     program: |pops|::ProgramArena;
     declarations: |pops|::StreamDeclIndex;
 }
@@ -220,10 +225,11 @@ public machine process_line(
         };
         transition {
             |lr_hlp|::slice_eq(cmd_slice, "check") && s1 < e1 ->
-                blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, @mutable project.program, ir, cs),
-            |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 -> blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, @mutable project.program, ir, cs),
+                blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, @mutable project.tables.program, ir, cs),
+            |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 ->
+                blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, @mutable project.tables.program, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 ->
-                blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, @mutable project.program, ir, cs),
+                blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, @mutable project.tables.program, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> blocks? batch_check_one_project_line(@line[s1..e1], ts, project, ir, cs),
             _ -> bad_usage()
         }
@@ -1500,7 +1506,7 @@ machine batch_check_one_project(
     path: @[u8],
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    project: @mutable ProjectWorkspace,
+    project: @mutable ProjectTables,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
@@ -1742,8 +1748,7 @@ machine batch_check_one_project_line(
     reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     terminates?
 {
-    mutable pool: |pl_pool|::ProjectPool;
-    let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, project, ir, cs);
+    let _ok: bool = blocks? batch_check_one_project(path, @mutable project.pool, ts, @mutable project.tables, ir, cs);
 }
 
 // Streams a newline-delimited manifest file of `build.omg` paths (arbitrary size, 8,825+ entries)
@@ -1795,7 +1800,6 @@ public machine os_handle_batch_check_manifest(
         terminates?
     {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable pool: |pl_pool|::ProjectPool;
         mutable ts: |lex|::TokenStream;
         mutable chunk: [u8; 4096];
         mutable line: [u8; 512];
@@ -1811,9 +1815,9 @@ public machine os_handle_batch_check_manifest(
             @mutable total,
             @mutable ok_cnt,
             @mutable fail_cnt,
-            @mutable pool,
+            @mutable project.pool,
             @mutable ts,
-            project
+            @mutable project.tables
         );
         let _closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
@@ -1847,7 +1851,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         requires raw_len <= 512
         blocks?
@@ -1878,7 +1882,7 @@ public machine os_handle_batch_check_manifest(
             fail_cnt: @mutable u64,
             pool: @mutable |pl_pool|::ProjectPool,
             ts: @mutable |lex|::TokenStream,
-            project: @mutable ProjectWorkspace
+            project: @mutable ProjectTables
         )
             requires s < e && e <= sl.length
             blocks?
@@ -1924,7 +1928,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -1945,7 +1949,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -1972,7 +1976,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         blocks?
         reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -1998,7 +2002,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         requires count <= 4096
         blocks?
@@ -2022,7 +2026,7 @@ public machine os_handle_batch_check_manifest(
         fail_cnt: @mutable u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable ProjectWorkspace
+        project: @mutable ProjectTables
     )
         requires count <= 4096, i < count
         blocks?
