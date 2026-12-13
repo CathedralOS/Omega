@@ -117,6 +117,104 @@ impl NamedEntryIndex {
     }
 }
 
+const RECORD_DECLARATION_INLINE_THRESHOLD: usize = 16;
+
+#[derive(Clone)]
+pub(super) struct RecordDeclarationTable<T> {
+    entries: Vec<(StructuralTypeId, T)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<T> Default for RecordDeclarationTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<T> RecordDeclarationTable<T> {
+    fn record_hash(record: StructuralTypeId) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(record) as usize
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], record: StructuralTypeId, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = Self::record_hash(record) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, &(record, _)) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, record, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn find_position(&self, record: StructuralTypeId) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == record);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = Self::record_hash(record) & mask;
+        loop {
+            let entry_index = self.slots[slot_position]?;
+            if self.entries[entry_index].0 == record {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn get(&self, record: StructuralTypeId) -> Option<&T> {
+        self.find_position(record)
+            .map(|entry_index| &self.entries[entry_index].1)
+    }
+
+    fn get_at(&self, entry_index: usize) -> &T {
+        &self.entries[entry_index].1
+    }
+
+    fn insert(&mut self, record: StructuralTypeId, value: T) {
+        if let Some(entry_index) = self.find_position(record) {
+            self.entries[entry_index].1 = value;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((record, value));
+        let entry_count = self.entries.len();
+        if entry_count <= RECORD_DECLARATION_INLINE_THRESHOLD {
+            return;
+        }
+        if self.slots.is_empty() {
+            let capacity = entry_count
+                .saturating_mul(2)
+                .max(RECORD_DECLARATION_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+            return;
+        }
+        if entry_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+            return;
+        }
+        Self::place_slot(&mut self.slots, record, entry_index);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Judgment {
     pub goal: ClauseIdentity,
@@ -242,8 +340,8 @@ pub(super) struct Declarations<'a> {
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) entry_index: NamedEntryIndex,
     pub(super) signature: Vec<Declaration>,
-    pub(super) products: Vec<Product>,
-    pub(super) sums: Vec<FiniteSum>,
+    pub(super) products: RecordDeclarationTable<Product>,
+    pub(super) sums: RecordDeclarationTable<FiniteSum>,
     /// Storage observation and the case test it denotes on its sum value.
     pub(super) case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
     /// Records currently being declared, to reject self-referential records.
@@ -264,8 +362,8 @@ pub(crate) struct CheckedIdentityTable {
     pub(super) all_ordinary: bool,
     pub(super) entries: Vec<(Named, TermHandle)>,
     pub(super) entry_index: NamedEntryIndex,
-    pub(super) products: Vec<Product>,
-    pub(super) sums: Vec<FiniteSum>,
+    pub(super) products: RecordDeclarationTable<Product>,
+    pub(super) sums: RecordDeclarationTable<FiniteSum>,
     /// Algebraic laws from const record parameters, bound to the supplier that
     /// declared both the law and its operations. Used only for automatic
     /// `RecordIndexCompatibility` proofs.
@@ -492,8 +590,8 @@ impl<'a> Declarations<'a> {
             entries: Vec::new(),
             entry_index: NamedEntryIndex::default(),
             signature: Vec::new(),
-            products: Vec::new(),
-            sums: Vec::new(),
+            products: RecordDeclarationTable::default(),
+            sums: RecordDeclarationTable::default(),
             case_values: Vec::new(),
             declaring: Vec::new(),
             suppliers: None,
@@ -551,41 +649,23 @@ impl<'a> Declarations<'a> {
     }
 
     fn find_sum_position(&self, record: StructuralTypeId) -> Option<usize> {
-        self.sums
-            .binary_search_by_key(&record, |sum| sum.record)
-            .ok()
+        self.sums.find_position(record)
     }
 
     fn find_sum(&self, record: StructuralTypeId) -> Option<&FiniteSum> {
-        self.find_sum_position(record)
-            .map(|position| &self.sums[position])
+        self.sums.get(record)
     }
 
     fn insert_sum(&mut self, sum: FiniteSum) {
-        match self
-            .sums
-            .binary_search_by_key(&sum.record, |existing| existing.record)
-        {
-            Ok(position) => self.sums[position] = sum,
-            Err(position) => self.sums.insert(position, sum),
-        }
+        self.sums.insert(sum.record, sum);
     }
 
     fn find_product(&self, record: StructuralTypeId) -> Option<&Product> {
-        self.products
-            .binary_search_by_key(&record, |product| product.record)
-            .ok()
-            .map(|position| &self.products[position])
+        self.products.get(record)
     }
 
     fn insert_product(&mut self, product: Product) {
-        match self
-            .products
-            .binary_search_by_key(&product.record, |existing| existing.record)
-        {
-            Ok(position) => self.products[position] = product,
-            Err(position) => self.products.insert(position, product),
-        }
+        self.products.insert(product.record, product);
     }
 
     pub(super) fn entry(&mut self, key: Named, ty: TermHandle) -> Result<TermHandle, &'static str> {
@@ -983,7 +1063,7 @@ impl<'a> Declarations<'a> {
             } else {
                 Named::Field(root, path.clone())
             };
-            let sum = &self.sums[position];
+            let sum = self.sums.get_at(position);
             let mut named = Vec::new();
             if let Some(entry) = self.entry.as_deref_mut() {
                 for (position, &case) in sum.cases.iter().enumerate() {
@@ -1600,7 +1680,9 @@ impl<'a> Declarations<'a> {
         if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
             && let Some(sum_position) = self.find_sum_position(record)
         {
-            return self.sums[sum_position]
+            return self
+                .sums
+                .get_at(sum_position)
                 .terms
                 .prove_from_case_tests(&mut self.arena, context, left, right, citations, budget)
                 .map_err(Unproved::from);
@@ -1712,6 +1794,47 @@ mod entry_index_tests {
         let missing = Named::Law(MachineId::new(999).expect("nonzero machine id"), 999);
         assert_eq!(
             index.find_with_hash(&entries, &missing, 0xdead_beef_cafe_0001),
+            None
+        );
+    }
+
+    #[test]
+    fn record_declaration_table_handles_inline_overwrite_and_open_spill() {
+        let mut table: RecordDeclarationTable<u64> = RecordDeclarationTable::default();
+        for raw in (1u64..=16u64).rev() {
+            let record = StructuralTypeId::new(raw).expect("nonzero structural type id");
+            assert_eq!(table.get(record), None);
+            table.insert(record, raw * 10);
+        }
+        assert!(table.slots.is_empty());
+        let record_five = StructuralTypeId::new(5).expect("nonzero structural type id");
+        table.insert(record_five, 555);
+        assert_eq!(table.get(record_five), Some(&555));
+        assert_eq!(table.entries.len(), 16);
+
+        // Spill past the inline-16 threshold in descending ID order.
+        for raw in (17u64..=36u64).rev() {
+            let record = StructuralTypeId::new(raw).expect("nonzero structural type id");
+            table.insert(record, raw * 10);
+        }
+        assert!(!table.slots.is_empty());
+        let record_twenty = StructuralTypeId::new(20).expect("nonzero structural type id");
+        table.insert(record_twenty, 2020);
+        assert_eq!(table.entries.len(), 36);
+
+        for raw in 1u64..=36u64 {
+            let record = StructuralTypeId::new(raw).expect("nonzero structural type id");
+            let expected = match raw {
+                5 => 555,
+                20 => 2020,
+                other => other * 10,
+            };
+            let position = table.find_position(record).expect("record must exist");
+            assert_eq!(*table.get_at(position), expected);
+            assert_eq!(table.get(record), Some(&expected));
+        }
+        assert_eq!(
+            table.get(StructuralTypeId::new(999).expect("nonzero structural type id")),
             None
         );
     }
