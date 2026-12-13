@@ -2472,6 +2472,7 @@ public machine reset_modules(
         _ -> 0
     };
     m.active_fid = 0;
+    m.package_key_count = 0;
     match !keep_deps {
         true -> {
             m.dep_count = 0;

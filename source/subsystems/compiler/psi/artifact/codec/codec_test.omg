@@ -654,7 +654,7 @@ public machine test_public_contracts(
         138
     ];
     |canon|::reset_publish_input(@mutable bufs.input);
-    bufs.input.package_key = [
+    let owner: [u8; 32] = [
         0x50,
         0x32,
         0x48,
@@ -701,6 +701,7 @@ public machine test_public_contracts(
     };
     bufs.input.machine_count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: owner,
         id: 1,
         name_start: start,
         name_len: main_name.length,
@@ -738,7 +739,7 @@ public machine test_public_contracts(
     require_ok(!published_digest(bufs, @shift_digest, 32));
     bufs.input.params[0].is_mutable = false;
     mutable absent: [u8; 32];
-    bufs.input.package_key = absent;
+    bufs.input.machines[0].package_key = absent;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 
     machine published_digest(
@@ -779,7 +780,6 @@ public machine test_scalar_leaf_program(
     // A signed shift count, widened result, and Boolean return exercise every
     // operand layout across a sealed public envelope.
     |canon|::reset_publish_input(@mutable bufs.input);
-    bufs.input.package_key = sample_digest(17u8);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::check");
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(13);
@@ -814,6 +814,7 @@ public machine test_scalar_leaf_program(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
         promises: |canon|::ScalarPromises {
             termination: false,
             authored_reaches: true,
@@ -1001,7 +1002,6 @@ public machine test_canonical_publish_roundtrip(
     // Build a 2-machine canonical program: caller(x: u32) -> u32 { leaf(x) }, leaf(y: u32) -> u32 { y +% 1u32 }.
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
-    bufs.input.package_key = sample_digest(17u8);
     let caller_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::caller");
     let leaf_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::leaf");
     bufs.input.params[0u64] = |canon|::PublishedParameter {
@@ -1059,6 +1059,7 @@ public machine test_canonical_publish_roundtrip(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
         promises: |canon|::ScalarPromises { termination: true, .. },
         id: 1u64,
         name_start: caller_name,
@@ -1079,7 +1080,9 @@ public machine test_canonical_publish_roundtrip(
         exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 }
     };
     bufs.input.blocks.count = 2;
+    mutable missing_owner: [u8; 32];
     bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
+        package_key: missing_owner,
         promises: |canon|::ScalarPromises { termination: true, .. },
         id: 2u64,
         name_start: leaf_name,
@@ -1092,6 +1095,9 @@ public machine test_canonical_publish_roundtrip(
         result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) }
     };
     bufs.input.machine_count = 2u64;
+    // Custody must be checked for the callee even when the entry has an owner.
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[1].package_key = sample_digest(29u8);
 
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(pub_res.ok && pub_res.written > 35u64 && pub_res.written <= 8192u64);
@@ -1207,7 +1213,6 @@ public machine test_canonical_publish_roundtrip(
 
     // Positive: unit-return entry machine (floor shape) round-trips cleanly.
     |canon|::reset_publish_input(@mutable bufs.input);
-    bufs.input.package_key = sample_digest(17u8);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
     bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
@@ -1220,6 +1225,7 @@ public machine test_canonical_publish_roundtrip(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
         promises: |canon|::ScalarPromises { termination: true, .. },
         id: 1u64,
         name_start: main_name,

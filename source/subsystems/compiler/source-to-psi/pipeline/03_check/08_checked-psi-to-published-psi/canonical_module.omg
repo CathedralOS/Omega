@@ -297,6 +297,10 @@ public machine canonical_stage03_append_checked(
     {
         let decl: |ptab|::Decl = prog.decls[decl_id];
         let start: u64 = module.input.name_len;
+        let package: u64 = match decl.file_id > 0 && decl.file_id <= prog.file_count && decl.file_id < |ptab|::MAX_FILES {
+            true -> prog.mods.file_pkg_id[decl.file_id] as u64,
+            _ -> prog.mods.package_key_count
+        };
         let named: bool = append_declaration_path(@mutable module.input, src, prog, decl_id, decl.file_id);
         mutable spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
             id: machine_id,
@@ -323,6 +327,7 @@ public machine canonical_stage03_append_checked(
         clear_reached(@mutable flow, 1);
         let next: u64 = collect_params(module, ir, @mutable frame.places, 1, 1);
         transition {
+            package >= prog.mods.package_key_count || package >= prog.mods.package_keys.length -> false,
             // This profile encodes empty proposition and effect lists. Never
             // sign those lists for a richer checked contract.
             decl.req_count != 0 || decl.contract_count != 0 -> false,
@@ -351,6 +356,7 @@ public machine canonical_stage03_append_checked(
                 transition ok && end > spec.first_block {
                     true -> {
                         spec.block_count = end - spec.first_block;
+                        spec.package_key = prog.mods.package_keys[package];
                         module.input.machines[machine_id - 1] = spec;
                         true
                     },

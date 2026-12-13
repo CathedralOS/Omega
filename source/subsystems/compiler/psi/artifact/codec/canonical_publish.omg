@@ -47,6 +47,7 @@ public data ScalarPromises [copy] {
 }
 
 public data PublishedMachineSpec [copy] {
+    package_key: [u8; 32];
     promises: ScalarPromises;
     id: u64;
     name_start: u64;
@@ -69,7 +70,6 @@ data BlockSection [copy] {
 public data CanonicalPublishInput {
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
-    package_key: [u8; 32];
     machine_count: u64;
     machines: [PublishedMachineSpec; 128];
     param_count: u64;
@@ -112,7 +112,6 @@ public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
     input.entry = |prefix|::CallableEntry::None;
-    clear_digest(@mutable input.package_key, 0u64);
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
     input.param_count = 0u64;
@@ -330,7 +329,7 @@ machine intern_declaration(
 {
     mutable machine_text: [u8; 8192];
     mutable nominal: |identity|::Writer = |identity|::start();
-    |identity|::nominal(@mutable machine_text[..], @mutable nominal, @input.package_key, path);
+    |identity|::nominal(@mutable machine_text[..], @mutable nominal, @input.machines[index].package_key, path);
     mutable coordinates: [u8; 8192];
     mutable parameters: |identity|::Writer = |identity|::start();
     parameter_coordinates(input, first, count, 0, @mutable coordinates[..], @mutable parameters);
@@ -340,7 +339,7 @@ machine intern_declaration(
             mutable signature: |identity|::Writer = |identity|::start();
             |identity|::named_callable(@mutable callable[..], @mutable signature, @machine_text[0..nominal.length], @coordinates[0..parameters.length], "");
             transition signature.ok && signature.length <= 8192 {
-                true -> intern_names(scratch, index, @input.package_key, path, @machine_text[0..nominal.length], @callable[0..signature.length]),
+                true -> intern_names(scratch, index, @input.machines[index].package_key, path, @machine_text[0..nominal.length], @callable[0..signature.length]),
                 _ -> false
             }
         },
@@ -395,8 +394,8 @@ machine build_identities(
 ) -> bool {
     scratch.identity_count = 0u64;
     scratch.identity_text_len = 0u64;
-    transition !|machine_decl|::is_zero_digest(@input.package_key) && input.machine_count <= CANONICAL_MAX_MACHINES && input.param_count <= CANONICAL_MAX_PARAMS
-            && input.op_count <= CANONICAL_MAX_OPS && input.arg_count <= CANONICAL_MAX_ARGS && input.name_len <= CANONICAL_MAX_NAMES {
+    transition input.machine_count <= CANONICAL_MAX_MACHINES && input.param_count <= CANONICAL_MAX_PARAMS && input.op_count <= CANONICAL_MAX_OPS
+            && input.arg_count <= CANONICAL_MAX_ARGS && input.name_len <= CANONICAL_MAX_NAMES {
         true -> walk_machines(input, scratch, 0u64),
         _ -> false
     }
@@ -414,6 +413,7 @@ machine build_identities(
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
                 transition {
+                    |machine_decl|::is_zero_digest(@spec.package_key) -> false,
                     spec.id != machine_index + 1u64 || spec.name_len == 0u64 || spec.name_start > input.name_len || spec.name_len > input.name_len - spec.name_start ->
                         false,
                     spec.first_param > CANONICAL_MAX_PARAMS || spec.param_count > CANONICAL_MAX_PARAMS - spec.first_param -> false,
@@ -642,7 +642,6 @@ machine encode_semantic_module(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
 ) -> |codec_bytes|::WriteResult {
-    let package_key: [u8; 32] = input.package_key;
     let id_count: u64 = scratch.identity_count;
     let id_text_len: u64 = scratch.identity_text_len;
     transition id_count > CANONICAL_MAX_IDENTITIES || id_text_len > CANONICAL_MAX_ID_TEXT || input.machine_count > CANONICAL_MAX_MACHINES {
@@ -656,7 +655,7 @@ machine encode_semantic_module(
             );
             transition !w_prefix.ok {
                 true -> w_prefix,
-                _ -> write_after_prefix(input, scratch, @package_key, w_prefix.next_pos)
+                _ -> write_after_prefix(input, scratch, w_prefix.next_pos)
             }
         }
     }
@@ -664,7 +663,6 @@ machine encode_semantic_module(
     machine write_after_prefix(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
-        package_key: @[u8; 32],
         offset: u64
     ) -> |codec_bytes|::WriteResult
         requires input.machine_count <= CANONICAL_MAX_MACHINES
@@ -694,7 +692,7 @@ machine encode_semantic_module(
             _ -> w4
         };
         let w6: |codec_bytes|::WriteResult = match w5.ok {
-            true -> write_callable_headers(input, scratch, package_key, w5.next_pos, 0u64),
+            true -> write_callable_headers(input, scratch, w5.next_pos, 0u64),
             _ -> w5
         };
         // Proof-scope associations.
@@ -766,7 +764,6 @@ machine encode_semantic_module(
     machine write_callable_headers(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
-        package_key: @[u8; 32],
         offset: u64,
         machine_index: u64
     ) -> |codec_bytes|::WriteResult
@@ -799,7 +796,7 @@ machine encode_semantic_module(
                             _ -> w2
                         };
                         let w4: |codec_bytes|::WriteResult = match w3.ok {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w3.next_pos, @package_key[..]),
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w3.next_pos, @input.machines[machine_index].package_key[..]),
                             _ -> w3
                         };
                         let header_flags: [u8; 7] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8];
@@ -821,7 +818,7 @@ machine encode_semantic_module(
                             _ -> w7
                         };
                         let w9: |codec_bytes|::WriteResult = match w8.ok {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @package_key[..]),
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @input.machines[machine_index].package_key[..]),
                             _ -> w8
                         };
                         let eval_tail: [u8; 20] = [
@@ -851,7 +848,7 @@ machine encode_semantic_module(
                             _ -> w9
                         };
                         transition w10.ok {
-                            true -> write_callable_headers(input, scratch, package_key, w10.next_pos, machine_index + 1u64),
+                            true -> write_callable_headers(input, scratch, w10.next_pos, machine_index + 1u64),
                             _ -> w10
                         }
                     }

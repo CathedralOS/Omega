@@ -26,7 +26,6 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
-use cli/project_capture.omg as capture;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
@@ -2063,10 +2062,10 @@ public machine os_publish_loaded_psi(
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let ok0: bool = match pool.root_owner {
-        |capture|::PublicationOwner::Selected { key } ->
+    let ok0: bool = match pool.publication {
+        |pl_pool|::PublicationStatus::Ready ->
             |cli|::cli_publish_loaded_psi(
-                |cli|::PsiDestination::Artifact { package_key: key },
+                |cli|::PsiDestination::Artifact,
                 src,
                 entry_fid,
                 entry_name_s,
@@ -2096,10 +2095,10 @@ public machine os_publish_loaded_psi(
         _ -> {}
     };
     let ok: bool = ok0 && excl_rc == 0;
-    let owner_error: @[u8] = match pool.root_owner {
-        |capture|::PublicationOwner::Selected { key } -> "",
-        |capture|::PublicationOwner::Unsupported -> "Psi publication requires one supported root package",
-        |capture|::PublicationOwner::Failed -> "cannot establish the source package identity for Psi publication"
+    let owner_error: @[u8] = match pool.publication {
+        |pl_pool|::PublicationStatus::Ready -> "",
+        |pl_pool|::PublicationStatus::Unsupported -> "Psi publication requires an anonymous source or supported local packages",
+        |pl_pool|::PublicationStatus::Failed -> "cannot establish the source package identity for Psi publication"
     };
     transition {
         owner_error.length > 0 -> {

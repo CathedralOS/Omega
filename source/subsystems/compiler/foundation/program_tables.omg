@@ -892,6 +892,10 @@ public data StructPredTable {
 public data ModuleTable {
     dirty: u8;
     active_fid: u64; // Owning SourceFile id during Pass 1/1.5/2 resolution (0 = single-file default)
+    // Captured source identities indexed by the same package IDs as the
+    // file table. Only the completed prefix may enter publication.
+    package_key_count: u64;
+    package_keys: [[u8; 32]; MAX_PACKAGE_ROOTS];
     file_pkg_id: [u16; 256]; // Owning package id per SourceFile (PKG_ROOT, a loaded package, or PKG_OMEGA)
     file_is_gen: [u8; 256]; // 1 if admitted generated file in package frozen source view
     imp_root_start: [u64; 512]; // `{ROOT}` span in `use {ROOT}/path.omg` (0 = local package)
