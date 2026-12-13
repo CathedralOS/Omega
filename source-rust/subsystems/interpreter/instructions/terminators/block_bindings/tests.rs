@@ -404,6 +404,86 @@ fn byte_arrival(
 }
 
 #[test]
+fn arrival_changes_require_one_exact_edge_argument() {
+    use semantic_vocabulary::MachineId;
+    let machine = MachineId::new(1).unwrap();
+    let edge = EdgeId::new(2).unwrap();
+    let row = |argument_ordinal| terminal_psi::StructuralQualificationChange {
+        machine,
+        edge,
+        argument_ordinal,
+        source: PlaceId::new(1).unwrap(),
+        destination: PlaceId::new(2).unwrap(),
+        establishments: vec![],
+    };
+    let rows = [row(1), row(3), row(5)];
+    for position in 0..=6 {
+        assert_eq!(
+            arrival_change(&rows, (machine, edge, position)).unwrap(),
+            rows.iter()
+                .find(|change| change.argument_ordinal == position)
+        );
+    }
+    for index in 0..rows.len() {
+        let mut duplicate = rows.to_vec();
+        duplicate.insert(index, rows[index].clone());
+        assert!(arrival_change(&duplicate, (machine, edge, rows[index].argument_ordinal)).is_err());
+    }
+    assert!(arrival_change(&[], (machine, edge, 1)).unwrap().is_none());
+    assert!(
+        arrival_change(&rows, (MachineId::new(2).unwrap(), edge, 1))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn arrival_cast_preserves_storage_and_presents_the_parameter_domains() {
+    use semantic_vocabulary::StructuralDomainId;
+    use terminal_psi::{StructuralPathQualification, StructuralPathSegment::FixedIndex};
+    let (execution, mut parameter, mut argument, mut value, edge) = byte_arrival(b"path", true);
+    value.path.push(FixedIndex(3));
+    value
+        .qualifications
+        .push(StructuralDomainId::new(1).unwrap());
+    value
+        .projected_qualifications
+        .push(StructuralPathQualification {
+            path: vec![FixedIndex(1)],
+            domain: StructuralDomainId::new(2).unwrap(),
+        });
+    parameter.projected_qualifications = value.projected_qualifications.clone();
+    let present = |parameter: &StructuralParameterDeclaration, argument: &StructuralArgument| {
+        execution.present_arrival_memberships(edge, parameter, argument, value.clone())
+    };
+    let mut erased = value.clone();
+    erased.qualifications.clear();
+    assert_eq!(present(&parameter, &argument).unwrap(), erased);
+    parameter.projected_qualifications.clear();
+    erased.projected_qualifications.clear();
+    assert_eq!(present(&parameter, &argument).unwrap(), erased);
+    assert_eq!(
+        execution
+            .present_arrival_memberships(
+                EdgeId::new(2).unwrap(),
+                &parameter,
+                &argument,
+                value.clone()
+            )
+            .unwrap(),
+        value
+    );
+    let mut wrong_destination = parameter.clone();
+    wrong_destination.place = PlaceId::new(3).unwrap();
+    assert!(present(&wrong_destination, &argument).is_err());
+    argument.path.push(FixedIndex(0));
+    assert!(present(&parameter, &argument).is_err());
+    argument.path.clear();
+    argument.place = PlaceId::new(3).unwrap();
+    assert!(present(&parameter, &argument).is_err());
+}
+
+#[test]
 fn byte_descriptor_arrivals_present_exact_cast_memberships_before_comparison() {
     for erase in [false, true] {
         let (execution, parameter, argument, arrived, edge) = byte_arrival(b"foo/bar", erase);

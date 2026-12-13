@@ -619,11 +619,50 @@ impl BlockBindings {
     }
 }
 
+// The catalog is ordered by machine, edge and argument. Even at an
+// endpoint a second row for the same argument must be rejected.
+fn arrival_change(
+    changes: &[terminal_psi::StructuralQualificationChange],
+    key: (semantic_vocabulary::MachineId, EdgeId, u32),
+) -> Result<Option<&terminal_psi::StructuralQualificationChange>, TerminalInterpretError> {
+    let Some(first) = changes.first() else {
+        return Ok(None);
+    };
+    let key_of = |row: &terminal_psi::StructuralQualificationChange| {
+        (row.machine, row.edge, row.argument_ordinal)
+    };
+    let first_key = key_of(first);
+    let last = changes.len() - 1;
+    let last_key = key_of(&changes[last]);
+    if key < first_key || key > last_key {
+        return Ok(None);
+    }
+    let index = if key == first_key {
+        0
+    } else if key == last_key {
+        if key_of(&changes[last - 1]) == key {
+            return Err(malformed());
+        }
+        last
+    } else {
+        1 + changes[1..last].partition_point(|row| key_of(row) < key)
+    };
+    let change = &changes[index];
+    if key_of(change) != key {
+        return Ok(None);
+    }
+    if changes
+        .get(index + 1)
+        .is_some_and(|next| key_of(next) == key)
+    {
+        return Err(malformed());
+    }
+    Ok(Some(change))
+}
+
 impl TerminalExecution<'_> {
-    /// A cast changes memberships on its one declared edge argument.
-    /// Both value capture and descriptor backing checks must compare the
-    /// value after that same change, while ordinary transfers retain the
-    /// source's memberships.
+    /// Value capture and descriptor backing checks must present the same
+    /// memberships for the one argument named by a structural cast.
     pub(crate) fn present_arrival_memberships(
         &self,
         edge: EdgeId,
@@ -632,63 +671,23 @@ impl TerminalExecution<'_> {
         mut value: TerminalStructuralValue,
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
         let changes = &self.program.catalogs.types.structural_qualification_changes;
-        let Some(first_change) = changes.first() else {
-            return Ok(value);
-        };
         let key = (self.current_machine, edge, parameter.position);
-        let first_key = (
-            first_change.machine,
-            first_change.edge,
-            first_change.argument_ordinal,
-        );
-        if key < first_key {
+        let Some(change) = arrival_change(changes, key)? else {
             return Ok(value);
-        }
-        let last_index = changes.len() - 1;
-        let last_change = &changes[last_index];
-        let last_key = (
-            last_change.machine,
-            last_change.edge,
-            last_change.argument_ordinal,
-        );
-        if key > last_key {
-            return Ok(value);
-        }
-        // The canonical catalog is sorted and unique by this exact key.
-        // Reuse it directly for each captured descriptor, without a new
-        // index or a repeated walk over every cast in the program.
-        let at = if key == first_key {
-            0
-        } else if key == last_key {
-            if last_index > 0 {
-                let prev = &changes[last_index - 1];
-                if (prev.machine, prev.edge, prev.argument_ordinal) == key {
-                    return Err(malformed());
-                }
-            }
-            last_index
-        } else if last_index <= 1 {
-            return Ok(value);
-        } else {
-            1 + changes[1..last_index].partition_point(|change| {
-                (change.machine, change.edge, change.argument_ordinal) < key
-            })
         };
-        if let Some(change) = changes
-            .get(at)
-            .filter(|change| (change.machine, change.edge, change.argument_ordinal) == key)
+        if change.source != argument.place
+            || change.destination != parameter.place
+            || !argument.path.is_empty()
         {
-            if changes
-                .get(at + 1)
-                .is_some_and(|next| (next.machine, next.edge, next.argument_ordinal) == key)
-                || change.source != argument.place
-                || change.destination != parameter.place
-                || !argument.path.is_empty()
-            {
-                return Err(malformed());
-            }
-            value.qualifications = parameter.qualifications.clone();
-            value.projected_qualifications = parameter.projected_qualifications.clone();
+            return Err(malformed());
+        }
+        value.qualifications.clone_from(&parameter.qualifications);
+        // Whole-value casts normally preserve every projected membership.
+        // Keep the captured paths when the descriptor already presents them.
+        if value.projected_qualifications != parameter.projected_qualifications {
+            value
+                .projected_qualifications
+                .clone_from(&parameter.projected_qualifications);
         }
         Ok(value)
     }
