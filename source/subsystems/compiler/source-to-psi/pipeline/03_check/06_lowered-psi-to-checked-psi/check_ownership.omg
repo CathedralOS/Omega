@@ -1172,14 +1172,7 @@ public machine val_key_of(
     cs: @|cst|::CheckState,
     v: u64
 ) -> u16 {
-    transition v > 0 && v < 1024 {
-        true ->
-            match cs.val_key[v] != 0 {
-                true -> cs.val_key[v],
-                _ -> ((VALUE_KEY_BASE + v) as u16)
-            },
-        _ -> 0
-    }
+    |crel|::val_key_of(cs, v)
 }
 
 public machine invalidate_place_keys(

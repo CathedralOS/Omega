@@ -682,6 +682,22 @@ machine check_contract_group(
 }
 
 // Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, OP_UNREACHABLE, dead path, or end-of-block (strict 2-state loop).
+machine block_error(
+    cs: @mutable |cst|::CheckState,
+    kind: u8,
+    inst_id: u64,
+    pos: u64
+) -> |cdom|::BlockOutcome {
+    _ = |cint|::reject(cs, kind, inst_id, pos);
+    |cdom|::BlockOutcome {
+        ok: false,
+        term_kind: |cdom|::TERM_FALLTHROUGH,
+        cond_val: 0,
+        true_blk: 0,
+        false_blk: 0
+    }
+}
+
 machine check_linear_block(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -690,23 +706,7 @@ machine check_linear_block(
 ) -> |cdom|::BlockOutcome {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> start_b(prog, ir, blk_id, cs),
-        _ -> err_out(cs, |cst|::CHK_BAD_IR, 0, 0)
-    }
-
-    machine err_out(
-        cs: @mutable |cst|::CheckState,
-        kind: u8,
-        inst_id: u64,
-        pos: u64
-    ) -> |cdom|::BlockOutcome {
-        _ = |cint|::reject(cs, kind, inst_id, pos);
-        |cdom|::BlockOutcome {
-            ok: false,
-            term_kind: |cdom|::TERM_FALLTHROUGH,
-            cond_val: 0,
-            true_blk: 0,
-            false_blk: 0
-        }
+        _ -> block_error(cs, |cst|::CHK_BAD_IR, 0, 0)
     }
 
     machine sum_mask_has_linear(
@@ -821,9 +821,22 @@ machine check_linear_block(
         let b: |psi|::Block = ir.blocks[blk_id];
         transition ir.inst_count < |psi|::MAX_INSTS && b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= ir.inst_count + 1
                 && (b.inst_count == 0 || b.first_inst > 0) {
-            true -> walk(prog, ir, b.first_inst, b.first_inst + b.inst_count, cs),
-            _ -> err_out(cs, |cst|::CHK_BAD_IR, 0, 0)
+            true -> check_instruction_range(prog, ir, b.first_inst, b.first_inst + b.inst_count, cs),
+            _ -> block_error(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
+    }
+}
+
+machine check_instruction_range(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    first: u64,
+    end: u64,
+    cs: @mutable |cst|::CheckState
+) -> |cdom|::BlockOutcome {
+    transition first > 0 && first <= end && end <= |psi|::MAX_INSTS && first <= |psi|::MAX_INSTS {
+        true -> walk(prog, ir, first, end, cs),
+        _ -> block_error(cs, |cst|::CHK_BAD_IR, first, 0)
     }
 
     machine walk(
@@ -867,7 +880,7 @@ machine check_linear_block(
                         }
                     },
                     ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
-                    ins.op == |psi|::OP_UNREACHABLE -> err_out(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
+                    ins.op == |psi|::OP_UNREACHABLE -> block_error(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
                     ins.op == |psi|::OP_BRANCH -> check_br(ir, ins, idx, cs),
                     ins.op == |psi|::OP_JUMP ->
                         |cdom|::BlockOutcome {
@@ -907,7 +920,7 @@ machine check_linear_block(
     {
         transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS {
             true -> check_br_known(ir, ins, idx, ins.arg0, cs),
-            _ -> err_out(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+            _ -> block_error(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
 
@@ -922,7 +935,7 @@ machine check_linear_block(
     {
         let is_er_br: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         transition {
-            !is_er_br && cs.val_erased[cv] != 0 -> err_out(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
+            !is_er_br && cs.val_erased[cv] != 0 -> block_error(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
             cs.val_known[cv] == 1 -> |cdom|::BlockOutcome {
                     ok: true,
                     term_kind: |cdom|::TERM_BRANCH,
@@ -930,7 +943,7 @@ machine check_linear_block(
                     true_blk: ins.arg1,
                     false_blk: ins.imm
                 },
-            _ -> err_out(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+            _ -> block_error(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
 }
@@ -2687,17 +2700,13 @@ machine close_progress(
     }
 }
 
-machine check_machine_body(
-    prog: @mutable |pops|::ProgramArena,
-    prov_ok: bool,
-    prov_err: u8,
+machine prepare_machine_check(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
     prov_unsafe: u64,
     prov_edge_ceil: u64,
-    wcsu_limit: u64,
-    mode: u8,
-    ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool {
+) {
     |cint|::reset_check_state(cs);
     sync_ret_sum_cache(prog, cs);
     match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
@@ -2737,6 +2746,58 @@ machine check_machine_body(
         true -> |cown|::compute_nll_uses(prog, ir, @mutable cs.nll_uses),
         _ -> {}
     };
+}
+
+// Use the ordinary checker for both ranges, including the retry rule
+// for sibling clauses. Exit assertions must start from fresh facts.
+machine check_contract_formation(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    prov_unsafe: u64,
+    prov_edge_ceil: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool {
+    let value: u64 = ir.formation.result_value as u64;
+    let entry_end: u64 = ir.formation.entry_end as u64;
+    let first: u64 = ir.formation.first_clause as u64;
+    let end: u64 = ir.formation.clause_end as u64;
+    transition {
+        value == 0 -> true,
+        value <= ir.val_count && value < |psi|::MAX_VALS && entry_end > 0 && entry_end <= first && ir.inst_count < |psi|::MAX_INSTS && first == ir.inst_count + 1 && first < end && end <= |psi|::MAX_INSTS -> {
+            |ccal|::seed_places(prog, ir, cs);
+            let entry: |cdom|::BlockOutcome = check_instruction_range(prog, ir, 1, entry_end, cs);
+            let ty: u16 = ir.ret_type;
+            transition entry.ok && |cint|::set_val_bounds(value, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs) {
+                true -> {
+                    cs.cur_val_max = value;
+                    let formed: |cdom|::BlockOutcome = check_instruction_range(prog, ir, first, end, cs);
+                    transition formed.ok {
+                        true -> {
+                            prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, cs);
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, first, 0)
+    }
+}
+
+machine check_machine_body(
+    prog: @mutable |pops|::ProgramArena,
+    prov_ok: bool,
+    prov_err: u8,
+    prov_unsafe: u64,
+    prov_edge_ceil: u64,
+    wcsu_limit: u64,
+    mode: u8,
+    ir: @|psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool {
+    prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, cs);
     let ok0: bool = match !prov_ok {
         true ->
             |cint|::reject(
@@ -2752,7 +2813,7 @@ machine check_machine_body(
             match !ir.ok || ir.block_count == 0 || ir.block_count >= 512 {
                 true -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, ir.err_pos),
                 _ ->
-                    match !|cdom|::check_machine_proof_sig(prog, ir, cs) {
+                    match !|cdom|::check_machine_proof_sig(prog, ir, cs) || !check_contract_formation(prog, ir, prov_unsafe, prov_edge_ceil, cs) {
                         true -> false,
                         _ ->
                             match ir.block_count == 1 {

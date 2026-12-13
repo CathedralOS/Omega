@@ -4316,6 +4316,78 @@ machine check_unsigned_distance_endpoints(
     require_true(!compile_and_check_mono(growing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_difference_endpoints(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let slice_add: @[u8] = "machine receive(n:@[u8],s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d <= n.length {} machine send(n:@[u8],s:u64,e:u64) requires s < e, e <= n.length { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(compile_and_check_mono(slice_add, ts, prog, mono, ir, cs));
+    let scalar_reversed: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,d + s <= n {} machine send(n:u64,s:u64,e:u64) requires s < e, e <= n { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(compile_and_check_mono(scalar_reversed, ts, prog, mono, ir, cs));
+    let slice_strict: @[u8] = "machine receive(n:@[u8],s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d < n.length {} machine send(n:@[u8],s:u64,e:u64) requires s < e, e <= n.length { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(slice_strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let scalar_unsafe: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires s < e,d >= 2,d <= 10,s < 1000000000,s + d <= n {} machine send(n:u64,s:u64,e:u64) requires s < e { let d:u64=e-s; match d>=2 && d<=10 && s<1000000000 { true -> { receive(n,s,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(scalar_unsafe, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let mismatch: @[u8] = "machine receive(n:u64,s:u64,e:u64,d:u64) requires d >= 2,d <= 10,s < 1000000000,s + d <= n {} machine send(n:u64,s:u64,e:u64) requires s < e, e <= n { let d:u64=e-s; match d>=3 && d<=10 && s<999999999 { true -> { receive(n,s+1,e,d); }, _ -> {} } }";
+    require_true(!compile_and_check_mono(mismatch, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_exact_unsigned_order(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let distance: @[u8] = "machine next(a:u64,n:u64) -> u64 requires a < n ensures result <= n, n - result < n - a { a + 1 }";
+    require_true(compile_and_check_mono(distance, ts, prog, mono, ir, cs));
+    require_true(ir.block_count == 1 && ir.blocks[1].term_inst == ir.inst_count && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS && ir.insts[ir.inst_count].op == |psi|::OP_RETURN);
+    let optimized: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, cs, |optimizer|::OPT_SCCP, 0);
+    require_true(optimized.ok && |chk|::check_machine(prog, ir, cs));
+    let bounded: @[u8] = "machine next(a:u64,b:u64,n:u64) -> u64 requires a < b, b <= n ensures result <= n, n - result < n - a { b }";
+    require_true(compile_and_check_mono(bounded, ts, prog, mono, ir, cs));
+    let common: @[u8] = "machine bump(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 < result { 2 * x + 2 }";
+    require_true(compile_and_check_mono(common, ts, prog, mono, ir, cs));
+    let equal: @[u8] = "machine same(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 <= result { 2 * x + 1 }";
+    require_true(compile_and_check_mono(equal, ts, prog, mono, ir, cs));
+    let strict: @[u8] = "machine same(x:u64) -> u64 requires x <= 64 ensures x * 2 + 1 < result { 2 * x + 1 }";
+    require_true(!compile_and_check_mono(strict, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let reversed: @[u8] = "machine next(a:u64,n:u64) -> u64 requires a < n ensures result <= n, n - a < n - result { a + 1 }";
+    require_true(!compile_and_check_mono(reversed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+machine check_symbolic_postcondition_arithmetic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let missing: @[u8] = "machine step(a:u64,n:u64) -> u64 requires a < n ensures n - result < n - a { a + 1 }";
+    require_true(!compile_and_check_mono(missing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let guarded: @[u8] = "machine step(a:u64,n:u64) -> u64 requires a < n ensures n - result < n - a, result <= n { a + 1 }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    let division: @[u8] = "machine value() -> u64 ensures 10 / result > 0 { 1 }";
+    require_true(!compile_and_check_mono(division, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+    let unsupported: @[u8] = "machine value(n:u64) -> u64 ensures n > 0 { n }";
+    require_true(!compile_and_check_mono(unsupported, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_polynomial_rank_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -5511,15 +5583,26 @@ machine check_optimized_guard_and_midpoint(
     crashes? Trap
     terminates?
 {
+    // Literal Boolean arms branch directly. Explicit complementary guards
+    // exercise the optimizer's negation fold and the subsequent coverage check.
     let choice: @[u8] = "machine consume(bytes:@[u8;12], index:u64, previous:u8, run:u64,longest:u64) -> u64 requires index<bytes.length { let byte:u8 = bytes[index]; let next_run:u64= match byte == previous{true->run,false->1}; let next_longest:u64 = match next_run > longest {true-> next_run, false->longest}; next_longest}";
     require_true(check_decl_id(choice, 1, tokens, program, mono, ir, state));
+    let guarded_choice: @[u8] = "machine consume(bytes:@[u8;12], index:u64, previous:u8, run:u64,longest:u64) -> u64 requires index<bytes.length { let byte:u8 = bytes[index]; let next_run:u64= match {byte == previous -> run, !(byte == previous) -> 1}; let next_longest:u64 = match next_run > longest {true-> next_run, false->longest}; next_longest}";
+    require_true(check_decl_id(guarded_choice, 1, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_NEQ, |cst|::CHK_NON_EXHAUSTIVE));
 
     // The order comparison ranges over all signed pairs, including equal
     // extrema. The inverse must swap both operands and the strictness.
     let signed: @[u8] = "machine choose(left:i64,right:i64)->i64 {match left<right {true->left,false->right}}";
     require_true(check_decl_id(signed, 1, tokens, program, mono, ir, state));
+    let guarded_signed: @[u8] = "machine choose(left:i64,right:i64)->i64 {match {left < right -> left, !(left < right) -> right}}";
+    require_true(check_decl_id(guarded_signed, 1, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_LE, |cst|::CHK_NON_EXHAUSTIVE));
+
+    let repeated: @[u8] = "machine gap(bytes:@[u8;1],y:u8) -> u8 { let x:u8=bytes[0]; match {x == y -> x, x == y -> y} }";
+    require_true(!check_decl_id(repeated, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
+    let other: @[u8] = "machine gap(x:u8,y:u8,z:u8) -> u8 { match {x == y -> x, !(x == z) -> y} }";
+    require_true(!check_decl_id(other, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
 
     let positive: @[u8] = "machine halve(value:i64)->i64 requires value>0 ensures result<value {value >> 1}";
     require_true(check_decl_id(positive, 1, tokens, program, mono, ir, state));

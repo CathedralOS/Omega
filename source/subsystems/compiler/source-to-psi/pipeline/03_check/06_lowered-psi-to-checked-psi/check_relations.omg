@@ -8,6 +8,20 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 // retain the identity of its unique defining value across a store.
 public const VALUE_KEY_BASE: u64 = 32768;
 
+public machine val_key_of(
+    cs: @|cst|::CheckState,
+    v: u64
+) -> u16 {
+    transition v > 0 && v < |psi|::MAX_VALS {
+        true ->
+            match cs.val_key[v] != 0 {
+                true -> cs.val_key[v],
+                _ -> ((VALUE_KEY_BASE + v) as u16)
+            },
+        _ -> 0
+    }
+}
+
 machine current_scalar_key(
     body: @|psi|::TerminalMachine,
     state: @|cst|::CheckState,
@@ -2181,6 +2195,52 @@ public machine float_meanings_equal(
     }
 }
 
+public machine has_int_carrier(
+    ty: u16
+) -> bool {
+    |psi|::int_bit_width(ty) > 1 || ty == |psi|::TY_ADDRESS
+}
+
+public machine same_integer_value(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    a: u64,
+    b: u64
+) -> bool {
+    transition a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS && cs.val_known[a] == 1 && cs.val_known[b] == 1 && ir.vals[a].type_id == ir.vals[b].type_id
+            && has_int_carrier(ir.vals[a].type_id) {
+        true -> same_known_integer(ir, cs, a, b),
+        _ -> false
+    }
+    machine same_known_integer(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
+    {
+        let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
+        let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
+        transition {
+            val_key_of(cs, a) == val_key_of(cs, b) -> true,
+            da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS -> same_entry_read(ir, cs, ir.insts[da], ir.insts[db]),
+            _ -> false
+        }
+    }
+    machine same_entry_read(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: |psi|::Inst,
+        b: |psi|::Inst
+    ) -> bool {
+        let place: u64 = a.arg0;
+        a.op == b.op && place == b.arg0 && a.arg1 == b.arg1 && a.imm == b.imm && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM
+            && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 && (a.op == |psi|::OP_READ || (a.op == |psi|::OP_FIELD_READ && !|psi|::is_borrow_type(ir.places[place].type_id))
+            || (a.op == |psi|::OP_DEREF_FIELD_READ && ir.places[place].type_id == |psi|::TY_BORROW))
+    }
+}
+
 // A branch already narrowed its Boolean to a singleton. At a join the
 // normal CFG merge widens it again. Consume only still-live decisions on
 // identical value versions. IEEE < and >= are not complements on NaNs.
@@ -2226,8 +2286,8 @@ public machine known_comparison_guard(
         transition {
             integer && definition > 0 && definition < |psi|::MAX_INSTS -> {
                 let earlier: |psi|::Inst = ir.insts[definition];
-                let unchanged: bool = earlier.arg0 == comparison.arg0 && earlier.arg1 == comparison.arg1;
-                let reversed: bool = earlier.arg0 == comparison.arg1 && earlier.arg1 == comparison.arg0;
+                let unchanged: bool = same_integer_value(ir, cs, earlier.arg0, comparison.arg0) && same_integer_value(ir, cs, earlier.arg1, comparison.arg1);
+                let reversed: bool = same_integer_value(ir, cs, earlier.arg0, comparison.arg1) && same_integer_value(ir, cs, earlier.arg1, comparison.arg0);
                 let equality: bool = (earlier.op == |psi|::OP_CMP_EQ && comparison.op == |psi|::OP_CMP_NEQ) || (earlier.op == |psi|::OP_CMP_NEQ
                     && comparison.op == |psi|::OP_CMP_EQ);
                 let order: bool = (earlier.op == |psi|::OP_CMP_LT && comparison.op == |psi|::OP_CMP_LE) || (earlier.op == |psi|::OP_CMP_LE && comparison.op == |psi|::OP_CMP_LT);

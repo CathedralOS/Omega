@@ -1064,8 +1064,25 @@ machine lower_machine_core(
         prog.mods.active_fid = saved_fid;
         transition {
             !ok -> false,
-            |cleanup|::finish_cleanups(src, prog, ir) -> true,
+            |cleanup|::finish_cleanups(src, prog, ir) -> finish_instruction_ranges(ir),
             _ -> fail_if_unset(ir, d.name_start)
+        }
+    }
+
+    // Fold observations and relocate cleanups while the whole arena is
+    // visible. Only the checker consumes the declaration proof after that.
+    machine finish_instruction_ranges(
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool {
+        let first: u64 = ir.formation.first_clause as u64;
+        transition {
+            first == 0 -> true,
+            first <= ir.inst_count && ir.inst_count < |psi|::MAX_INSTS && first > 0 -> {
+                ir.formation.clause_end = (ir.inst_count + 1) as u16;
+                ir.inst_count = first - 1;
+                true
+            },
+            _ -> |psi|::fail_machine_diagnostic(ir, 194, 0)
         }
     }
 
@@ -1276,11 +1293,71 @@ machine lower_machine_core(
             0,
             ir
         );
-        let ok: bool = req_ok && stmt_loop(src, prog, mono, prov, ts, 2, base, ir);
+        let entry_count: u64 = ir.inst_count;
+        let ok: bool = req_ok && stmt_loop(src, prog, mono, prov, ts, 2, base, ir) && emit_postcondition_scope(
+            src,
+            prog,
+            cur_did,
+            entry_count,
+            @contract_substitution,
+            base,
+            ir
+        );
         |lex|::reset_tokens(ts);
         transition ok && mono.ok {
             true -> finalize_block(ir, base),
             _ -> fail_if_unset_c(ir, 194, base)
+        }
+    }
+
+    // Keep declaration assumptions outside the executable blocks. A
+    // result with no defining instruction has only its carrier bounds.
+    machine emit_postcondition_scope(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        declaration: u64,
+        entry_count: u64,
+        substitution: @|mcor|::TypeSubst,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let ty: u16 = ir.ret_type;
+        transition {
+            |psi|::int_bit_width(ty) == 0 -> true,
+            declaration == 0 || declaration >= |arena|::MAX_DECLS -> false,
+            |arena|::count_decl_contracts(prog, prog.decls[declaration], |arena|::CONTRACT_ENSURES) == 0 -> true,
+            ir.cur_blk == 0 && entry_count <= ir.inst_count && ir.inst_count < |psi|::MAX_INSTS -> {
+                let first: u64 = ir.inst_count + 1;
+                let result_value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos);
+                transition result_value > 0 && result_value < |psi|::MAX_VALS && entry_count < |psi|::MAX_INSTS && first <= |psi|::MAX_INSTS {
+                    true -> {
+                        ir.formation = |psi|::ContractFormation {
+                            entry_end: (entry_count + 1) as u16,
+                            first_clause: first as u16,
+                            clause_end: 0,
+                            result_value: result_value as u16
+                        };
+                        |lcon|::emit_decl_contracts_imm_sub(
+                            src,
+                            prog,
+                            declaration,
+                            |arena|::CONTRACT_ENSURES,
+                            |psi|::OP_ASSUME,
+                            0,
+                            0,
+                            0,
+                            result_value,
+                            substitution,
+                            pos,
+                            ir
+                        )
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 

@@ -68,6 +68,43 @@ machine slice_len_hi_if_sl(
     }
 }
 
+// For d = end - start, either endpoint identifies the other. Follow
+// copies of d through the existing SSA aliases, never through a new
+// read of the place that happened to contain it.
+machine difference_endpoint(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    difference: u64,
+    known: u64,
+    known_is_end: bool
+) -> u64 {
+    let origin: u64 = |crel|::value_alias_origin(cs, difference);
+    let def: u64 = match origin > 0 && origin < |psi|::MAX_VALS {
+        true -> ir.vals[origin].def_inst,
+        _ -> 0
+    };
+    transition def > 0 && def < |psi|::MAX_INSTS {
+        true -> {
+            let sub: |psi|::Inst = ir.insts[def];
+            let endpoint: u64 = match known_is_end {
+                true -> sub.arg0,
+                _ -> sub.arg1
+            };
+            transition sub.dst == origin && sub.op == |psi|::OP_SUB_TRAP && (sub.imm == |psi|::ARITH_EXACT || sub.imm == |psi|::ARITH_TRAP) && sub.arg0 > 0
+                    && sub.arg0 < |psi|::MAX_VALS && sub.arg1 > 0 && sub.arg1 < |psi|::MAX_VALS && (|crel|::same_integer_value(ir, cs, known, endpoint)
+                    || (known_is_end && |crel|::same_val_source(ir, cs, known, endpoint))) {
+                true ->
+                    match known_is_end {
+                        true -> sub.arg1,
+                        _ -> sub.arg0
+                    },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine check_add_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -114,7 +151,7 @@ public machine check_add_inst(
             true -> |crel|::lookup_sum_hi(ir, cs, a0, a1),
             _ -> |cint|::SmOpt { .. }
         };
-        let sb: |cint|::SmOpt = match !sum_bound.ok && cs.sum_count > 0 && has_int_carrier(bty) && (cs.rel_count > 0 || cs.rel_le_count > 0) {
+        let sb: |cint|::SmOpt = match !sum_bound.ok && cs.sum_count > 0 && |crel|::has_int_carrier(bty) && (cs.rel_count > 0 || cs.rel_le_count > 0) {
             true -> lookup_monotone_sum_hi(ir, cs, a0, a1),
             _ -> sum_bound
         };
@@ -545,6 +582,12 @@ public machine check_add_inst(
         requires dst < |psi|::MAX_VALS
     {
         _ = |cint|::set_val_bounds(dst, rlo, rhi, cs);
+        let end: u64 = difference_endpoint(ir, cs, a1, a0, false);
+        let original: u64 = match end == 0 {
+            true -> difference_endpoint(ir, cs, a0, a1, false),
+            _ -> end
+        };
+        |crel|::record_val_alias(dst, original, cs);
         // A dominating bound on a larger constant offset already proves this edge.
         // Retaining the weaker edge can evict the bound needed by later operations.
         match lim_v > 0 && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
@@ -819,42 +862,11 @@ public machine check_sub_inst(
         requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
         _ = |cint|::set_val_bounds(dst, rlo, rhi, cs);
-        rec_inv_sub(ir, dst, a0, a1, cs);
+        let start: u64 = difference_endpoint(ir, cs, a1, a0, true);
+        |crel|::record_val_alias(dst, start, cs);
         transition lo1.neg == 0 {
             true -> rec_sub(dst, a0, lo1.mag >= 1, cs),
             _ -> true
-        }
-    }
-    machine rec_inv_sub(
-        ir: @|psi|::TerminalMachine,
-        dst: u64,
-        a0: u64,
-        a1: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
-    {
-        // Exact `a0 - (a0 - c) == c` (e.g. `s.length - (s.length - suf.length) == suf.length`).
-        let d1: u64 = ir.vals[a1].def_inst;
-        transition d1 > 0 && d1 < 1024 {
-            true -> chk_d1(ir, dst, a0, d1, cs),
-            _ -> {}
-        }
-        machine chk_d1(
-            ir: @|psi|::TerminalMachine,
-            dst: u64,
-            a0: u64,
-            d1: u64,
-            cs: @mutable |cst|::CheckState
-        )
-            requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, d1 < 1024
-        {
-            let i1: |psi|::Inst = ir.insts[d1];
-            let is_exact_sub: bool = i1.op == |psi|::OP_SUB_TRAP && i1.imm != |psi|::ARITH_WRAP && i1.imm != |psi|::ARITH_SAT;
-            match is_exact_sub && i1.arg0 > 0 && i1.arg0 < 1024 && i1.arg1 > 0 && i1.arg1 < 1024 && |crel|::same_val_source(ir, cs, a0, i1.arg0) {
-                true -> |crel|::record_val_alias(dst, i1.arg1, cs),
-                _ -> {}
-            };
         }
     }
     machine rec_sub(
@@ -3161,59 +3173,13 @@ public machine lookup_monotone_sum_hi(
     }
 }
 
-machine has_int_carrier(
-    ty: u16
-) -> bool {
-    |psi|::int_bit_width(ty) > 1 || ty == |psi|::TY_ADDRESS
-}
-
-public machine same_integer_value(
-    ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState,
-    a: u64,
-    b: u64
-) -> bool {
-    transition a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS && cs.val_known[a] == 1 && cs.val_known[b] == 1 && ir.vals[a].type_id == ir.vals[b].type_id
-            && has_int_carrier(ir.vals[a].type_id) {
-        true -> same_known_integer(ir, cs, a, b),
-        _ -> false
-    }
-    machine same_known_integer(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a: u64,
-        b: u64
-    ) -> bool
-        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
-    {
-        let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
-        let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
-        transition {
-            a == b || (cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b]) -> true,
-            da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS -> same_entry_read(ir, cs, ir.insts[da], ir.insts[db]),
-            _ -> false
-        }
-    }
-    machine same_entry_read(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a: |psi|::Inst,
-        b: |psi|::Inst
-    ) -> bool {
-        let place: u64 = a.arg0;
-        a.op == b.op && place == b.arg0 && a.arg1 == b.arg1 && a.imm == b.imm && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM
-            && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 && (a.op == |psi|::OP_READ || (a.op == |psi|::OP_FIELD_READ && !|psi|::is_borrow_type(ir.places[place].type_id))
-            || (a.op == |psi|::OP_DEREF_FIELD_READ && ir.places[place].type_id == |psi|::TY_BORROW))
-    }
-}
-
 machine integer_le_fact(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     left: u64,
     right: u64
 ) -> bool {
-    same_integer_value(ir, cs, left, right) || scan_integer_order(ir, cs, left, right, false, 0)
+    |crel|::same_integer_value(ir, cs, left, right) || scan_integer_order(ir, cs, left, right, false, 0)
 }
 
 machine integer_lt_fact(
@@ -3238,13 +3204,13 @@ machine scan_integer_order(
 {
     transition index < 32 && (index < cs.rel_count || (!strict_only && index < cs.rel_le_count)) {
         true -> {
-            let strict: bool = index < cs.rel_count && same_integer_value(ir, cs, left, cs.rel_lhs[index]) && same_integer_value(
+            let strict: bool = index < cs.rel_count && |crel|::same_integer_value(ir, cs, left, cs.rel_lhs[index]) && |crel|::same_integer_value(
                 ir,
                 cs,
                 right,
                 cs.rel_rhs[index]
             );
-            let weak: bool = !strict_only && index < cs.rel_le_count && same_integer_value(ir, cs, left, cs.rel_le_lhs[index]) && same_integer_value(
+            let weak: bool = !strict_only && index < cs.rel_le_count && |crel|::same_integer_value(ir, cs, left, cs.rel_le_lhs[index]) && |crel|::same_integer_value(
                 ir,
                 cs,
                 right,
@@ -3274,7 +3240,7 @@ machine equal_integer_expression(
         true -> {
             let operation: |psi|::Inst = ir.insts[definition];
             transition operation.imm == |psi|::ARITH_EXACT && (operation.op == |psi|::OP_SUB_TRAP || operation.op == |psi|::OP_ADD_TRAP || operation.op == |psi|::OP_MUL_TRAP)
-                    && has_int_carrier(operation.type_id) {
+                    && |crel|::has_int_carrier(operation.type_id) {
                 true -> scan(ir, cs, field, operation, before, 0),
                 _ -> false
             }
@@ -3297,7 +3263,7 @@ machine equal_integer_expression(
                 let left: u64 = cs.rel_le_lhs[index];
                 let right: u64 = cs.rel_le_rhs[index];
                 let definition: u64 = |psi|::defining_inst(ir, right, before);
-                let proved: bool = match definition > 0 && definition < |psi|::MAX_INSTS && same_integer_value(ir, cs, field, left) && scan_integer_order(
+                let proved: bool = match definition > 0 && definition < |psi|::MAX_INSTS && |crel|::same_integer_value(ir, cs, field, left) && scan_integer_order(
                         ir,
                         cs,
                         right,
@@ -3364,7 +3330,7 @@ public machine check_cmp_inst(
         // The embed checker records the exact operand identity. Only
         // compare matching erased carriers with two live integer origins.
         let same_embedding: bool = (ir.vals[a0].type_id == |psi|::TY_INT || ir.vals[a0].type_id == |psi|::TY_NAT) && ir.vals[a0].type_id == ir.vals[a1].type_id
-            && cs.val_erased[a0] == 1 && cs.val_erased[a1] == 1 && cs.val_alias[a0] != 0 && cs.val_alias[a1] != 0 && same_integer_value(
+            && cs.val_erased[a0] == 1 && cs.val_erased[a1] == 1 && cs.val_alias[a0] != 0 && cs.val_alias[a1] != 0 && |crel|::same_integer_value(
             ir,
             cs,
             |crel|::value_alias_origin(cs, a0),
@@ -4821,7 +4787,7 @@ public machine check_cast_inst(
                 |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
             to_ph -> |cint|::set_val_bounds(dst, lo, hi, cs),
             cs.val_known[a0] == 1 && direct_fit -> commit_cast_bounds(dst, a0, src_base, dst_base, lo, hi, cs),
-            cs.val_known[a0] == 1 && has_int_carrier(src_base) && has_int_carrier(dst_base) -> {
+            cs.val_known[a0] == 1 && |crel|::has_int_carrier(src_base) && |crel|::has_int_carrier(dst_base) -> {
                 let range: IntegerOperandInterval = wrapping_cast_interval(ir, cs, a0, idx, IntegerOperandInterval { lower: lo, upper: hi });
                 match |cint|::sm_le(target_minimum, range.lower) && |cint|::sm_le(range.upper, target_maximum) && |cint|::sm_le(range.lower, range.upper) {
                     true -> commit_cast_bounds(dst, a0, src_base, dst_base, range.lower, range.upper, cs),
