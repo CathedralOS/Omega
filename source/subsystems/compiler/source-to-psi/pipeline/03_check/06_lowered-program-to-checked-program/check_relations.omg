@@ -3970,9 +3970,9 @@ public machine set_bounds_from_prior_field_reads(
                             cs
                         )
                     },
-                    is_wr_match && ki.arg0 < 1024 -> intersect_and_stop(dst, ty, lo, hi, ki.arg0, cs),
+                    !saw_cf && is_wr_match && ki.arg0 < 1024 -> intersect_and_stop(dst, ty, lo, hi, ki.arg0, cs),
                     is_zii_store -> finish_zii(dst, ty, lo, hi, cs),
-                    is_wr_disj || is_iw_disj || (!saw_cf && |cint|::read_only_call(prog, ir, cs, ki)) ->
+                    is_wr_disj || is_iw_disj || |cint|::read_only_call(prog, ir, cs, ki) ->
                         scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
                     |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, next_cf, cs),
                     _ -> finish(dst, ty, lo, hi, cs)
