@@ -337,9 +337,22 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         self.append_unit(source[0..self.sources.units[index].end],
             self.sources.units[index].start);
         transition self.status {
-            OmegaParserStatus::Complete -> unit(index + 1)
+            OmegaParserStatus::Complete -> parsed(index)
             _ -> return
         }
+    }
+    machine parsed(index: i32) {
+        transition defer_free_bodies {
+            1 -> release_designator_roots(index)
+            _ -> unit(index + 1)
+        }
+    }
+    // Build lookup keeps the typed declarations, imports and their source
+    // identities. Only the appended Build file needs an ordered root list.
+    // Ordinary Product parsing retains its entire list for admission.
+    machine release_designator_roots(index: i32) {
+        self.root_count = 0;
+        transition true { true -> unit(index + 1) }
     }
     machine done() { self.status = OmegaParserStatus::Complete; }
     machine invalid_source_set() {
@@ -1797,14 +1810,16 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.incomplete_end = source.len;
     }
 
+    // Each file has 4096 root rows. In Build lookup the retained tables
+    // can fill first, so guard each family before writing its first row.
+    machine roots_full() {
+        transition true { true -> resource_failure(OmegaParserResource::Roots, 4096, 4097) }
+    }
+
     machine begin_use() {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.use_count < 4096) {
             true -> begin_use_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::Roots,
-                4096,
-                self.root_count + 1
-            )
+            _ -> roots_full()
         }
     }
 
@@ -1858,7 +1873,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_const(is_public: i32) {
         transition (self.root_count < 4096) && (self.const_count < 4096) {
             true -> begin_const_bounded(is_public)
-            _ -> resource_failure(OmegaParserResource::Roots, 4096, self.root_count + 1)
+            _ -> roots_full()
         }
     }
     machine begin_const_bounded(is_public: i32) {
@@ -1952,7 +1967,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_mathematical_let(is_public: i32, is_boundary: i32) {
         transition (self.root_count < 4096) && (self.const_count < 4096) {
             true -> begin_mathematical_let_bounded(is_public, is_boundary)
-            _ -> resource_failure(OmegaParserResource::Roots, 4096, self.root_count + 1)
+            _ -> roots_full()
         }
     }
     machine begin_mathematical_let_bounded(is_public: i32, is_boundary: i32) {
@@ -2164,13 +2179,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_machine(is_public: i32) {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.machine_count < 4096) {
             true -> begin_machine_bounded(is_public)
-            _ -> resource_failure(
-                OmegaParserResource::Roots,
-                4096,
-                self.root_count + 1
-            )
+            _ -> roots_full()
         }
     }
 
@@ -12254,9 +12265,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.incomplete_end = self.pending_implementation_name.end;
     }
     machine begin_implementation(is_public: i32) {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.implementation_count < 4096) {
             true -> open_implementation(is_public)
-            _ -> resource_failure(OmegaParserResource::Roots, 4096, self.root_count + 1)
+            _ -> roots_full()
         }
     }
     machine open_implementation(is_public: i32) {
@@ -12455,9 +12466,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine begin_trait(is_public: i32, start: i32, end: i32, is_boundary: i32) {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.ordinary_trait_count + self.boundary_trait_count + self.refinement_count < 4096) {
             true -> open_trait(is_public, start, end, is_boundary)
-            _ -> resource_failure(OmegaParserResource::Roots, 4096, self.root_count + 1)
+            _ -> roots_full()
         }
     }
     machine open_trait(is_public: i32, start: i32, end: i32, is_boundary: i32) {
@@ -13142,9 +13153,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // semicolon. An absent predicate keeps an empty range; an explicit true
     // predicate has an ordinary expression handle.
     machine begin_domain(is_public: i32) {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.domain_count < 4096) {
             true -> begin_domain_bounded(is_public)
-            _ -> resource_failure(OmegaParserResource::Roots, 4096, self.root_count + 1)
+            _ -> roots_full()
         }
     }
     machine finish_domain_static_parameters() {
@@ -13321,13 +13332,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_data(is_public: i32, is_opaque: i32) {
-        transition self.root_count < 4096 {
+        transition (self.root_count < 4096) && (self.data_count + self.type_alias_count < 4096) {
             true -> begin_data_bounded(is_public, is_opaque)
-            _ -> resource_failure(
-                OmegaParserResource::Roots,
-                4096,
-                self.root_count + 1
-            )
+            _ -> roots_full()
         }
     }
 
