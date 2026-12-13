@@ -3306,6 +3306,20 @@ mod tests {
             true,
         );
         check(codec, "psi_publication_records", "../publication", true);
+        for (package, name) in [
+            ("identities/applications", "psi_application_identity"),
+            ("machines/effect-contracts", "psi_effect_contracts"),
+        ] {
+            let location = format!("../../{package}");
+            check(codec, name, &location, true);
+            check(wire, name, &location, false);
+            check(
+                &format!("psi/{package}"),
+                "psi_artifact_codec",
+                "../../artifact/codec",
+                false,
+            );
+        }
         check(codec, "psi_artifact_wire", "../wire", true);
         check(wire, "psi_artifact_codec", "../codec", false);
         check(
