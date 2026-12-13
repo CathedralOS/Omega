@@ -49,8 +49,7 @@ public machine zero_bytes_loop(
     terminates by buf.length - idx
 {
     transition (idx >= len || idx >= buf.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u8;
             zero_bytes_loop(buf, len, idx + 1u64)
@@ -70,18 +69,15 @@ public machine copy_slice_loop(
     terminates by count - idx
 {
     transition (idx >= count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition (src_start > |fw|::U64_MAX_VALUE - idx || dst_start > |fw|::U64_MAX_VALUE - idx) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let sp: u64 = src_start + idx;
                     let dp: u64 = dst_start + idx;
                     transition (sp >= src.length || dp >= dst.length) {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             dst[dp] = src[sp];
                             copy_slice_loop(src, src_start, dst, dst_start, count, idx + 1u64)
@@ -93,55 +89,127 @@ public machine copy_slice_loop(
     }
 }
 
-// Insertion sort for small offset lists (matches `offsets.sort_unstable()`).
-machine insert_offset_sorted(
-    offsets: @mutable [u64],
-    pos: u64,
-    val: u64
-)
-    terminates by pos
+machine is_sorted_offsets(
+    offsets: @[u64],
+    limit: u64,
+    offset_index: u64
+) -> bool
+    requires limit <= offsets.length
+    requires offset_index >= 1u64 && offset_index <= limit
+    terminates by limit - offset_index
 {
-    transition (pos == 0u64 || pos >= offsets.length) {
-        true -> {
-            transition (pos < offsets.length) {
-                true -> {
-                    offsets[pos] = val;
-                },
-                false -> {
-                }
+    match offset_index < limit {
+        false -> true,
+        true ->
+            match offsets[offset_index - 1u64] <= offsets[offset_index] {
+                true -> is_sorted_offsets(offsets, limit, offset_index + 1u64),
+                false -> false
             }
-        },
-        false -> {
-            let prev: u64 = offsets[pos - 1u64];
-            transition (prev <= val) {
+    }
+}
+
+machine sift_down_offset(
+    offsets: @mutable [u64],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= offsets.length
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < offsets.length {
+                false -> {},
                 true -> {
-                    offsets[pos] = val;
-                },
-                false -> {
-                    offsets[pos] = prev;
-                    insert_offset_sorted(offsets, pos - 1u64, val)
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < offsets.length {
+                        true ->
+                            match offsets[left_child] < offsets[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match offsets[root_index] < offsets[best_child] {
+                        true -> {
+                            let saved: u64 = offsets[root_index];
+                            offsets[root_index] = offsets[best_child];
+                            offsets[best_child] = saved;
+                            sift_down_offset(offsets, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
+machine heapify_offsets(
+    offsets: @mutable [u64],
+    limit: u64,
+    next_cursor: u64
+)
+    requires limit <= offsets.length
+    requires next_cursor <= limit
+    terminates by next_cursor
+{
+    match next_cursor == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_offset(offsets, limit, root_index, 64u64);
+            heapify_offsets(offsets, limit, root_index)
+        }
+    }
+}
+
+machine extract_offsets(
+    offsets: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= offsets.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: u64 = offsets[0u64];
+            offsets[0u64] = offsets[last_index];
+            offsets[last_index] = saved;
+            sift_down_offset(offsets, last_index, 0u64, 64u64);
+            extract_offsets(offsets, last_index)
+        }
+    }
+}
+
+// O(N) sorted fast path + O(N log N) in-place max-heapsort (matches `offsets.sort_unstable()`).
 public machine sort_offsets_loop(
     offsets: @mutable [u64],
     count: u64,
     idx: u64
 )
     requires idx <= offsets.length
-    terminates by offsets.length - idx
 {
-    transition (idx >= count || idx >= offsets.length) {
-        true -> {
-        },
-        false -> {
-            let val: u64 = offsets[idx];
-            insert_offset_sorted(offsets, idx, val);
-            sort_offsets_loop(offsets, count, idx + 1u64)
-        }
+    let limit: u64 = match count <= offsets.length {
+        true -> count,
+        false -> offsets.length
+    };
+    match idx >= limit || limit <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_offsets(@offsets[..], limit, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_offsets(offsets, limit, limit / 2u64);
+                    extract_offsets(offsets, limit)
+                }
+            }
     }
 }
 
@@ -247,17 +315,14 @@ machine mark_occupied_loop(
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition (start > |fw|::U64_MAX_VALUE - idx) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let pos: u64 = start + idx;
                     transition (pos >= occupied.length) {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             occupied[pos] = 1u8;
                             mark_occupied_loop(occupied, start, len, idx + 1u64)
