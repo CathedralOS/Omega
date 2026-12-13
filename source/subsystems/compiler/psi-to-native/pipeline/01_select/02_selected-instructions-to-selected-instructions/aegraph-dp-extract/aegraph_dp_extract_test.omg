@@ -5,6 +5,7 @@ use byte_oracle.omg as bo;
 use noltis_cover.omg as nc;
 use byte_placement.omg as bp;
 use byte_cost.omg as bc;
+use dag_oracle_and_calibrator.omg as doc;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -18,6 +19,7 @@ public data TestBufs {
     oracle_ws: |bo|::OracleWorkspace;
     noltis_ws: |nc|::NoltisCoverWorkspace;
     placement_ws: |bp|::PlacementWorkspace;
+    dag_oracle_ws: |doc|::DagOracleWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -2032,4 +2034,377 @@ public machine test_byte_cost_baseline_key_and_operand_binding(
     require_true(!sum_bad.valid);
 
     bufs.topo[0u64] = 0u32;
+}
+
+public machine test_dag_oracle_and_cost_calibrator(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+
+    // 1. DAG oracle: shared class 2 (`x * 5` via MUL lat 3 vs ADD_SHIFTED_LEFT lat 1)
+    //    used by two roots (class 3 = ALU(c2, c0) lat 1, class 4 = MUL(c2, c1) lat 3),
+    //    plus unreachable dead class 5 (MUL lat 3) that must not be counted.
+    let topo_shared: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
+    let classes_shared: [|dp|::EClassSpan; 6] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 4u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 6u32, nodes_len: 1u32 }
+    ];
+    let nodes_shared: [|dp|::ENodeRecord; 7] = [
+        // class 0: external leaf (lat 0)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        // class 1: external leaf (lat 0)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        // class 2 choice 0: MUL(c0, c1) (lat 3)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_MUL,
+            arity: 2u8
+        },
+        // class 2 choice 1: ADD_SHIFTED_LEFT(c0, c0) (lat 1)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ADD_SHIFTED_LEFT,
+            arity: 2u8
+        },
+        // class 3: ALU(c2, c0) (lat 1)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 2u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ALU,
+            arity: 2u8
+        },
+        // class 4: MUL(c2, c1) (lat 3)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 2u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_MUL,
+            arity: 2u8
+        },
+        // class 5: dead unreachable MUL(c0, c1) (lat 3)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_MUL,
+            arity: 2u8
+        }
+    ];
+    let roots_shared: [u32; 2] = [3u32, 4u32];
+    let oracle_ok: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_shared[..],
+        @classes_shared[..],
+        @nodes_shared[..],
+        m4,
+        @roots_shared[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    // Shared class 2 counted ONCE: lat(c4)=3 + lat(c3)=1 + lat(c2)=1 + lat(c1)=0 + lat(c0)=0 = 5 (dead c5 ignored).
+    require_true(oracle_ok.has_optimum && oracle_ok.optimum_latency == 5u32 && oracle_ok.combinations_checked == 2u64);
+
+    // 2. DAG oracle: MADD fusion (lat 3) vs separate MUL(3) + ALU(1) = 4,
+    //    plus shared intermediate when MUL is also needed by another root:
+    //    if root2 needs MUL(c2), then MUL(3) + ALU(1) + ALU_root2(1) = 5 vs MADD(3) + MUL(3) + ALU_root2(1) = 7!
+    let topo_madd: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    let classes_madd: [|dp|::EClassSpan; 5] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 }
+    ];
+    let nodes_madd: [|dp|::ENodeRecord; 6] = [
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        // class 2: MUL(c0, c1) (lat 3)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_MUL,
+            arity: 2u8
+        },
+        // class 3 choice 0: ALU(c2, c0) (lat 1 + c2)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 2u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ALU,
+            arity: 2u8
+        },
+        // class 3 choice 1: MADD(c0, c1, c0) (lat 3, skips c2)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_MADD,
+            arity: 3u8
+        },
+        // class 4: ALU(c2, c1) (lat 1 + c2)
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 2u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_ALU,
+            arity: 2u8
+        }
+    ];
+    let root_single: [u32; 1] = [3u32];
+    let oracle_single: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_madd[..],
+        @classes_madd[..],
+        @nodes_madd[..],
+        m4,
+        @root_single[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    // Single root c3: MADD (3) beats MUL+ALU (4).
+    require_true(oracle_single.has_optimum && oracle_single.optimum_latency == 3u32);
+
+    let root_dual: [u32; 2] = [3u32, 4u32];
+    let oracle_dual: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_madd[..],
+        @classes_madd[..],
+        @nodes_madd[..],
+        m4,
+        @root_dual[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    // Dual roots [c3, c4]: sharing c2 (MUL=3 + ALU=1 + ALU=1 = 5) beats MADD+MUL+ALU (3+3+1 = 7).
+    require_true(oracle_dual.has_optimum && oracle_dual.optimum_latency == 5u32);
+
+    // 3. Combination cap (> 4096) returns has_optimum = false (`dag_oracle.rs:32`).
+    let topo_big: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let classes_big: [|dp|::EClassSpan; 4] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 10u32 },
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 10u32 },
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 10u32 },
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 5u32 }
+    ];
+    let nodes_pad: [|dp|::ENodeRecord; 10] = [
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL,
+            arity: 0u8
+        }
+    ];
+    let oracle_capped: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_big[..],
+        @classes_big[..],
+        @nodes_pad[..],
+        m4,
+        @root_single[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    require_true(!oracle_capped.has_optimum);
+
+    // 4. Cost calibrator synthesis & quantization (`cost_calibrator.rs`):
+    //    4.0 GHz host => 250 ps/cycle.
+    let m4_timings: |doc|::RawHostTimings = |doc|::RawHostTimings {
+        alu: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 250u64,
+            dep_avg_ps_per_op: 255u64,
+            tput_min_ps_per_op: 63u64
+        },
+        shift_bitwise: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 250u64,
+            dep_avg_ps_per_op: 252u64,
+            tput_min_ps_per_op: 65u64
+        },
+        mul: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 760u64,
+            tput_min_ps_per_op: 125u64
+        },
+        madd: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 755u64,
+            tput_min_ps_per_op: 125u64
+        },
+        // select dep = 3.0 cyc (750 ps) - 2.0 cyc overhead => 1.0 cyc; tput = 0.50 cyc (2 q4)
+        select: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 770u64,
+            tput_min_ps_per_op: 125u64
+        },
+        simd_int_alu: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 500u64,
+            dep_avg_ps_per_op: 510u64,
+            tput_min_ps_per_op: 63u64
+        },
+        simd_int_mul: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 760u64,
+            tput_min_ps_per_op: 125u64
+        },
+        simd_int_mla: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 760u64,
+            tput_min_ps_per_op: 125u64
+        },
+        simd_fp_alu: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 500u64,
+            dep_avg_ps_per_op: 505u64,
+            tput_min_ps_per_op: 125u64
+        },
+        simd_fp_fma: |doc|::RawOpTiming {
+            dep_min_ps_per_op: 750u64,
+            dep_avg_ps_per_op: 755u64,
+            tput_min_ps_per_op: 125u64
+        },
+        // spill roundtrip = 7.0 cyc (1750 ps) - 1.0 cyc add => 6.0 cyc => gpr=6, vec=7
+        spill_min_ps_per_op: 1750u64
+    };
+    let report: |doc|::CalibratedCostReport = |doc|::synthesize_calibrated_cost_table(|cm|::ARCH_AARCH64, m4_timings);
+    require_true(|doc|::validate_calibrated_report(report));
+    require_true(report.estimated_mhz == 4000u64);
+    require_true(report.calibrated_table.alu.latency == 1u32 && report.calibrated_table.alu.recip_throughput_q4 == 1u16);
+    require_true(report.calibrated_table.mul.latency == 3u32 && report.calibrated_table.mul.recip_throughput_q4 == 2u16);
+    require_true(report.calibrated_table.madd.latency == 3u32 && report.calibrated_table.msub.latency == 3u32);
+    require_true(report.calibrated_table.select.latency == 1u32 && report.calibrated_table.select.recip_throughput_q4 == 2u16);
+    require_true(report.calibrated_table.vec_int_alu.latency == 2u32 && report.calibrated_table.vec_narrow.latency == 2u32);
+    require_true(report.calibrated_table.vec_int_fma.latency == 3u32 && report.calibrated_table.vec_fp_fma.latency == 3u32);
+    require_true(report.calibrated_table.gpr_spill_penalty_per_reg == 6u32 && report.calibrated_table.vec_spill_penalty_per_reg == 7u32);
+    require_true(report.calibrated_table.gpr_reg_budget == report.baseline_table.gpr_reg_budget && report.calibrated_table.vec_reg_budget == report.baseline_table.vec_reg_budget);
+
+    // 5. Clamping edge cases: tiny spill clamps to 3 (vec 4); huge spill clamps to 16 (vec 17);
+    //    huge latency/tput clamp to 32 / 32 q4.
+    let low_spill: |doc|::SpillCalibration = |doc|::quantize_spill_roundtrip(250u64, 250u64);
+    require_true(low_spill.spill_roundtrip_q4 == 4u64 && low_spill.gpr_spill_penalty_per_reg == 3u32 && low_spill.vec_spill_penalty_per_reg == 4u32);
+    let high_spill: |doc|::SpillCalibration = |doc|::quantize_spill_roundtrip(10000u64, 250u64);
+    require_true(high_spill.gpr_spill_penalty_per_reg == 16u32 && high_spill.vec_spill_penalty_per_reg == 17u32);
+    let huge_op: |doc|::QuantizedOpMeasurement = |doc|::quantize_op_measurement(
+        |doc|::RawOpTiming {
+            dep_min_ps_per_op: 25000u64,
+            dep_avg_ps_per_op: 25000u64,
+            tput_min_ps_per_op: 25000u64
+        },
+        250u64,
+        0u64
+    );
+    require_true(huge_op.quantized.latency == 32u32 && huge_op.quantized.recip_throughput_q4 == 32u16);
 }
