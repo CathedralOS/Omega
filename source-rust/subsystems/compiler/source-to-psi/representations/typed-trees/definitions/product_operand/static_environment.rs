@@ -1,4 +1,5 @@
 use crate::declaration_selection::product_operands::*;
+use crate::source_state::callable_copies::HandleCopyMap;
 use crate::source_state::{TypedTrees, expression as expr, types};
 use arena::{Handle, HandleSpan};
 use source_text::SourceSpan;
@@ -42,9 +43,9 @@ pub fn capture_static_environment(
             ..Default::default()
         },
         owner,
-        types: Vec::new(),
+        types: HandleCopyMap::default(),
         active_types: Vec::new(),
-        expressions: Vec::new(),
+        expressions: HandleCopyMap::default(),
         active_expressions: Vec::new(),
     };
     let template = program
@@ -136,9 +137,9 @@ pub fn capture_closed_operand(
         program,
         environment: ProductStaticEnvironment::default(),
         owner,
-        types: Vec::new(),
+        types: HandleCopyMap::default(),
         active_types: Vec::new(),
-        expressions: Vec::new(),
+        expressions: HandleCopyMap::default(),
         active_expressions: Vec::new(),
     };
     capture.environment.graph.root = capture.operand(argument)?;
@@ -149,9 +150,9 @@ struct Capture<'a> {
     program: &'a TypedTrees,
     environment: ProductStaticEnvironment,
     owner: SourceSpan,
-    types: Vec<(types::TypeReferenceHandle, Handle<ProductOperandType>)>,
+    types: HandleCopyMap<types::TypeReferenceNode, ProductOperandType>,
     active_types: Vec<types::TypeReferenceHandle>,
-    expressions: Vec<(expr::ExpressionHandle, Handle<ProductOperandExpression>)>,
+    expressions: HandleCopyMap<expr::ExpressionNode, ProductOperandExpression>,
     active_expressions: Vec<expr::ExpressionHandle>,
 }
 impl Capture<'_> {
@@ -320,89 +321,25 @@ impl Capture<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.environment.graph.type_arguments.insert_many(values))
     }
-    fn lookup_type(
-        &self,
-        reference: types::TypeReferenceHandle,
-    ) -> Result<Handle<ProductOperandType>, usize> {
-        if self.types.is_empty() {
-            return Err(0);
-        }
-        let key = (reference.arena_index(), reference.generation());
-        self.types
-            .binary_search_by_key(&key, |(source, _)| {
-                (source.arena_index(), source.generation())
-            })
-            .map(|index| self.types[index].1)
-    }
     fn insert_type(
         &mut self,
         reference: types::TypeReferenceHandle,
         value: Handle<ProductOperandType>,
     ) {
-        let key = (reference.arena_index(), reference.generation());
-        match self
-            .types
-            .last()
-            .map(|(source, _)| (source.arena_index(), source.generation()).cmp(&key))
-        {
-            Some(std::cmp::Ordering::Equal) => return,
-            None | Some(std::cmp::Ordering::Less) => {
-                self.types.push((reference, value));
-                return;
-            }
-            Some(std::cmp::Ordering::Greater) => {}
-        }
-        let prefix = &self.types[..self.types.len() - 1];
-        if let Err(position) = prefix.binary_search_by_key(&key, |(source, _)| {
-            (source.arena_index(), source.generation())
-        }) {
-            self.types.insert(position, (reference, value));
-        }
-    }
-    fn lookup_expression(
-        &self,
-        expression: expr::ExpressionHandle,
-    ) -> Result<Handle<ProductOperandExpression>, usize> {
-        if self.expressions.is_empty() {
-            return Err(0);
-        }
-        let key = (expression.arena_index(), expression.generation());
-        self.expressions
-            .binary_search_by_key(&key, |(source, _)| {
-                (source.arena_index(), source.generation())
-            })
-            .map(|index| self.expressions[index].1)
+        self.types.insert_if_absent(reference, value);
     }
     fn insert_expression(
         &mut self,
         expression: expr::ExpressionHandle,
         value: Handle<ProductOperandExpression>,
     ) {
-        let key = (expression.arena_index(), expression.generation());
-        match self
-            .expressions
-            .last()
-            .map(|(source, _)| (source.arena_index(), source.generation()).cmp(&key))
-        {
-            Some(std::cmp::Ordering::Equal) => return,
-            None | Some(std::cmp::Ordering::Less) => {
-                self.expressions.push((expression, value));
-                return;
-            }
-            Some(std::cmp::Ordering::Greater) => {}
-        }
-        let prefix = &self.expressions[..self.expressions.len() - 1];
-        if let Err(position) = prefix.binary_search_by_key(&key, |(source, _)| {
-            (source.arena_index(), source.generation())
-        }) {
-            self.expressions.insert(position, (expression, value));
-        }
+        self.expressions.insert_if_absent(expression, value);
     }
     fn ty(
         &mut self,
         reference: types::TypeReferenceHandle,
     ) -> Result<Handle<ProductOperandType>, String> {
-        if let Ok(value) = self.lookup_type(reference) {
+        if let Some(value) = self.types.get(reference) {
             return Ok(value);
         }
         if self.active_types.contains(&reference) {
@@ -645,7 +582,7 @@ impl Capture<'_> {
         expression: expr::ExpressionHandle,
     ) -> Result<Handle<ProductOperandExpression>, String> {
         let program = self.program;
-        if let Ok(value) = self.lookup_expression(expression) {
+        if let Some(value) = self.expressions.get(expression) {
             return Ok(value);
         }
         if self.active_expressions.contains(&expression) {

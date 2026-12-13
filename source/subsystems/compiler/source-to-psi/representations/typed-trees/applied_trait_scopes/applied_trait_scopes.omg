@@ -359,3 +359,204 @@ public machine conforms_through_refinement(
 {
     refinement_walk_step(target_trait, bound, refines_parent, visited, 0u64)
 }
+
+// 1:1 mirror of `scopes/traits.rs::PreparedRowSet`: inline-16 linear scan that
+// promotes to a 128-slot open-addressed set keyed by `(requirement_id, declaration_id, identity_id)`.
+public const PREPARED_ROW_INLINE_LIMIT: u64 = 16u64;
+public const PREPARED_ROW_MAX_ENTRIES: u64 = 64u64;
+public const PREPARED_ROW_SLOT_COUNT: u64 = 128u64;
+const PREPARED_ROW_SLOT_MASK: u64 = 127u64;
+
+public data PreparedRowKey [copy] {
+    requirement_id: u64;
+    declaration_id: u64;
+    identity_id: u64;
+}
+
+public data PreparedRowSet [copy] {
+    entries: [PreparedRowKey; 64];
+    entry_count: u64;
+    use_slots: bool;
+    slots: [u16; 128];
+}
+
+public machine prepared_row_set_empty(
+) -> PreparedRowSet
+    reaches none
+{
+    zero_value::<PreparedRowSet>()
+}
+
+machine prepared_row_hash(
+    key: PreparedRowKey
+) -> u64
+    reaches none
+{
+    let req_low: u64 = key.requirement_id & 4294967295u64;
+    let decl_low: u64 = key.declaration_id & 4294967295u64;
+    let id_low: u64 = key.identity_id & 4294967295u64;
+    let id_high: u64 = (key.identity_id >> 32u64) & 4294967295u64;
+    let mixed: u64 = (req_low * 2654435761u64) ^ (decl_low * 2246822519u64) ^ (id_low * 3266489917u64) ^ (id_high * 668265263u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine prepared_row_keys_equal(
+    left: PreparedRowKey,
+    right: PreparedRowKey
+) -> bool
+    reaches none
+{
+    left.requirement_id == right.requirement_id && left.declaration_id == right.declaration_id && left.identity_id == right.identity_id
+}
+
+machine prepared_row_linear_contains(
+    set: @PreparedRowSet,
+    key: PreparedRowKey,
+    entry_index: u64,
+    limit: u64
+) -> bool
+    requires limit <= PREPARED_ROW_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> false,
+        false ->
+            match prepared_row_keys_equal(set.entries[entry_index], key) {
+                true -> true,
+                false -> prepared_row_linear_contains(set, key, entry_index + 1u64, limit)
+            }
+    }
+}
+
+machine prepared_row_probe_contains(
+    set: @PreparedRowSet,
+    key: PreparedRowKey,
+    slot_position: u64,
+    probes_left: u64
+) -> bool
+    requires slot_position < PREPARED_ROW_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> false,
+        false -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= PREPARED_ROW_MAX_ENTRIES {
+                        true -> false,
+                        false ->
+                            match prepared_row_keys_equal(set.entries[entry_index], key) {
+                                true -> true,
+                                false -> prepared_row_probe_contains(set, key, (slot_position + 1u64) & PREPARED_ROW_SLOT_MASK, probes_left - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepared_row_set_contains(
+    set: @PreparedRowSet,
+    key: PreparedRowKey
+) -> bool
+    reaches none
+{
+    match set.entry_count > PREPARED_ROW_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match set.use_slots {
+                false -> prepared_row_linear_contains(set, key, 0u64, set.entry_count),
+                true -> {
+                    let start_slot: u64 = prepared_row_hash(key) & PREPARED_ROW_SLOT_MASK;
+                    prepared_row_probe_contains(set, key, start_slot, PREPARED_ROW_SLOT_COUNT)
+                }
+            }
+    }
+}
+
+machine prepared_row_place_slot(
+    set: @mutable PreparedRowSet,
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < PREPARED_ROW_MAX_ENTRIES
+    requires slot_position < PREPARED_ROW_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> {},
+        false ->
+            match set.slots[slot_position] == 0u16 {
+                true -> {
+                    set.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> prepared_row_place_slot(set, entry_index, (slot_position + 1u64) & PREPARED_ROW_SLOT_MASK, probes_left - 1u64)
+            }
+    }
+}
+
+machine prepared_row_rehash_loop(
+    set: @mutable PreparedRowSet,
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= PREPARED_ROW_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            let entry: PreparedRowKey = set.entries[entry_index];
+            let start_slot: u64 = prepared_row_hash(entry) & PREPARED_ROW_SLOT_MASK;
+            prepared_row_place_slot(set, entry_index, start_slot, PREPARED_ROW_SLOT_COUNT);
+            prepared_row_rehash_loop(set, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine prepared_row_set_insert(
+    set: @mutable PreparedRowSet,
+    key: PreparedRowKey
+) -> bool
+    reaches none
+{
+    match prepared_row_set_contains(set, key) {
+        true -> true,
+        false ->
+            match set.entry_count >= PREPARED_ROW_MAX_ENTRIES {
+                true -> false,
+                false -> {
+                    let entry_index: u64 = set.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    set.entries[entry_index] = key;
+                    set.entry_count = next_count;
+                    match set.use_slots {
+                        true -> {
+                            let start_slot: u64 = prepared_row_hash(key) & PREPARED_ROW_SLOT_MASK;
+                            prepared_row_place_slot(set, entry_index, start_slot, PREPARED_ROW_SLOT_COUNT);
+                        },
+                        false ->
+                            match next_count > PREPARED_ROW_INLINE_LIMIT {
+                                true -> {
+                                    set.use_slots = true;
+                                    prepared_row_rehash_loop(set, 0u64, next_count);
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
+            }
+    }
+}

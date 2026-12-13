@@ -725,6 +725,93 @@ struct RecordedOperationRecord {
     invalid_index_argument: bool,
 }
 
+const OPERATION_RECORD_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn operation_record_key_hash(key: OperationRecordKey) -> u64 {
+    let qualification_tag: u8 = match key.qualification {
+        TypeIdentityQualification::Ordinary => 0,
+        TypeIdentityQualification::PackageQualified => 1,
+    };
+    let flags: u8 = qualification_tag
+        | (u8::from(key.requires_exact_owner) << 1)
+        | (u8::from(key.uses_exact_sources) << 2);
+    std::hash::BuildHasher::hash_one(
+        &arena::BuildIndexHasher,
+        (key.symbol_index, key.symbol_generation, flags),
+    )
+}
+
+#[derive(Default)]
+struct OperationRecordEntries {
+    entries: Vec<(OperationRecordKey, RecordedOperationRecord)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl OperationRecordEntries {
+    fn find_index(&self, key: OperationRecordKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(stored_key, _)| *stored_key == key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (operation_record_key_hash(key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: OperationRecordKey, entry: RecordedOperationRecord) {
+        if self.find_index(key).is_some() {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key, entry));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > OPERATION_RECORD_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (stored_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (operation_record_key_hash(*stored_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = operation_record_key_hash(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
 /// Pass-scoped table of closed canonical operation-record values computed
 /// against one immutable `TypedTrees`.
 ///
@@ -734,7 +821,7 @@ struct RecordedOperationRecord {
 #[derive(Default)]
 pub struct OperationRecordTable {
     exact_toolchain_sources: RefCell<Option<Vec<(source_text::SourceId, [u8; 32])>>>,
-    entries: RefCell<Vec<(OperationRecordKey, RecordedOperationRecord)>>,
+    entries: RefCell<OperationRecordEntries>,
 }
 
 impl OperationRecordTable {
@@ -743,11 +830,11 @@ impl OperationRecordTable {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.borrow().len()
+        self.entries.borrow().entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.borrow().is_empty()
+        self.entries.borrow().entries.is_empty()
     }
 
     fn key_for(
@@ -805,27 +892,13 @@ impl OperationRecordTable {
     }
 
     fn lookup(&self, key: OperationRecordKey) -> Option<RecordedOperationRecord> {
-        let entries = self.entries.borrow();
-        let index = entries
-            .binary_search_by_key(&key, |(stored_key, _)| *stored_key)
-            .ok()?;
-        Some(entries[index].1.clone())
+        let table = self.entries.borrow();
+        let entry_index = table.find_index(key)?;
+        Some(table.entries[entry_index].1.clone())
     }
 
     fn record(&self, key: OperationRecordKey, entry: RecordedOperationRecord) {
-        let mut entries = self.entries.borrow_mut();
-        match entries.last() {
-            None => entries.push((key, entry)),
-            Some((last_key, _)) if *last_key < key => entries.push((key, entry)),
-            Some((last_key, _)) if *last_key == key => {}
-            Some(_) => {
-                if let Err(index) =
-                    entries.binary_search_by_key(&key, |(stored_key, _)| *stored_key)
-                {
-                    entries.insert(index, (key, entry));
-                }
-            }
-        }
+        self.entries.borrow_mut().insert_if_absent(key, entry);
     }
 }
 
@@ -1520,4 +1593,62 @@ pub(super) fn static_binding_operand<'a>(
             );
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_record_table_rehashes_and_preserves_first_entry() {
+        let table = OperationRecordTable::new();
+        for step in (1u32..=36).rev() {
+            let key = OperationRecordKey {
+                symbol_index: step,
+                symbol_generation: 1,
+                qualification: if step % 2 == 0 {
+                    TypeIdentityQualification::Ordinary
+                } else {
+                    TypeIdentityQualification::PackageQualified
+                },
+                requires_exact_owner: step % 3 == 0,
+                uses_exact_sources: step % 5 == 0,
+            };
+            let first = RecordedOperationRecord {
+                result: Err(format!("first-{step}")),
+                error: None,
+                missing_exact_nominal_owner: false,
+                invalid_application: false,
+                encountered_elided_regions: false,
+                invalid_index_argument: false,
+            };
+            let duplicate = RecordedOperationRecord {
+                result: Err(format!("second-{step}")),
+                error: None,
+                missing_exact_nominal_owner: true,
+                invalid_application: false,
+                encountered_elided_regions: false,
+                invalid_index_argument: false,
+            };
+            table.record(key, first);
+            table.record(key, duplicate);
+        }
+        assert!(table.entries.borrow().slots.is_some());
+        assert_eq!(table.len(), 36);
+        for step in 1u32..=36 {
+            let key = OperationRecordKey {
+                symbol_index: step,
+                symbol_generation: 1,
+                qualification: if step % 2 == 0 {
+                    TypeIdentityQualification::Ordinary
+                } else {
+                    TypeIdentityQualification::PackageQualified
+                },
+                requires_exact_owner: step % 3 == 0,
+                uses_exact_sources: step % 5 == 0,
+            };
+            let hit = table.lookup(key).unwrap();
+            assert_eq!(hit.result.unwrap_err(), format!("first-{step}"));
+        }
+    }
 }

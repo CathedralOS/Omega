@@ -12,8 +12,7 @@ machine require_true(
     reaches none
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -99,4 +98,69 @@ machine test_capture_selection_and_refinement_walk()
     mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     require_true(|scopes|::conforms_through_refinement(1u64, 3u64, @refines_parent[..], @mutable visited[..]));
     require_true(!|scopes|::conforms_through_refinement(1u64, 4u64, @refines_parent[..], @mutable visited[..]));
+}
+
+machine fill_prepared_rows_loop(
+    set: @mutable |scopes|::PreparedRowSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let requirement_id: u64 = 48u64 - step;
+            let key: |scopes|::PreparedRowKey = |scopes|::PreparedRowKey {
+                requirement_id: requirement_id,
+                declaration_id: requirement_id * 3u64,
+                identity_id: requirement_id * 17u64
+            };
+            require_true(|scopes|::prepared_row_set_insert(set, key));
+            require_true(|scopes|::prepared_row_set_insert(set, key));
+            fill_prepared_rows_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_prepared_rows_loop(
+    set: @|scopes|::PreparedRowSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let requirement_id: u64 = 48u64 - step;
+            let key: |scopes|::PreparedRowKey = |scopes|::PreparedRowKey {
+                requirement_id: requirement_id,
+                declaration_id: requirement_id * 3u64,
+                identity_id: requirement_id * 17u64
+            };
+            require_true(|scopes|::prepared_row_set_contains(set, key));
+            verify_prepared_rows_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_prepared_row_set_rehash_and_dedup()
+    satisfies AppliedTraitScopesTests::run
+    crashes? Trap
+{
+    mutable rows: |scopes|::PreparedRowSet = |scopes|::prepared_row_set_empty();
+    fill_prepared_rows_loop(@mutable rows, 0u64, 30u64);
+    require_true(rows.use_slots && rows.entry_count == 30u64);
+    verify_prepared_rows_loop(@rows, 0u64, 30u64);
+    let missing: |scopes|::PreparedRowKey = |scopes|::PreparedRowKey {
+        requirement_id: 999u64,
+        declaration_id: 999u64,
+        identity_id: 999u64
+    };
+    require_true(!|scopes|::prepared_row_set_contains(@rows, missing));
 }
