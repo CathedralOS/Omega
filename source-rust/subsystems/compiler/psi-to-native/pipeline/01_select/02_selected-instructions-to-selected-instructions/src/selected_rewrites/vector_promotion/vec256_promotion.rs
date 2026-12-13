@@ -2494,6 +2494,61 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     ))
 }
 
+fn propagate_wide_ptr_copies_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    ptr_copies: &mut [(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)],
+    slot_sizes: &SlotMap<usize>,
+    multi_def_vregs: &VregSet,
+    ptr_to_slot_global: &mut VregMap<(usize, LocalStorageSlotId, u32)>,
+    escaped: &mut Vec<LocalStorageSlotId>,
+) {
+    if worklist.is_empty() || ptr_copies.is_empty() {
+        return;
+    }
+    ptr_copies.sort_by_key(|edge| edge.1.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&src_vreg) else {
+            continue;
+        };
+        let start_edge = ptr_copies.partition_point(|edge| edge.1.0 < src_vreg.0);
+        for &(block_idx, edge_src, dst_vreg, maybe_offset) in &ptr_copies[start_edge..] {
+            if edge_src != src_vreg {
+                break;
+            }
+            match maybe_offset {
+                None => {
+                    if !multi_def_vregs.contains(&dst_vreg) {
+                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                            ptr_to_slot_global
+                                .insert_if_vacant(dst_vreg, (block_idx, slot, base_offset));
+                            worklist.push(dst_vreg);
+                        }
+                    } else {
+                        sorted_set_insert(escaped, slot);
+                    }
+                }
+                Some(byte_offset) => {
+                    let size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                    if !multi_def_vregs.contains(&dst_vreg)
+                        && let Some(sum) = base_offset.checked_add(byte_offset)
+                        && (sum as usize) <= size
+                    {
+                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                            ptr_to_slot_global.insert_if_vacant(dst_vreg, (block_idx, slot, sum));
+                            worklist.push(dst_vreg);
+                        }
+                    } else {
+                        sorted_set_insert(escaped, slot);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod wide_chunk_liveness_worklist_tests {
     use super::*;
@@ -2581,60 +2636,5 @@ mod wide_chunk_liveness_worklist_tests {
             Some(&(0, slot_ok, 40))
         );
         assert_eq!(ptr_to_slot.get(&VirtualRegisterId(13)), None);
-    }
-}
-
-fn propagate_wide_ptr_copies_worklist(
-    mut worklist: Vec<VirtualRegisterId>,
-    ptr_copies: &mut [(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)],
-    slot_sizes: &SlotMap<usize>,
-    multi_def_vregs: &VregSet,
-    ptr_to_slot_global: &mut VregMap<(usize, LocalStorageSlotId, u32)>,
-    escaped: &mut Vec<LocalStorageSlotId>,
-) {
-    if worklist.is_empty() || ptr_copies.is_empty() {
-        return;
-    }
-    ptr_copies.sort_by_key(|edge| edge.1.0);
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let src_vreg = worklist[head_index];
-        head_index += 1;
-        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&src_vreg) else {
-            continue;
-        };
-        let start_edge = ptr_copies.partition_point(|edge| edge.1.0 < src_vreg.0);
-        for &(block_idx, edge_src, dst_vreg, maybe_offset) in &ptr_copies[start_edge..] {
-            if edge_src != src_vreg {
-                break;
-            }
-            match maybe_offset {
-                None => {
-                    if !multi_def_vregs.contains(&dst_vreg) {
-                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
-                            ptr_to_slot_global
-                                .insert_if_vacant(dst_vreg, (block_idx, slot, base_offset));
-                            worklist.push(dst_vreg);
-                        }
-                    } else {
-                        sorted_set_insert(escaped, slot);
-                    }
-                }
-                Some(byte_offset) => {
-                    let size = slot_sizes.get(&slot).copied().unwrap_or(0);
-                    if !multi_def_vregs.contains(&dst_vreg)
-                        && let Some(sum) = base_offset.checked_add(byte_offset)
-                        && (sum as usize) <= size
-                    {
-                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
-                            ptr_to_slot_global.insert_if_vacant(dst_vreg, (block_idx, slot, sum));
-                            worklist.push(dst_vreg);
-                        }
-                    } else {
-                        sorted_set_insert(escaped, slot);
-                    }
-                }
-            }
-        }
     }
 }
