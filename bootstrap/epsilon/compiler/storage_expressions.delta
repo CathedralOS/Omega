@@ -333,11 +333,11 @@
       (match (epsilon_runtime_find_field_reference expression references)
         (NoEpsilonResolvedFieldReference
           (if (epsilon_name_is_len source member)
-            (EpsilonDeltaCompiled "(epsilon_evaluator_array_length field_value field_store field_output)")
+            (EpsilonDeltaCompiled "(epsilon_evaluator_array_length f_v f_s f_o)")
             (if (epsilon_name_is_as_slice source member)
-              (EpsilonDeltaCompiled "(epsilon_evaluator_as_slice field_value field_place field_store field_output)")
+              (EpsilonDeltaCompiled "(epsilon_evaluator_as_slice f_v f_p f_s f_o)")
               (if (epsilon_name_is_remaining_input source member)
-                (EpsilonDeltaCompiled "(epsilon_evaluator_remaining_input field_store field_output)")
+                (EpsilonDeltaCompiled "(epsilon_evaluator_remaining_input f_s f_o)")
                 (EpsilonDeltaInternal (epsilon_expression_start expression))))))
         ((OneEpsilonResolvedFieldReference owner field)
           (match owner
@@ -347,9 +347,9 @@
                   (let identity Bytes (epsilon_pool_spaced pool (epsilon_pool_span pool ownerStart ownerEnd)
                     (epsilon_pool_span pool fieldStart fieldEnd))
                     (EpsilonDeltaCompiled (epsilon_pool_call pool "epsilon_compiled_project_field"
-                      (epsilon_pool_spaced pool "field_value field_place"
+                      (epsilon_pool_spaced pool "f_v f_p"
                         (epsilon_pool_spaced pool identity (epsilon_pool_spaced pool
-                          (epsilon_delta_type_descriptor pool source catalog typeValue) "field_store field_output")))))))
+                          (epsilon_delta_type_descriptor pool source catalog typeValue) "f_s f_o")))))))
                 ((EpsilonCaseMember start end name payload) (EpsilonDeltaInternal start))))
             ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal start))
             ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal start))))))))

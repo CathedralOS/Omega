@@ -33,6 +33,15 @@ The underscore separates these names from the base-62 local names. Keeping
 the repeated signatures short leaves room for the complete CLI inventory,
 including test files needed only while replaying supplier Builds.
 
+Field evaluation binds the value, place, store and output as `f_v`, `f_p`,
+`f_s` and `f_o`. The leaf type is `e_t`. A successful case test ignores
+payloads under `e_p`, and an unexpected nonempty tail binds `q_e` and
+`q_r`. Those fixed names stay local to their match or let.
+
+Nested bindings keep the source coordinate in base 62. A parameter store
+uses `bs_`, an arm's store and payloads use `as_` and `ap_`, and each
+payload's value, rest and updated store use `pv_`, `pr_` and `ps_`.
+
 The storage runtime also appears in every generated expression that can
 continue or stop. Its private `step_value`, `step_int`, `step_effect` and
 `step_place` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
