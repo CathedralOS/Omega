@@ -103,42 +103,82 @@ public machine receive_target_provider_demand(
     }
 }
 
+machine find_sorted_u32_slot(
+    buf: @[u32],
+    low_index: u64,
+    high_index: u64,
+    val: u32,
+    steps_remaining: u64
+) -> u64
+    requires low_index <= high_index && high_index <= buf.length
+    ensures result <= high_index
+    terminates by steps_remaining
+{
+    transition (low_index < high_index && steps_remaining > 0u64) {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (mid_index < high_index && mid_index < buf.length) {
+                true -> {
+                    transition (buf[mid_index] < val) {
+                        true -> find_sorted_u32_slot(buf, mid_index + 1u64, high_index, val, steps_remaining - 1u64),
+                        false -> find_sorted_u32_slot(buf, low_index, mid_index, val, steps_remaining - 1u64)
+                    }
+                },
+                false -> low_index
+            }
+        },
+        false -> low_index
+    }
+}
+
 machine insert_sorted_unique_u32(
     buf: @mutable [u32],
     len: u64,
-    val: u32,
-    idx: u64
+    val: u32
 ) -> IndependentPackagesOutcome
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires len <= buf.length
 {
-    transition (idx >= len) {
+    transition (len == 0u64) {
         true -> {
             transition (len >= buf.length) {
                 true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
                 false -> {
-                    buf[len] = val;
-                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                    buf[0u64] = val;
+                    IndependentPackagesOutcome { status: PUB_OK, count: 1u64 }
                 }
             }
         },
         false -> {
-            let cur: u32 = buf[idx];
-            transition (cur == val) {
-                true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
+            let tail_value: u32 = buf[len - 1u64];
+            transition (tail_value < val) {
+                true -> {
+                    transition (len >= buf.length) {
+                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
+                        false -> {
+                            buf[len] = val;
+                            IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                        }
+                    }
+                },
                 false -> {
-                    transition (cur > val) {
-                        true -> {
-                            transition (len >= buf.length) {
-                                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
+                    transition (tail_value == val) {
+                        true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
+                        false -> {
+                            let slot_index: u64 = find_sorted_u32_slot(buf, 0u64, len, val, 64u64);
+                            transition (slot_index < len && buf[slot_index] == val) {
+                                true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
                                 false -> {
-                                    shift_right_u32_iter(buf, idx, len);
-                                    buf[idx] = val;
-                                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                                    transition (len >= buf.length || slot_index > len) {
+                                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
+                                        false -> {
+                                            shift_right_u32_iter(buf, slot_index, len);
+                                            buf[slot_index] = val;
+                                            IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                                        }
+                                    }
                                 }
                             }
-                        },
-                        false -> insert_sorted_unique_u32(buf, len, val, idx + 1u64)
+                        }
                     }
                 }
             }
@@ -155,8 +195,7 @@ machine shift_right_u32_iter(
     terminates by pos - stop
 {
     transition (pos <= stop) {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[pos] = buf[pos - 1u64];
             shift_right_u32_iter(buf, stop, pos - 1u64)
@@ -185,7 +224,7 @@ machine collect_independent_iter(
                     transition (!choice.has_provider_package) {
                         true -> IndependentPackagesOutcome { status: PUB_ERR_INDEPENDENT_NEEDS_PACKAGE, count: written },
                         false -> {
-                            let ins: IndependentPackagesOutcome = insert_sorted_unique_u32(out_packages, written, choice.provider_package_id, 0u64);
+                            let ins: IndependentPackagesOutcome = insert_sorted_unique_u32(out_packages, written, choice.provider_package_id);
                             transition (ins.status != PUB_OK || ins.count > out_packages.length) {
                                 true -> ins,
                                 false -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, ins.count)

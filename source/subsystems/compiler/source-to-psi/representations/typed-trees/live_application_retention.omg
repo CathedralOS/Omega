@@ -221,8 +221,7 @@ machine lr_supply_shift_right(
             res.captured_supplies[cur] = res.captured_supplies[cur - 1u64];
             lr_supply_shift_right(res, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -235,15 +234,24 @@ machine lr_insert_sorted_supply(
     let len: u64 = res.captured_supplies_len;
     transition len < LR_MAX_ITEMS {
         true -> {
-            let pos: u64 = lr_supply_lower_bound(res, 0u64, len, pair.supplying_application);
-            transition pos <= len {
+            transition len == 0u64 || res.captured_supplies[len - 1u64].supplying_application < pair.supplying_application {
                 true -> {
-                    lr_supply_shift_right(res, pos, len);
-                    res.captured_supplies[pos] = pair;
+                    res.captured_supplies[len] = pair;
                     res.captured_supplies_len = len + 1u64;
                     LR_OK
                 },
-                _ -> LR_ERR_OVERFLOW
+                _ -> {
+                    let pos: u64 = lr_supply_lower_bound(res, 0u64, len, pair.supplying_application);
+                    transition pos <= len {
+                        true -> {
+                            lr_supply_shift_right(res, pos, len);
+                            res.captured_supplies[pos] = pair;
+                            res.captured_supplies_len = len + 1u64;
+                            LR_OK
+                        },
+                        _ -> LR_ERR_OVERFLOW
+                    }
+                }
             }
         },
         _ -> LR_ERR_OVERFLOW
