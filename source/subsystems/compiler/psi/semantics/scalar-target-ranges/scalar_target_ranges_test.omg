@@ -19,8 +19,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -282,4 +281,71 @@ machine test_flat_scalar_and_resident_captures()
     assert_true(hit_first.found && hit_first.index == 0u64 && hit_first.status == |fc|::CAPTURE_COMPLETE && hit_first.payload_id == 23u64);
     assert_true(hit_second.found && hit_second.index == 1u64 && hit_second.status == |fc|::CAPTURE_UNRESOLVED && hit_second.payload_id == 27u64);
     assert_true(hit_last.found && hit_last.index == 2u64 && hit_last.status == |fc|::CAPTURE_COMPLETE && hit_last.payload_id == 51u64);
+}
+
+machine fill_storage_writes_loop(
+    table: @mutable |st|::StorageWriteTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let at: |st|::StorageWritePos = |st|::StorageWritePos { block_id: step + 1u64, operation_index: step };
+            assert_true(|st|::storage_write_table_extend(table, at, 1u64));
+            fill_storage_writes_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine fill_visited_reads_loop(
+    set: @mutable |st|::VisitedReadSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: |st|::VisitedReadKey = |st|::VisitedReadKey {
+                block_id: step + 1u64,
+                operation_index: step * 3u64,
+                location_id: step + 10u64
+            };
+            assert_true(|st|::visited_read_set_insert(set, key));
+            assert_true(!|st|::visited_read_set_insert(set, key));
+            fill_visited_reads_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_storage_write_table_and_visited_read_set()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    mutable writes: |st|::StorageWriteTable = |st|::storage_write_table_new();
+    fill_storage_writes_loop(@mutable writes, 0u64, 16u64);
+    assert_true(!writes.promoted && writes.entry_count == 16u64);
+    fill_storage_writes_loop(@mutable writes, 16u64, 32u64);
+    assert_true(writes.promoted && writes.entry_count == 32u64);
+    let repeat_at: |st|::StorageWritePos = |st|::StorageWritePos { block_id: 6u64, operation_index: 5u64 };
+    assert_true(|st|::storage_write_table_extend(@mutable writes, repeat_at, 2u64));
+    let hit: |st|::StorageWriteLookup = |st|::storage_write_table_get(@writes, repeat_at);
+    assert_true(hit.found && hit.write_count == 3u64);
+    let miss: |st|::StorageWriteLookup = |st|::storage_write_table_get(@writes, |st|::StorageWritePos { block_id: 999u64, operation_index: 0u64 });
+    assert_true(!miss.found);
+
+    mutable visited: |st|::VisitedReadSet = |st|::visited_read_set_new();
+    fill_visited_reads_loop(@mutable visited, 0u64, 16u64);
+    assert_true(!visited.promoted && visited.entry_count == 16u64);
+    fill_visited_reads_loop(@mutable visited, 16u64, 36u64);
+    assert_true(visited.promoted && visited.entry_count == 36u64);
+    assert_true(!|st|::visited_read_set_insert(@mutable visited, |st|::VisitedReadKey { block_id: 1u64, operation_index: 0u64, location_id: 10u64 }));
 }

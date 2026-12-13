@@ -18,9 +18,186 @@ enum Stored {
     Copy(DescriptorPosition, DescriptorLocation),
 }
 
+const STORAGE_WRITE_INLINE_LIMIT: usize = 16;
+
+fn hash_write_position(at: DescriptorPosition) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(at)
+}
+
+#[derive(Default)]
+struct StorageWriteTable {
+    entries: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl StorageWriteTable {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: None,
+        }
+    }
+
+    fn get(&self, at: DescriptorPosition) -> Option<&[(DescriptorLocation, Stored)]> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_at, _)| *entry_at == at)
+                .map(|(_, rows)| rows.as_slice());
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_write_position(at) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_at, rows) = &self.entries[entry_index];
+            if *entry_at == at {
+                return Some(rows.as_slice());
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn extend_at(
+        &mut self,
+        at: DescriptorPosition,
+        rows: impl IntoIterator<Item = (DescriptorLocation, Stored)>,
+    ) {
+        if self.slots.is_none() {
+            if let Some((_, existing)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_at, _)| *entry_at == at)
+            {
+                existing.extend(rows);
+                return;
+            }
+            self.entries.push((at, rows.into_iter().collect()));
+            if self.entries.len() > STORAGE_WRITE_INLINE_LIMIT {
+                self.rebuild_slots((STORAGE_WRITE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_write_position(at) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == at => {
+                    self.entries[entry_index].1.extend(rows);
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((at, rows.into_iter().collect()));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_at, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_write_position(entry_at) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+const VISITED_READ_INLINE_LIMIT: usize = 16;
+
+fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one((at, location))
+}
+
+#[derive(Default)]
+struct VisitedReadSet {
+    entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedReadSet {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn insert(&mut self, at: DescriptorPosition, location: DescriptorLocation) -> bool {
+        let hash = hash_visited_read(at, &location);
+        if self.slots.is_none() {
+            if self
+                .entries
+                .iter()
+                .any(|(entry_hash, entry_at, entry_loc)| {
+                    *entry_hash == hash && *entry_at == at && *entry_loc == location
+                })
+            {
+                return false;
+            }
+            self.entries.push((hash, at, location));
+            if self.entries.len() > VISITED_READ_INLINE_LIMIT {
+                self.rebuild_slots((VISITED_READ_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) => {
+                    let (entry_hash, entry_at, entry_loc) = &self.entries[entry_index];
+                    if *entry_hash == hash && *entry_at == at && *entry_loc == location {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((hash, at, location));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 pub(super) struct StorageValues<'r> {
     graph: DescriptorRows<'r>,
-    writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
+    writes: StorageWriteTable,
 }
 
 impl<'r> StorageValues<'r> {
@@ -35,27 +212,25 @@ impl<'r> StorageValues<'r> {
         let scalar_writes = TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
             .ok()?
             .writes;
-        let mut writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)> =
-            Vec::with_capacity(scalar_writes.len());
+        let mut writes = StorageWriteTable::with_capacity(scalar_writes.len());
         for (at, captured) in scalar_writes {
             if let Ok(values) = captured {
-                let entries: Vec<(DescriptorLocation, Stored)> = values
-                    .into_iter()
-                    .map(|(place, term)| (place, Stored::Scalar(at, term)))
-                    .collect();
-                writes.push((at, entries));
+                writes.extend_at(
+                    at,
+                    values
+                        .into_iter()
+                        .map(|(place, term)| (place, Stored::Scalar(at, term))),
+                );
             }
         }
         for (at, captured) in terminal_resident_value_transfers(machine, row).ok()? {
             if let ResidentValueCapture::Complete(values) = captured {
-                let entries = values
-                    .into_iter()
-                    .map(|value| (value.destination, Stored::Copy(at, value.source)));
-                match find_write_slot(&writes, at) {
-                    Ok(index) => writes[index].1.extend(entries),
-                    Err(index) if index == writes.len() => writes.push((at, entries.collect())),
-                    Err(index) => writes.insert(index, (at, entries.collect())),
-                }
+                writes.extend_at(
+                    at,
+                    values
+                        .into_iter()
+                        .map(|value| (value.destination, Stored::Copy(at, value.source))),
+                );
             }
         }
         Some(Self { graph, writes })
@@ -82,17 +257,12 @@ impl<'r> StorageValues<'r> {
         let types = &module.types.structural_types;
         let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &self.graph);
         let mut pending = vec![(at, location.clone())];
-        let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
+        let mut visited = VisitedReadSet::default();
         let mut values = Vec::new();
         while let Some((at, location)) = pending.pop() {
-            let Err(visit_index) = find_visited_slot(&visited, at, &location) else {
+            if !visited.insert(at, location.clone()) {
                 // A loop-carried storage value needs an inductive proof.
                 return None;
-            };
-            if visit_index == visited.len() {
-                visited.push((at, location.clone()));
-            } else {
-                visited.insert(visit_index, (at, location.clone()));
             }
             if visited.len() > 64 {
                 return None;
@@ -104,12 +274,7 @@ impl<'r> StorageValues<'r> {
                 machine,
                 at,
                 &location,
-                |at| {
-                    find_write_slot(&self.writes, at)
-                        .ok()
-                        .map(|index| self.writes[index].1.clone())
-                        .unwrap_or_default()
-                },
+                |at| self.writes.get(at).map(<[_]>::to_vec).unwrap_or_default(),
                 |source, suffix| match source {
                     Stored::Copy(at, mut from) => {
                         from.path.extend_from_slice(suffix);
@@ -136,62 +301,41 @@ impl<'r> StorageValues<'r> {
     }
 }
 
-fn find_write_slot<V>(
-    writes: &[(DescriptorPosition, V)],
-    at: DescriptorPosition,
-) -> Result<usize, usize> {
-    let Some(&(last, _)) = writes.last() else {
-        return Err(0);
-    };
-    let last_index = writes.len() - 1;
-    match last.cmp(&at) {
-        std::cmp::Ordering::Less => return Err(writes.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    match at.cmp(&writes[0].0) {
-        std::cmp::Ordering::Less => return Err(0),
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match writes[1..last_index].binary_search_by_key(&at, |&(position, _)| position) {
-        Ok(offset) => Ok(1 + offset),
-        Err(offset) => Err(1 + offset),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::{StorageWriteTable, Stored, VisitedReadSet};
+    use crate::descriptor_lifetimes::DescriptorLocation;
+    use semantic_vocabulary::{BlockId, PlaceId};
 
-fn find_visited_slot(
-    visited: &[(DescriptorPosition, DescriptorLocation)],
-    at: DescriptorPosition,
-    location: &DescriptorLocation,
-) -> Result<usize, usize> {
-    let cmp = |(existing_at, existing_loc): &(DescriptorPosition, DescriptorLocation)| {
-        existing_at
-            .cmp(&at)
-            .then_with(|| existing_loc.cmp(location))
-    };
-    let Some(last) = visited.last() else {
-        return Err(0);
-    };
-    let last_index = visited.len() - 1;
-    match cmp(last) {
-        std::cmp::Ordering::Less => return Err(visited.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
+    #[test]
+    fn storage_write_table_promotes_and_extends_entries() {
+        let mut writes = StorageWriteTable::with_capacity(0);
+        for step in (1..=36u32).rev() {
+            let at = (BlockId::new(u64::from(step)).unwrap(), step);
+            let loc = DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap());
+            writes.extend_at(at, [(loc.clone(), Stored::Copy(at, loc))]);
+        }
+        assert!(writes.slots.is_some());
+        let repeat_at = (BlockId::new(5).unwrap(), 5);
+        let extra = DescriptorLocation::whole(PlaceId::new(500).unwrap());
+        writes.extend_at(repeat_at, [(extra.clone(), Stored::Copy(repeat_at, extra))]);
+        assert_eq!(writes.get(repeat_at).map(<[_]>::len), Some(2));
+        assert!(writes.get((BlockId::new(999).unwrap(), 0)).is_none());
     }
-    match cmp(&visited[0]) {
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match visited[1..last_index].binary_search_by(cmp) {
-        Ok(offset) => Ok(1 + offset),
-        Err(offset) => Err(1 + offset),
+
+    #[test]
+    fn visited_read_set_promotes_and_detects_cycles() {
+        let mut visited = VisitedReadSet::default();
+        for step in (1..=40u32).rev() {
+            let at = (BlockId::new(u64::from(step)).unwrap(), step * 3);
+            let loc = DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap());
+            assert!(visited.insert(at, loc.clone()));
+            assert!(!visited.insert(at, loc));
+        }
+        assert!(visited.slots.is_some());
+        assert_eq!(visited.len(), 40);
+        let existing_at = (BlockId::new(1).unwrap(), 3);
+        let existing_loc = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        assert!(!visited.insert(existing_at, existing_loc));
     }
 }
