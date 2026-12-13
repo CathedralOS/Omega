@@ -2,7 +2,6 @@
 // - `source-rust/subsystems/compiler/build/inputs/source/canonical_fs.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/diagnostic_locations.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_loading.rs`
-// - `source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs`
 
 public const CANONICAL_DIR_MODE: u32 = 365u32; // 0o555
 public const CANONICAL_FILE_MODE: u32 = 292u32; // 0o444
@@ -20,23 +19,6 @@ public const LOAD_ERR_CAPACITY: u8 = 2u8;
 
 public const SCOPE_PRODUCT: u8 = 0u8;
 public const SCOPE_BUILD: u8 = 1u8;
-
-public const LIB_SLOT_UNSET: u8 = 0u8;
-public const LIB_SLOT_SELECTED: u8 = 1u8;
-public const LIB_SLOT_FAILED: u8 = 2u8;
-
-public const LIB_OK: u8 = 0u8;
-public const LIB_ERR_RELATIVE_ROOT: u8 = 1u8;
-public const LIB_ERR_MISSING_CORE: u8 = 2u8;
-public const LIB_ERR_CONTAINS_SYMLINK: u8 = 3u8;
-public const LIB_ERR_DIGEST_MISMATCH: u8 = 4u8;
-public const LIB_ERR_DIFFERENT_ALREADY_SELECTED: u8 = 5u8;
-public const LIB_ERR_DISCOVERY_ALREADY_FAILED: u8 = 6u8;
-public const LIB_ERR_NO_INSTALLATION_PARENT: u8 = 7u8;
-
-public const LIB_CHOICE_EXPLICIT: u8 = 0u8;
-public const LIB_CHOICE_INSTALLED: u8 = 1u8;
-public const LIB_CHOICE_DEVELOPMENT: u8 = 2u8;
 
 public data CanonicalExecutableResult [copy] {
     status: u8;
@@ -93,22 +75,6 @@ public data LoadFrontierOutcome [copy] {
     loaded_count: u64;
     total_bytes: u64;
     failed_index: u64;
-}
-
-public data ToolchainLibrarySlot [copy] {
-    state: u8;
-    selected_root_id: u64;
-}
-
-public data ToolchainSelectOutcome [copy] {
-    status: u8;
-    slot: ToolchainLibrarySlot;
-}
-
-public data ToolchainRootChoice [copy] {
-    status: u8;
-    choice_kind: u8;
-    root_id: u64;
 }
 
 // Mirrors `canonical_fs::require_canonical_mode`.
@@ -401,121 +367,6 @@ machine load_frontier_loop(
                         _ -> 18446744073709551615u64
                     };
                     load_frontier_loop(requests, req_count, idx + 1u64, out_loaded, next_total)
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library::select`.
-public machine toolchain_select_library(
-    slot: ToolchainLibrarySlot,
-    root_id: u64
-) -> ToolchainSelectOutcome {
-    transition slot.state == LIB_SLOT_UNSET {
-        true -> ToolchainSelectOutcome {
-                status: LIB_OK,
-                slot: ToolchainLibrarySlot { state: LIB_SLOT_SELECTED, selected_root_id: root_id }
-            },
-        false -> {
-            transition slot.state == LIB_SLOT_FAILED {
-                true -> ToolchainSelectOutcome { status: LIB_ERR_DISCOVERY_ALREADY_FAILED, slot: slot },
-                false -> {
-                    transition slot.selected_root_id == root_id {
-                        true -> ToolchainSelectOutcome { status: LIB_OK, slot: slot },
-                        false -> ToolchainSelectOutcome { status: LIB_ERR_DIFFERENT_ALREADY_SELECTED, slot: slot }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library::select_root`.
-public machine toolchain_select_root_policy(
-    has_explicit: bool,
-    explicit_is_absolute: bool,
-    explicit_root_id: u64,
-    has_installation_parent: bool,
-    installed_or_manifest_exists: bool,
-    installed_root_id: u64,
-    has_development_root: bool,
-    development_root_id: u64
-) -> ToolchainRootChoice {
-    transition has_explicit {
-        true -> {
-            transition explicit_is_absolute {
-                true -> ToolchainRootChoice {
-                        status: LIB_OK,
-                        choice_kind: LIB_CHOICE_EXPLICIT,
-                        root_id: explicit_root_id
-                    },
-                false -> ToolchainRootChoice {
-                        status: LIB_ERR_RELATIVE_ROOT,
-                        choice_kind: LIB_CHOICE_EXPLICIT,
-                        root_id: 0u64
-                    }
-            }
-        },
-        false -> {
-            transition !has_installation_parent {
-                true -> ToolchainRootChoice {
-                        status: LIB_ERR_NO_INSTALLATION_PARENT,
-                        choice_kind: LIB_CHOICE_INSTALLED,
-                        root_id: 0u64
-                    },
-                false -> {
-                    transition installed_or_manifest_exists {
-                        true -> ToolchainRootChoice {
-                                status: LIB_OK,
-                                choice_kind: LIB_CHOICE_INSTALLED,
-                                root_id: installed_root_id
-                            },
-                        false -> {
-                            transition has_development_root {
-                                true -> ToolchainRootChoice {
-                                        status: LIB_OK,
-                                        choice_kind: LIB_CHOICE_DEVELOPMENT,
-                                        root_id: development_root_id
-                                    },
-                                false -> ToolchainRootChoice {
-                                        status: LIB_OK,
-                                        choice_kind: LIB_CHOICE_INSTALLED,
-                                        root_id: installed_root_id
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library::validate` + `capture`.
-public machine toolchain_validate_capture(
-    root_is_absolute: bool,
-    has_core_dir: bool,
-    has_symlink_entry: bool,
-    has_expected_digest: bool,
-    expected_digest: u64,
-    actual_digest: u64
-) -> u8 {
-    transition !root_is_absolute {
-        true -> LIB_ERR_RELATIVE_ROOT,
-        false -> {
-            transition !has_core_dir {
-                true -> LIB_ERR_MISSING_CORE,
-                false -> {
-                    transition has_symlink_entry {
-                        true -> LIB_ERR_CONTAINS_SYMLINK,
-                        false -> {
-                            match has_expected_digest && expected_digest != actual_digest {
-                                true -> LIB_ERR_DIGEST_MISMATCH,
-                                _ -> LIB_OK
-                            }
-                        }
-                    }
                 }
             }
         }

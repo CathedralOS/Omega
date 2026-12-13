@@ -1,10 +1,9 @@
-// Conditional toolchain `<build-prelude>` selection, supplied Build library
-// validation/scope/consent, and toolchain library discovery/validation.
+// Conditional toolchain `<build-prelude>` selection and supplied Build
+// library validation, scope and consent.
 //
 // Mirrors:
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/build_prelude.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/supplied_library.rs`
-// - `source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs`
 
 use build_declarations.omg as bd;
 
@@ -21,27 +20,6 @@ public const SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN: u8 = 9u8;
 
 public const SOURCE_ORIGIN_USER: u8 = 0u8;
 public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 1u8;
-
-public const TOOLCHAIN_OK: u8 = 0u8;
-public const TOOLCHAIN_ERR_RELATIVE_ROOT: u8 = 1u8;
-public const TOOLCHAIN_ERR_NO_INSTALLATION: u8 = 2u8;
-public const TOOLCHAIN_ERR_MISSING_CORE: u8 = 3u8;
-public const TOOLCHAIN_ERR_CONTAINS_SYMLINK: u8 = 4u8;
-public const TOOLCHAIN_ERR_DIGEST_MISMATCH: u8 = 5u8;
-public const TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT: u8 = 6u8;
-public const TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED: u8 = 7u8;
-
-public const TOOLCHAIN_ROOT_EXPLICIT: u8 = 0u8;
-public const TOOLCHAIN_ROOT_INSTALLED: u8 = 1u8;
-public const TOOLCHAIN_ROOT_DEVELOPMENT: u8 = 2u8;
-
-public const DEV_ROOT_NONE: u8 = 0u8;
-public const DEV_ROOT_RECORDED: u8 = 1u8;
-public const DEV_ROOT_ANCESTOR: u8 = 2u8;
-
-public const LOCK_UNSET: u8 = 0u8;
-public const LOCK_SELECTED: u8 = 1u8;
-public const LOCK_FAILED: u8 = 2u8;
 
 public data SourceRootSummary [copy] {
     source_id: u64;
@@ -111,21 +89,6 @@ public data SuppliedLibraryBinding [copy] {
     root_package: u64;
     has_package_root: bool;
     package_root_id: u64;
-}
-
-public data ToolchainRootSelection [copy] {
-    status: u8;
-    source_kind: u8;
-}
-
-public data DevRootRecovery [copy] {
-    kind: u8;
-    ancestor_index: u64;
-}
-
-public data ToolchainOnceCell [copy] {
-    state: u8;
-    selected_root_id: u64;
 }
 
 // Mirrors `build_prelude.rs::prepare_build_prelude`.
@@ -497,163 +460,6 @@ public machine supplied_library_allows_selection(
                 transition lib.root_package == file.package_identity && lib.has_package_root && lib.package_root_id == file.package_root_id {
                     true -> true,
                     _ -> walk(file, libraries, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library.rs::select_root`.
-public machine toolchain_select_root(
-    has_explicit: bool,
-    explicit_is_absolute: bool,
-    has_installation: bool,
-    installed_exists: bool,
-    manifest_exists: bool,
-    has_development: bool
-) -> ToolchainRootSelection {
-    transition has_explicit {
-        true -> {
-            transition !explicit_is_absolute {
-                true -> ToolchainRootSelection {
-                        status: TOOLCHAIN_ERR_RELATIVE_ROOT,
-                        source_kind: TOOLCHAIN_ROOT_EXPLICIT
-                    },
-                _ -> ToolchainRootSelection { status: TOOLCHAIN_OK, source_kind: TOOLCHAIN_ROOT_EXPLICIT }
-            }
-        },
-        _ -> {
-            transition !has_installation {
-                true -> ToolchainRootSelection {
-                        status: TOOLCHAIN_ERR_NO_INSTALLATION,
-                        source_kind: TOOLCHAIN_ROOT_INSTALLED
-                    },
-                _ -> {
-                    transition installed_exists || manifest_exists {
-                        true -> ToolchainRootSelection { status: TOOLCHAIN_OK, source_kind: TOOLCHAIN_ROOT_INSTALLED },
-                        _ ->
-                            ToolchainRootSelection {
-                                status: TOOLCHAIN_OK,
-                                source_kind: match has_development {
-                                    true -> TOOLCHAIN_ROOT_DEVELOPMENT,
-                                    _ -> TOOLCHAIN_ROOT_INSTALLED
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library.rs::recover_development_root`.
-public machine toolchain_recover_development_root(
-    has_recorded: bool,
-    recorded_has_core_dir: bool,
-    ancestors_have_core_dir: @[bool]
-) -> DevRootRecovery {
-    transition has_recorded && recorded_has_core_dir {
-        true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
-        _ -> walk(has_recorded, ancestors_have_core_dir, 0u64)
-    }
-    machine walk(
-        has_recorded: bool,
-        ancestors_have_core_dir: @[bool],
-        idx: u64
-    ) -> DevRootRecovery
-        requires idx <= ancestors_have_core_dir.length
-        terminates by ancestors_have_core_dir.length - idx
-    {
-        transition idx == ancestors_have_core_dir.length {
-            true -> {
-                transition has_recorded {
-                    true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
-                    _ -> DevRootRecovery { kind: DEV_ROOT_NONE, ancestor_index: 0u64 }
-                }
-            },
-            _ -> {
-                transition ancestors_have_core_dir[idx] {
-                    true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: idx },
-                    _ -> walk(has_recorded, ancestors_have_core_dir, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library.rs::validate` + `capture` symlink & release digest checks.
-public machine toolchain_validate_library(
-    root_is_absolute: bool,
-    has_core_dir: bool,
-    contains_symlink: bool,
-    has_expected_digest: bool,
-    expected_digest: @[u8],
-    actual_digest: @[u8]
-) -> u8 {
-    transition !root_is_absolute {
-        true -> TOOLCHAIN_ERR_RELATIVE_ROOT,
-        _ -> {
-            transition !has_core_dir {
-                true -> TOOLCHAIN_ERR_MISSING_CORE,
-                _ -> {
-                    transition !has_expected_digest {
-                        true -> TOOLCHAIN_OK,
-                        _ -> {
-                            transition contains_symlink {
-                                true -> TOOLCHAIN_ERR_CONTAINS_SYMLINK,
-                                _ -> {
-                                    transition expected_digest.length != actual_digest.length {
-                                        true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
-                                        _ -> cmp(expected_digest, actual_digest, 0u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    machine cmp(
-        expected_digest: @[u8],
-        actual_digest: @[u8],
-        idx: u64
-    ) -> u8
-        requires idx <= expected_digest.length
-        requires expected_digest.length == actual_digest.length
-        terminates by expected_digest.length - idx
-    {
-        transition idx == expected_digest.length {
-            true -> TOOLCHAIN_OK,
-            _ -> {
-                transition expected_digest[idx] != actual_digest[idx] {
-                    true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
-                    _ -> cmp(expected_digest, actual_digest, idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `toolchain_library.rs::select` (`OnceLock` idempotence and refusal rules).
-public machine toolchain_once_select(
-    cell: @mutable ToolchainOnceCell,
-    root_id: u64
-) -> u8 {
-    transition cell.state == LOCK_UNSET {
-        true -> {
-            cell.state = LOCK_SELECTED;
-            cell.selected_root_id = root_id;
-            TOOLCHAIN_OK
-        },
-        _ -> {
-            transition cell.state == LOCK_FAILED {
-                true -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED,
-                _ -> {
-                    transition cell.selected_root_id == root_id {
-                        true -> TOOLCHAIN_OK,
-                        _ -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
-                    }
                 }
             }
         }

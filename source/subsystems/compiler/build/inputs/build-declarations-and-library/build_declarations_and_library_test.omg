@@ -1,5 +1,6 @@
 use build_declarations.omg as bd;
 use build_library.omg as bl;
+use toolchain_library.omg as toolchain;
 
 public trait BuildDeclarationsAndLibraryTests {
     machine run()
@@ -356,42 +357,77 @@ public machine test_toolchain_library_discovery_and_once_select()
     crashes? Trap
 {
     // Root selection: explicit relative refused, explicit absolute accepted, installed/manifest preferred over dev.
-    let s_rel: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(true, false, true, false, false, true);
-    require_true(s_rel.status == |bl|::TOOLCHAIN_ERR_RELATIVE_ROOT);
-    let s_abs: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(true, true, false, false, false, false);
-    require_true(s_abs.status == |bl|::TOOLCHAIN_OK && s_abs.source_kind == |bl|::TOOLCHAIN_ROOT_EXPLICIT);
-    let s_inst: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(false, false, true, false, true, true);
-    require_true(s_inst.status == |bl|::TOOLCHAIN_OK && s_inst.source_kind == |bl|::TOOLCHAIN_ROOT_INSTALLED);
-    let s_dev: |bl|::ToolchainRootSelection = |bl|::toolchain_select_root(false, false, true, false, false, true);
-    require_true(s_dev.status == |bl|::TOOLCHAIN_OK && s_dev.source_kind == |bl|::TOOLCHAIN_ROOT_DEVELOPMENT);
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_explicit: true, has_installation: true, has_development: true,.. }) {
+            |toolchain|::RootSelection::Relative -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_explicit: true, explicit_is_absolute: true,.. }) {
+            |toolchain|::RootSelection::Explicit -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_installation: true, manifest_exists: true, has_development: true,.. }) {
+            |toolchain|::RootSelection::Installed -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_installation: true, installed_exists: true, has_development: true,.. }) {
+            |toolchain|::RootSelection::Installed -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_installation: true,.. }) {
+            |toolchain|::RootSelection::Installed -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_installation: true, has_development: true,.. }) {
+            |toolchain|::RootSelection::Development -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |toolchain|::select_root(|toolchain|::RootCandidates { has_development: true,.. }) {
+            |toolchain|::RootSelection::NoInstallation -> true,
+            _ -> false
+        }
+    );
 
     // Development root recovery prefers recorded with core/, then walks ancestors, else falls back to recorded.
     let anc: [bool; 3] = [false, true, false];
-    let r1: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, true, @anc[..]);
-    require_true(r1.kind == |bl|::DEV_ROOT_RECORDED);
-    let r2: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, false, @anc[..]);
-    require_true(r2.kind == |bl|::DEV_ROOT_ANCESTOR && r2.ancestor_index == 1u64);
+    let r1: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, true, @anc[..]);
+    require_true(r1.kind == |toolchain|::DEV_ROOT_RECORDED);
+    let r2: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, false, @anc[..]);
+    require_true(r2.kind == |toolchain|::DEV_ROOT_ANCESTOR && r2.ancestor_index == 1u64);
     let no_anc: [bool; 2] = [false, false];
-    let r3: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(true, false, @no_anc[..]);
-    require_true(r3.kind == |bl|::DEV_ROOT_RECORDED);
-    let r4: |bl|::DevRootRecovery = |bl|::toolchain_recover_development_root(false, false, @no_anc[..]);
-    require_true(r4.kind == |bl|::DEV_ROOT_NONE);
+    let r3: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, false, @no_anc[..]);
+    require_true(r3.kind == |toolchain|::DEV_ROOT_RECORDED);
+    let r4: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(false, false, @no_anc[..]);
+    require_true(r4.kind == |toolchain|::DEV_ROOT_NONE);
 
     // Validation requires core/, rejects symlinks, and checks release digest.
     let d_a: [u8; 4] = "abcd";
     let d_b: [u8; 4] = "abce";
-    require_true(|bl|::toolchain_validate_library(true, false, false, false, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_ERR_MISSING_CORE);
-    require_true(|bl|::toolchain_validate_library(true, true, false, false, @d_a[..], @d_b[..]) == |bl|::TOOLCHAIN_OK);
-    require_true(|bl|::toolchain_validate_library(true, true, false, true, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_OK);
-    require_true(|bl|::toolchain_validate_library(true, true, false, true, @d_a[..], @d_b[..]) == |bl|::TOOLCHAIN_ERR_DIGEST_MISMATCH);
-    require_true(|bl|::toolchain_validate_library(true, true, true, true, @d_a[..], @d_a[..]) == |bl|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
+    require_true(|toolchain|::validate_capture(true, false, false, false, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_ERR_MISSING_CORE);
+    require_true(|toolchain|::validate_capture(true, true, false, false, @d_a[..], @d_b[..]) == |toolchain|::TOOLCHAIN_OK);
+    require_true(|toolchain|::validate_capture(true, true, false, true, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_OK);
+    require_true(|toolchain|::validate_capture(true, true, false, true, @d_a[..], @d_b[..]) == |toolchain|::TOOLCHAIN_ERR_DIGEST_MISMATCH);
+    require_true(|toolchain|::validate_capture(true, true, true, true, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
+    require_true(|toolchain|::validate_capture(true, true, true, false, @d_a[..], @d_a[..]) == |toolchain|::TOOLCHAIN_ERR_CONTAINS_SYMLINK);
 
     // Once-select: same root succeeds twice, different root refused, failed cell refused.
-    mutable cell: |bl|::ToolchainOnceCell = |bl|::ToolchainOnceCell { state: |bl|::LOCK_UNSET, selected_root_id: 0u64 };
-    require_true(|bl|::toolchain_once_select(@mutable cell, 100u64) == |bl|::TOOLCHAIN_OK);
-    require_true(|bl|::toolchain_once_select(@mutable cell, 100u64) == |bl|::TOOLCHAIN_OK);
-    require_true(|bl|::toolchain_once_select(@mutable cell, 200u64) == |bl|::TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT);
+    mutable cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: |toolchain|::LOCK_UNSET, selected_root_id: 0u64 };
+    require_true(|toolchain|::toolchain_once_select(@mutable cell, 100u64) == |toolchain|::TOOLCHAIN_OK);
+    require_true(|toolchain|::toolchain_once_select(@mutable cell, 100u64) == |toolchain|::TOOLCHAIN_OK);
+    require_true(|toolchain|::toolchain_once_select(@mutable cell, 200u64) == |toolchain|::TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT);
 
-    mutable failed_cell: |bl|::ToolchainOnceCell = |bl|::ToolchainOnceCell { state: |bl|::LOCK_FAILED, selected_root_id: 0u64 };
-    require_true(|bl|::toolchain_once_select(@mutable failed_cell, 100u64) == |bl|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
+    mutable failed_cell: |toolchain|::ToolchainOnceCell = |toolchain|::ToolchainOnceCell { state: |toolchain|::LOCK_FAILED, selected_root_id: 0u64 };
+    require_true(|toolchain|::toolchain_once_select(@mutable failed_cell, 100u64) == |toolchain|::TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED);
 }
