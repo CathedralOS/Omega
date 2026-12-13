@@ -20,6 +20,7 @@ use visits_and_arm_inputs_audit.omg as va;
 use sealed_invocations_audit.omg as sa;
 use byte_matrix_and_report.omg as bmr;
 use byte_capture_and_dag_profile.omg as bcp;
+use byte_sites_and_invocations.omg as bsi;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -37,6 +38,9 @@ public data TestBufs {
     sealed_ws: |sa|::SealedAuditWorkspace;
     matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
     capture_ws: |bcp|::CaptureAndProfileWorkspace;
+    sites_ws: |bsi|::ByteSitesWorkspace;
+    sealed_payload: [u8; 4098];
+    sealed_hex_buf: [u8; 8192];
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -5546,4 +5550,409 @@ machine test_byte_capture_and_dag_profile(
     // Multi-def read (defs[10] = 2) or SelectI64 disables replayable.
     defs[10u64] = 2u32;
     require_true(!|bcp|::profile_block_regions(@b_insts[..], @b_regions[..], 3u64, @protected_ids[..], @edge_args[..], @defs[..], @mutable bufs.capture_ws).replayable);
+}
+
+// Test 24: Diagnostic site roster, excluded-site opcode retention, flow2 shape,
+// entry-use matching, forwarded scalar arguments, 4096-byte sealed hex chunking,
+// and call/invocation/contract inventory (`byte_sites.rs` + `byte_sites/invocations.rs`).
+machine test_byte_sites_and_invocations(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Excluded producers supply evidence without joining the region (`byte_sites.rs:249`)
+    //    and invocation evidence retains call/load width at excluded sites (`byte_sites.rs:512`).
+    let excluded_sites: [u8; 3] = [
+        |bsi|::SITE_EXCLUDED_BODY,
+        |bsi|::SITE_SETTLED_BLOCK,
+        |bsi|::SITE_TERMINATOR
+    ];
+    let always_retained_ops: [u8; 6] = [
+        |bsi|::OPCODE_MATERIALIZE_I64,
+        |bsi|::OPCODE_COPY_I64,
+        |bsi|::OPCODE_BITWISE_AND_MASK,
+        |bsi|::OPCODE_ZERO_EXTEND_U8,
+        |bsi|::OPCODE_ZERO_EXTEND_U16,
+        |bsi|::OPCODE_ZERO_EXTEND_U32
+    ];
+    require_true(|bsi|::should_record_opcode(excluded_sites[0u64], always_retained_ops[0u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[0u64], always_retained_ops[1u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[0u64], always_retained_ops[2u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[1u64], always_retained_ops[3u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[1u64], always_retained_ops[4u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[1u64], always_retained_ops[5u64], false, false));
+
+    let call_load_ops: [u8; 5] = [
+        |bsi|::OPCODE_CALL,
+        |bsi|::OPCODE_LOAD_INDEXED_WIDTH,
+        |bsi|::OPCODE_LOAD_INDEXED,
+        |bsi|::OPCODE_LOAD_FIXED_WIDTH,
+        |bsi|::OPCODE_LOAD_FRAME
+    ];
+    require_true(!|bsi|::should_record_opcode(excluded_sites[0u64], call_load_ops[0u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[0u64], call_load_ops[0u64], true, false));
+    require_true(!|bsi|::should_record_opcode(excluded_sites[1u64], call_load_ops[1u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[1u64], call_load_ops[1u64], true, false));
+    require_true(!|bsi|::should_record_opcode(excluded_sites[2u64], call_load_ops[2u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[2u64], call_load_ops[2u64], true, false));
+    require_true(!|bsi|::should_record_opcode(excluded_sites[2u64], call_load_ops[3u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[2u64], call_load_ops[3u64], true, false));
+    require_true(!|bsi|::should_record_opcode(excluded_sites[0u64], call_load_ops[4u64], false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[0u64], call_load_ops[4u64], true, false));
+    require_true(!|bsi|::should_record_opcode(excluded_sites[2u64], |bsi|::OPCODE_COMPARE_I64_ZERO, false, false));
+    require_true(|bsi|::should_record_opcode(excluded_sites[2u64], |bsi|::OPCODE_COMPARE_I64_ZERO, false, true));
+
+    // 2. Site roster classification + edge register access + flow2 terminator shapes.
+    let roster_insts: [|bsi|::SiteInstructionInput; 7] = [
+        |bsi|::SiteInstructionInput {
+            instruction_id: 10u32,
+            block_index: 0u32,
+            opcode_class: |bsi|::OPCODE_OTHER,
+            is_terminator: false,
+            admitted: true,
+            is_select_i64: false,
+            clobbers_empty: true,
+            operation_provenance_count: 1u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 11u32,
+            block_index: 0u32,
+            opcode_class: |bsi|::OPCODE_OTHER,
+            is_terminator: false,
+            admitted: true,
+            is_select_i64: false,
+            clobbers_empty: false,
+            operation_provenance_count: 0u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 12u32,
+            block_index: 0u32,
+            opcode_class: |bsi|::OPCODE_OTHER,
+            is_terminator: false,
+            admitted: true,
+            is_select_i64: true,
+            clobbers_empty: true,
+            operation_provenance_count: 0u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 13u32,
+            block_index: 0u32,
+            opcode_class: |bsi|::OPCODE_OTHER,
+            is_terminator: false,
+            admitted: true,
+            is_select_i64: true,
+            clobbers_empty: false,
+            operation_provenance_count: 0u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 14u32,
+            block_index: 0u32,
+            opcode_class: |bsi|::OPCODE_CALL,
+            is_terminator: false,
+            admitted: false,
+            is_select_i64: false,
+            clobbers_empty: false,
+            operation_provenance_count: 2u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 15u32,
+            block_index: 1u32,
+            opcode_class: |bsi|::OPCODE_COPY_I64,
+            is_terminator: false,
+            admitted: true,
+            is_select_i64: false,
+            clobbers_empty: true,
+            operation_provenance_count: 0u8
+        },
+        |bsi|::SiteInstructionInput {
+            instruction_id: 16u32,
+            block_index: 1u32,
+            opcode_class: |bsi|::OPCODE_BRANCH_U64_LT,
+            is_terminator: true,
+            admitted: false,
+            is_select_i64: false,
+            clobbers_empty: true,
+            operation_provenance_count: 0u8
+        }
+    ];
+    let settled_blocks: [u32; 1] = [1u32];
+    let roster_len: u64 = |bsi|::build_site_roster(@roster_insts[..], @settled_blocks[..], true, true, @mutable bufs.sites_ws);
+    require_true(roster_len == 7u64);
+    require_true(bufs.sites_ws.roster_entries[0u64].site_tag == |bsi|::SITE_PURE_NO_CLOBBER && bufs.sites_ws.roster_entries[0u64].records_opcode);
+    require_true(bufs.sites_ws.roster_entries[1u64].site_tag == |bsi|::SITE_PURE_CLOBBER && bufs.sites_ws.roster_entries[1u64].records_opcode);
+    require_true(bufs.sites_ws.roster_entries[2u64].site_tag == |bsi|::SITE_SELECT_NO_CLOBBER && bufs.sites_ws.roster_entries[2u64].records_opcode);
+    require_true(bufs.sites_ws.roster_entries[3u64].site_tag == |bsi|::SITE_SELECT_CLOBBER && bufs.sites_ws.roster_entries[3u64].records_opcode);
+    require_true(bufs.sites_ws.roster_entries[4u64].site_tag == |bsi|::SITE_EXCLUDED_BODY && bufs.sites_ws.roster_entries[4u64].records_opcode
+        && bufs.sites_ws.roster_entries[4u64].operation_provenance_count == 2u8);
+    require_true(bufs.sites_ws.roster_entries[5u64].site_tag == |bsi|::SITE_SETTLED_BLOCK && bufs.sites_ws.roster_entries[5u64].records_opcode);
+    require_true(bufs.sites_ws.roster_entries[6u64].site_tag == |bsi|::SITE_TERMINATOR && bufs.sites_ws.roster_entries[6u64].records_opcode);
+
+    require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_PARAMETER) == |bsi|::EDGE_ACCESS_DEF);
+    require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_CASE_PARAMETER) == |bsi|::EDGE_ACCESS_DEF);
+    require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_ARGUMENT) == |bsi|::EDGE_ACCESS_USE);
+    require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_STRUCTURAL) == |bsi|::EDGE_ACCESS_USE);
+
+    let shape_ult: |bsi|::FlowShapeRecord = |bsi|::classify_terminator_flow_shape(|bsi|::TERM_BRANCH_U64_LT, 3u32, 7u32);
+    require_true(shape_ult.shape_kind == |bsi|::FLOW_SHAPE_ULT && shape_ult.target_count == 2u8 && shape_ult.first_target_block == 3u32 && shape_ult.second_target_block == 7u32);
+    let shape_jump: |bsi|::FlowShapeRecord = |bsi|::classify_terminator_flow_shape(|bsi|::TERM_JUMP, 5u32, 9u32);
+    require_true(shape_jump.shape_kind == |bsi|::FLOW_SHAPE_JUMP && shape_jump.target_count == 1u8 && shape_jump.first_target_block == 5u32);
+    let shape_pair: |bsi|::FlowShapeRecord = |bsi|::classify_terminator_flow_shape(|bsi|::TERM_BRANCH_U64_LE, 2u32, 4u32);
+    require_true(shape_pair.shape_kind == |bsi|::FLOW_SHAPE_PAIR && shape_pair.target_count == 2u8);
+    let shape_stop: |bsi|::FlowShapeRecord = |bsi|::classify_terminator_flow_shape(|bsi|::TERM_TAIL_CALL, 1u32, 2u32);
+    require_true(shape_stop.shape_kind == |bsi|::FLOW_SHAPE_STOP && shape_stop.target_count == 0u8);
+
+    // 3. Entry-use prefix matching and forwarded argument inventory (leaf / entry_use / nested).
+    let entry_rows: [|bsi|::EntryInstructionRecord; 5] = [
+        // Callee 20 entry: 2 leading CopyI64 followed by CompareI64Immediate on vreg 12 (formal 201)
+        |bsi|::EntryInstructionRecord {
+            opcode_class: |bsi|::OPCODE_COPY_I64,
+            defined_vreg: 11u32,
+            used_vreg: 1u32,
+            has_used_vreg: true,
+            defined_vreg_count: 1u8,
+            operation_provenance_count: 0u8,
+            value_provenance_count: 1u8,
+            single_value_id: 200u64
+        },
+        |bsi|::EntryInstructionRecord {
+            opcode_class: |bsi|::OPCODE_COPY_I64,
+            defined_vreg: 12u32,
+            used_vreg: 2u32,
+            has_used_vreg: true,
+            defined_vreg_count: 1u8,
+            operation_provenance_count: 0u8,
+            value_provenance_count: 1u8,
+            single_value_id: 201u64
+        },
+        |bsi|::EntryInstructionRecord {
+            opcode_class: |bsi|::OPCODE_COMPARE_I64_IMMEDIATE,
+            defined_vreg: 0u32,
+            used_vreg: 12u32,
+            has_used_vreg: true,
+            defined_vreg_count: 0u8,
+            operation_provenance_count: 0u8,
+            value_provenance_count: 0u8,
+            single_value_id: 0u64
+        },
+        // Callee 30 entry: CopyI64 followed by non-compare -> falls back to nested
+        |bsi|::EntryInstructionRecord {
+            opcode_class: |bsi|::OPCODE_COPY_I64,
+            defined_vreg: 15u32,
+            used_vreg: 3u32,
+            has_used_vreg: true,
+            defined_vreg_count: 1u8,
+            operation_provenance_count: 0u8,
+            value_provenance_count: 1u8,
+            single_value_id: 300u64
+        },
+        |bsi|::EntryInstructionRecord {
+            opcode_class: |bsi|::OPCODE_OTHER,
+            defined_vreg: 16u32,
+            used_vreg: 15u32,
+            has_used_vreg: true,
+            defined_vreg_count: 1u8,
+            operation_provenance_count: 0u8,
+            value_provenance_count: 0u8,
+            single_value_id: 0u64
+        }
+    ];
+    let entry_hit: |bsi|::EntryUseAnchor = |bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
+    require_true(entry_hit.matched && entry_hit.copy_prefix_count == 2u64 && entry_hit.copy_ordinal == 1u64 && entry_hit.compare_opcode_class == |bsi|::OPCODE_COMPARE_I64_IMMEDIATE);
+    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 200u64).matched);
+    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 3u64, 2u64, 300u64).matched);
+
+    let all_scalar_args: [u64; 5] = [100u64, 101u64, 100u64, 100u64, 999u64];
+    let all_params: [|bsi|::ParameterAbiEntry; 7] = [
+        // Caller 10 params [0..2]: value 100 (type 1), value 101 (type 2)
+        |bsi|::ParameterAbiEntry { value_id: 100u64, scalar_type_tag: 1u8 },
+        |bsi|::ParameterAbiEntry { value_id: 101u64, scalar_type_tag: 2u8 },
+        // Callee 20 params [2..4]: 200 (type 1), 201 (type 2) -> callee 20 is in sorted_callers -> entry_use for 201, nested for 200
+        |bsi|::ParameterAbiEntry { value_id: 200u64, scalar_type_tag: 1u8 },
+        |bsi|::ParameterAbiEntry { value_id: 201u64, scalar_type_tag: 2u8 },
+        // Callee 30 param [4..5]: 300 (type 1) -> callee 30 in sorted_callers, no compare -> nested
+        |bsi|::ParameterAbiEntry { value_id: 300u64, scalar_type_tag: 1u8 },
+        // Callee 40 param [5..6]: 400 (type 1) -> callee 40 NOT in sorted_callers -> leaf
+        |bsi|::ParameterAbiEntry { value_id: 400u64, scalar_type_tag: 1u8 },
+        // Callee 50 param [6..7]: 500 (type 9) -> type mismatch skipped
+        |bsi|::ParameterAbiEntry { value_id: 500u64, scalar_type_tag: 9u8 }
+    ];
+    let sorted_callers: [u64; 3] = [10u64, 20u64, 30u64];
+    let invocations: [|bsi|::CallableInvocationInput; 4] = [
+        |bsi|::CallableInvocationInput {
+            caller_machine_id: 10u64,
+            operation_id: 1000u64,
+            has_operation: true,
+            operation_registered: true,
+            target_is_direct_machine: true,
+            target_machine_id: 20u64,
+            selected_machine_count: 1u64,
+            first_selected_machine_id: 20u64,
+            scalar_arguments_start: 0u64,
+            scalar_arguments_len: 2u64,
+            caller_params_start: 0u64,
+            caller_params_len: 2u64,
+            callee_params_start: 2u64,
+            callee_params_len: 2u64,
+            callee_entry_start: 0u64,
+            callee_entry_len: 3u64
+        },
+        |bsi|::CallableInvocationInput {
+            caller_machine_id: 10u64,
+            operation_id: 1001u64,
+            has_operation: true,
+            operation_registered: true,
+            target_is_direct_machine: true,
+            target_machine_id: 30u64,
+            selected_machine_count: 1u64,
+            first_selected_machine_id: 30u64,
+            scalar_arguments_start: 2u64,
+            scalar_arguments_len: 1u64,
+            caller_params_start: 0u64,
+            caller_params_len: 2u64,
+            callee_params_start: 4u64,
+            callee_params_len: 1u64,
+            callee_entry_start: 3u64,
+            callee_entry_len: 2u64
+        },
+        |bsi|::CallableInvocationInput {
+            caller_machine_id: 10u64,
+            operation_id: 1002u64,
+            has_operation: true,
+            operation_registered: true,
+            target_is_direct_machine: true,
+            target_machine_id: 40u64,
+            selected_machine_count: 1u64,
+            first_selected_machine_id: 40u64,
+            scalar_arguments_start: 3u64,
+            scalar_arguments_len: 1u64,
+            caller_params_start: 0u64,
+            caller_params_len: 2u64,
+            callee_params_start: 5u64,
+            callee_params_len: 1u64,
+            callee_entry_start: 0u64,
+            callee_entry_len: 0u64
+        },
+        |bsi|::CallableInvocationInput {
+            caller_machine_id: 10u64,
+            operation_id: 1003u64,
+            has_operation: true,
+            operation_registered: true,
+            target_is_direct_machine: true,
+            target_machine_id: 50u64,
+            selected_machine_count: 1u64,
+            first_selected_machine_id: 50u64,
+            scalar_arguments_start: 4u64,
+            scalar_arguments_len: 1u64,
+            caller_params_start: 0u64,
+            caller_params_len: 2u64,
+            callee_params_start: 6u64,
+            callee_params_len: 1u64,
+            callee_entry_start: 0u64,
+            callee_entry_len: 0u64
+        }
+    ];
+    let arg_summary: |bsi|::ArgumentInventorySummary = |bsi|::collect_forwarded_arguments(
+        @invocations[..],
+        @all_scalar_args[..],
+        @all_params[..],
+        @entry_rows[..],
+        @sorted_callers[..],
+        @mutable bufs.sites_ws
+    );
+    require_true(arg_summary.total_scalar_arguments == 5u64 && arg_summary.recorded_rows == 4u64 && !arg_summary.truncated);
+    require_true(bufs.sites_ws.forwarded_rows[0u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.sites_ws.forwarded_rows[0u64].formal_value_id == 200u64);
+    require_true(bufs.sites_ws.forwarded_rows[1u64].anchor_kind == |bsi|::ANCHOR_ENTRY_USE && bufs.sites_ws.forwarded_rows[1u64].anchor_copy_count == 2u64
+        && bufs.sites_ws.forwarded_rows[1u64].anchor_copy_ordinal == 1u64);
+    require_true(bufs.sites_ws.forwarded_rows[2u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.sites_ws.forwarded_rows[2u64].target_machine_id == 30u64);
+    require_true(bufs.sites_ws.forwarded_rows[3u64].anchor_kind == |bsi|::ANCHOR_LEAF && bufs.sites_ws.forwarded_rows[3u64].target_machine_id == 40u64);
+
+    // 4. Sealed bytes preserve leading zeros and 4096-byte chunk boundaries (`invocations.rs:199`).
+    _ = zero_u8_buf(@mutable bufs.sealed_payload[..], 0u64);
+    bufs.sealed_payload[4095u64] = 15u8;
+    bufs.sealed_payload[4096u64] = 16u8;
+    bufs.sealed_payload[4097u64] = 255u8;
+    require_true(|bsi|::sealed_chunk_count(bufs.sealed_payload.length) == 2u64);
+    let chunk0_hex_len: u64 = |bsi|::encode_sealed_hex_chunk(@bufs.sealed_payload[..], 0u64, @mutable bufs.sealed_hex_buf[..]);
+    require_true(chunk0_hex_len == 8192u64);
+    // Ends with "000f" (48, 48, 48, 102)
+    require_true(bufs.sealed_hex_buf[8188u64] == 48u8 && bufs.sealed_hex_buf[8189u64] == 48u8 && bufs.sealed_hex_buf[8190u64] == 48u8 && bufs.sealed_hex_buf[8191u64] == 102u8);
+    let chunk1_hex_len: u64 = |bsi|::encode_sealed_hex_chunk(@bufs.sealed_payload[..], 1u64, @mutable bufs.sealed_hex_buf[..]);
+    require_true(chunk1_hex_len == 4u64);
+    // Equals "10ff" (49, 48, 102, 102)
+    require_true(bufs.sealed_hex_buf[0u64] == 49u8 && bufs.sealed_hex_buf[1u64] == 48u8 && bufs.sealed_hex_buf[2u64] == 102u8 && bufs.sealed_hex_buf[3u64] == 102u8);
+
+    // 5. Scalar occurrences survive without parameter forward or direct target (`invocations.rs:217`).
+    let occ_orig: [u64; 3] = [42u64, 37u64, 42u64];
+    let occ_swap: [u64; 3] = [37u64, 42u64, 42u64];
+    let occ_two: [u64; 2] = [42u64, 37u64];
+    let empty_u64: [u64; 0] = [];
+    let selected_one: [u64; 1] = [12u64];
+    let fp_orig: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @occ_orig[..], false, 0u64, @empty_u64[..]);
+    let fp_scope: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_ENTRY_MACHINE, 6u64, 9u64, 6u64, @occ_orig[..], false, 0u64, @empty_u64[..]);
+    let fp_swap: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @occ_swap[..], false, 0u64, @empty_u64[..]);
+    let fp_two: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @occ_two[..], false, 0u64, @empty_u64[..]);
+    let fp_empty: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @empty_u64[..], false, 0u64, @empty_u64[..]);
+    let fp_direct: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @empty_u64[..], true, 12u64, @selected_one[..]);
+    let fp_direct_nosel: u64 = |bsi|::fingerprint_invocation_row(3u64, |bsi|::SCOPE_MAIN, 0u64, 9u64, 6u64, @empty_u64[..], true, 12u64, @empty_u64[..]);
+    require_true(fp_scope != fp_orig && fp_swap != fp_orig && fp_two != fp_orig && fp_empty != fp_orig && fp_direct != fp_empty && fp_direct_nosel != fp_direct);
+
+    // 6. Call and contract rosters stay independent so orphan and duplicate contracts surface.
+    let call_insts: [|bsi|::CallInstructionRecord; 5] = [
+        |bsi|::CallInstructionRecord {
+            instruction_id: 1u32,
+            is_call: true,
+            is_terminator: false,
+            terminator_kind: |bsi|::TERM_RETURN_OR_STOP
+        },
+        |bsi|::CallInstructionRecord {
+            instruction_id: 2u32,
+            is_call: true,
+            is_terminator: true,
+            terminator_kind: |bsi|::TERM_INVOKE_NO_NORMAL
+        },
+        |bsi|::CallInstructionRecord {
+            instruction_id: 3u32,
+            is_call: true,
+            is_terminator: true,
+            terminator_kind: |bsi|::TERM_OPERATION_INVOKE_NO_NORMAL
+        },
+        |bsi|::CallInstructionRecord {
+            instruction_id: 4u32,
+            is_call: true,
+            is_terminator: true,
+            terminator_kind: |bsi|::TERM_TAIL_CALL
+        },
+        |bsi|::CallInstructionRecord {
+            instruction_id: 5u32,
+            is_call: true,
+            is_terminator: true,
+            terminator_kind: |bsi|::TERM_RETURN_OR_STOP
+        }
+    ];
+    let call_contracts: [|bsi|::CallContractRecord; 3] = [
+        |bsi|::CallContractRecord {
+            instruction_id: 1u32,
+            origin_kind: |bsi|::CALL_ORIGIN_AUTHORED,
+            boundary_id: 0u64,
+            entry_id: 0u64
+        },
+        |bsi|::CallContractRecord {
+            instruction_id: 1u32,
+            origin_kind: |bsi|::CALL_ORIGIN_PROGRAM_ENTRY,
+            boundary_id: 7u64,
+            entry_id: 2u64
+        },
+        |bsi|::CallContractRecord {
+            instruction_id: 99u32,
+            origin_kind: |bsi|::CALL_ORIGIN_INSTALLED_PROVIDER,
+            boundary_id: 8u64,
+            entry_id: 0u64
+        }
+    ];
+    let call_summary: |bsi|::CallInventorySummary = |bsi|::summarize_call_inventory(@call_insts[..], @call_contracts[..]);
+    require_true(call_summary.call_instruction_count == 5u64 && call_summary.contract_count == 3u64);
+    require_true(call_summary.body_call_count == 1u64 && call_summary.invoke_call_count == 1u64 && call_summary.operation_call_count == 1u64 && call_summary.tail_call_count == 1u64
+        && call_summary.unexpected_call_count == 1u64);
+    require_true(call_summary.duplicate_contract_count == 1u64 && call_summary.orphan_contract_count == 1u64);
 }
