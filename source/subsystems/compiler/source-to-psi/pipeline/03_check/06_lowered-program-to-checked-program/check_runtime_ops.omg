@@ -120,6 +120,49 @@ machine sel_generic_matches_alias(
     }
 }
 
+// At selection compare the proposed implementation with the alias.
+// At invocation compare each supplied value with that same signature.
+// Only fixed scalar carriers are represented directly in both tables.
+machine scalar_mismatch(
+    expected: u16,
+    actual: u16
+) -> bool {
+    expected != actual && (expected == |psi|::TY_UNIT || |psi|::int_bit_width(expected) > 0 || |psi|::is_float_type(expected)) && (actual == |psi|::TY_UNIT
+        || |psi|::int_bit_width(actual) > 0 || |psi|::is_float_type(actual))
+}
+
+machine selection_matches(
+    prog: @|pops|::ProgramArena,
+    alias_id: u64,
+    target: u64
+) -> bool
+    requires alias_id < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS
+{
+    let signature: |ptab|::Decl = prog.decls[alias_id];
+    let implementation: |ptab|::Decl = prog.decls[target];
+    signature.param_count == implementation.param_count && !scalar_mismatch(prog.callables.ret_ty[alias_id], prog.callables.ret_ty[target]) && parameters(
+        prog,
+        signature.first_param,
+        implementation.first_param,
+        signature.param_count
+    )
+    machine parameters(
+        prog: @|pops|::ProgramArena,
+        left: u64,
+        right: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            left == 0 || right == 0 || left >= |arena|::MAX_PARAMS || right >= |arena|::MAX_PARAMS -> false,
+            scalar_mismatch(prog.params[left].type_id, prog.params[right].type_id) -> false,
+            _ -> parameters(prog, left + 1, right + 1, count - 1)
+        }
+    }
+}
+
 public machine check_select_machine_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -228,10 +271,10 @@ public machine check_select_machine_inst(
         let want_term: bool = (afl & |arena|::CALLF_TERMINATES) != 0;
         let has_term: bool = (prog.term.has_terminates[tgt] & |arena|::TERM_OPT_OUT) == 0;
         let pre_ok: bool = prog.decls[tgt].req_count <= prog.decls[al].req_count;
-        let arity_ok: bool = prog.decls[tgt].param_count == prog.decls[al].param_count;
+        let shape_ok: bool = selection_matches(prog, al, tgt);
         transition {
             is_open -> |cint|::reject(cs, |cst|::CHK_CALLABLE_OPEN_RUNTIME, idx, ins.src_tok),
-            !arity_ok || !reach_ok || !crash_ok || !op_ok || (want_term && !has_term) || !pre_ok ->
+            !shape_ok || !reach_ok || !crash_ok || !op_ok || (want_term && !has_term) || !pre_ok ->
                 |cint|::reject(cs, |cst|::CHK_CALLABLE_REFINE, idx, ins.src_tok),
             _ -> finish_sel(dst, tgt, cs)
         }
@@ -289,6 +332,10 @@ public machine check_call_indirect_inst(
     {
         let fty: u16 = ir.vals[fvid].type_id;
         let known_tgt: u64 = cs.val_callable_decl[fvid] as u64;
+        let signature: |ptab|::Decl = match al > 0 && al <= prog.decl_count && al < |arena|::MAX_DECLS {
+            true -> prog.decls[al],
+            _ -> |ptab|::Decl { .. }
+        };
         let is_call: bool = |psi|::is_callable_type(fty) || known_tgt > 0;
         let eff_did: u64 = match known_tgt > 0 && known_tgt < |arena|::MAX_DECLS {
             true -> known_tgt,
@@ -339,6 +386,7 @@ public machine check_call_indirect_inst(
         let f_stale: bool = f_oid > 0 && !f_bad_oid && is_opening_stale(f_oid, cs);
         transition {
             !is_call -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            signature.kind != |arena|::DECL_CALLABLE_ALIAS || signature.param_count != argc -> |cint|::reject(cs, |cst|::CHK_CALLABLE_REFINE, idx, ins.src_tok),
             f_bad_oid -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_MISMATCH, idx, ins.src_tok),
             f_stale -> |cint|::reject(cs, |cst|::CHK_SOME_STALE_OPENING, idx, ins.src_tok),
             !reach_ok -> |cint|::reject(cs, |cst|::CHK_EFFECT_REACHES, idx, ins.src_tok),
@@ -348,7 +396,7 @@ public machine check_call_indirect_inst(
             bad_s -> |cint|::reject(cs, |cst|::CHK_EFFECT_SUSPENDS, idx, ins.src_tok),
             bad_b -> |cint|::reject(cs, |cst|::CHK_EFFECT_BLOCKS, idx, ins.src_tok),
             bad_term -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, idx, ins.src_tok),
-            !check_indirect_args(ir, ins.arg1, argc, 0, f_oid, idx, ins.src_tok, cs) -> false,
+            !check_indirect_args(prog, signature.first_param, ir, ins.arg1, argc, 0, f_oid, idx, ins.src_tok, cs) -> false,
             _ -> {
                 // Only a declared unit result rules out a returned loan here.
                 // No concrete write frame is assumed for an indirect target.
@@ -372,6 +420,8 @@ public machine check_call_indirect_inst(
         subj == 0 || subj >= 128 || cs.place_ver[subj] != cs.opening_ver[oid]
     }
     machine check_indirect_args(
+        prog: @|pops|::ProgramArena,
+        first_param: u64,
         ir: @|psi|::TerminalMachine,
         first_ca: u64,
         argc: u64,
@@ -384,7 +434,8 @@ public machine check_call_indirect_inst(
         requires k <= 128
         terminates by 128u64 - k
     {
-        transition k < argc && first_ca <= 512 && k < 128 && first_ca + k < 512 {
+        transition k < argc && first_ca > 0 && first_ca < 512 && k < 128 && first_ca + k < 512 && first_ca + k <= ir.call_arg_count && first_param > 0
+                && first_param < |arena|::MAX_PARAMS && first_param + k < |arena|::MAX_PARAMS {
             true -> {
                 let slot: u64 = first_ca + k;
                 let avid: u64 = ir.call_args[slot];
@@ -402,7 +453,10 @@ public machine check_call_indirect_inst(
                         }
                 };
                 transition {
-                    oid == 0 -> check_indirect_args(ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs),
+                    avid == 0 || avid > ir.val_count || avid >= |psi|::MAX_VALS -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos),
+                    scalar_mismatch(prog.params[first_param + k].type_id, |psi|::strip_domains(prog, ir.vals[avid].type_id)) ->
+                        |cint|::reject(cs, |cst|::CHK_TYPE_EQ_FAILED, idx, pos),
+                    oid == 0 -> check_indirect_args(prog, first_param, ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs),
                     oid <= (cs.opening_count as u64) && oid < 32 -> {
                         let subj: u64 = cs.opening_subject[oid] as u64;
                         let stale: bool = subj == 0 || subj >= 128 || cs.place_ver[subj] != cs.opening_ver[oid];
@@ -410,13 +464,13 @@ public machine check_call_indirect_inst(
                         transition {
                             stale -> |cint|::reject(cs, |cst|::CHK_SOME_STALE_OPENING, idx, pos),
                             mismatch -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_MISMATCH, idx, pos),
-                            _ -> check_indirect_args(ir, first_ca, argc, k + 1, oid, idx, pos, cs)
+                            _ -> check_indirect_args(prog, first_param, ir, first_ca, argc, k + 1, oid, idx, pos, cs)
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_MISMATCH, idx, pos)
                 }
             },
-            _ -> true
+            _ -> k == argc || |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos)
         }
     }
     machine finish_ci(
