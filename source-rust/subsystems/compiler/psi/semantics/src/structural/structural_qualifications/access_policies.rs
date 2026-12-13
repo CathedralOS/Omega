@@ -44,7 +44,7 @@ pub fn validate_access_policy(
     // record and an observation-backed policy; validate additional access
     // policies (such as sealed provenance domains) against the view's exact
     // source schema declaration.
-    let schema_carrier = if matches!(
+    let (schema_carrier, access_view) = if matches!(
         carrier.shape,
         StructuralTypeShape::Record {
             storage: terminal_psi::StructuralRecordStorage::AccessView(_),
@@ -64,11 +64,12 @@ pub fn validate_access_policy(
                 "access-view domain access rules have multiple view plans",
             ));
         }
-        module
+        let schema = module
             .structural_type(view.schema)
-            .ok_or_else(|| error("access-view domain access rules have no schema carrier"))?
+            .ok_or_else(|| error("access-view domain access rules have no schema carrier"))?;
+        (schema, Some(view))
     } else {
-        carrier
+        (carrier, None)
     };
     let owner = module
         .identities
@@ -255,7 +256,180 @@ pub fn validate_access_policy(
     for (coordinate, _) in &plan.observations {
         region(coordinate)?;
     }
+    if let Some(view) = access_view {
+        validate_access_view_policy_supply(view, plan, &error)?;
+    }
     validate_access_callers(module, plan)
+}
+
+fn validate_access_view_policy_supply(
+    view: &terminal_psi::TerminalAccessViewPlan,
+    plan: &terminal_psi::StructuralDomainAccessPlan,
+    error: &impl Fn(&'static str) -> StructuralQualificationError,
+) -> Judged<()> {
+    if !view.placement.reach().contains_all(&plan.reach) {
+        return Err(error(
+            "domain access policy requires boundary reach not covered by its access view placement",
+        ));
+    }
+    let entries = view.placement.access().plan().entries();
+    for ((_, path), demand) in &plan.observations {
+        let Some((demand, exposure)) = demand else {
+            continue;
+        };
+        let Some([StructuralPathSegment::Field(schema_field)]) = path.as_deref() else {
+            return Err(error(
+                "access-view observation rule must name a direct schema field",
+            ));
+        };
+        let field_plan = view
+            .fields
+            .iter()
+            .find(|field| field.schema_field == *schema_field)
+            .ok_or_else(|| {
+                error("access-view domain observation names a field absent from its view plan")
+            })?;
+        let entry = entries
+            .get(field_plan.access_slot as usize)
+            .ok_or_else(|| {
+                error("access-view field plan references an absent placement access slot")
+            })?;
+        if !view_access_satisfies_observation(entry.access(), *demand, *exposure) {
+            return Err(error(
+                "access-view placement does not supply the field observation demanded by this domain policy",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn exposure_compatible(
+    supplied: access_vocabulary::AccessExposure,
+    demanded: access_vocabulary::AccessExposure,
+) -> bool {
+    !matches!(
+        (supplied, demanded),
+        (
+            access_vocabulary::AccessExposure::BindingPrivate,
+            access_vocabulary::AccessExposure::Exported,
+        )
+    )
+}
+
+fn atomic_permissions_contain(
+    supplied: access_vocabulary::AtomicPermissions,
+    demanded: access_vocabulary::AtomicPermissions,
+) -> bool {
+    supplied
+        .bits()
+        .into_iter()
+        .zip(demanded.bits())
+        .all(|(have, need)| !need || have)
+}
+
+fn view_access_satisfies_observation(
+    supplied: &access_vocabulary::FieldAccess,
+    demanded: access_vocabulary::ObservationDemand,
+    demanded_exposure: access_vocabulary::AccessExposure,
+) -> bool {
+    use access_vocabulary::{ExternalRead, FieldAccess, ObservationDemand, ObservationModel};
+    match demanded {
+        ObservationDemand::Stable {
+            read,
+            take,
+            write,
+            swap,
+        } => match supplied {
+            FieldAccess::Stable {
+                operations,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && (!read || operations.read)
+                    && (!take || operations.take)
+                    && (!write || operations.write)
+                    && (!swap || operations.swap)
+            }
+            FieldAccess::Region {
+                observation: ObservationModel::Stable,
+                permissions,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && (!read || permissions.read)
+                    && (!take || permissions.take)
+                    && (!write || permissions.write)
+                    && (!swap || permissions.swap)
+            }
+            _ => false,
+        },
+        ObservationDemand::External { read, write } => match supplied {
+            FieldAccess::External {
+                read: supplied_read,
+                write: supplied_write,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && (!write || *supplied_write)
+                    && match read {
+                        ExternalRead::None => true,
+                        ExternalRead::Read => *supplied_read == ExternalRead::Read,
+                        ExternalRead::Take => *supplied_read == ExternalRead::Take,
+                    }
+            }
+            FieldAccess::Stable {
+                operations,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && (!write || operations.write)
+                    && match read {
+                        ExternalRead::None => true,
+                        ExternalRead::Read => operations.read,
+                        ExternalRead::Take => operations.take,
+                    }
+            }
+            FieldAccess::Region {
+                observation: ObservationModel::Stable | ObservationModel::External,
+                permissions,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && (!write || permissions.write)
+                    && match read {
+                        ExternalRead::None => true,
+                        ExternalRead::Read => permissions.read,
+                        ExternalRead::Take => permissions.take,
+                    }
+            }
+            _ => false,
+        },
+        ObservationDemand::Atomic(demanded_ops) => match supplied {
+            FieldAccess::Atomic {
+                operations,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && atomic_permissions_contain(*operations, demanded_ops)
+            }
+            FieldAccess::Region {
+                observation: ObservationModel::Atomic,
+                permissions,
+                exposure,
+                ..
+            } => {
+                exposure_compatible(*exposure, demanded_exposure)
+                    && atomic_permissions_contain(permissions.atomic, demanded_ops)
+            }
+            _ => false,
+        },
+    }
 }
 
 fn scalar_type_atom(carrier: ScalarType) -> Option<schema_reflection::BuiltinTypeAtom> {
@@ -464,30 +638,212 @@ pub fn same_access_policy(
 pub(super) fn validate_access_policies(module: &TerminalModule) -> Judged<()> {
     for domain in &module.types.structural_domains {
         validate_access_policy(module, domain)?;
-        // A received program can already hold a qualified input. Source
-        // formation refusal alone cannot protect its operations. Caller
-        // rules are checked below; profile observations and reach still need
-        // their actual supply/lifecycle consumers.
-        // Description-only plans can still be validated separately.
-        if domain.access_policy.as_ref().is_some_and(|plan| {
-            plan.requires_observation_backing() || plan.reach.services().len() != 0
-        }) {
-            return malformed(
-                None,
-                "memory access checks for these saved rules are not implemented yet",
-            );
-        }
     }
     for domain in &module.types.scalar_qualifications.domains {
         validate_scalar_access_policy(module, domain)?;
-        if domain.access_policy.as_ref().is_some_and(|plan| {
-            plan.requires_observation_backing() || plan.reach.services().len() != 0
-        }) {
-            return malformed(
-                None,
-                "memory access checks for these saved rules are not implemented yet",
-            );
-        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use access_vocabulary::{
+        AccessExposure, AtomicPermissions, ExternalRead, FieldAccess, ObservationDemand,
+        StablePermissions,
+    };
+
+    #[test]
+    fn stable_supply_checks_exact_permission_subset_and_exposure() {
+        let supplied = FieldAccess::Stable {
+            transfer_width_bits: 64,
+            operations: StablePermissions {
+                read: true,
+                take: false,
+                write: true,
+                swap: false,
+            },
+            exposure: AccessExposure::Exported,
+        };
+        assert!(view_access_satisfies_observation(
+            &supplied,
+            ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            },
+            AccessExposure::Exported,
+        ));
+        assert!(view_access_satisfies_observation(
+            &supplied,
+            ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: true,
+                swap: false,
+            },
+            AccessExposure::BindingPrivate,
+        ));
+        // Missing take or swap must be rejected.
+        assert!(!view_access_satisfies_observation(
+            &supplied,
+            ObservationDemand::Stable {
+                read: true,
+                take: true,
+                write: false,
+                swap: false,
+            },
+            AccessExposure::Exported,
+        ));
+        assert!(!view_access_satisfies_observation(
+            &supplied,
+            ObservationDemand::Stable {
+                read: false,
+                take: false,
+                write: false,
+                swap: true,
+            },
+            AccessExposure::Exported,
+        ));
+        // BindingPrivate supply cannot widen to Exported demand.
+        let private_supply = FieldAccess::Stable {
+            transfer_width_bits: 64,
+            operations: StablePermissions {
+                read: true,
+                take: true,
+                write: true,
+                swap: true,
+            },
+            exposure: AccessExposure::BindingPrivate,
+        };
+        assert!(!view_access_satisfies_observation(
+            &private_supply,
+            ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            },
+            AccessExposure::Exported,
+        ));
+        assert!(view_access_satisfies_observation(
+            &private_supply,
+            ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            },
+            AccessExposure::BindingPrivate,
+        ));
+    }
+
+    #[test]
+    fn external_and_stable_compatibility_follows_spec_direction() {
+        let stable_supply = FieldAccess::Stable {
+            transfer_width_bits: 32,
+            operations: StablePermissions {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            },
+            exposure: AccessExposure::Exported,
+        };
+        // Stable supply satisfies conservative External read demand.
+        assert!(view_access_satisfies_observation(
+            &stable_supply,
+            ObservationDemand::External {
+                read: ExternalRead::Read,
+                write: false,
+            },
+            AccessExposure::Exported,
+        ));
+        // Stable supply without write rejects External write demand.
+        assert!(!view_access_satisfies_observation(
+            &stable_supply,
+            ObservationDemand::External {
+                read: ExternalRead::Read,
+                write: true,
+            },
+            AccessExposure::Exported,
+        ));
+        // External supply cannot satisfy Stable demand.
+        let external_supply = FieldAccess::External {
+            transfer_width_bits: 32,
+            read: ExternalRead::Read,
+            write: true,
+            exposure: AccessExposure::Exported,
+        };
+        assert!(!view_access_satisfies_observation(
+            &external_supply,
+            ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            },
+            AccessExposure::Exported,
+        ));
+        // External Read supply rejects External Take demand.
+        assert!(!view_access_satisfies_observation(
+            &external_supply,
+            ObservationDemand::External {
+                read: ExternalRead::Take,
+                write: false,
+            },
+            AccessExposure::Exported,
+        ));
+        assert!(view_access_satisfies_observation(
+            &external_supply,
+            ObservationDemand::External {
+                read: ExternalRead::Read,
+                write: true,
+            },
+            AccessExposure::Exported,
+        ));
+    }
+
+    #[test]
+    fn atomic_demand_requires_matching_atomic_supply() {
+        let mut supplied_ops = AtomicPermissions::default();
+        supplied_ops.load = true;
+        supplied_ops.fetch_add = true;
+        let atomic_supply = FieldAccess::Atomic {
+            transfer_width_bits: 64,
+            operations: supplied_ops,
+            exposure: AccessExposure::Exported,
+        };
+        let mut load_only = AtomicPermissions::default();
+        load_only.load = true;
+        assert!(view_access_satisfies_observation(
+            &atomic_supply,
+            ObservationDemand::Atomic(load_only),
+            AccessExposure::Exported,
+        ));
+        let mut store_only = AtomicPermissions::default();
+        store_only.store = true;
+        assert!(!view_access_satisfies_observation(
+            &atomic_supply,
+            ObservationDemand::Atomic(store_only),
+            AccessExposure::Exported,
+        ));
+        // Stable supply cannot satisfy Atomic demand.
+        let stable_supply = FieldAccess::Stable {
+            transfer_width_bits: 64,
+            operations: StablePermissions {
+                read: true,
+                take: true,
+                write: true,
+                swap: true,
+            },
+            exposure: AccessExposure::Exported,
+        };
+        assert!(!view_access_satisfies_observation(
+            &stable_supply,
+            ObservationDemand::Atomic(load_only),
+            AccessExposure::Exported,
+        ));
+    }
 }

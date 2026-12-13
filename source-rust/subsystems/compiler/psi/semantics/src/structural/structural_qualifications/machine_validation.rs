@@ -112,6 +112,32 @@ pub(super) fn validate_change(
             DisplayedSubject::Referent => facts.structural_on_edge(module, change, true, id),
             DisplayedSubject::AllElements => Some(false),
         };
+        if membership != Some(true)
+            && declared.access_policy.as_ref().is_some_and(|plan| {
+                plan.reach.services().len() != 0
+                    || plan.observations.iter().any(|(_, demand)| {
+                        matches!(
+                            demand,
+                            Some((access_vocabulary::ObservationDemand::External { .. }, _))
+                                | Some((_, access_vocabulary::AccessExposure::BindingPrivate))
+                        )
+                    })
+            })
+            && !module.structural_type(declared.carrier).is_some_and(|row| {
+                matches!(
+                    row.shape,
+                    terminal_psi::StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+                        ..
+                    }
+                )
+            })
+        {
+            return malformed(
+                machine,
+                "cannot establish a structural domain requiring external observation, binding-private exposure, or boundary reach without an access view",
+            );
+        }
         let conserved = declared.content_projection.is_some();
         // A value or its borrowed view can reuse the exact current membership.
         // Only a new owned value can receive content from a partition.
