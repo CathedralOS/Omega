@@ -567,3 +567,62 @@ machine t5_negative_recurrence_stride_call_and_policy(
     av_require_true(c_nosimd.loops_vectorized == 0u32);
     av_require_true(c_nosimd.last_reject_reason == |av|::AV_REJ_TARGET_NO_SIMD);
 }
+
+// Positive and negative twins: `OP_ADD_TRAP`, `OP_SUB_TRAP`, and `OP_MUL_TRAP`
+// may only lower to wrapping packed SIMD under `ARITH_EXACT` or `ARITH_WRAP`;
+// `ARITH_TRAP` and `ARITH_SAT` must fail closed.
+machine t6_overflow_policy_gate(
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies AutoVecTests::run
+    crashes? Trap
+{
+    let hdr: |tp|::TargetProgramHeader = x64_header();
+
+    // Negative twins: trapping and saturating policies must not lower to wrapping SIMD.
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_ADD_TRAP, |psi|::ARITH_TRAP, 1u8, false);
+    let c_add_trap: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_add_trap.loops_vectorized == 0u32);
+    av_require_true(c_add_trap.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    build_canonical_binary_loop(ir, |psi|::TY_I16, |psi|::OP_ADD_TRAP, |psi|::ARITH_SAT, 1u8, false);
+    let c_add_sat: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_add_sat.loops_vectorized == 0u32);
+    av_require_true(c_add_sat.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    build_canonical_binary_loop(ir, |psi|::TY_I32, |psi|::OP_SUB_TRAP, |psi|::ARITH_TRAP, 1u8, false);
+    let c_sub_trap: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_sub_trap.loops_vectorized == 0u32);
+    av_require_true(c_sub_trap.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_SUB_TRAP, |psi|::ARITH_SAT, 1u8, false);
+    let c_sub_sat: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_sub_sat.loops_vectorized == 0u32);
+    av_require_true(c_sub_sat.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    build_canonical_binary_loop(ir, |psi|::TY_I32, |psi|::OP_MUL_TRAP, |psi|::ARITH_TRAP, 1u8, false);
+    let c_mul_trap: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_mul_trap.loops_vectorized == 0u32);
+    av_require_true(c_mul_trap.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    build_canonical_binary_loop(ir, |psi|::TY_I16, |psi|::OP_MUL_TRAP, |psi|::ARITH_SAT, 1u8, false);
+    let c_mul_sat: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_mul_sat.loops_vectorized == 0u32);
+    av_require_true(c_mul_sat.last_reject_reason == |av|::AV_REJ_BAD_OP_OR_TYPE);
+
+    // Positive twins: ARITH_EXACT and ARITH_WRAP continue to vectorize.
+    build_canonical_binary_loop(ir, |psi|::TY_I32, |psi|::OP_ADD_TRAP, |psi|::ARITH_EXACT, 1u8, false);
+    let c_add_ex: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_add_ex.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPADDD_I32));
+
+    build_canonical_binary_loop(ir, |psi|::TY_U16, |psi|::OP_SUB_TRAP, |psi|::ARITH_WRAP, 1u8, false);
+    let c_sub_wr: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_sub_wr.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPSUBW));
+
+    build_canonical_binary_loop(ir, |psi|::TY_I16, |psi|::OP_MUL_TRAP, |psi|::ARITH_EXACT, 1u8, false);
+    let c_mul_ex: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
+    av_require_true(c_mul_ex.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPMULLW));
+}

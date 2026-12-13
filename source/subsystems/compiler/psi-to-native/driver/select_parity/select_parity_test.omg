@@ -466,3 +466,166 @@ machine t5_wave2_aegraph_and_sethi_ullman_dp(
 
     require_true(bypass_ok && st.aegraph_rewrites >= 4u32 && st.dp_reordered >= 1u32 && add0_ok && xor0_ok && mul8_ok && su_ok);
 }
+
+// Test 6: Soundness gates for `range_ext_elision` (OP_INT_BIT_OP sub-op width,
+// exhaustive `op_shape` operand/call_args rewriting, unknown-op fail-closed) and
+// `if_convert_diamonds` (refuse speculating branch-guarded `ARITH_EXACT` ops).
+machine t6_bitop_width_exhaustive_rewrite_and_ifconv_exact_guard(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    ae: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
+    let _unused_ae: u64 = ae.node_count;
+
+    // --- Part A1 (positive): BITOP_CTZ and BITOP_CLZ fit in 7 bits on u64, so `& 127` elides ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px_a1: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let vx_a1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px_a1, 0, 0, 0u8);
+    let ctz_v: u64 = emit_val_inst(ir, |psi|::OP_INT_BIT_OP, |psi|::TY_U64, vx_a1, 0, |psi|::BITOP_CTZ, 0u8);
+    let clz_v: u64 = emit_val_inst(ir, |psi|::OP_INT_BIT_OP, |psi|::TY_U64, vx_a1, 0, |psi|::BITOP_CLZ, 0u8);
+    let c127_a1: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 127, 0u8);
+    let m_ctz: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, ctz_v, c127_a1, 0, 0u8);
+    let m_clz: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, clz_v, c127_a1, 0, 0u8);
+    let sum_a1: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, m_ctz, m_clz, 0, 0u8);
+    let sum_a1_i: u64 = ir.inst_count;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: sum_a1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable empty_ranges: |vr|::MachineValueRanges;
+    let el_ctz_clz: u32 = |ree|::eliminate_redundant_extensions(ir, @empty_ranges, false);
+    let ok_a1: bool = el_ctz_clz == 2u32 && sum_a1_i < |psi|::MAX_INSTS && ir.insts[sum_a1_i].arg0 == ctz_v && ir.insts[sum_a1_i].arg1 == clz_v;
+
+    // --- Part A2 (negative): BITOP_BSWAP and BITOP_ROR_IMM keep full 64-bit width (`& 127` NOT elided) ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px_a2: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let vx_a2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px_a2, 0, 0, 0u8);
+    let bswap_v: u64 = emit_val_inst(ir, |psi|::OP_INT_BIT_OP, |psi|::TY_U64, vx_a2, 0, |psi|::BITOP_BSWAP, 0u8);
+    let ror_imm: u64 = (1u64 << 8) | |psi|::BITOP_ROR_IMM;
+    let ror_v: u64 = emit_val_inst(ir, |psi|::OP_INT_BIT_OP, |psi|::TY_U64, vx_a2, 0, ror_imm, 0u8);
+    let c127_a2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 127, 0u8);
+    let m_bswap: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, bswap_v, c127_a2, 0, 0u8);
+    let m_ror: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, ror_v, c127_a2, 0, 0u8);
+    let sum_a2: u64 = emit_val_inst(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, m_bswap, m_ror, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: sum_a2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    let el_bswap_ror: u32 = |ree|::eliminate_redundant_extensions(ir, @empty_ranges, false);
+    let ok_a2: bool = el_bswap_ror == 0u32;
+
+    // --- Part B1 (positive): exhaustive use rewriting across OP_SLICE_READ, OP_FIELD_WRITE, OP_MAKE_CASE ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px_b: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let p_sl: u64 = add_param(ir, |psi|::TY_SLICE, 0u8);
+    let p_st: u64 = add_param(ir, |psi|::TY_U64, 1u8);
+    let vx_b: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px_b, 0, 0, 0u8);
+    let c16_b: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16, |psi|::INST_ERASED);
+    let lt16_b: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vx_b, c16_b, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: lt16_b, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c255_b: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let m_b: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, vx_b, c255_b, 0, 0u8);
+    let sl_v: u64 = emit_val_inst(ir, |psi|::OP_SLICE_READ, |psi|::TY_U64, p_sl, m_b, 0, 0u8);
+    let sl_i: u64 = ir.inst_count;
+    let fw_i: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: p_st, arg0: m_b, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    ir.call_args[0] = m_b;
+    ir.call_arg_count = 1;
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_CASE, type_id: |psi|::TY_U64, dst: p_st, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: sl_v, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    let hdr_b: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
+    mutable ranges_b: |vr|::MachineValueRanges;
+    let ok_vrb: bool = |adm|::admit_value_ranges(hdr_b, ir, cs, @mutable ranges_b);
+    let el_b1: u32 = |ree|::eliminate_redundant_extensions(ir, @ranges_b, false);
+    let ok_b1: bool = ok_vrb && el_b1 == 1u32 && sl_i < |psi|::MAX_INSTS && ir.insts[sl_i].arg1 == vx_b && fw_i < |psi|::MAX_INSTS && ir.insts[fw_i].arg0 == vx_b
+        && ir.call_args[0] == vx_b;
+
+    // --- Part B2 (negative): unknown opcode in IR makes range_ext_elision fail closed ---
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let px_b2: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let vx_b2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px_b2, 0, 0, 0u8);
+    let c16_b2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16, |psi|::INST_ERASED);
+    let lt16_b2: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vx_b2, c16_b2, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: lt16_b2, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c255_b2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let m_b2: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, vx_b2, c255_b2, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: 250u8, type_id: |psi|::TY_NONE, dst: 0, arg0: m_b2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: m_b2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    close_single_block(ir);
+
+    mutable ranges_b2: |vr|::MachineValueRanges;
+    _ = |adm|::admit_value_ranges(hdr_b, ir, cs, @mutable ranges_b2);
+    let ok_b2: bool = |ree|::eliminate_redundant_extensions(ir, @ranges_b2, false) == 0u32;
+
+    // --- Part C: `if_convert_diamonds` refuses speculating branch-guarded ARITH_EXACT ops, allows ARITH_WRAP ---
+    // Helper pattern: b1 reads a,b, compares a >= b, branches to b2 (then) / b3 (else).
+    // C1 (negative): `OP_SUB_TRAP` with `ARITH_EXACT` in `then` arm MUST NOT be speculated.
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+    let pa_c1: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pb_c1: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let va_c1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pa_c1, 0, 0, 0u8);
+    let vb_c1: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pb_c1, 0, 0, 0u8);
+    let cmp_c1: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vb_c1, va_c1, 0, 0u8);
+    let br_c1: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cmp_c1, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
+    let sub_c1: u64 = emit_val_inst(ir, |psi|::OP_SUB_TRAP, |psi|::TY_U64, va_c1, vb_c1, |psi|::ARITH_EXACT, 0u8);
+    let r2_c1: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: sub_c1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    let r3_c1: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: vb_c1, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    ir.block_count = 3;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: br_c1 };
+    ir.blocks[2] = |psi|::Block { first_inst: 5, inst_count: 2, term_inst: r2_c1 };
+    ir.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: r3_c1 };
+    let ok_c1: bool = |sel02|::if_convert_diamonds(ir, false) == 0u32 && br_c1 < |psi|::MAX_INSTS && ir.insts[br_c1].op == |psi|::OP_BRANCH;
+
+    // C2 (negative): `OP_SHL` with `ARITH_EXACT` in `then` arm MUST NOT be speculated.
+    ir.insts[5] = |psi|::Inst {
+        op: |psi|::OP_SHL,
+        type_id: |psi|::TY_U64,
+        dst: sub_c1,
+        arg0: va_c1,
+        arg1: vb_c1,
+        imm: |psi|::ARITH_EXACT,
+        src_tok: 0
+    };
+    let ok_c2: bool = |sel02|::if_convert_diamonds(ir, false) == 0u32 && br_c1 < |psi|::MAX_INSTS && ir.insts[br_c1].op == |psi|::OP_BRANCH;
+
+    // C3 (negative): `OP_FCVT` (`FCVT_F2I` with `ARITH_EXACT`) MUST NOT be speculated.
+    ir.insts[5] = |psi|::Inst {
+        op: |psi|::OP_FCVT,
+        type_id: |psi|::TY_U64,
+        dst: sub_c1,
+        arg0: va_c1,
+        arg1: 0,
+        imm: (|psi|::FCVT_F2I << 4) | |psi|::ARITH_EXACT,
+        src_tok: 0
+    };
+    let ok_c3: bool = |sel02|::if_convert_diamonds(ir, false) == 0u32 && br_c1 < |psi|::MAX_INSTS && ir.insts[br_c1].op == |psi|::OP_BRANCH;
+
+    // C4 (positive): `OP_SUB_TRAP` with `ARITH_WRAP` in `then` arm IS safely if-converted.
+    ir.insts[5] = |psi|::Inst {
+        op: |psi|::OP_SUB_TRAP,
+        type_id: |psi|::TY_U64,
+        dst: sub_c1,
+        arg0: va_c1,
+        arg1: vb_c1,
+        imm: |psi|::ARITH_WRAP,
+        src_tok: 0
+    };
+    let ok_c4: bool = |sel02|::if_convert_diamonds(ir, false) == 1u32 && r3_c1 < |psi|::MAX_INSTS && ir.insts[r3_c1].op == |psi|::OP_SELECT;
+
+    require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2 && ok_c1 && ok_c2 && ok_c3 && ok_c4);
+}

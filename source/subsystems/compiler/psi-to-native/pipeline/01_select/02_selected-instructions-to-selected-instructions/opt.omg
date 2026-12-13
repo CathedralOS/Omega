@@ -185,14 +185,25 @@ public machine if_convert_diamonds(
         true
     }
 
-    // Speculation safety gate: ONLY `EFF_PURE` ops (via exhaustive `ir_introspect::op_effect`)
+    // Speculation safety gate: ONLY unconditionally trap-free `EFF_PURE` ops
     // and local `OP_READ` are safe to execute unconditionally in a diamond arm.
-    // Every trapping op (`EFF_MAY_TRAP`), memory write (`EFF_WRITES_MEM`), barrier (`EFF_BARRIER`),
-    // or unknown opcode fails closed (`false`).
+    // Branch-guarded `ARITH_EXACT` integer ops and `OP_FCVT` rely on the branch
+    // guard to discharge overflow, shift-range, or float-to-int obligations, so
+    // speculating them across the guard is unsound even though `op_effect`
+    // classifies them as `EFF_PURE`. Unknown policy values, trapping ops
+    // (`EFF_MAY_TRAP`), memory writes (`EFF_WRITES_MEM`), barriers
+    // (`EFF_BARRIER`), and unknown opcodes also fail closed (`false`).
     machine arm_inst_speculable(
         ins: |psi|::Inst
     ) -> bool {
-        |intr|::op_is_pure(ins) || ins.op == |psi|::OP_READ
+        let op: u8 = ins.op;
+        let is_int_pol: bool = op == 4 || op == 5 || op == 19 || op == 26 || op == 27 || op == 39;
+        let is_fcvt: bool = op == |psi|::OP_FCVT;
+        transition {
+            is_int_pol -> ins.imm == |psi|::ARITH_WRAP || ins.imm == |psi|::ARITH_SAT,
+            is_fcvt -> (ins.imm & 15) != |psi|::ARITH_EXACT && |intr|::op_is_pure(ins),
+            _ -> |intr|::op_is_pure(ins) || op == |psi|::OP_READ
+        }
     }
 
     machine is_select_type(
