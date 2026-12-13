@@ -159,6 +159,46 @@ public machine test_symbolic_layout_handles_deep_arrays()
     }
 }
 
+public machine test_sum_bytes_interleave_shared_fields_with_variable_payloads()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    let shared: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 6, end: 7 },
+        |rsg|::ByteSpanRow { start: 2, end: 3 }
+    ];
+    mutable payload: [|rsg|::ByteSpanRow; 11] = [
+        |rsg|::ByteSpanRow { start: 8, end: 9 },
+        |rsg|::ByteSpanRow { start: 7, end: 8 },
+        |rsg|::ByteSpanRow { start: 5, end: 6 },
+        |rsg|::ByteSpanRow { start: 4, end: 5 },
+        |rsg|::ByteSpanRow { start: 3, end: 4 },
+        |rsg|::ByteSpanRow { start: 1, end: 2 },
+        |rsg|::ByteSpanRow { start: 0, end: 1 },
+        |rsg|::ByteSpanRow { start: 7, end: 9 },
+        |rsg|::ByteSpanRow { start: 3, end: 5 },
+        |rsg|::ByteSpanRow { start: 0, end: 2 },
+        |rsg|::ByteSpanRow { start: 5, end: 6 }
+    ];
+    let cases: [|rsg|::CaseSpanSliceRow; 2] = [
+        |rsg|::CaseSpanSliceRow { span_start: 0, span_len: 7 },
+        |rsg|::CaseSpanSliceRow { span_start: 7, span_len: 4 }
+    ];
+    mutable scratch: [|rsg|::ByteSpanRow; 9];
+    require_true(|rsg|::sum_bytes_are_initialized(9, @shared[..], @payload[..], @cases[..], @mutable scratch[..]));
+    require_true(!|rsg|::sum_bytes_are_initialized(9, @shared[..], @payload[..], @cases[..], @mutable scratch[..8]));
+    require_true(!|rsg|::sum_bytes_are_initialized(9, @shared[..], @payload[..10], @cases[..], @mutable scratch[..]));
+    payload[10] = |rsg|::ByteSpanRow { start: 6, end: 7 };
+    require_true(!|rsg|::sum_bytes_are_initialized(9, @shared[..], @payload[..], @cases[..], @mutable scratch[..]));
+
+    // An empty span at a live boundary precedes the span starting there.
+    payload[0] = |rsg|::ByteSpanRow { start: 0, end: 0 };
+    payload[1] = |rsg|::ByteSpanRow { start: 0, end: 9 };
+    let single: [|rsg|::CaseSpanSliceRow; 1] = [|rsg|::CaseSpanSliceRow { span_start: 0, span_len: 1 }];
+    require_true(|rsg|::sum_bytes_are_initialized(9, @payload[..1], @payload[1..2], @single[..], @mutable scratch[..2]));
+    require_true(|rsg|::sum_bytes_are_initialized(9, @payload[1..2], @payload[..1], @single[..], @mutable scratch[..2]));
+}
+
 public machine test_sum_init_symbolic_and_geometry()
     satisfies ReferenceStorageGeometryTests::run
     crashes? Trap

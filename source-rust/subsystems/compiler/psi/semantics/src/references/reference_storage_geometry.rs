@@ -409,6 +409,29 @@ enum StorageRegionStep<'p> {
     ByteElement,
 }
 
+// Merge by (start, end) so an empty span precedes a live span at the same offset.
+fn sum_spans_cover_storage<'spans>(
+    mut shared: &'spans [(u64, u64)],
+    mut payload: &'spans [(u64, u64)],
+    storage_size: u64,
+) -> bool {
+    let mut cursor = 0;
+    while !shared.is_empty() || !payload.is_empty() {
+        let spans = if payload.is_empty() || (!shared.is_empty() && shared[0] <= payload[0]) {
+            &mut shared
+        } else {
+            &mut payload
+        };
+        let (start, end) = spans[0];
+        if start != cursor {
+            return false;
+        }
+        cursor = end;
+        *spans = &spans[1..];
+    }
+    cursor == storage_size
+}
+
 pub struct ReferenceStorageGeometry<Types, Extents, Records = UnselectedRecordStorage> {
     types: Types,
     extents: Extents,
@@ -717,10 +740,22 @@ where
     /// supply missing bytes in a different case.
     pub(super) fn sum_bytes_are_initialized(&mut self, owner: StructuralTypeId) -> Option<bool> {
         let ty = crate::structural_declaration(self.types.clone(), owner)?;
-        let StructuralTypeShape::TargetSum { fields, cases, .. } = &ty.shape else {
+        let StructuralTypeShape::TargetSum {
+            fields,
+            cases,
+            storage,
+        } = &ty.shape
+        else {
             return None;
         };
-        let layout = self.sum_layout(owner).ok()?;
+        let realized;
+        let layout = match storage {
+            terminal_psi::StructuralSumStorage::Resolved(layout) => layout.as_ref(),
+            terminal_psi::StructuralSumStorage::Target(_) => {
+                realized = self.sum_layout(owner).ok()?;
+                &realized
+            }
+        };
         let size_of = |field: &StructuralFieldDeclaration| {
             // Ordinary shared reads cannot observe an atomic cell through its bytes.
             if matches!(
@@ -736,43 +771,50 @@ where
             let layout = crate::representation_element_layout(self.types.clone(), child)?;
             layout.is_tightly_tiled().then_some(layout.size)
         };
-        let append_spans = |fields: &[StructuralFieldDeclaration],
-                            offsets: &[u64],
-                            out: &mut Vec<(u64, u64)>|
+        let write_spans = |fields: &[StructuralFieldDeclaration],
+                           offsets: &[u64],
+                           spans: &mut [(u64, u64)]|
          -> Option<()> {
             let mut live = fields.iter().filter(|field| !field.relevance.is_erased());
-            out.reserve(offsets.len());
-            for offset in offsets {
-                out.push((*offset, offset.checked_add(size_of(live.next()?)?)?));
+            for (&offset, span) in offsets.iter().zip(spans) {
+                *span = (offset, offset.checked_add(size_of(live.next()?)?)?);
             }
             live.next().is_none().then_some(())
         };
-        let mut shared = Vec::with_capacity(layout.common_field_offsets.len() + 1);
-        append_spans(fields, &layout.common_field_offsets, &mut shared)?;
-        shared.push((
+
+        // Keep the tag and shared fields sorted across cases. Only the widest
+        // live payload needs room after them, even when cases share offsets.
+        let shared_len = layout.common_field_offsets.len() + 1;
+        let widest = layout
+            .case_field_offsets
+            .iter()
+            .take(cases.len())
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
+        let count = shared_len + widest;
+        let mut inline = [(0, 0); 8];
+        let mut large;
+        let scratch = if count <= inline.len() {
+            &mut inline[..count]
+        } else {
+            large = vec![(0, 0); count];
+            &mut large[..]
+        };
+        let (shared, payload) = scratch.split_at_mut(shared_len);
+        shared[0] = (
             layout.tag_byte_offset,
             layout.tag_byte_offset.checked_add(layout.tag.byte_size)?,
-        ));
-        let mut regions = Vec::with_capacity(shared.len() + 4);
+        );
+        write_spans(fields, &layout.common_field_offsets, &mut shared[1..])?;
+        shared.sort_unstable();
+
         for (ordinal, case) in cases.iter().enumerate() {
-            regions.clear();
-            regions.extend_from_slice(&shared);
-            append_spans(
-                &case.fields,
-                layout.case_field_offsets.get(ordinal)?,
-                &mut regions,
-            )?;
-            if !regions.is_sorted() {
-                regions.sort_unstable();
-            }
-            let mut end = 0;
-            for &(offset, next) in &regions {
-                if end != offset {
-                    return Some(false);
-                }
-                end = next;
-            }
-            if end != layout.storage.byte_size {
+            let offsets = layout.case_field_offsets.get(ordinal)?;
+            let spans = &mut payload[..offsets.len()];
+            write_spans(&case.fields, offsets, spans)?;
+            spans.sort_unstable();
+            if !sum_spans_cover_storage(shared, spans, layout.storage.byte_size) {
                 return Some(false);
             }
         }
