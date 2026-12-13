@@ -191,7 +191,7 @@ machine read_count(
     }
 }
 
-machine clear_slots(
+public machine clear_slots(
     slots: @mutable [IdentitySlot],
     slot_index: u64
 )

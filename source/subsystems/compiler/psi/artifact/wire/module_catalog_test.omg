@@ -428,6 +428,9 @@ machine verify_populated_full_semantic_module(
             require_true(decoded.status == |codec|::CODEC_OK);
             require_true(decoded.failed_section == |catalog|::SECTION_NONE);
             require_true(decoded.identity_count == 5u64);
+            // Reusing the prefix hash buckets must leave live spans intact.
+            require_true(buffers.identity_slots[1].start == 34 && buffers.identity_slots[1].end == 38);
+            require_true(buffers.identity_slots[4].start == 65 && buffers.identity_slots[4].end == 71);
             require_true(decoded.first_table_offset == offsets.first_table_offset);
             require_true(decoded.next == total_length);
             match decoded.entry {
@@ -490,7 +493,7 @@ machine verify_trailing_bytes_rejected_at_eof(
             let catalog_only: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..extended_length],
                 offsets.first_table_offset,
-                5u64,
+                @mutable buffers.identity_slots[5..10],
                 @mutable buffers.tables
             );
             require_true(catalog_only.status == |codec|::CODEC_ERR_TRAILING_BYTES);
@@ -538,7 +541,7 @@ machine verify_non_canonical_machine_id_order_rejected(
             let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..dec_length],
                 dec_offsets.first_table_offset,
-                5u64,
+                @mutable buffers.identity_slots[5..10],
                 @mutable buffers.tables
             );
             require_true(dec_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -595,7 +598,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             let tail_trunc: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[0u64..tail_cut],
                 offsets.first_table_offset,
-                5u64,
+                @mutable buffers.identity_slots[5..10],
                 @mutable buffers.tables
             );
             require_true(tail_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -635,7 +638,7 @@ public machine test_structural_catalog_links(
             let short: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
                 @buffers.encoded[..length],
                 offsets.first_table_offset,
-                3,
+                @mutable buffers.identity_slots[5..8],
                 @mutable buffers.tables
             );
             require_true(short.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);

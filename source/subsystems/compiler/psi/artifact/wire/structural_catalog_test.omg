@@ -1,3 +1,4 @@
+use semantic_prefix.omg as prefix;
 use structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -28,16 +29,23 @@ public machine test_structural_catalog_boundaries()
     let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\xaa";
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[..], @mutable scratch[..]);
+    mutable names: [|prefix|::IdentitySlot; 6];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
     require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 71);
     require_true(rows[0].start == 5 && rows[0].payload_end == 34 && rows[0].clause_count == 1 && rows[0].end == 43);
     require_true(rows[1].start == rows[0].end && rows[1].header.type_id == 2 && rows[1].end == read.next);
     require_true(rows[1].payload_end == read.next && rows[1].clause_count == 0);
-    let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch[..]);
+    let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch[..], @mutable names[..]);
     require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.type_count == 0 && small.next == 1);
-    let truncated: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[0..70], 1, @mutable rows[..], @mutable scratch[..]);
+    let truncated: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        @bytes[0..70],
+        1,
+        @mutable rows[..],
+        @mutable scratch[..],
+        @mutable names[..]
+    );
     require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.type_count == 0 && truncated.next == 1);
-    let empty: |catalog|::CatalogResult = |catalog|::decode_structural_catalog("\0\0\0\0", 0, @mutable rows[0..0], @mutable scratch[..]);
+    let empty: |catalog|::CatalogResult = |catalog|::decode_structural_catalog("\0\0\0\0", 0, @mutable rows[0..0], @mutable scratch[..], @mutable names[..]);
     require_true(empty.status == |codec|::CODEC_OK && empty.type_count == 0 && empty.next == 4);
 }
 
@@ -78,7 +86,8 @@ public machine test_structural_type_id_order()
     {
         mutable rows: [|catalog|::StructuralRow; 3];
         mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-        let result: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(input, 1, @mutable rows[..], @mutable scratch[..]);
+        mutable names: [|prefix|::IdentitySlot; 6];
+        let result: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(input, 1, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
         require_true(result.status == expected);
         match expected == |codec|::CODEC_OK {
             true -> require_true(result.type_count == 3 && result.next == input.length),
@@ -109,6 +118,20 @@ public machine test_structural_member_id_order()
     bytes[152] = 1;
     boolean_field(@mutable bytes[156..176], 2);
     check_status(@bytes[..], |codec|::CODEC_OK);
+    // Names are unordered and local to the list. A case and one of
+    // its fields can share a name without hiding a repeated case.
+    bytes[60] = 1;
+    bytes[104] = 3;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[148] = 3;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[148] = 1;
+    bytes[124] = 3;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[124] = 5;
+    bytes[60] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[60] = 5;
     bytes[52] = 2;
     check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     bytes[52] = 5;
@@ -121,6 +144,16 @@ public machine test_structural_member_id_order()
     check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     bytes[116] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    mutable packed: [u8; 92];
+    single_header(@mutable packed[..], 1);
+    packed[28] = 3;
+    boolean_field(@mutable packed[32..52], 1);
+    boolean_field(@mutable packed[52..72], 3);
+    boolean_field(@mutable packed[72..92], 5);
+    check_status(@packed[..], |codec|::CODEC_OK);
+    packed[80] = 1;
+    check_status(@packed[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     machine boolean_field(
         field: @mutable [u8],
@@ -171,13 +204,15 @@ public machine test_nested_case_fields_and_requirements()
     bytes[115] = 1; // Truth
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
+    mutable names: [|prefix|::IdentitySlot; 6];
+    names[2].start = 36; // stale field-list stamp from a previous decode
+    names[4].end = 60; // stale case-list stamp
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
     require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
     require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
-    require_true(rows[0].highest_name_index == 4);
     bytes[93] = 1; // nested source declaration index 259
-    let nested: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
-    require_true(nested.status == |codec|::CODEC_OK && rows[0].highest_name_index == 259);
+    let nested: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    require_true(nested.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && nested.next == 0 && nested.type_count == 0);
     bytes[93] = 0;
     bytes[44] = 0; // direct field name
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
@@ -340,7 +375,8 @@ machine check_status(
 {
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 0, @mutable rows[..], @mutable scratch[..]);
+    mutable names: [|prefix|::IdentitySlot; 6];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
     require_true(read.status == expected);
     match expected == |codec|::CODEC_OK {
         true -> require_true(read.type_count == 1 && read.next == bytes.length),
@@ -384,11 +420,14 @@ public machine test_authored_record_storage_precedes_requirements()
 
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
+    mutable names: [|prefix|::IdentitySlot; 6];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
     require_true(read.status == |codec|::CODEC_OK && read.next == 130 && read.type_count == 1);
     require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
     require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
-    require_true(rows[0].highest_name_index == 5);
+    bytes[57] = 6; // field name beyond the identity table
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[57] = 2;
     bytes[28] = 14;
     check_status(@bytes[..], |codec|::CODEC_OK);
     bytes[28] = 15;
@@ -411,8 +450,9 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[27] = 1;
     bytes[28] = 0;
     bytes[29] = 0;
-    let packed: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch[..]);
+    let packed: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
     require_true(packed.status == |codec|::CODEC_OK && packed.next == 32);
     require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
-    require_true(rows[0].highest_name_index == 2);
+    bytes[17] = 6; // type source declaration beyond the identity table
+    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
