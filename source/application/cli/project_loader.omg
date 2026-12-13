@@ -981,7 +981,10 @@ machine load_and_index_queued_files(
         };
         let is_bund_idx: bool = pool.file_scanned[fidx] == 4;
         transition {
-            ok -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
+            ok -> {
+                |pl_pool|::index_file_imports(pool, fidx);
+                blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx)
+            },
             is_bund_idx -> {
                 pool.ok = true;
                 pool.err_stage = 0;
