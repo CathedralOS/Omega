@@ -111,8 +111,7 @@ public machine validate_origin_inventory(
         terminates by node_list.length - node_index
     {
         transition (node_index < node_list.length) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 flags[node_index] = node_list[node_index].is_origin;
                 seed_origins(node_list, flags, node_index + 1u64)
@@ -171,13 +170,11 @@ public machine validate_origin_inventory(
         terminates by max_rounds - round
     {
         transition (round < max_rounds) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let changed: bool = propagate_pass(deps, flags, 0u64, false);
                 transition changed {
-                    false -> {
-                    },
+                    false -> {},
                     true -> propagate_reached(deps, flags, round + 1u64, max_rounds)
                 }
             }
@@ -251,8 +248,7 @@ public machine resolve_scalar_storage_origins(
         terminates by buf.length - slot_index
     {
         transition (slot_index < buf.length) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[slot_index] = false;
                 clear_bools(buf, slot_index + 1u64)
@@ -345,13 +341,11 @@ public machine resolve_scalar_storage_origins(
         terminates by max_rounds - round
     {
         transition (round < max_rounds) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let progressed: bool = step_frontier(deps, seen_flags, frontier_flags, 0u64, false);
                 transition progressed {
-                    false -> {
-                    },
+                    false -> {},
                     true -> expand_frontier(deps, seen_flags, frontier_flags, round + 1u64, max_rounds)
                 }
             }
@@ -408,6 +402,570 @@ public machine resolve_scalar_storage_origins(
                                     false -> total_bytes
                                 };
                                 summarize_seen(node_list, seen_flags, node_index + 1u64, next_widths, next_sources, next_bytes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `OriginInventory::validate` using an O(V + E) reverse CSR BFS.
+public machine validate_origin_inventory_csr_bfs(
+    nodes: @[OriginNodeFacts],
+    dependencies: @[OriginDependency],
+    rev_offsets: @mutable [u64],
+    rev_parents: @mutable [u64],
+    reached: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires nodes.length <= 256u64
+    requires rev_offsets.length >= nodes.length + 1u64
+    requires rev_parents.length >= dependencies.length
+    requires reached.length >= nodes.length
+    requires worklist.length >= nodes.length
+{
+    let node_count: u64 = nodes.length;
+    transition node_count == 0u64 {
+        true -> true,
+        false -> {
+            transition node_count == 1u64 {
+                true -> nodes[0u64].is_origin,
+                false -> {
+                    zero_u64_slice(rev_offsets, node_count + 1u64, 0u64);
+                    let seed_len: u64 = seed_origins_queue(nodes, reached, worklist, 0u64, 0u64);
+                    match dependencies.length > 0u64 && seed_len > 0u64 && seed_len <= worklist.length {
+                        true -> {
+                            count_rev_edges(dependencies, node_count, rev_offsets, 0u64);
+                            prefix_sum_offsets(rev_offsets, node_count, 0u64, 0u64);
+                            fill_rev_csr(dependencies, node_count, rev_offsets, rev_parents, 0u64);
+                            restore_offsets(rev_offsets, node_count);
+                            drain_rev_worklist(node_count, rev_offsets, rev_parents, reached, worklist, seed_len, node_count + 1u64);
+                        },
+                        false -> {}
+                    };
+                    all_reached(reached, node_count, 0u64)
+                }
+            }
+        }
+    }
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine seed_origins_queue(
+        node_list: @[OriginNodeFacts],
+        flags: @mutable [bool],
+        wl: @mutable [u64],
+        node_index: u64,
+        len: u64
+    ) -> u64
+        requires node_list.length <= flags.length && node_list.length <= wl.length
+        requires node_index <= node_list.length && len <= node_index
+        ensures result <= node_list.length
+        terminates by node_list.length - node_index
+    {
+        transition node_index < node_list.length {
+            false -> len,
+            true ->
+                match node_list[node_index].is_origin {
+                    true -> {
+                        flags[node_index] = true;
+                        wl[len] = node_index;
+                        seed_origins_queue(node_list, flags, wl, node_index + 1u64, len + 1u64)
+                    },
+                    false -> {
+                        flags[node_index] = false;
+                        seed_origins_queue(node_list, flags, wl, node_index + 1u64, len)
+                    }
+                }
+        }
+    }
+
+    machine count_rev_edges(
+        deps: @[OriginDependency],
+        n_count: u64,
+        offsets: @mutable [u64],
+        edge_index: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && edge_index <= deps.length
+        terminates by deps.length - edge_index
+    {
+        transition edge_index < deps.length {
+            false -> {},
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                match dep.parent_node < n_count && dep.child_node < n_count {
+                    true -> {
+                        let count_slot: u64 = dep.child_node + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_rev_edges(deps, n_count, offsets, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        n_count: u64,
+        node_index: u64,
+        running_sum: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && node_index <= n_count
+        terminates by n_count - node_index
+    {
+        transition node_index < n_count {
+            false -> {
+                offsets[n_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[node_index + 1u64];
+                offsets[node_index] = running_sum;
+                prefix_sum_offsets(offsets, n_count, node_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_rev_csr(
+        deps: @[OriginDependency],
+        n_count: u64,
+        cursors: @mutable [u64],
+        parents: @mutable [u64],
+        edge_index: u64
+    )
+        requires n_count <= 256u64 && cursors.length >= n_count + 1u64 && edge_index <= deps.length
+        terminates by deps.length - edge_index
+    {
+        transition edge_index < deps.length {
+            false -> {},
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                match dep.parent_node < n_count && dep.child_node < n_count {
+                    true -> {
+                        let write_pos: u64 = cursors[dep.child_node];
+                        match write_pos < parents.length {
+                            true -> {
+                                parents[write_pos] = dep.parent_node;
+                                cursors[dep.child_node] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_rev_csr(deps, n_count, cursors, parents, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine restore_offsets(
+        offsets: @mutable [u64],
+        n_count: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+    {
+        shift_back(offsets, n_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_rev_parents(
+        n_count: u64,
+        parents: @[u64],
+        pos: u64,
+        end_pos: u64,
+        flags: @mutable [bool],
+        wl: @mutable [u64],
+        stack_len: u64
+    ) -> u64
+        requires n_count <= flags.length && n_count <= wl.length
+        requires end_pos <= parents.length && pos <= end_pos && stack_len <= wl.length
+        ensures result <= wl.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> stack_len,
+            true -> {
+                let parent_node: u64 = parents[pos];
+                let next_len: u64 = match parent_node < n_count && parent_node < flags.length && !flags[parent_node] && stack_len < wl.length {
+                    true -> {
+                        flags[parent_node] = true;
+                        wl[stack_len] = parent_node;
+                        stack_len + 1u64
+                    },
+                    false -> stack_len
+                };
+                push_rev_parents(n_count, parents, pos + 1u64, end_pos, flags, wl, next_len)
+            }
+        }
+    }
+
+    machine drain_rev_worklist(
+        n_count: u64,
+        offsets: @[u64],
+        parents: @[u64],
+        flags: @mutable [bool],
+        wl: @mutable [u64],
+        stack_len: u64,
+        budget: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+        requires flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let child_node: u64 = wl[top];
+                match child_node < n_count {
+                    false -> drain_rev_worklist(n_count, offsets, parents, flags, wl, top, budget - 1u64),
+                    true -> {
+                        let edge_start: u64 = offsets[child_node];
+                        let edge_end: u64 = offsets[child_node + 1u64];
+                        let next_len: u64 = match edge_start <= edge_end && edge_end <= parents.length {
+                            true -> push_rev_parents(n_count, parents, edge_start, edge_end, flags, wl, top),
+                            false -> top
+                        };
+                        drain_rev_worklist(n_count, offsets, parents, flags, wl, next_len, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_reached(
+        flags: @[bool],
+        n_count: u64,
+        node_index: u64
+    ) -> bool
+        requires n_count <= flags.length && node_index <= n_count
+        terminates by n_count - node_index
+    {
+        transition node_index < n_count {
+            false -> true,
+            true ->
+                match flags[node_index] {
+                    false -> false,
+                    true -> all_reached(flags, n_count, node_index + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of `scalar_storage_origins` using an O(V + E) forward non-width CSR DFS.
+public machine resolve_scalar_storage_origins_csr_dfs(
+    nodes: @[OriginNodeFacts],
+    dependencies: @[OriginDependency],
+    fwd_offsets: @mutable [u64],
+    fwd_children: @mutable [u64],
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> ScalarOriginResolution
+    requires nodes.length <= 256u64
+    requires fwd_offsets.length >= nodes.length + 1u64
+    requires fwd_children.length >= dependencies.length
+    requires seen.length >= nodes.length
+    requires worklist.length >= nodes.length
+{
+    let node_count: u64 = nodes.length;
+    transition node_count == 0u64 {
+        true -> ScalarOriginResolution {
+                resolved: false,
+                unknown_storage_hit: false,
+                width_count: 0u64,
+                source_count: 0u64,
+                total_width_bytes: 0u64
+            },
+        false -> {
+            zero_u64_slice(fwd_offsets, node_count + 1u64, 0u64);
+            zero_bool_slice(seen, node_count, 0u64);
+            count_fwd_edges(dependencies, node_count, fwd_offsets, 0u64);
+            prefix_sum_offsets(fwd_offsets, node_count, 0u64, 0u64);
+            fill_fwd_csr(dependencies, node_count, fwd_offsets, fwd_children, 0u64);
+            restore_offsets(fwd_offsets, node_count);
+            worklist[0u64] = 0u64;
+            walk_fwd_dfs(nodes, node_count, fwd_offsets, fwd_children, seen, worklist, 1u64, 0u64, 0u64, 0u64, node_count * 2u64 + 1u64)
+        }
+    }
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine count_fwd_edges(
+        deps: @[OriginDependency],
+        n_count: u64,
+        offsets: @mutable [u64],
+        edge_index: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && edge_index <= deps.length
+        terminates by deps.length - edge_index
+    {
+        transition edge_index < deps.length {
+            false -> {},
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                match !dep.is_scalar_width_edge && dep.parent_node < n_count && dep.child_node < n_count {
+                    true -> {
+                        let count_slot: u64 = dep.parent_node + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_fwd_edges(deps, n_count, offsets, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        n_count: u64,
+        node_index: u64,
+        running_sum: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64 && node_index <= n_count
+        terminates by n_count - node_index
+    {
+        transition node_index < n_count {
+            false -> {
+                offsets[n_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[node_index + 1u64];
+                offsets[node_index] = running_sum;
+                prefix_sum_offsets(offsets, n_count, node_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_fwd_csr(
+        deps: @[OriginDependency],
+        n_count: u64,
+        cursors: @mutable [u64],
+        children: @mutable [u64],
+        edge_index: u64
+    )
+        requires n_count <= 256u64 && cursors.length >= n_count + 1u64 && edge_index <= deps.length
+        terminates by deps.length - edge_index
+    {
+        transition edge_index < deps.length {
+            false -> {},
+            true -> {
+                let dep: OriginDependency = deps[edge_index];
+                match !dep.is_scalar_width_edge && dep.parent_node < n_count && dep.child_node < n_count {
+                    true -> {
+                        let write_pos: u64 = cursors[dep.parent_node];
+                        match write_pos < children.length {
+                            true -> {
+                                children[write_pos] = dep.child_node;
+                                cursors[dep.parent_node] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_fwd_csr(deps, n_count, cursors, children, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine restore_offsets(
+        offsets: @mutable [u64],
+        n_count: u64
+    )
+        requires n_count <= 256u64 && offsets.length >= n_count + 1u64
+    {
+        shift_back(offsets, n_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_unseen_children(
+        n_count: u64,
+        children: @[u64],
+        pos: u64,
+        end_pos: u64,
+        seen_flags: @[bool],
+        wl: @mutable [u64],
+        stack_len: u64
+    ) -> u64
+        requires n_count <= seen_flags.length && n_count <= wl.length
+        requires end_pos <= children.length && pos <= end_pos && stack_len <= wl.length
+        ensures result <= wl.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> stack_len,
+            true -> {
+                let child_node: u64 = children[pos];
+                let next_len: u64 = match child_node < n_count && child_node < seen_flags.length && !seen_flags[child_node] && stack_len < wl.length {
+                    true -> {
+                        wl[stack_len] = child_node;
+                        stack_len + 1u64
+                    },
+                    false -> stack_len
+                };
+                push_unseen_children(n_count, children, pos + 1u64, end_pos, seen_flags, wl, next_len)
+            }
+        }
+    }
+
+    machine walk_fwd_dfs(
+        node_list: @[OriginNodeFacts],
+        n_count: u64,
+        offsets: @[u64],
+        children: @[u64],
+        seen_flags: @mutable [bool],
+        wl: @mutable [u64],
+        stack_len: u64,
+        widths: u64,
+        sources: u64,
+        total_bytes: u64,
+        budget: u64
+    ) -> ScalarOriginResolution
+        requires n_count <= 256u64 && node_list.length >= n_count && offsets.length >= n_count + 1u64
+        requires seen_flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true ->
+                ScalarOriginResolution {
+                    resolved: widths > 0u64 || sources > 0u64,
+                    unknown_storage_hit: false,
+                    width_count: widths,
+                    source_count: sources,
+                    total_width_bytes: total_bytes
+                },
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let node_idx: u64 = wl[top];
+                match node_idx < n_count && !seen_flags[node_idx] {
+                    false -> walk_fwd_dfs(node_list, n_count, offsets, children, seen_flags, wl, top, widths, sources, total_bytes, budget - 1u64),
+                    true -> {
+                        seen_flags[node_idx] = true;
+                        let node: OriginNodeFacts = node_list[node_idx];
+                        match node.has_unknown_storage {
+                            true ->
+                                ScalarOriginResolution {
+                                    resolved: false,
+                                    unknown_storage_hit: true,
+                                    width_count: 0u64,
+                                    source_count: 0u64,
+                                    total_width_bytes: 0u64
+                                },
+                            false -> {
+                                let next_widths: u64 = match node.has_scalar_width {
+                                    true -> widths +% 1u64,
+                                    false -> widths
+                                };
+                                let next_sources: u64 = match node.is_storage_origin {
+                                    true -> sources +% 1u64,
+                                    false -> sources
+                                };
+                                let next_bytes: u64 = match node.has_scalar_width && node.scalar_width_bytes <= 64u64 && total_bytes <= 1000000u64 {
+                                    true -> total_bytes + node.scalar_width_bytes,
+                                    false -> total_bytes
+                                };
+                                let edge_start: u64 = offsets[node_idx];
+                                let edge_end: u64 = offsets[node_idx + 1u64];
+                                let next_len: u64 = match edge_start <= edge_end && edge_end <= children.length {
+                                    true -> push_unseen_children(n_count, children, edge_start, edge_end, seen_flags, wl, top),
+                                    false -> top
+                                };
+                                walk_fwd_dfs(
+                                    node_list,
+                                    n_count,
+                                    offsets,
+                                    children,
+                                    seen_flags,
+                                    wl,
+                                    next_len,
+                                    next_widths,
+                                    next_sources,
+                                    next_bytes,
+                                    budget - 1u64
+                                )
                             }
                         }
                     }
