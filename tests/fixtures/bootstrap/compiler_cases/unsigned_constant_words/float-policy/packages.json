@@ -1,0 +1,26 @@
+[
+  { "name": "app", "uses": ["scalar"], "files": ["main.omg"] },
+  {
+    "name": "scalar",
+    "root": "source/subsystems/interpreter/scalar-operations",
+    "uses": ["compiler_psi"],
+    "files": ["float_result_policy.omg"]
+  },
+  {
+    "name": "compiler_psi",
+    "root": "source/subsystems/compiler/psi",
+    "uses": ["compiler_foundation"],
+    "files": ["psi.omg", "types/domains.omg"]
+  },
+  {
+    "name": "compiler_foundation",
+    "root": "source/subsystems/compiler/foundation",
+    "files": ["program.omg", "program_tables.omg", "program_ops.omg"]
+  },
+  {
+    "name": "omega_language_core",
+    "role": 1,
+    "root": "source/library/core",
+    "files": ["numeric/numeric_policy.omg", "numeric/integer.omg"]
+  }
+]

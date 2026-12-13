@@ -22,7 +22,8 @@ zero	exit	42
 zero-mod	exit	42
 argv	exit	42
 length	exit	42
-nested	exit	42
+nested	refuse	1
+typed-nested	exit	42
 stack	exit	42
 imported	exit	42
 signed	refuse	2

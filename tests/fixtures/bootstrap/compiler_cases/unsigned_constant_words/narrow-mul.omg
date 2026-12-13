@@ -1,0 +1,2 @@
+const V: u32 = 65536u32 * 65536;
+machine main() -> u8 { transition V == 0 { true -> 42, _ -> 1 } }

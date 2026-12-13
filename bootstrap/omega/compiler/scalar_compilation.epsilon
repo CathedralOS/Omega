@@ -12411,16 +12411,31 @@ machine OmegaScalarCompiler::eval_unsigned_div_rem(
 machine OmegaScalarCompiler::eval_const_expr(
     @mutable self, source: @[u8], expression: i32, expected: i32
 ) -> i32 {
+    return self.eval_const_input(source, expression, expected, -1);
+}
+
+// Ordinary evaluation requires matching carriers. For casts and independent
+// shift counts, evaluate the input in its own carrier before checking the
+// entire value against the destination. Every legal count fits this bound.
+machine OmegaScalarCompiler::eval_const_input(
+    @mutable self, source: @[u8], expression: i32, expected: i32, conversion_at: i32
+) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Boolean -> boolean_lit(row)
-        OmegaExpressionKind::Integer -> integer_lit(row)
-        OmegaExpressionKind::Float -> unsupported(row.payload0)
-        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
-        OmegaExpressionKind::Path -> path_ref(row, -1)
-        OmegaExpressionKind::Cast -> conversion(self.parser.cast_expressions[row.payload0])
-        OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
-        _ -> unsupported(self.diagnostic_offset)
+    transition conversion_at >= 0 {
+        true -> operand(conversion_at, row)
+        _ -> ordinary(row)
+    }
+    machine ordinary(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Boolean -> boolean_lit(row)
+            OmegaExpressionKind::Integer -> integer_lit(row)
+            OmegaExpressionKind::Float -> unsupported(row.payload0)
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Path -> path_ref(row, -1)
+            OmegaExpressionKind::Cast -> conversion(self.parser.cast_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            _ -> unsupported(self.diagnostic_offset)
+        }
     }
     machine boolean_lit(row: OmegaExpressionSyntax) {
         transition expected == 1 {
@@ -12647,39 +12662,39 @@ machine OmegaScalarCompiler::eval_const_expr(
     }
     machine expected_target(cast: OmegaCastExpressionSyntax, kind: i32) {
         transition kind == expected {
-            true -> operand(cast, self.parser.expressions[cast.value])
+            true -> return self.eval_const_input(source, cast.value, expected, cast.start)
             _ -> rejected(-1, cast.start)
         }
     }
-    machine operand(cast: OmegaCastExpressionSyntax, value: OmegaExpressionSyntax) {
+    machine operand(at: i32, value: OmegaExpressionSyntax) {
         transition value.kind {
-            OmegaExpressionKind::Path -> path_ref(value, cast.start)
-            OmegaExpressionKind::Integer -> numeral(cast, value)
-            OmegaExpressionKind::Cast -> nested(cast, self.parser.cast_expressions[value.payload0])
-            _ -> unsupported(cast.start)
+            OmegaExpressionKind::Path -> path_ref(value, at)
+            OmegaExpressionKind::Integer -> numeral(at, value)
+            OmegaExpressionKind::Cast -> nested(at, self.parser.cast_expressions[value.payload0])
+            _ -> unsupported(at)
         }
     }
-    machine numeral(cast: OmegaCastExpressionSyntax, value: OmegaExpressionSyntax) {
+    machine numeral(at: i32, value: OmegaExpressionSyntax) {
         transition value.payload2 == 0 {
             true -> integer_lit(value)
-            _ -> typed_operand(cast, self.integer_carrier(source, value.payload2, value.payload1))
+            _ -> typed_operand(at, self.integer_carrier(source, value.payload2, value.payload1))
         }
     }
-    machine nested(cast: OmegaCastExpressionSyntax, inner: OmegaCastExpressionSyntax) {
+    machine nested(at: i32, inner: OmegaCastExpressionSyntax) {
         transition inner.kind {
-            OmegaCastKind::Carrier -> typed_operand(cast, self.primitive_type(source, inner.target_type))
+            OmegaCastKind::Carrier -> typed_operand(at, self.primitive_type(source, inner.target_type))
             _ -> unsupported(inner.start)
         }
     }
-    machine typed_operand(cast: OmegaCastExpressionSyntax, kind: i32) {
+    machine typed_operand(at: i32, kind: i32) {
         transition omega_unsigned_width(kind) > 0 {
-            true -> evaluate(cast, kind)
-            _ -> unsupported(cast.start)
+            true -> evaluate(at, kind)
+            _ -> unsupported(at)
         }
     }
-    machine evaluate(cast: OmegaCastExpressionSyntax, kind: i32) {
-        transition self.eval_const_expr(source, cast.value, kind) {
-            1 -> representable(cast.start, self.const_eval_low, self.const_eval_high)
+    machine evaluate(at: i32, kind: i32) {
+        transition self.eval_const_expr(source, expression, kind) {
+            1 -> representable(at, self.const_eval_low, self.const_eval_high)
             _ -> return 0
         }
     }
@@ -12771,15 +12786,68 @@ machine OmegaScalarCompiler::eval_const_expr(
             OmegaBinaryOperatorKind::Add -> int_binary_left(bin, 0)
             OmegaBinaryOperatorKind::Subtract -> int_binary_left(bin, 1)
             OmegaBinaryOperatorKind::Multiply -> int_binary_left(bin, 2)
-            OmegaBinaryOperatorKind::Divide -> division(bin, 3)
-            OmegaBinaryOperatorKind::Modulo -> division(bin, 4)
+            OmegaBinaryOperatorKind::Divide -> word_op(bin, 3)
+            OmegaBinaryOperatorKind::Modulo -> word_op(bin, 4)
+            OmegaBinaryOperatorKind::BitwiseAnd -> word_op(bin, 5)
+            OmegaBinaryOperatorKind::BitwiseOr -> word_op(bin, 6)
+            OmegaBinaryOperatorKind::BitwiseXor -> word_op(bin, 7)
+            OmegaBinaryOperatorKind::ShiftLeft -> shift(bin, 1)
+            OmegaBinaryOperatorKind::ShiftRight -> shift(bin, 0)
             _ -> unsupported(bin.operator_start)
         }
     }
-    machine division(bin: OmegaBinaryExpressionSyntax, op: i32) {
+    machine word_op(bin: OmegaBinaryExpressionSyntax, op: i32) {
         transition omega_unsigned_width(expected) > 0 {
-            true -> int_binary_left(bin, op)
+            true -> word_operands(bin, op)
             _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine word_operands(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition (self.is_constant_expression(bin.left) == 1) && (self.is_constant_expression(bin.right) == 1) {
+            true -> anonymous(bin, op)
+            _ -> int_binary_left(bin, op)
+        }
+    }
+    machine anonymous(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition op {
+            3 -> int_binary_left(bin, 8)
+            _ -> rejected(-1, bin.operator_start)
+        }
+    }
+    machine shift(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> shift_carrier(bin, left)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine shift_carrier(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.is_constant_expression(bin.left) {
+            1 -> rejected(-1, bin.operator_start)
+            _ -> shift_value(bin, left)
+        }
+    }
+    machine shift_value(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.eval_const_expr(source, bin.left, expected) {
+            1 -> count(bin, left, OmegaWordUpper::AtMost(self.const_eval_low, self.const_eval_high))
+            _ -> return 0
+        }
+    }
+    machine count(bin: OmegaBinaryExpressionSyntax, left: i32, value: OmegaWordUpper) {
+        transition self.eval_const_input(source, bin.right, expected, bin.operator_start) {
+            1 -> range(bin.operator_start, left, value, self.const_eval_low, self.const_eval_high)
+            _ -> return 0
+        }
+    }
+    machine range(at: i32, left: i32, value: OmegaWordUpper, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) && (low < omega_unsigned_width(expected)) {
+            true -> shifted(at, left, value, low)
+            _ -> rejected(12, at)
+        }
+    }
+    machine shifted(at: i32, left: i32, value: OmegaWordUpper, amount: i32) {
+        transition left {
+            1 -> exact(at, omega_u64_shl_upper(value, amount))
+            _ -> exact(at, omega_u64_shr_upper(value, amount))
         }
     }
     machine int_binary_left(bin: OmegaBinaryExpressionSyntax, op: i32) {
@@ -12840,53 +12908,37 @@ machine OmegaScalarCompiler::eval_const_expr(
         }
     }
     machine unsigned_op(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
-        transition (op == 3) || (op == 4) {
-            true -> return self.eval_unsigned_div_rem(bin.operator_start, op == 4, l_lo, l_hi, r_lo, r_hi)
-            _ -> bounded_operands(bin, op, l_lo, l_hi, r_lo, r_hi)
-        }
-    }
-    machine bounded_operands(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
-        transition (l_hi == 0) && (r_hi == 0) && (l_lo >= 0) && (r_lo >= 0) {
-            true -> unsigned_small(bin, op, l_lo, r_lo)
+        transition omega_unsigned_width(expected) > 0 {
+            true -> apply(bin.operator_start, op, l_lo, l_hi, r_lo, r_hi)
             _ -> unsupported(bin.operator_start)
         }
     }
-    machine unsigned_small(bin: OmegaBinaryExpressionSyntax, op: i32, l: i32, r: i32) {
+    machine apply(at: i32, op: i32, lo: i32, hi: i32, rlo: i32, rhi: i32) {
         transition op {
-            0 -> unsigned_add(bin, l, r)
-            1 -> unsigned_sub(bin, l, r)
-            2 -> unsigned_mul(bin, l, r)
-            _ -> unsupported(bin.operator_start)
+            0 -> exact(at, omega_u64_add_upper(OmegaWordUpper::AtMost(lo, hi), OmegaWordUpper::AtMost(rlo, rhi)))
+            1 -> subtract(at, lo, hi, rlo, rhi)
+            2 -> exact(at, omega_u64_mul_upper(OmegaWordUpper::AtMost(lo, hi), OmegaWordUpper::AtMost(rlo, rhi)))
+            3 -> return self.eval_unsigned_div_rem(at, 0, lo, hi, rlo, rhi)
+            4 -> return self.eval_unsigned_div_rem(at, 1, lo, hi, rlo, rhi)
+            5 -> done(lo & rlo, hi & rhi)
+            6 -> done(lo | rlo, hi | rhi)
+            7 -> done(lo ^ rlo, hi ^ rhi)
+            8 -> return self.eval_unsigned_div_rem(at, 2, lo, hi, rlo, rhi)
+            _ -> unsupported(at)
         }
     }
-    machine unsigned_add(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
-        transition l <= 2147483647 - r {
-            true -> unsigned_fit(bin, l + r)
-            _ -> unsupported(bin.operator_start)
+    // The upper-bound helper conservatively keeps its input on underflow.
+    // Establish the order first so its output is an exact difference here.
+    machine subtract(at: i32, lo: i32, hi: i32, rlo: i32, rhi: i32) {
+        transition omega_word_at_most(rlo, rhi, lo, hi) {
+            1 -> exact(at, omega_u64_sub_wide(OmegaWordUpper::AtMost(lo, hi), rlo, rhi))
+            _ -> rejected(12, at)
         }
     }
-    machine unsigned_sub(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
-        transition l >= r {
-            true -> unsigned_fit(bin, l - r)
-            _ -> rejected(12, bin.operator_start)
-        }
-    }
-    machine unsigned_mul(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
-        transition (l == 0) || (r == 0) {
-            true -> done(0, 0)
-            _ -> unsigned_mul_bound(bin, l, r)
-        }
-    }
-    machine unsigned_mul_bound(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
-        transition l <= 2147483647 / r {
-            true -> unsigned_fit(bin, l * r)
-            _ -> unsupported(bin.operator_start)
-        }
-    }
-    machine unsigned_fit(bin: OmegaBinaryExpressionSyntax, value: i32) {
-        transition omega_unsigned_word_bits(value) > omega_unsigned_width(expected) {
-            true -> rejected(12, bin.operator_start)
-            _ -> done(value, 0)
+    machine exact(at: i32, value: OmegaWordUpper) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> representable(at, low, high)
+            _ -> rejected(12, at)
         }
     }
     machine done(lo: i32, hi: i32) {

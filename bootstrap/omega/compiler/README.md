@@ -2412,8 +2412,21 @@ the same carrier. Aggregate-valued initializers still report `Incomplete`.
 [Unsigned constant division](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_division/cases.tsv)
 checks both operands at the declared width and rejects a zero divisor.
 The quotient and remainder use both 32-bit halves through all 64 steps,
-including when the divisor exceeds the signed range. The same evaluator
-handles array capacities and imported constants.
+including when the divisor exceeds the signed range. In a `const` declaration,
+only a typed operand can select truncating division. A wholly anonymous
+quotient must divide evenly in this subset. Fractional intermediates return
+`Incomplete`. An anonymous remainder has no integer operator and rejects.
+The same evaluator handles array capacities and imported constants.
+
+[Unsigned word constants](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_words/cases.tsv)
+exercise the interpreter's finite floating-point limits and the mask
+expressions used by PE imports and Psi wire headers. Addition, subtraction
+and multiplication check both words and the result width. A typed operand
+selects the width for bitwise AND, OR and XOR. The shifted value must have
+its own width. Literal, named and cast counts are checked in their own
+carriers before testing the full count against that width. Exact left
+shifts also require the result to fit. Signed shifts, policy changes and
+general count expressions remain outside this subset.
 
 For runtime unsigned division by a known positive constant, the checker
 can divide the numerator's upper bound by the same constant. This works
