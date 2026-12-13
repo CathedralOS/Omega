@@ -11,8 +11,7 @@ machine expect_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -127,4 +126,60 @@ public machine test_witness_bucketing_and_template_partition()
     let miss: |vp|::TemplateRange = |vp|::partition_template_forms(@forms[..], 5u64, 6u32, 0u32);
     expect_true(hit.start == 1u64 && hit.count == 2u64);
     expect_true(miss.start == 4u64 && miss.count == 0u64);
+}
+
+public machine test_select_impossible_authored_arms()
+    satisfies Stage06VerdictTests::run
+    crashes? Trap
+{
+    // 4 branches:
+    //  0: block 10, span 200 (refuted)
+    //  1: block 11, span 100 (refuted; second occurrence at block 13 is reachable -> excluded!)
+    //  2: block 12, span 200 (refuted duplicate of branch 0 -> warn once at index 0!)
+    //  3: block 13, span 100 (reachable)
+    //  4: block 14, unspanned (refuted -> always kept!)
+    let branches: [|vp|::AuthoredBranchRow; 5] = [
+        |vp|::AuthoredBranchRow { block_id: 10u32, has_span: true, span_key: 200u64 },
+        |vp|::AuthoredBranchRow { block_id: 11u32, has_span: true, span_key: 100u64 },
+        |vp|::AuthoredBranchRow { block_id: 12u32, has_span: true, span_key: 200u64 },
+        |vp|::AuthoredBranchRow { block_id: 13u32, has_span: true, span_key: 100u64 },
+        |vp|::AuthoredBranchRow { block_id: 14u32, has_span: false, span_key: 0u64 }
+    ];
+    let sorted_impossible: [u32; 4] = [10u32, 11u32, 12u32, 14u32];
+    mutable reachable_spans: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable is_impossible: [bool; 5] = [false, false, false, false, false];
+    mutable keep_flags: [bool; 5] = [false, false, false, false, false];
+    let zcand: |vp|::SpannedCandidateRow = |vp|::SpannedCandidateRow { span_key: 0u64, branch_index: 0u64 };
+    mutable spanned_cands: [|vp|::SpannedCandidateRow; 5] = [zcand, zcand, zcand, zcand, zcand];
+    mutable out_indices: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let kept: u64 = |vp|::select_impossible_authored_arms(
+        @branches[..],
+        5u64,
+        @sorted_impossible[..],
+        4u64,
+        @mutable reachable_spans[..],
+        @mutable is_impossible[..],
+        @mutable keep_flags[..],
+        @mutable spanned_cands[..],
+        @mutable out_indices[..]
+    );
+    expect_true(kept == 2u64);
+    expect_true(out_indices[0u64] == 0u64 && out_indices[1u64] == 4u64);
+
+    // When all 5 blocks are refuted, span 100 is also warned once at index 1 in authored order: [0, 1, 4].
+    let all_impossible: [u32; 5] = [10u32, 11u32, 12u32, 13u32, 14u32];
+    let kept_all: u64 = |vp|::select_impossible_authored_arms(
+        @branches[..],
+        5u64,
+        @all_impossible[..],
+        5u64,
+        @mutable reachable_spans[..],
+        @mutable is_impossible[..],
+        @mutable keep_flags[..],
+        @mutable spanned_cands[..],
+        @mutable out_indices[..]
+    );
+    expect_true(kept_all == 3u64);
+    expect_true(out_indices[0u64] == 0u64 && out_indices[1u64] == 1u64 && out_indices[2u64] == 4u64);
 }

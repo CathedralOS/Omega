@@ -380,3 +380,444 @@ public machine partition_template_forms(
         _ -> TemplateRange { start: lim, count: 0u64 }
     }
 }
+
+public data AuthoredBranchRow [copy] {
+    block_id: u32;
+    has_span: bool;
+    span_key: u64;
+}
+
+public data SpannedCandidateRow [copy] {
+    span_key: u64;
+    branch_index: u64;
+}
+
+machine bsearch_sorted_u32(
+    values: @[u32],
+    target: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires low_index <= high_index && high_index <= values.length
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> false,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    let mid_val: u32 = values[mid_index];
+                    match mid_val == target {
+                        true -> true,
+                        false ->
+                            match mid_val < target {
+                                true -> bsearch_sorted_u32(values, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> bsearch_sorted_u32(values, target, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_sorted_u64(
+    values: @[u64],
+    target: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires low_index <= high_index && high_index <= values.length
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> false,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    let mid_val: u64 = values[mid_index];
+                    match mid_val == target {
+                        true -> true,
+                        false ->
+                            match mid_val < target {
+                                true -> bsearch_sorted_u64(values, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> bsearch_sorted_u64(values, target, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_u64(
+    pos: u64,
+    value: u64,
+    buf: @mutable [u64]
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = value;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match value < prev {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_u64(pos - 1u64, value, buf)
+                },
+                false -> {
+                    buf[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_prefix(
+    slot_index: u64,
+    count: u64,
+    buf: @mutable [u64]
+)
+    requires slot_index <= count && count <= buf.length
+    terminates by count - slot_index
+{
+    match slot_index >= count {
+        true -> {},
+        false -> {
+            let value: u64 = buf[slot_index];
+            insert_sorted_u64(slot_index, value, buf);
+            sort_u64_prefix(slot_index + 1u64, count, buf)
+        }
+    }
+}
+
+machine spanned_cand_precedes(
+    left: SpannedCandidateRow,
+    right: SpannedCandidateRow
+) -> bool {
+    left.span_key < right.span_key || (left.span_key == right.span_key && left.branch_index < right.branch_index)
+}
+
+machine insert_sorted_spanned_cand(
+    pos: u64,
+    value: SpannedCandidateRow,
+    buf: @mutable [SpannedCandidateRow]
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = value;
+        },
+        false -> {
+            let prev: SpannedCandidateRow = buf[pos - 1u64];
+            match spanned_cand_precedes(value, prev) {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_spanned_cand(pos - 1u64, value, buf)
+                },
+                false -> {
+                    buf[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_spanned_cands(
+    slot_index: u64,
+    count: u64,
+    buf: @mutable [SpannedCandidateRow]
+)
+    requires slot_index <= count && count <= buf.length
+    terminates by count - slot_index
+{
+    match slot_index >= count {
+        true -> {},
+        false -> {
+            let value: SpannedCandidateRow = buf[slot_index];
+            insert_sorted_spanned_cand(slot_index, value, buf);
+            sort_spanned_cands(slot_index + 1u64, count, buf)
+        }
+    }
+}
+
+machine clear_keep_flags(
+    slot_index: u64,
+    count: u64,
+    flags: @mutable [bool]
+)
+    requires slot_index <= count && count <= flags.length
+    terminates by count - slot_index
+{
+    match slot_index >= count {
+        true -> {},
+        false -> {
+            flags[slot_index] = false;
+            clear_keep_flags(slot_index + 1u64, count, flags)
+        }
+    }
+}
+
+data ClassifyCounts [copy] {
+    reachable_count: u64;
+    impossible_count: u64;
+}
+
+machine classify_authored_branches(
+    branch_index: u64,
+    branch_count: u64,
+    branches: @[AuthoredBranchRow],
+    sorted_impossible_blocks: @[u32],
+    impossible_block_count: u64,
+    reachable_count: u64,
+    impossible_count: u64,
+    reachable_spans: @mutable [u64],
+    is_impossible: @mutable [bool]
+) -> ClassifyCounts
+    requires branch_index <= branch_count && branch_count <= branches.length
+    requires branch_count <= is_impossible.length
+    requires impossible_block_count <= sorted_impossible_blocks.length
+    requires reachable_count <= reachable_spans.length
+    requires impossible_count <= branch_index
+    ensures result.reachable_count <= reachable_spans.length
+    terminates by branch_count - branch_index
+{
+    match branch_index >= branch_count {
+        true -> ClassifyCounts {
+                reachable_count: reachable_count,
+                impossible_count: impossible_count
+            },
+        false -> {
+            let row: AuthoredBranchRow = branches[branch_index];
+            let refuted: bool = bsearch_sorted_u32(sorted_impossible_blocks, row.block_id, 0u64, impossible_block_count, impossible_block_count);
+            is_impossible[branch_index] = refuted;
+            match refuted {
+                true ->
+                    classify_authored_branches(
+                        branch_index + 1u64,
+                        branch_count,
+                        branches,
+                        sorted_impossible_blocks,
+                        impossible_block_count,
+                        reachable_count,
+                        impossible_count + 1u64,
+                        reachable_spans,
+                        is_impossible
+                    ),
+                false -> {
+                    let next_reach: u64 = match row.has_span && reachable_count < reachable_spans.length {
+                        true -> {
+                            reachable_spans[reachable_count] = row.span_key;
+                            reachable_count + 1u64
+                        },
+                        false -> reachable_count
+                    };
+                    classify_authored_branches(
+                        branch_index + 1u64,
+                        branch_count,
+                        branches,
+                        sorted_impossible_blocks,
+                        impossible_block_count,
+                        next_reach,
+                        impossible_count,
+                        reachable_spans,
+                        is_impossible
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine collect_spanned_impossible(
+    branch_index: u64,
+    branch_count: u64,
+    branches: @[AuthoredBranchRow],
+    is_impossible: @[bool],
+    reachable_spans: @[u64],
+    reachable_count: u64,
+    spanned_count: u64,
+    spanned_cands: @mutable [SpannedCandidateRow],
+    keep_flags: @mutable [bool]
+) -> u64
+    requires branch_index <= branch_count && branch_count <= branches.length
+    requires branch_count <= is_impossible.length && branch_count <= keep_flags.length
+    requires reachable_count <= reachable_spans.length
+    requires spanned_count <= spanned_cands.length
+    ensures result <= spanned_cands.length
+    terminates by branch_count - branch_index
+{
+    match branch_index >= branch_count {
+        true -> spanned_count,
+        false -> {
+            let next_spanned: u64 = match is_impossible[branch_index] {
+                false -> spanned_count,
+                true -> {
+                    let row: AuthoredBranchRow = branches[branch_index];
+                    match !row.has_span {
+                        true -> {
+                            keep_flags[branch_index] = true;
+                            spanned_count
+                        },
+                        false -> {
+                            let is_reachable: bool = bsearch_sorted_u64(reachable_spans, row.span_key, 0u64, reachable_count, reachable_count);
+                            match !is_reachable && spanned_count < spanned_cands.length {
+                                true -> {
+                                    spanned_cands[spanned_count] = SpannedCandidateRow { span_key: row.span_key, branch_index: branch_index };
+                                    spanned_count + 1u64
+                                },
+                                false -> spanned_count
+                            }
+                        }
+                    }
+                }
+            };
+            collect_spanned_impossible(
+                branch_index + 1u64,
+                branch_count,
+                branches,
+                is_impossible,
+                reachable_spans,
+                reachable_count,
+                next_spanned,
+                spanned_cands,
+                keep_flags
+            )
+        }
+    }
+}
+
+machine mark_earliest_spanned_keepers(
+    slot_index: u64,
+    spanned_count: u64,
+    spanned_cands: @[SpannedCandidateRow],
+    branch_count: u64,
+    keep_flags: @mutable [bool]
+)
+    requires slot_index <= spanned_count && spanned_count <= spanned_cands.length
+    requires branch_count <= keep_flags.length
+    terminates by spanned_count - slot_index
+{
+    match slot_index >= spanned_count {
+        true -> {},
+        false -> {
+            let cur: SpannedCandidateRow = spanned_cands[slot_index];
+            let is_first_for_span: bool = match slot_index == 0u64 {
+                true -> true,
+                false -> spanned_cands[slot_index - 1u64].span_key != cur.span_key
+            };
+            match is_first_for_span && cur.branch_index < branch_count {
+                true -> {
+                    keep_flags[cur.branch_index] = true;
+                },
+                false -> {}
+            };
+            mark_earliest_spanned_keepers(slot_index + 1u64, spanned_count, spanned_cands, branch_count, keep_flags)
+        }
+    }
+}
+
+machine emit_kept_branch_indices(
+    branch_index: u64,
+    branch_count: u64,
+    keep_flags: @[bool],
+    out_count: u64,
+    out_branch_indices: @mutable [u64]
+) -> u64
+    requires branch_index <= branch_count && branch_count <= keep_flags.length
+    requires out_count <= out_branch_indices.length
+    ensures result <= out_branch_indices.length
+    terminates by branch_count - branch_index
+{
+    match branch_index >= branch_count {
+        true -> out_count,
+        false ->
+            match keep_flags[branch_index] && out_count < out_branch_indices.length {
+                true -> {
+                    out_branch_indices[out_count] = branch_index;
+                    emit_kept_branch_indices(branch_index + 1u64, branch_count, keep_flags, out_count + 1u64, out_branch_indices)
+                },
+                false -> emit_kept_branch_indices(branch_index + 1u64, branch_count, keep_flags, out_count, out_branch_indices)
+            }
+    }
+}
+
+// 1:1 port of `verdict/accepted.rs::impossible_authored_arms`: warns once per source span
+// (at its earliest branch index) only when every lowered occurrence of that span is refuted.
+public machine select_impossible_authored_arms(
+    branches: @[AuthoredBranchRow],
+    branch_count: u64,
+    sorted_impossible_blocks: @[u32],
+    impossible_block_count: u64,
+    reachable_spans: @mutable [u64],
+    is_impossible: @mutable [bool],
+    keep_flags: @mutable [bool],
+    spanned_cands: @mutable [SpannedCandidateRow],
+    out_branch_indices: @mutable [u64]
+) -> u64
+    requires branch_count <= branches.length
+    requires branch_count <= is_impossible.length
+    requires branch_count <= keep_flags.length
+    requires impossible_block_count <= sorted_impossible_blocks.length
+    ensures result <= out_branch_indices.length
+{
+    match branch_count == 0u64 || impossible_block_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let counts: ClassifyCounts = classify_authored_branches(
+                0u64,
+                branch_count,
+                branches,
+                sorted_impossible_blocks,
+                impossible_block_count,
+                0u64,
+                0u64,
+                reachable_spans,
+                is_impossible
+            );
+            match counts.impossible_count == 0u64 {
+                true -> 0u64,
+                false -> {
+                    match counts.reachable_count > 1u64 {
+                        true -> sort_u64_prefix(1u64, counts.reachable_count, reachable_spans),
+                        false -> {}
+                    };
+                    clear_keep_flags(0u64, branch_count, keep_flags);
+                    let spanned_count: u64 = collect_spanned_impossible(
+                        0u64,
+                        branch_count,
+                        branches,
+                        is_impossible,
+                        reachable_spans,
+                        counts.reachable_count,
+                        0u64,
+                        spanned_cands,
+                        keep_flags
+                    );
+                    match spanned_count > 1u64 {
+                        true -> sort_spanned_cands(1u64, spanned_count, spanned_cands),
+                        false -> {}
+                    };
+                    mark_earliest_spanned_keepers(0u64, spanned_count, spanned_cands, branch_count, keep_flags);
+                    emit_kept_branch_indices(0u64, branch_count, keep_flags, 0u64, out_branch_indices)
+                }
+            }
+        }
+    }
+}
