@@ -204,50 +204,101 @@ machine receipt_entry_less_by_boundary(
     left_entry.boundary_id < right_entry.boundary_id
 }
 
-machine insert_receipt_by_boundary_loop(
+machine sift_down_receipts_by_boundary(
     entries: @mutable [SortedReceiptEntry],
-    insert_index: u64,
-    candidate_entry: SortedReceiptEntry
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_index < entries.length
-    terminates by insert_index
+    requires heap_length <= entries.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match insert_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            entries[0u64] = candidate_entry;
-        },
-        false -> {
-            let previous_index: u64 = insert_index - 1u64;
-            let previous_entry: SortedReceiptEntry = entries[previous_index];
-            match receipt_entry_less_by_boundary(candidate_entry, previous_entry) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < entries.length {
+                false -> {},
                 true -> {
-                    entries[insert_index] = previous_entry;
-                    insert_receipt_by_boundary_loop(entries, previous_index, candidate_entry)
-                },
-                false -> {
-                    entries[insert_index] = candidate_entry;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match receipt_entry_less_by_boundary(entries[root_index], entries[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < entries.length {
+                        true ->
+                            match receipt_entry_less_by_boundary(entries[largest_with_left], entries[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SortedReceiptEntry = entries[root_index];
+                            entries[root_index] = entries[largest_index];
+                            entries[largest_index] = saved_root;
+                            sift_down_receipts_by_boundary(entries, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_receipts_by_boundary_loop(
+machine build_receipts_by_boundary_heap(
     entries: @mutable [SortedReceiptEntry],
-    entry_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= entries.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_receipts_by_boundary(entries, heap_length, root_index, 64u64);
+            build_receipts_by_boundary_heap(entries, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_receipts_by_boundary_heap(
+    entries: @mutable [SortedReceiptEntry],
+    heap_length: u64
+)
+    requires heap_length <= entries.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_entry: SortedReceiptEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_receipts_by_boundary(entries, last_index, 0u64, 64u64);
+            extract_receipts_by_boundary_heap(entries, last_index)
+        }
+    }
+}
+
+machine sort_receipts_by_boundary_heapsort(
+    entries: @mutable [SortedReceiptEntry],
+    entry_count: u64
 )
     requires entry_count <= entries.length
-    requires current_index <= entry_count
-    terminates by entry_count - current_index
 {
-    match current_index == entry_count {
-        true -> {
-        },
+    match entry_count <= 1u64 {
+        true -> {},
         false -> {
-            let candidate_entry: SortedReceiptEntry = entries[current_index];
-            insert_receipt_by_boundary_loop(entries, current_index, candidate_entry);
-            sort_receipts_by_boundary_loop(entries, entry_count, current_index + 1u64)
+            build_receipts_by_boundary_heap(entries, entry_count, entry_count / 2u64);
+            extract_receipts_by_boundary_heap(entries, entry_count);
         }
     }
 }
@@ -271,50 +322,101 @@ machine has_duplicate_sorted_receipt_boundary_loop(
     }
 }
 
-machine insert_receipt_by_digest_loop(
+machine sift_down_receipts_by_digest(
     entries: @mutable [SortedReceiptEntry],
-    insert_index: u64,
-    candidate_entry: SortedReceiptEntry
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_index < entries.length
-    terminates by insert_index
+    requires heap_length <= entries.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match insert_index == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            entries[0u64] = candidate_entry;
-        },
-        false -> {
-            let previous_index: u64 = insert_index - 1u64;
-            let previous_entry: SortedReceiptEntry = entries[previous_index];
-            match receipt_entry_less_by_digest_and_callable(candidate_entry, previous_entry) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < entries.length {
+                false -> {},
                 true -> {
-                    entries[insert_index] = previous_entry;
-                    insert_receipt_by_digest_loop(entries, previous_index, candidate_entry)
-                },
-                false -> {
-                    entries[insert_index] = candidate_entry;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match receipt_entry_less_by_digest_and_callable(entries[root_index], entries[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < entries.length {
+                        true ->
+                            match receipt_entry_less_by_digest_and_callable(entries[largest_with_left], entries[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SortedReceiptEntry = entries[root_index];
+                            entries[root_index] = entries[largest_index];
+                            entries[largest_index] = saved_root;
+                            sift_down_receipts_by_digest(entries, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_receipts_by_digest_loop(
+machine build_receipts_by_digest_heap(
     entries: @mutable [SortedReceiptEntry],
-    entry_count: u64,
-    current_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= entries.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_receipts_by_digest(entries, heap_length, root_index, 64u64);
+            build_receipts_by_digest_heap(entries, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_receipts_by_digest_heap(
+    entries: @mutable [SortedReceiptEntry],
+    heap_length: u64
+)
+    requires heap_length <= entries.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_entry: SortedReceiptEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_receipts_by_digest(entries, last_index, 0u64, 64u64);
+            extract_receipts_by_digest_heap(entries, last_index)
+        }
+    }
+}
+
+machine sort_receipts_by_digest_heapsort(
+    entries: @mutable [SortedReceiptEntry],
+    entry_count: u64
 )
     requires entry_count <= entries.length
-    requires current_index <= entry_count
-    terminates by entry_count - current_index
 {
-    match current_index == entry_count {
-        true -> {
-        },
+    match entry_count <= 1u64 {
+        true -> {},
         false -> {
-            let candidate_entry: SortedReceiptEntry = entries[current_index];
-            insert_receipt_by_digest_loop(entries, current_index, candidate_entry);
-            sort_receipts_by_digest_loop(entries, entry_count, current_index + 1u64)
+            build_receipts_by_digest_heap(entries, entry_count, entry_count / 2u64);
+            extract_receipts_by_digest_heap(entries, entry_count);
         }
     }
 }
@@ -496,14 +598,14 @@ public machine verify_native_receipt_custody(
     match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
         true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
         false -> {
-            sort_receipts_by_boundary_loop(receipt_scratch, reviewed_row_count, 0u64);
+            sort_receipts_by_boundary_heapsort(receipt_scratch, reviewed_row_count);
             match has_duplicate_sorted_receipt_boundary_loop(receipt_scratch, reviewed_row_count, 0u64) {
                 true -> NATIVE_CUSTODY_DUPLICATE_BOUNDARY,
                 false ->
                     match selected_binding_count == 0u64 {
                         true -> NATIVE_CUSTODY_OK,
                         false -> {
-                            sort_receipts_by_digest_loop(receipt_scratch, reviewed_row_count, 0u64);
+                            sort_receipts_by_digest_heapsort(receipt_scratch, reviewed_row_count);
                             verify_selected_bindings_loop(
                                 selected_bindings,
                                 selected_binding_count,
