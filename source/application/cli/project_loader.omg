@@ -1873,7 +1873,7 @@ public machine load_project_from_disk(
             let lex_ok: bool = |lex|::lex_slice(@pool.buf[s0..s0 + l0], ts);
             mutable uses: |pl_pool|::BuildUseMap;
             mutable info: |pl_pool|::BuildParseInfo;
-            mutable deps: |sa_cor|::BuildDepList;
+            mutable deps: |pl_pool|::BuildDepList;
             let dep_ok: bool = match lex_ok {
                 true -> {
                     |pl_pool|::shift_toks(ts, s0);
@@ -2098,7 +2098,7 @@ public machine load_project_from_disk(
         |pl_pool|::shift_toks(ts, bsrc_s);
         mutable uses: |pl_pool|::BuildUseMap;
         mutable info: |pl_pool|::BuildParseInfo;
-        mutable deps: |sa_cor|::BuildDepList;
+        mutable deps: |pl_pool|::BuildDepList;
         let dependencies_parsed: bool = |pl_deps|::read_build_dependencies(pool, path, bsrc_s, ts, @mutable uses, @mutable info, @mutable deps);
         mutable validation_site: u64 = 0;
         let registration_status: u8 = match dependencies_parsed && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
@@ -3229,16 +3229,6 @@ public const MAX_LOADED_FILES: u64 = |pl_pool|::MAX_LOADED_FILES;
 public const MAX_PKG_ROOTS: u64 = |pl_pool|::MAX_PKG_ROOTS;
 public const MAX_SCAN_FAIL_LOG: u64 = |pl_pool|::MAX_SCAN_FAIL_LOG;
 public const META_CAP: u64 = |pl_pool|::META_CAP;
-public machine parse_build_deps_loader(
-    buf: @[u8; |pl_pool|::POOL_CAP],
-    ts: @|lex|::TokenStream,
-    out: @mutable |sa_cor|::BuildDepList
-) -> bool
-    terminates?
-{
-    |pl_deps|::parse_build_deps_loader(@buf[..], ts, out)
-}
-
 public const POOL_CAP: u64 = |pl_pool|::POOL_CAP;
 public machine project_pool_has_target_entry(
     pool: @|pl_pool|::ProjectPool,

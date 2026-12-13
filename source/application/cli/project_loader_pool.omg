@@ -33,7 +33,7 @@ public const POOL_CAP: u64 = STREAM_BASE + STREAM_WIN_CAP;
 const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
-public const MAX_PKG_ROOTS: u64 = 32;
+public const MAX_PKG_ROOTS: u64 = |ptab|::MAX_PACKAGE_ROOTS;
 public const MAX_LOADED_FILES: u64 = 512;
 const FILE_WORDS: u64 = (MAX_LOADED_FILES + 63) / 64;
 public const MAX_BUILD_CHAIN_DEPTH: u64 = 128;
@@ -106,11 +106,11 @@ public data ProjectPool {
 
     // Package roots (0 = PKG_ROOT, 1..pkg_count-1 = path/bundled deps)
     pkg_count: u64;
-    pkg_name_start: [u64; 32];
-    pkg_name_len: [u64; 32];
-    pkg_dir_start: [u64; 32];
-    pkg_dir_len: [u64; 32];
-    pkg_is_bundled: [u8; 32];
+    pkg_name_start: [u64; MAX_PKG_ROOTS];
+    pkg_name_len: [u64; MAX_PKG_ROOTS];
+    pkg_dir_start: [u64; MAX_PKG_ROOTS];
+    pkg_dir_len: [u64; MAX_PKG_ROOTS];
+    pkg_is_bundled: [u8; MAX_PKG_ROOTS];
 
     // Loaded files (0..file_count-1), deduplicated by (pkg_id, logical_path)
     file_count: u64;
@@ -1947,13 +1947,32 @@ public machine find_loaded_file_slice(
     }
 }
 
+// Register the dependencies of one Build before resolving package roots.
+public const MAX_BUILD_DEPENDENCIES: u64 = |ptab|::MAX_BUILD_DEPENDENCIES;
+
+public data BuildDepEntry [copy] {
+    kind: u8;
+    loc_start: u64;
+    loc_len: u64;
+    alias_start: u64;
+    alias_len: u64;
+}
+
+public data BuildDepList {
+    count: u64;
+    entries: [BuildDepEntry; MAX_BUILD_DEPENDENCIES];
+    is_sum_case_call: bool;
+    err_code: u8;
+    ok: bool;
+}
+
 public data DepVarBindState {
     cur_var_s: u64;
     cur_var_l: u64;
     var_count: u64;
-    var_s: [u64; 16];
-    var_l: [u64; 16];
-    var_dep_idx: [u64; 16];
+    var_s: [u64; MAX_BUILD_DEPENDENCIES];
+    var_l: [u64; MAX_BUILD_DEPENDENCIES];
+    var_dep_idx: [u64; MAX_BUILD_DEPENDENCIES];
     alias_target_idx: u64;
 }
 

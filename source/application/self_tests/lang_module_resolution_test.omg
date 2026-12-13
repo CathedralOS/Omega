@@ -756,7 +756,7 @@ machine g5_build_parsing(
     mutable pool: |pl_pool|::ProjectPool;
     mutable buses: |pl_pool|::BuildUseMap;
     mutable info: |pl_pool|::BuildParseInfo;
-    mutable deps: |sa_cor|::BuildDepList;
+    mutable deps: |pl_pool|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
 
     // 1. Multi-token bind receiver, 6-target (windows_arm64/macos_x86_64), {dep}/api.omg in build.omg, select_provider, let-bound Package name
@@ -776,19 +776,19 @@ machine g5_build_parsing(
     // 3. Source::Path + with_alias positive; Source::Git { repository, commit } arbitrary field order; positional Source::Git(...) negative
     let p_pos: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../dep_lib\" }); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
     let wp1: bool = write_pool_src(@mutable pool, p_pos) && |lex|::lex_slice(@pool.buf[0..p_pos.length], ts);
-    let ok_pp: bool = wp1 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1;
+    let ok_pp: bool = wp1 && ts.ok && |pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.ok && deps.count == 1;
 
     let g_pos: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Git { tag: \"v1.0\", url: \"https://example.com/r.git\" }); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
     let wg1: bool = write_pool_src(@mutable pool, g_pos) && |lex|::lex_slice(@pool.buf[0..g_pos.length], ts);
-    let ok_gp: bool = wg1 && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
+    let ok_gp: bool = wg1 && ts.ok && !|pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
 
     let g_repo: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Git { repository: \"https://example.com/r.git\", commit: \"abc1234\" }); _ = |dependency|::add(builder, d); }";
     let wgr: bool = write_pool_src(@mutable pool, g_repo) && |lex|::lex_slice(@pool.buf[0..g_repo.length], ts);
-    let ok_gr: bool = wgr && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
+    let ok_gr: bool = wgr && ts.ok && !|pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
 
     let g_neg: @[u8] = "machine build(builder: @mutable BuildPlan) { let d: DependencyDescription = Source::Git(\"https://example.com/r.git\"); }";
     let wg2: bool = write_pool_src(@mutable pool, g_neg) && |lex|::lex_slice(@pool.buf[0..g_neg.length], ts);
-    let ok_gn: bool = wg2 && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_BUILD_PARSE;
+    let ok_gn: bool = wg2 && ts.ok && !|pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_BUILD_PARSE;
 
     ok_b1 && ok_sh && ok_pp && ok_gp && ok_gr && ok_gn
 }
@@ -801,19 +801,19 @@ machine g5_build_parsing_b(
     mutable pool: |pl_pool|::ProjectPool;
     mutable buses: |pl_pool|::BuildUseMap;
     mutable info: |pl_pool|::BuildParseInfo;
-    mutable deps: |sa_cor|::BuildDepList;
+    mutable deps: |pl_pool|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
 
     // 4. Bare `input("other")` does NOT overwrite alias (`P4-isolated`); `|dependency|::input(d, ...)` / `d.input(...)` DOES; scoped `let` with `[u8; N]` ignores prior helper machine (`P8b`)
     let p4: @[u8] = "machine input(s: @[u8]) -> u64 { 0 } machine helper() -> @[u8] { let dep: [u8; 7] = \"../bad!\"; dep } machine build(builder: @mutable BuildPlan) { let dep: [u8; 8] = \"../good!\"; mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: dep }); _ = input(\"bad_in\"); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
     let wp4: bool = write_pool_src(@mutable pool, p4) && |lex|::lex_slice(@pool.buf[0..p4.length], ts);
-    let ok_p4_p8: bool = wp4 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].loc_len == 8
+    let ok_p4_p8: bool = wp4 && ts.ok && |pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].loc_len == 8
         && deps.entries[0].loc_start <= 262140 && pool.buf[deps.entries[0].loc_start + 3] == 103 // 'g' of "../good!", NOT 'b' of "../bad!"
         && deps.entries[0].alias_len == 3 && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 100; // 'd' of "dep", NOT 'b' of "bad_in"
 
     let d_inp: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../dep_lib\" }); |dependency|::input(@mutable d, \"custom_in\"); _ = |dependency|::add(builder, d); }";
     let wdi: bool = write_pool_src(@mutable pool, d_inp) && |lex|::lex_slice(@pool.buf[0..d_inp.length], ts);
-    let ok_di: bool = wdi && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].alias_len == 9;
+    let ok_di: bool = wdi && ts.ok && |pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].alias_len == 9;
 
     // 5. Bug 1: All 6 hosted targets store distinct per-target (alias, fn) bindings without Windows overwrite
     let b_all6: @[u8] = "use lx.omg as lx; use la.omg as la; use ma.omg as ma; use mx.omg as mx; use wx.omg as wx; use wa.omg as wa; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"app\" }; Build::bind(b, linux_x86_64::ProgramEntry, |lx|::f1); Build::bind(b, linux_arm64::ProgramEntry, |la|::f2); Build::bind(b, macos_arm64::ProgramEntry, |ma|::f3); Build::bind(b, macos_x86_64::ProgramEntry, |mx|::f4); Build::bind(b, windows_x86_64::ProgramEntry, |wx|::f5); Build::bind(b, windows_arm64::ProgramEntry, |wa|::f6); }";
@@ -840,7 +840,7 @@ machine g5_build_parsing_b(
     // 6. Bug 5: Unrelated `h.input("wrong_alias")` does NOT hijack `Build::dependency(...)` alias
     let e2_src: @[u8] = "machine build(builder: @mutable BuildPlan) { let d1: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_one\" })); let d2: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_two\" })); let h: Helper = Helper {}; h.input(\"wrong_alias\"); d1.input(\"alpha\"); d2.input(\"bravo\"); }";
     let we2: bool = write_pool_src(@mutable pool, e2_src) && |lex|::lex_slice(@pool.buf[0..e2_src.length], ts);
-    let ok_e2: bool = we2 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 2 && deps.entries[0].alias_len == 5
+    let ok_e2: bool = we2 && ts.ok && |pl_deps|::parse_build_dependencies(@pool.buf[..], ts, @mutable deps) && deps.ok && deps.count == 2 && deps.entries[0].alias_len == 5
         && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 97 // 'a' of "alpha"
         && deps.entries[1].alias_len == 5 && deps.entries[1].alias_start < 262144 && pool.buf[deps.entries[1].alias_start] == 98; // 'b' of "bravo"
 
@@ -1178,6 +1178,47 @@ machine modres_g5_build_parsing(
     terminates?
 {
     |fix|::require_true(g5_build_parsing(ts));
+}
+
+machine build_dependency_registration_limit(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable deps: |pl_pool|::BuildDepList;
+    let entry: @[u8] = "Source::Path { location: \"dep\" }; ";
+    let bound: u64 = |pl_pool|::MAX_BUILD_DEPENDENCIES;
+    let end: u64 = fill(@mutable pool, entry, bound, 0);
+    |fix|::require_true(end > 0 && end <= |pl_pool|::POOL_CAP && |lex|::lex_slice(@pool.buf[0..end], ts) && |pl_deps|::parse_build_dependencies(
+        @pool.buf[..],
+        ts,
+        @mutable deps
+    ) && deps.count == bound && deps.entries[bound - 1].loc_len == 3);
+    let extra: u64 = fill(@mutable pool, entry, 1, end);
+    |fix|::require_true(extra > end && extra <= |pl_pool|::POOL_CAP && |lex|::lex_slice(@pool.buf[0..extra], ts) && !|pl_deps|::parse_build_dependencies(
+        @pool.buf[..],
+        ts,
+        @mutable deps
+    ) && !deps.ok && deps.err_code == |pl_pool|::LOAD_ERR_POOL_CAP);
+
+    machine fill(
+        pool: @mutable |pl_pool|::ProjectPool,
+        entry: @[u8],
+        remaining: u64,
+        start: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            remaining == 0 -> start,
+            start <= |pl_pool|::POOL_CAP && entry.length <= |pl_pool|::POOL_CAP - start && write_pool_at(pool, entry, start) ->
+                fill(pool, entry, remaining - 1, start + entry.length),
+            _ -> 0
+        }
+    }
 }
 
 machine build_imports_preserve_late_qualifiers(

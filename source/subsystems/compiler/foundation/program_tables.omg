@@ -258,7 +258,11 @@ public const CHK_UNESTABLISHED: u8 = 233;
 public const PKG_ROOT: u16 = 0;
 // Reserve the built-in package identity outside the loader's dense root slots.
 public const PKG_OMEGA: u16 = 65534;
-public const MAX_PACKAGE_EDGES: u64 = 64;
+// Every loaded package can contribute a full Build registration list.
+// Repeated targets still own separate alias edges. Slot zero is reserved.
+public const MAX_PACKAGE_ROOTS: u64 = 32;
+public const MAX_BUILD_DEPENDENCIES: u64 = MAX_PACKAGE_ROOTS;
+public const MAX_PACKAGE_EDGES: u64 = 1 + MAX_PACKAGE_ROOTS * MAX_BUILD_DEPENDENCIES;
 public const PKG_INVALID: u16 = 65535;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
@@ -896,10 +900,10 @@ public data ModuleTable {
     imp_rel_len: [u64; 512];
     imp_eff_alias_start: [u64; 512]; // Effective file-local alias (explicit `as` or filename stem)
     imp_eff_alias_len: [u64; 512];
-    dep_from_pkg: [u16; 64]; // Direct package dependency edges (1..=dep_count)
-    dep_to_pkg: [u16; 64];
-    dep_name_start: [u64; 64];
-    dep_name_len: [u64; 64];
+    dep_from_pkg: [u16; MAX_PACKAGE_EDGES]; // Direct package dependency edges (1..=dep_count)
+    dep_to_pkg: [u16; MAX_PACKAGE_EDGES];
+    dep_name_start: [u64; MAX_PACKAGE_EDGES];
+    dep_name_len: [u64; MAX_PACKAGE_EDGES];
     dep_count: u64; // Slot zero is reserved.
 }
 

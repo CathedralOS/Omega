@@ -17,7 +17,7 @@ public machine filter_path_dependencies(
     dir: @[u8],
     ts: @|lex|::TokenStream,
     uses: @|pool|::BuildUseMap,
-    deps: @mutable |config|::BuildDepList
+    deps: @mutable |pool|::BuildDepList
 )
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -43,12 +43,12 @@ public machine filter_path_dependencies(
 }
 
 machine has_path(
-    deps: @|config|::BuildDepList,
+    deps: @|pool|::BuildDepList,
     i: u64
 ) -> bool
     terminates?
 {
-    transition i < deps.count && i < 16 {
+    transition i < deps.count && i < |pool|::MAX_BUILD_DEPENDENCIES {
         true ->
             match deps.entries[i].kind == |config|::DEP_SRC_PATH {
                 true -> true,
@@ -61,7 +61,7 @@ machine has_path(
 machine unique_bound_path(
     src: @[u8],
     ts: @|lex|::TokenStream,
-    deps: @|config|::BuildDepList,
+    deps: @|pool|::BuildDepList,
     description: |lex|::Token,
     guard: u64,
     i: u64,
@@ -69,9 +69,9 @@ machine unique_bound_path(
 ) -> bool
     terminates?
 {
-    transition i < deps.count && i < 16 {
+    transition i < deps.count && i < |pool|::MAX_BUILD_DEPENDENCIES {
         true -> {
-            let entry: |config|::BuildDepEntry = deps.entries[i];
+            let entry: |pool|::BuildDepEntry = deps.entries[i];
             transition {
                 entry.kind != |config|::DEP_SRC_PATH -> unique_bound_path(src, ts, deps, description, guard, i + 1, found),
                 !found && binds_path(src, ts, description, guard, entry, 1) -> unique_bound_path(src, ts, deps, description, guard, i + 1, true),
@@ -87,7 +87,7 @@ machine binds_path(
     ts: @|lex|::TokenStream,
     description: |lex|::Token,
     guard: u64,
-    entry: |config|::BuildDepEntry,
+    entry: |pool|::BuildDepEntry,
     i: u64
 ) -> bool
     terminates?
@@ -121,7 +121,7 @@ machine token_is(
 machine literal_path_binding(
     src: @[u8],
     ts: @|lex|::TokenStream,
-    entry: |config|::BuildDepEntry,
+    entry: |pool|::BuildDepEntry,
     i: u64
 ) -> bool
     requires i < 4075
@@ -138,12 +138,12 @@ machine literal_path_binding(
 }
 
 machine remove_paths(
-    deps: @mutable |config|::BuildDepList,
+    deps: @mutable |pool|::BuildDepList,
     i: u64
 )
     terminates?
 {
-    transition i < deps.count && i < 16 {
+    transition i < deps.count && i < |pool|::MAX_BUILD_DEPENDENCIES {
         true -> {
             match deps.entries[i].kind == |config|::DEP_SRC_PATH {
                 true -> {
