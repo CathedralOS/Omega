@@ -18,6 +18,10 @@ public data StructuralRow [copy] {
     field_count: u64;
     case_count: u64;
     clause_count: u64;
+    // Only a reference can justify an identity-only referent. An
+    // element view uses a different access encoding and cannot do so.
+    reference_target: u64;
+    reference_access: u8;
     // Nonzero storage_start locates the parallel field storage list.
     byte_size: u64;
     byte_alignment: u64;
@@ -103,6 +107,8 @@ machine read_row(
             row.field_count = 0;
             row.case_count = 0;
             row.clause_count = 0;
+            row.reference_target = 0;
+            row.reference_access = 0;
             row.byte_size = 0;
             row.byte_alignment = 0;
             row.storage_start = 0;
@@ -137,7 +143,7 @@ machine payload(
         tag == |types|::TAG_RECORD_PACKED -> field_list(reader, bytes, row),
         tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES -> case_list(reader, bytes, row),
         tag == |types|::TAG_FIXED_ARRAY -> fixed_array(reader, bytes),
-        tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, tag == |types|::TAG_ELEMENT_VIEW),
+        tag == |types|::TAG_REFERENCE || tag == |types|::TAG_ELEMENT_VIEW -> reference(reader, bytes, row, tag == |types|::TAG_ELEMENT_VIEW),
         tag == |types|::TAG_PRIMITIVE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
         tag == |types|::TAG_PRIMITIVE_RESTRICTED -> {
             let carrier: u8 = |places|::decode_scalar_type_wire(reader, bytes).status;
@@ -230,30 +236,28 @@ machine supported_resident(
 machine reference(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    row: @mutable StructuralRow,
     optional: bool
 ) -> u8 {
     let referent: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let present: |wire|::ReadBoolResult = match referent.status == |codec|::CODEC_OK && optional {
+        true -> |wire|::read_bool(reader, bytes),
+        false -> |wire|::ReadBoolResult { status: referent.status, value: true }
+    };
     transition {
-        referent.status != |codec|::CODEC_OK -> referent.status,
-        !optional -> access(reader, bytes),
+        present.status != |codec|::CODEC_OK || !present.value -> present.status,
         _ -> {
-            let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
-                present.status != |codec|::CODEC_OK || !present.value -> present.status,
-                _ -> access(reader, bytes)
+                tag.status != |codec|::CODEC_OK -> tag.status,
+                tag.value < |fields|::TAG_ACCESS_OWNED || tag.value > |fields|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_INVALID_TAG,
+                optional -> |codec|::CODEC_OK,
+                _ -> {
+                    row.reference_target = referent.value;
+                    row.reference_access = tag.value;
+                    |codec|::CODEC_OK
+                }
             }
-        }
-    }
-
-    machine access(
-        position: @mutable |wire|::WireReader,
-        input: @[u8]
-    ) -> u8 {
-        let tag: |wire|::ReadU8Result = |wire|::read_u8(position, input);
-        transition {
-            tag.status != |codec|::CODEC_OK -> tag.status,
-            tag.value >= |fields|::TAG_ACCESS_OWNED && tag.value <= |fields|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_OK,
-            _ -> |codec|::CODEC_ERR_INVALID_TAG
         }
     }
 }

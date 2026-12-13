@@ -28,6 +28,7 @@ use loading_and_sections.omg as loading;
 use semantic_prefix.omg as prefix;
 use prelude_and_proof_scope_catalog.omg as prelude;
 use structural_catalog.omg as structural;
+use structural_field_wire/structural_field_wire.omg as fields;
 use foundation_validation/foundation_validation.omg as foundation;
 use service_reach_catalog.omg as service_reach;
 use structural_domain_catalog.omg as domains;
@@ -663,7 +664,7 @@ machine decode_module_middle_stages(
 
 // Types and identity-only referents occupy a single namespace. Source
 // declaration indices can be absent or shared, but must resolve if present.
-machine structural_name_error(
+machine structural_catalog_error(
     tables: @ModuleCatalogTables,
     type_count: u64,
     referent_count: u64,
@@ -680,7 +681,8 @@ machine structural_name_error(
             let section: u8 = collect_names(tables, @mutable names[..count], type_count, identity_count, 0);
             transition {
                 section != SECTION_NONE -> section,
-                |foundation|::require_unique_nonempty_identities(@names[..count], @mutable scratch[..]) == |foundation|::ERR_OK -> SECTION_NONE,
+                |foundation|::require_unique_nonempty_identities(@names[..count], @mutable scratch[..]) == |foundation|::ERR_OK ->
+                    structural_reference_error(tables, type_count, referent_count),
                 // On failure only, locate whether the conflict precedes the referents.
                 referent_count == 0 || |foundation|::require_unique_nonempty_identities(@names[..type_count], @mutable scratch[..]) != |foundation|::ERR_OK ->
                     SECTION_STRUCTURAL_TYPES,
@@ -723,6 +725,105 @@ machine structural_name_error(
                     }
                 }
             }
+        }
+    }
+}
+
+// Both catalogs have already established strict ID order. Look up each
+// reference in place and mark the identity-only slots that it uses.
+machine structural_reference_error(
+    tables: @ModuleCatalogTables,
+    type_count: u64,
+    referent_count: u64
+) -> u8 {
+    mutable used: [bool; 256];
+    transition {
+        type_count > tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
+        referent_count > tables.structural_referents.length || referent_count > used.length -> SECTION_STRUCTURAL_REFERENTS,
+        !references(tables, type_count, @mutable used[..referent_count], 0) -> SECTION_STRUCTURAL_TYPES,
+        !all_used(@used[..referent_count], 0) -> SECTION_STRUCTURAL_REFERENTS,
+        _ -> SECTION_NONE
+    }
+
+    machine references(
+        tables: @ModuleCatalogTables,
+        type_count: u64,
+        used: @mutable [bool],
+        index: u64
+    ) -> bool
+        requires index <= type_count && type_count <= tables.structural_types.length
+        terminates by type_count - index
+    {
+        transition {
+            index == type_count -> true,
+            _ -> {
+                let target: u64 = tables.structural_types[index].reference_target;
+                transition {
+                    target == 0 -> references(tables, type_count, used, index + 1),
+                    tables.structural_types[index].reference_access == |fields|::TAG_ACCESS_OWNED -> false,
+                    find(tables, false, target, 0, type_count) != 0 -> references(tables, type_count, used, index + 1),
+                    _ -> {
+                        let slot: u64 = find(tables, true, target, 0, used.length);
+                        transition {
+                            slot == 0 || slot > used.length -> false,
+                            _ -> {
+                                used[slot - 1] = true;
+                                references(tables, type_count, used, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_used(
+        used: @[bool],
+        index: u64
+    ) -> bool
+        requires index <= used.length
+        terminates by used.length - index
+    {
+        transition {
+            index == used.length -> true,
+            !used[index] -> false,
+            _ -> all_used(used, index + 1)
+        }
+    }
+
+    // A one-based slot leaves zero for a miss. Search the concrete table
+    // first, so an overlapping identity-only declaration stays unmarked.
+    machine find(
+        tables: @ModuleCatalogTables,
+        identity_only: bool,
+        target: u64,
+        start: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let half: u64 = remaining / 2;
+        let middle: u64 = start +% half;
+        transition half < remaining && middle >= start && middle < tables.structural_types.length && middle < tables.structural_referents.length {
+            true -> {
+                let candidate: u64 = match identity_only {
+                    true -> tables.structural_referents[middle].referent_id,
+                    false -> tables.structural_types[middle].header.type_id
+                };
+                let next: u64 = middle +% 1;
+                let consumed: u64 = half + 1;
+                transition {
+                    candidate == target -> next,
+                    candidate < target -> {
+                        transition consumed <= remaining {
+                            true -> find(tables, identity_only, target, next, remaining - consumed),
+                            false -> 0
+                        }
+                    },
+                    _ -> find(tables, identity_only, target, start, half)
+                }
+            },
+            false -> 0
         }
     }
 }
@@ -801,17 +902,17 @@ public machine decode_module_catalog(
                                 referents_offset,
                                 @mutable tables.structural_referents[..]
                             );
-                            let name_error: u8 = match referents_result.status == |codec|::CODEC_OK {
-                                true -> structural_name_error(tables, structural_result.type_count, referents_result.referent_count, identity_count),
+                            let catalog_error: u8 = match referents_result.status == |codec|::CODEC_OK {
+                                true -> structural_catalog_error(tables, structural_result.type_count, referents_result.referent_count, identity_count),
                                 false -> SECTION_NONE
                             };
                             transition {
                                 referents_result.status != |codec|::CODEC_OK ->
                                     failed_module_catalog(referents_result.status, SECTION_STRUCTURAL_REFERENTS, referents_offset, first_table_offset),
-                                name_error == SECTION_STRUCTURAL_TYPES ->
-                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, name_error, structural_offset, first_table_offset),
-                                name_error == SECTION_STRUCTURAL_REFERENTS ->
-                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, name_error, referents_offset, first_table_offset),
+                                catalog_error == SECTION_STRUCTURAL_TYPES ->
+                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, catalog_error, structural_offset, first_table_offset),
+                                catalog_error == SECTION_STRUCTURAL_REFERENTS ->
+                                    failed_module_catalog(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, catalog_error, referents_offset, first_table_offset),
                                 _ -> {
                                     counts.structural_referent_count = referents_result.referent_count;
                                     let domains_offset: u64 = referents_result.next;
