@@ -228,8 +228,7 @@ machine sort_spans_loop(
     terminates by count - index
 {
     match index >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: ByteSpan = rows[index];
             let pos: u64 = insert_span_shift(rows, index, key);
@@ -331,8 +330,7 @@ machine sort_transfers_loop(
     terminates by count - index
 {
     match index >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: TransferRow = rows[index];
             let pos: u64 = insert_transfer_shift(rows, index, key);
@@ -426,8 +424,7 @@ public machine compute_copy_argument_extent(
                         true -> ExtentResult { status: g1.status, start_offset: 0u64, byte_count: 0u64 },
                         false -> {
                             match g1.sorted {
-                                true -> {
-                                },
+                                true -> {},
                                 false -> sort_spans_loop(scratch_extents, extent_ids.length, 0u64)
                             };
                             let start: u64 = scratch_extents[0u64].offset;
@@ -444,8 +441,7 @@ public machine compute_copy_argument_extent(
                                         true -> ExtentResult { status: g2.status, start_offset: 0u64, byte_count: 0u64 },
                                         false -> {
                                             match g2.sorted {
-                                                true -> {
-                                                },
+                                                true -> {},
                                                 false -> sort_transfers_loop(scratch_transfers, transfer_ids.length, 0u64)
                                             };
                                             let tr_check: TransferCheck = check_transfers_loop(
@@ -551,4 +547,140 @@ public machine validate_streaming_data_relocations(
     actual_records: @[DataRelocationRow]
 ) -> bool {
     compare_data_relocs_loop(expected_records, actual_records, 0u64, 0u64)
+}
+
+// Mirrors `internal_calls.rs::AttributionSiteLookup::find`:
+// O(1) hint / hint+1 fast check followed by O(log R) binary search over
+// `(site_id, row_index)` sorted entries preserving wrap-around hint semantics.
+public data SiteRowEntry [copy] {
+    site_id: u64;
+    row_index: u64;
+}
+
+public data SiteLookupResult [copy] {
+    found: bool;
+    row_index: u64;
+}
+
+machine site_lower_bound(
+    entries: @[SiteRowEntry],
+    target_site: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= entries.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    match entries[mid].site_id < target_site {
+                        true -> site_lower_bound(entries, target_site, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> site_lower_bound(entries, target_site, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine site_upper_bound(
+    entries: @[SiteRowEntry],
+    target_site: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= entries.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    match entries[mid].site_id <= target_site {
+                        true -> site_upper_bound(entries, target_site, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> site_upper_bound(entries, target_site, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine row_index_lower_bound(
+    entries: @[SiteRowEntry],
+    min_row_index: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= entries.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half;
+                    match entries[mid].row_index < min_row_index {
+                        true -> row_index_lower_bound(entries, min_row_index, mid + 1u64, high_index, remaining_steps - 1u64),
+                        false -> row_index_lower_bound(entries, min_row_index, low_index, mid, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_attribution_site_with_hint(
+    raw_row_sites: @[u64],
+    sorted_entries: @[SiteRowEntry],
+    row_hint: u64,
+    target_site: u64
+) -> SiteLookupResult {
+    match row_hint < raw_row_sites.length && raw_row_sites[row_hint] == target_site {
+        true -> SiteLookupResult { found: true, row_index: row_hint },
+        false ->
+            match row_hint < raw_row_sites.length && row_hint + 1u64 < raw_row_sites.length && raw_row_sites[row_hint + 1u64] == target_site {
+                true -> SiteLookupResult { found: true, row_index: row_hint + 1u64 },
+                false -> {
+                    let start: u64 = site_lower_bound(sorted_entries, target_site, 0u64, sorted_entries.length, sorted_entries.length);
+                    match start < sorted_entries.length && sorted_entries[start].site_id == target_site {
+                        false -> SiteLookupResult { found: false, row_index: 0u64 },
+                        true -> {
+                            let end: u64 = site_upper_bound(sorted_entries, target_site, start, sorted_entries.length, sorted_entries.length - start);
+                            let match_pos: u64 = row_index_lower_bound(sorted_entries, row_hint, start, end, end - start);
+                            let chosen_pos: u64 = match match_pos < end {
+                                true -> match_pos,
+                                false -> start
+                            };
+                            SiteLookupResult { found: true, row_index: sorted_entries[chosen_pos].row_index }
+                        }
+                    }
+                }
+            }
+    }
 }

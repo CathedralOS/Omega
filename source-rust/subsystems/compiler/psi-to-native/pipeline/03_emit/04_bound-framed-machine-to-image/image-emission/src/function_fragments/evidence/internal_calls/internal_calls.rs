@@ -303,6 +303,83 @@ fn argument_extent_with_index(
     Ok((start, end.checked_sub(start).ok_or(Error::Overflow)?))
 }
 
+struct AttributionSiteLookup<'a> {
+    rows: &'a [SemanticCodeAttribution],
+    row_hint: usize,
+    by_site: Option<Vec<(machine_code::SemanticCodeSite, usize)>>,
+}
+
+impl<'a> AttributionSiteLookup<'a> {
+    fn new(rows: &'a [SemanticCodeAttribution]) -> Self {
+        Self {
+            rows,
+            row_hint: 0,
+            by_site: None,
+        }
+    }
+
+    fn find(
+        &mut self,
+        site: machine_code::SemanticCodeSite,
+    ) -> Option<&'a SemanticCodeAttribution> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        if self
+            .rows
+            .get(self.row_hint)
+            .is_some_and(|row| row.site == site)
+        {
+            return Some(&self.rows[self.row_hint]);
+        }
+        if self
+            .rows
+            .get(self.row_hint + 1)
+            .is_some_and(|row| row.site == site)
+        {
+            self.row_hint += 1;
+            return Some(&self.rows[self.row_hint]);
+        }
+        if self.rows.len() <= 8 {
+            if let Some(offset) = self.rows[self.row_hint..]
+                .iter()
+                .position(|row| row.site == site)
+            {
+                self.row_hint += offset;
+                return Some(&self.rows[self.row_hint]);
+            }
+            if let Some(position) = self.rows[..self.row_hint]
+                .iter()
+                .position(|row| row.site == site)
+            {
+                self.row_hint = position;
+                return Some(&self.rows[self.row_hint]);
+            }
+            return None;
+        }
+        let rows = self.rows;
+        let entries = self.by_site.get_or_insert_with(|| {
+            let mut entries: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| (row.site, row_index))
+                .collect();
+            entries.sort_unstable();
+            entries
+        });
+        let start = entries.partition_point(|&(entry_site, _)| entry_site < site);
+        if start >= entries.len() || entries[start].0 != site {
+            return None;
+        }
+        let end = start + entries[start..].partition_point(|&(entry_site, _)| entry_site == site);
+        let matching = &entries[start..end];
+        let hint_offset = matching.partition_point(|&(_, row_index)| row_index < self.row_hint);
+        let chosen = matching.get(hint_offset).unwrap_or(&matching[0]).1;
+        self.row_hint = chosen;
+        Some(&self.rows[chosen])
+    }
+}
+
 pub(super) fn place_calls(
     source: &ObjectEmissionInput,
     machine: MachineId,
@@ -315,7 +392,7 @@ pub(super) fn place_calls(
     }
     let index = FragmentInstructionIndex::new(fragment);
     let mut scratch = None;
-    let mut row_hint = 0usize;
+    let mut site_lookup = AttributionSiteLookup::new(rows);
     let mut placed = Vec::with_capacity(plan.calls.len());
     for plan in &plan.calls {
         let site = match plan.owner {
@@ -328,17 +405,9 @@ pub(super) fn place_calls(
             }
             _ => return Err(Error::Mismatch("Unit call has no attributed span")),
         };
-        let attribution = if let Some(offset) =
-            rows[row_hint..].iter().position(|row| row.site == site)
-        {
-            row_hint += offset;
-            &rows[row_hint]
-        } else if let Some(position) = rows[..row_hint].iter().position(|row| row.site == site) {
-            row_hint = position;
-            &rows[row_hint]
-        } else {
-            return Err(Error::Mismatch("Unit call has no attributed span"));
-        };
+        let attribution = site_lookup
+            .find(site)
+            .ok_or(Error::Mismatch("Unit call has no attributed span"))?;
         let (_, call) = index.lookup(plan.instruction)?;
         if call
             .internal_machine_fixup
@@ -406,6 +475,54 @@ pub(super) fn place_calls(
         });
     }
     Ok(placed)
+}
+
+#[cfg(test)]
+mod site_lookup_tests {
+    use super::*;
+    use semantic_vocabulary::{EdgeId, OperationId};
+
+    fn make_row(
+        site: machine_code::SemanticCodeSite,
+        start_offset: usize,
+    ) -> SemanticCodeAttribution {
+        SemanticCodeAttribution {
+            site,
+            operation_ordinal: 0,
+            code_offset: start_offset,
+            byte_count: 4,
+        }
+    }
+
+    #[test]
+    fn attribution_site_lookup_matches_hint_wrap_and_duplicates_over_large_tables() {
+        let op =
+            |raw: u64| machine_code::SemanticCodeSite::Operation(OperationId::new(raw).unwrap());
+        let edge = |raw: u64| machine_code::SemanticCodeSite::Edge(EdgeId::new(raw).unwrap());
+        let mut rows = Vec::new();
+        for idx in 1u64..=12u64 {
+            rows.push(make_row(op(idx * 10), (idx as usize) * 4));
+        }
+        // Duplicate site op(30) at index 12 and an edge at index 13.
+        rows.push(make_row(op(30), 100));
+        rows.push(make_row(edge(7), 104));
+
+        let mut lookup = AttributionSiteLookup::new(&rows);
+        // Fast sequential hit at hint 0 -> 1.
+        assert_eq!(lookup.find(op(10)).unwrap().code_offset, 4);
+        assert_eq!(lookup.find(op(20)).unwrap().code_offset, 8);
+        assert!(lookup.by_site.is_none());
+
+        // Out-of-order jump builds sorted index, picks >= hint (row 12 for op(30) after row 8).
+        assert_eq!(lookup.find(op(90)).unwrap().code_offset, 36);
+        assert!(lookup.by_site.is_some());
+        assert_eq!(lookup.find(op(30)).unwrap().code_offset, 100);
+        // Hint is now 12; searching op(20) wraps to row 1.
+        assert_eq!(lookup.find(op(20)).unwrap().code_offset, 8);
+        // Missing site returns None.
+        assert!(lookup.find(edge(99)).is_none());
+        assert_eq!(lookup.find(edge(7)).unwrap().code_offset, 104);
+    }
 }
 
 #[cfg(test)]

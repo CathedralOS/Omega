@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -176,4 +175,33 @@ public machine test_streaming_data_relocations()
     // Extra trailing data relocation rejects.
     let actual_extra: [|ic|::DataRelocationRow; 3] = [actual_ok[0], actual_ok[2], actual_ok[2]];
     assert_true(!|ic|::validate_streaming_data_relocations(@expected[..], @actual_extra[..]));
+}
+
+public machine test_attribution_site_lookup_hint_and_wrap()
+    satisfies InternalCallsTests::run
+    crashes? Trap
+{
+    // Raw sites: [10, 20, 30, 40, 30]
+    let raw_sites: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 30u64];
+    let sorted_entries: [|ic|::SiteRowEntry; 5] = [
+        |ic|::SiteRowEntry { site_id: 10u64, row_index: 0u64 },
+        |ic|::SiteRowEntry { site_id: 20u64, row_index: 1u64 },
+        |ic|::SiteRowEntry { site_id: 30u64, row_index: 2u64 },
+        |ic|::SiteRowEntry { site_id: 30u64, row_index: 4u64 },
+        |ic|::SiteRowEntry { site_id: 40u64, row_index: 3u64 }
+    ];
+    // Hint hit and hint+1 hit.
+    let h0: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 0u64, 10u64);
+    assert_true(h0.found && h0.row_index == 0u64);
+    let h1: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 0u64, 20u64);
+    assert_true(h1.found && h1.row_index == 1u64);
+    // Duplicate site 30 with hint 3 selects row 4 (>= hint).
+    let h_dup: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 3u64, 30u64);
+    assert_true(h_dup.found && h_dup.row_index == 4u64);
+    // Wrap-around with hint 4 for site 20 selects row 1.
+    let h_wrap: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 4u64, 20u64);
+    assert_true(h_wrap.found && h_wrap.row_index == 1u64);
+    // Missing site returns found == false.
+    let h_miss: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 0u64, 99u64);
+    assert_true(!h_miss.found);
 }
