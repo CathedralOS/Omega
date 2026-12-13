@@ -848,6 +848,53 @@ machine structural_reference_error(
     }
 }
 
+// Domain and service declarations have independent namespaces. A domain's
+// subject is a reference, so it may be absent or shared across declarations.
+machine valid_declaration_names(
+    tables: @ModuleCatalogTables,
+    section: u8,
+    count: u64,
+    identity_count: u64,
+    scratch: @mutable [u64]
+) -> bool {
+    mutable names: [u64; 256];
+    count <= names.length && collect(tables, section, @mutable names[..count], identity_count, 0) && |foundation|::require_unique_nonempty_identities(
+        @names[..count],
+        scratch
+    ) == |foundation|::ERR_OK
+
+    machine collect(
+        tables: @ModuleCatalogTables,
+        section: u8,
+        names: @mutable [u64],
+        identity_count: u64,
+        i: u64
+    ) -> bool
+        requires i <= names.length
+        terminates by names.length - i
+    {
+        transition {
+            i == names.length -> true,
+            section == SECTION_STRUCTURAL_DOMAINS && i < tables.structural_domains.length -> {
+                let row: |domains|::StructuralDomainRow = tables.structural_domains[i];
+                names[i] = row.identity as u64;
+                transition {
+                    names[i] >= identity_count || (row.subject_identity as u64) >= identity_count -> false,
+                    _ -> collect(tables, section, names, identity_count, i + 1)
+                }
+            },
+            section == SECTION_POST_DOMAIN_SERVICE_REACH && i < tables.services.length -> {
+                names[i] = tables.services[i].identity as u64;
+                transition {
+                    names[i] >= identity_count -> false,
+                    _ -> collect(tables, section, names, identity_count, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 // Decodes all 14 post-prefix catalog sections (stages 2-15) starting at
 // `first_table_offset` (immediately after `identities`) through exact EOF.
 // On any refusal, returns zero counts, `next == first_table_offset`, and
@@ -971,9 +1018,17 @@ public machine decode_module_catalog_with_sites(
                                         @mutable tables.structural_domains[..],
                                         @mutable tables.path_scratch[..]
                                     );
-                                    match domains_result.status != |codec|::CODEC_OK {
-                                        true -> failed_module_catalog(domains_result.status, SECTION_STRUCTURAL_DOMAINS, domains_offset, first_table_offset),
-                                        false -> {
+                                    transition {
+                                        domains_result.status != |codec|::CODEC_OK ->
+                                            failed_module_catalog(domains_result.status, SECTION_STRUCTURAL_DOMAINS, domains_offset, first_table_offset),
+                                        !valid_declaration_names(tables, SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, @mutable structural_scratch[..]) ->
+                                            failed_module_catalog(
+                                                |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                SECTION_STRUCTURAL_DOMAINS,
+                                                domains_offset,
+                                                first_table_offset
+                                            ),
+                                        _ -> {
                                             counts.structural_domain_count = domains_result.domain_count;
                                             let service_reach_offset: u64 = domains_result.next;
                                             // Stage 6: post_domain_service_reach (lines 197-199)
@@ -988,15 +1043,22 @@ public machine decode_module_catalog_with_sites(
                                                 @mutable tables.reach_dependencies[..],
                                                 @mutable tables.reach_upper_bounds[..]
                                             );
-                                            match reach_result.status != |codec|::CODEC_OK {
-                                                true ->
+                                            transition {
+                                                reach_result.status != |codec|::CODEC_OK ->
                                                     failed_module_catalog(
                                                         reach_result.status,
                                                         SECTION_POST_DOMAIN_SERVICE_REACH,
                                                         service_reach_offset,
                                                         first_table_offset
                                                     ),
-                                                false -> {
+                                                !valid_declaration_names(tables, SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, @mutable structural_scratch[..]) ->
+                                                    failed_module_catalog(
+                                                        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                        SECTION_POST_DOMAIN_SERVICE_REACH,
+                                                        service_reach_offset,
+                                                        first_table_offset
+                                                    ),
+                                                _ -> {
                                                     counts.qualification_change_count = reach_result.qualification_change_count;
                                                     counts.qualification_establishment_count = reach_result.establishment_count;
                                                     counts.service_count = reach_result.service_count;
