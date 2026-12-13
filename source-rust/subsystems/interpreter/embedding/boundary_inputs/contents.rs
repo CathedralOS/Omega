@@ -21,28 +21,60 @@ fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> boo
     1 + entries[1..last_index].partition_point(predicate)
 }
 
-// Array descriptors are staged separately, in declaration order. Only
-// materialize the visible references if their paths need reordering.
+// Keep declaration order for deferred staging. Materialize references only
+// when a traversal needs a different order.
+fn in_path_order<'a>(
+    mut leaves: impl Iterator<Item = &'a StorageLeaf> + Clone,
+    count: usize,
+) -> impl Iterator<Item = &'a StorageLeaf> {
+    let mut reordered = Vec::new();
+    if !leaves
+        .clone()
+        .is_sorted_by(|left, right| left.path <= right.path)
+    {
+        reordered.reserve_exact(count);
+        reordered.extend(leaves.by_ref());
+        reordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
+    leaves.chain(reordered)
+}
+
 fn ordered_contents_leaves(
     leaves: &[StorageLeaf],
     visible_count: usize,
 ) -> impl Iterator<Item = &StorageLeaf> {
-    let mut visible = leaves.iter().filter(|leaf| {
+    let visible = leaves.iter().filter(|leaf| {
         !matches!(
             leaf.kind,
             StorageLeafKind::ByteArray { .. } | StorageLeafKind::EmptyScalarArray { .. }
         )
     });
-    let mut reordered = Vec::new();
-    if !visible
-        .clone()
-        .is_sorted_by(|left, right| left.path <= right.path)
-    {
-        reordered.reserve_exact(visible_count);
-        reordered.extend(visible.by_ref());
-        reordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    in_path_order(visible, visible_count)
+}
+
+// Scalar paths arrive in canonical order. Keep a matching prefix for its
+// siblings and discard it once the traversal has left that subtree.
+fn byte_array_prefix_cursor<'a>(
+    deferred: &'a [&'a StorageLeaf],
+    byte_array_count: usize,
+) -> impl FnMut(&[semantic_vocabulary::CanonicalStructuralPathSegment]) -> bool + 'a {
+    let byte_arrays = deferred
+        .iter()
+        .copied()
+        .filter(|leaf| matches!(leaf.kind, StorageLeafKind::ByteArray { .. }));
+    let mut arrays = in_path_order(byte_arrays, byte_array_count).peekable();
+    move |path| {
+        while let Some(array) = arrays.peek() {
+            if path.starts_with(&array.path) {
+                return true;
+            }
+            if array.path.as_slice() > path {
+                return false;
+            }
+            arrays.next();
+        }
+        false
     }
-    visible.chain(reordered)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,7 +286,7 @@ impl TerminalExecution<'_> {
                 TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
             )
         });
-        let mut byte_arrays = Vec::new();
+        let mut byte_array_count = 0;
         let mut deferred_arrays = Vec::new();
         let mut has_opaque_or_byte_field = false;
         for leaf in &leaves {
@@ -264,7 +296,7 @@ impl TerminalExecution<'_> {
                     has_opaque_or_byte_field = true;
                 }
                 StorageLeafKind::ByteArray { .. } => {
-                    byte_arrays.push(leaf);
+                    byte_array_count += 1;
                     deferred_arrays.push(leaf);
                 }
                 StorageLeafKind::EmptyScalarArray { .. } => {
@@ -283,6 +315,7 @@ impl TerminalExecution<'_> {
                 "contents must supply every active scalar and case exactly once",
             ));
         }
+        let mut in_byte_array = byte_array_prefix_cursor(&deferred_arrays, byte_array_count);
         for (leaf, value) in ordered_contents_leaves(&leaves, visible_count).zip(values) {
             let plain_root;
             let root = if matches!(
@@ -337,10 +370,7 @@ impl TerminalExecution<'_> {
                     StorageLeafKind::Scalar { destination, .. },
                     TerminalStorageContents::Scalar { value, .. },
                 ) => {
-                    if !byte_arrays
-                        .iter()
-                        .any(|array| leaf.path.starts_with(&array.path))
-                    {
+                    if !in_byte_array(&leaf.path) {
                         staged.stage_scalar_endpoint(destination, value.clone())?;
                     }
                 }
@@ -357,7 +387,7 @@ impl TerminalExecution<'_> {
                 _ => return Err(invalid("contents do not select a scalar or case")),
             }
         }
-        for leaf in deferred_arrays {
+        for &leaf in &deferred_arrays {
             match &leaf.kind {
                 StorageLeafKind::ByteArray {
                     destination,
@@ -678,6 +708,47 @@ mod tests {
             shape,
             scalar_restriction: None,
         }
+    }
+
+    #[test]
+    fn byte_array_prefix_cursor_handles_gaps_siblings_and_declaration_order() {
+        let ty = StructuralTypeId::new(1).unwrap();
+        let home = || StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+        let array = |path| StorageLeaf {
+            path,
+            kind: StorageLeafKind::ByteArray {
+                destination: home(),
+                structural_type: ty,
+                length: 2,
+            },
+        };
+        let first = array(vec![Path::FixedIndex(1)]);
+        let last = array(vec![Path::FixedIndex(3)]);
+        let empty = StorageLeaf {
+            path: vec![Path::FixedIndex(2)],
+            kind: StorageLeafKind::EmptyScalarArray {
+                destination: home(),
+                structural_type: ty,
+            },
+        };
+        let deferred = [&last, &empty, &first];
+        let mut contains = byte_array_prefix_cursor(&deferred, 2);
+        for row in 0..5 {
+            for column in 0..2 {
+                assert_eq!(
+                    contains(&[Path::FixedIndex(row), Path::FixedIndex(column)]),
+                    row == 1 || row == 3
+                );
+            }
+        }
+        let root = array(Vec::new());
+        let roots = [&root];
+        let mut contains = byte_array_prefix_cursor(&roots, 1);
+        assert!(contains(&[Path::FixedIndex(0)]));
+        assert!(contains(&[Path::FixedIndex(1)]));
     }
 
     #[test]

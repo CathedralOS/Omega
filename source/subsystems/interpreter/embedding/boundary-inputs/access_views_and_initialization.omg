@@ -635,6 +635,40 @@ machine visible_contents_paths_ordered_loop(
     }
 }
 
+// Each byte array prefix covers a contiguous, inclusive range of canonical
+// scalar path keys. Both the ranges and the scalar queries are in path order.
+public data ByteArrayPathRange [copy] {
+    first_key: u64;
+    last_key: u64;
+}
+
+public data ByteArrayPrefixMatch [copy] {
+    cursor: u64;
+    contained: bool;
+}
+
+public machine lookup_byte_array_prefix(
+    ranges: @[ByteArrayPathRange],
+    cursor: u64,
+    scalar_key: u64
+) -> ByteArrayPrefixMatch
+    requires cursor <= ranges.length
+    ensures result.cursor <= ranges.length
+    ensures result.cursor >= cursor
+    terminates by ranges.length - cursor
+{
+    match cursor < ranges.length {
+        false -> ByteArrayPrefixMatch { cursor: cursor, contained: false },
+        true -> {
+            let current: ByteArrayPathRange = ranges[cursor];
+            match scalar_key > current.last_key {
+                true -> lookup_byte_array_prefix(ranges, cursor + 1u64, scalar_key),
+                false -> ByteArrayPrefixMatch { cursor: cursor, contained: scalar_key >= current.first_key }
+            }
+        }
+    }
+}
+
 machine partition_contents_leaves_single_pass_loop(
     leaf_kinds: @[u8],
     leaf_count: u64,

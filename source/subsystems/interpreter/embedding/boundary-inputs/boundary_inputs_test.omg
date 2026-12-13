@@ -203,6 +203,30 @@ public machine test_initialization_overlap_and_contents_leaf_partition()
     require_true(partition.has_opaque_or_byte_field);
 }
 
+public machine test_byte_array_prefix_cursor_retains_siblings_and_skips_gaps()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let ranges: [|avi|::ByteArrayPathRange; 3] = [
+        |avi|::ByteArrayPathRange { first_key: 1u64, last_key: 2u64 },
+        |avi|::ByteArrayPathRange { first_key: 5u64, last_key: 6u64 },
+        |avi|::ByteArrayPathRange { first_key: 9u64, last_key: 10u64 }
+    ];
+    let before: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], 0u64, 0u64);
+    require_true(!before.contained && before.cursor == 0u64);
+    let first: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], before.cursor, 1u64);
+    require_true(first.contained && first.cursor == 0u64);
+    let sibling: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], first.cursor, 2u64);
+    require_true(sibling.contained && sibling.cursor == 0u64);
+    let gap: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], sibling.cursor, 4u64);
+    require_true(!gap.contained && gap.cursor == 1u64);
+    let last: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], gap.cursor, 10u64);
+    require_true(last.contained && last.cursor == 2u64);
+    let past: |avi|::ByteArrayPrefixMatch = |avi|::lookup_byte_array_prefix(@ranges[..], last.cursor, 11u64);
+    require_true(!past.contained && past.cursor == 3u64);
+    require_true(!|avi|::lookup_byte_array_prefix(@ranges[..0u64], 0u64, 0u64).contained);
+}
+
 public machine test_visible_contents_order_ignores_deferred_arrays()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
