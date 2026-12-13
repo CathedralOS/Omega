@@ -7,7 +7,7 @@ use super::super::{
     PrimitiveJudgment, ProofNode, ProofRule, Proposition, Prover, ScalarTerm, decide_primitive,
     ex_falso, node, primitive,
 };
-use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
+use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -332,7 +332,7 @@ impl Prover<'_> {
                 .map(|(_, graph)| graph)?;
             self.ieee_order_from_graph(positive, graph)
         };
-        let mut attempted_cycles: Vec<(IeeeFloatFormat, &ScalarTerm)> = Vec::new();
+        let mut attempted_cycles = AttemptedCycleSet::new();
         for index in 0..self.facts.len() {
             if self.facts[index].axiom.is_some() {
                 continue;
@@ -397,16 +397,13 @@ impl Prover<'_> {
                 }
             }
             for edge in order_edges(fact, *format).into_iter().flatten() {
-                let endpoint = if matches!(edge.left, ScalarTerm::IeeeFloatLiteral(_)) {
-                    edge.left
-                } else if matches!(edge.right, ScalarTerm::IeeeFloatLiteral(_)) {
-                    edge.right
-                } else {
-                    continue;
+                let (endpoint, literal_value) = match (edge.left, edge.right) {
+                    (ScalarTerm::IeeeFloatLiteral(value), _) => (edge.left, *value),
+                    (_, ScalarTerm::IeeeFloatLiteral(value)) => (edge.right, *value),
+                    _ => continue,
                 };
-                match attempted_cycles.binary_search(&(*format, endpoint)) {
-                    Ok(_) => continue,
-                    Err(pos) => attempted_cycles.insert(pos, (*format, endpoint)),
+                if !attempted_cycles.insert(*format, literal_value) {
+                    continue;
                 }
                 let cycle = relation(*format, endpoint.clone(), endpoint.clone(), true);
                 let negation = Proposition::Implication {
@@ -704,11 +701,141 @@ impl Prover<'_> {
     }
 }
 
+const INLINE_ATTEMPTED_CYCLE_LIMIT: usize = 16;
+
+type AttemptedCycleKey = (u8, u64);
+
+fn attempted_cycle_key(format: IeeeFloatFormat, literal: IeeeFloatValue) -> AttemptedCycleKey {
+    let format_bit = match format {
+        IeeeFloatFormat::Binary32 => 0u8,
+        IeeeFloatFormat::Binary64 => 1u8,
+    };
+    let (value_bit, raw_bits) = match literal {
+        IeeeFloatValue::Binary32(bits) => (0u8, u64::from(bits)),
+        IeeeFloatValue::Binary64(bits) => (1u8, bits),
+    };
+    ((format_bit << 1) | value_bit, raw_bits)
+}
+
+fn attempted_cycle_hash(key: AttemptedCycleKey) -> usize {
+    let format_wide = key.0 as u64;
+    let low_bits = key.1 & 4_294_967_295u64;
+    let high_bits = key.1 >> 32;
+    let mut mixed = key.1 ^ (low_bits << 17) ^ (high_bits << 23) ^ (format_wide << 7);
+    mixed ^= mixed >> 33;
+    mixed ^= mixed >> 16;
+    mixed as usize
+}
+
+enum AttemptedCycleSet {
+    Inline {
+        entries: [AttemptedCycleKey; INLINE_ATTEMPTED_CYCLE_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<AttemptedCycleKey>>,
+        occupied_count: usize,
+    },
+}
+
+impl AttemptedCycleSet {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [(0, 0); INLINE_ATTEMPTED_CYCLE_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn insert(&mut self, format: IeeeFloatFormat, literal: IeeeFloatValue) -> bool {
+        let key = attempted_cycle_key(format, literal);
+        match self {
+            Self::Inline { entries, count } => {
+                for existing in &entries[..*count] {
+                    if *existing == key {
+                        return false;
+                    }
+                }
+                if *count < INLINE_ATTEMPTED_CYCLE_LIMIT {
+                    entries[*count] = key;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for existing in &entries[..*count] {
+                    insert_attempted_cycle_slot(&mut slots, *existing);
+                }
+                let inserted = insert_attempted_cycle_slot(&mut slots, key);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().copied().flatten() {
+                        insert_attempted_cycle_slot(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = insert_attempted_cycle_slot(slots, key);
+                if inserted {
+                    *occupied_count += 1;
+                }
+                inserted
+            }
+        }
+    }
+}
+
+fn insert_attempted_cycle_slot(
+    slots: &mut [Option<AttemptedCycleKey>],
+    key: AttemptedCycleKey,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = attempted_cycle_hash(key) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(key);
+                return true;
+            }
+            Some(existing) if existing == key => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use semantic_vocabulary::{IeeeFloatFormat, ScalarTerm, ScalarType, ValueId};
+    use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue, ScalarTerm, ScalarType, ValueId};
 
-    use super::{OrderGraph, Step};
+    use super::{AttemptedCycleSet, OrderGraph, Step};
+
+    #[test]
+    fn attempted_cycle_set_handles_inline_spill_growth_and_formats() {
+        let mut attempted = AttemptedCycleSet::new();
+        for item_index in (0u64..80).rev() {
+            let bits = 0x3ff0_0000_0000_0000u64 + item_index;
+            assert!(attempted.insert(IeeeFloatFormat::Binary64, IeeeFloatValue::Binary64(bits)));
+            assert!(!attempted.insert(IeeeFloatFormat::Binary64, IeeeFloatValue::Binary64(bits)));
+        }
+        // Binary32 and Binary64 entries with equal low bits remain distinct.
+        for item_index in 0u32..40 {
+            let bits32 = 0x3f80_0000u32 + item_index;
+            assert!(attempted.insert(IeeeFloatFormat::Binary32, IeeeFloatValue::Binary32(bits32)));
+            assert!(!attempted.insert(IeeeFloatFormat::Binary32, IeeeFloatValue::Binary32(bits32)));
+            assert!(attempted.insert(
+                IeeeFloatFormat::Binary64,
+                IeeeFloatValue::Binary64(u64::from(bits32))
+            ));
+        }
+    }
 
     fn float_var(raw: u64) -> ScalarTerm {
         ScalarTerm::value(

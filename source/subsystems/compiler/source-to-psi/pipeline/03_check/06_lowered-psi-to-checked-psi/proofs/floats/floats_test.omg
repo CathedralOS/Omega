@@ -679,3 +679,122 @@ public machine test_float_integer_earliest_table_and_plan()
     );
     expect(plan_right_only.kind == |fi|::PLAN_SUBSTITUTE_ONE && plan_right_only.primary_fact == 4u64);
 }
+
+machine insert_cycle_keys_batch_loop(
+    set: @mutable |io|::AttemptedCycleSet,
+    overflow_slots: @mutable [|io|::AttemptedCycleSlot],
+    format_tag: u8,
+    base_bits: u64,
+    remaining: u64
+)
+    requires overflow_slots.length > 0u64 && base_bits <= 18446744073709550000u64 && remaining <= 1000u64
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let offset: u64 = remaining - 1u64;
+            let key: |io|::AttemptedCycleKey = |io|::AttemptedCycleKey { format_tag: format_tag, raw_bits: base_bits + offset };
+            expect(|io|::attempted_cycle_set_insert(set, overflow_slots, key));
+            expect(!|io|::attempted_cycle_set_insert(set, overflow_slots, key));
+            insert_cycle_keys_batch_loop(set, overflow_slots, format_tag, base_bits, offset)
+        }
+    }
+}
+
+public machine test_attempted_cycle_set_inline_and_spill()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    mutable attempted: |io|::AttemptedCycleSet = |io|::attempted_cycle_set_new();
+    let empty_slot: |io|::AttemptedCycleSlot = |io|::AttemptedCycleSlot {
+        occupied: false,
+        key: |io|::AttemptedCycleKey { format_tag: 0u8, raw_bits: 0u64 }
+    };
+    mutable overflow_slots: [|io|::AttemptedCycleSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+
+    // First 16 f64 keys stay inline.
+    insert_cycle_keys_batch_loop(@mutable attempted, @mutable overflow_slots[..], 3u8, F64_POS_ONE, 16u64);
+    expect(!attempted.spilled && attempted.inline_count == 16u64 && attempted.occupied_count == 16u64);
+
+    // 17th key spills to open-addressed table while preserving inline keys.
+    let spill_key: |io|::AttemptedCycleKey = |io|::AttemptedCycleKey { format_tag: 3u8, raw_bits: F64_POS_TWO };
+    expect(|io|::attempted_cycle_set_insert(@mutable attempted, @mutable overflow_slots[..], spill_key));
+    expect(attempted.spilled && attempted.occupied_count == 17u64);
+    expect(!|io|::attempted_cycle_set_insert(@mutable attempted, @mutable overflow_slots[..], spill_key));
+
+    // Earlier inline key is still recognized after spilling.
+    let earlier_key: |io|::AttemptedCycleKey = |io|::AttemptedCycleKey { format_tag: 3u8, raw_bits: F64_POS_ONE + 5u64 };
+    expect(!|io|::attempted_cycle_set_insert(@mutable attempted, @mutable overflow_slots[..], earlier_key));
+
+    // Same raw_bits under a different format_tag is distinct.
+    let other_format_key: |io|::AttemptedCycleKey = |io|::AttemptedCycleKey { format_tag: 0u8, raw_bits: F64_POS_ONE + 5u64 };
+    expect(|io|::attempted_cycle_set_insert(@mutable attempted, @mutable overflow_slots[..], other_format_key));
+    expect(attempted.occupied_count == 18u64);
+}
