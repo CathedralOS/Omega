@@ -59,6 +59,8 @@ mod placement;
 #[cfg(test)]
 mod region_benchmarks;
 pub(crate) mod rewrites;
+#[cfg(test)]
+mod truncation_tests;
 mod visibility;
 
 use operation_evidence::value_ranges::MachineValueRanges;
@@ -894,42 +896,14 @@ fn propagate_function_vreg_ranges(
             SelectedInstructionKind::MaterializeI64 { value } => integer_value_to_u64(value)
                 .and_then(|c| ValueRange::new(i128::from(c), i128::from(c))),
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg => get(0),
-            SelectedInstructionKind::ZeroExtendU8 => {
-                let base = ValueRange { min: 0, max: 255 };
-                match get(0) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                    _ => Some(base),
-                }
-            }
-            SelectedInstructionKind::ZeroExtendU16 => {
-                let base = ValueRange { min: 0, max: 65535 };
-                match get(0) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                    _ => Some(base),
-                }
-            }
-            SelectedInstructionKind::ZeroExtendU32 => {
-                let base = ValueRange {
-                    min: 0,
-                    max: i128::from(u32::MAX),
-                };
-                match get(0) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                    _ => Some(base),
-                }
-            }
+            SelectedInstructionKind::ZeroExtendU8 => egraph::low_bits_range(get(0), 8),
+            SelectedInstructionKind::ZeroExtendU16 => egraph::low_bits_range(get(0), 16),
+            SelectedInstructionKind::ZeroExtendU32 => egraph::low_bits_range(get(0), 32),
             SelectedInstructionKind::SignExtendI8 => ValueRange::new(-128, 127),
             SelectedInstructionKind::SignExtendI16 => Some(i16_carrier),
             SelectedInstructionKind::SignExtendI32 => Some(i32_carrier),
-            SelectedInstructionKind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
-                let base = ValueRange {
-                    min: 0,
-                    max: (1i128 << width) - 1,
-                };
-                match get(0) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                    _ => Some(base),
-                }
+            SelectedInstructionKind::BitwiseAndI64Mask { width } => {
+                egraph::low_bits_range(get(0), width)
             }
             SelectedInstructionKind::BitwiseAndI64 => match (get(0), get(1)) {
                 (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
