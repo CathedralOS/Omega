@@ -1,0 +1,3 @@
+machine empty() {}
+
+machine main() -> u8 { empty() as u8 }
