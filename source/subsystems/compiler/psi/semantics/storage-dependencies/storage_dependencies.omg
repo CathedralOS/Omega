@@ -12,6 +12,9 @@ public const SHAPE_PRIMITIVE_SCALAR: u8 = 8u8;
 
 public const EXTENT_OK: u8 = 0u8;
 public const EXTENT_ERR_MISSING_DECL: u8 = 1u8;
+public const EXTENT_ERR_SCRATCH: u8 = 2u8;
+public const EXTENT_ERR_OUTPUT: u8 = 3u8;
+public const EXTENT_ERR_FIELDS: u8 = 4u8;
 
 public data StructuralTypeNode [copy] {
     id: u64;
@@ -80,315 +83,239 @@ machine find_type_node_step(
     }
 }
 
-machine lower_bound_u64(
-    items: @[u64],
-    low_bound: u64,
-    high_bound: u64,
+// Search the initialized prefix. Its length stays fixed as the interval shrinks.
+machine application_position(
+    applications: @[u64],
+    low: u64,
+    high: u64,
     target: u64
 ) -> u64
-    requires low_bound <= high_bound && high_bound <= items.length
-    ensures result <= high_bound
-    terminates by high_bound - low_bound
+    requires low <= high && high <= applications.length
+    ensures result <= applications.length
+    terminates by high - low
 {
-    match low_bound == high_bound {
-        true -> low_bound,
+    match low == high {
+        true -> low,
         false -> {
-            let mid_index: u64 = low_bound + ((high_bound - low_bound) / 2u64);
-            match low_bound <= mid_index && mid_index < high_bound && high_bound - (mid_index + 1u64) < high_bound - low_bound && mid_index - low_bound < high_bound - low_bound {
-                false -> low_bound,
-                true ->
-                    match items[mid_index] < target {
-                        true -> lower_bound_u64(items, mid_index + 1u64, high_bound, target),
-                        false -> lower_bound_u64(items, low_bound, mid_index, target)
-                    }
+            let middle: u64 = low + (high - low) / 2u64;
+            match {
+                middle < low || middle >= high -> low,
+                high - (middle + 1u64) >= high - low || middle - low >= high - low -> low,
+                applications[middle] < target -> application_position(applications, middle + 1u64, high, target),
+                _ -> application_position(applications, low, middle, target)
             }
         }
     }
 }
 
-machine contains_sorted_u64(
-    items: @[u64],
-    item_count: u64,
-    target: u64
-) -> bool
-    requires item_count <= items.length
+machine insert_application_at(
+    applications: @mutable [u64],
+    index: u64,
+    position: u64,
+    application: u64
+)
+    requires position <= index && index < applications.length
+    terminates by index - position
 {
-    let candidate_slot: u64 = lower_bound_u64(items, 0u64, item_count, target);
-    match candidate_slot < item_count {
-        false -> false,
-        true -> items[candidate_slot] == target
-    }
-}
-
-machine shift_right_u64(
-    out: @mutable [u64],
-    pos: u64,
-    insert_at: u64
-) -> bool
-    requires insert_at <= pos
-    requires pos < out.length
-    terminates by pos - insert_at
-{
-    transition pos == insert_at {
-        true -> true,
-        false -> {
-            let prev: u64 = pos - 1u64;
-            out[pos] = out[prev];
-            shift_right_u64(out, prev, insert_at)
-        }
-    }
-}
-
-machine insert_sorted_unique_u64(
-    out: @mutable [u64],
-    len: u64,
-    val: u64
-) -> u64
-    requires len <= out.length
-    ensures result <= out.length
-{
-    match len == 0u64 {
-        true ->
-            match len < out.length {
-                false -> len,
-                true -> {
-                    out[0u64] = val;
-                    1u64
-                }
-            },
-        false -> {
-            let last_val: u64 = out[len - 1u64];
-            match last_val < val {
-                true ->
-                    match len < out.length {
-                        false -> len,
-                        true -> {
-                            out[len] = val;
-                            len + 1u64
-                        }
-                    },
-                false ->
-                    match last_val == val {
-                        true -> len,
-                        false -> {
-                            let insert_at: u64 = lower_bound_u64(@out[..], 0u64, len, val);
-                            match insert_at < len {
-                                false -> len,
-                                true ->
-                                    match out[insert_at] == val {
-                                        true -> len,
-                                        false ->
-                                            match len < out.length {
-                                                false -> len,
-                                                true -> {
-                                                    _ = shift_right_u64(out, len, insert_at);
-                                                    out[insert_at] = val;
-                                                    len + 1u64
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine push_fields_step(
-    fields: @[FieldChildEdge],
-    idx: u64,
-    end: u64,
-    pending: @mutable [u64],
-    sp: u64
-) -> u64
-    requires idx <= end
-    requires end <= fields.length
-    requires sp <= pending.length
-    terminates by end - idx
-{
-    transition idx == end {
-        true -> sp,
-        false -> {
-            let f: FieldChildEdge = fields[idx];
-            transition !f.is_erased && f.is_structural {
-                false -> push_fields_step(fields, idx + 1u64, end, pending, sp),
-                true -> {
-                    transition sp < pending.length {
-                        false -> sp,
-                        true -> {
-                            pending[sp] = f.child_type_id;
-                            push_fields_step(fields, idx + 1u64, end, pending, sp + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine push_fields_checked(
-    decl: StructuralTypeNode,
-    fields: @[FieldChildEdge],
-    pending: @mutable [u64],
-    sp: u64
-) -> u64
-    requires sp <= pending.length
-{
-    transition decl.fields_start <= fields.length {
-        false -> sp,
+    match index == position {
         true -> {
-            transition decl.fields_len <= fields.length - decl.fields_start {
-                false -> sp,
-                true -> push_fields_step(fields, decl.fields_start, decl.fields_start + decl.fields_len, pending, sp)
-            }
-        }
-    }
-}
-
-machine copy_roots_step(
-    roots: @[u64],
-    idx: u64,
-    len: u64,
-    pending: @mutable [u64]
-) -> u64
-    requires idx <= len
-    requires len <= roots.length
-    requires len <= pending.length
-    terminates by len - idx
-{
-    transition idx == len {
-        true -> len,
+            applications[position] = application;
+        },
         false -> {
-            pending[idx] = roots[idx];
-            copy_roots_step(roots, idx + 1u64, len, pending)
+            applications[index] = applications[index - 1u64];
+            insert_application_at(applications, index - 1u64, position, application)
         }
     }
 }
 
-machine maybe_insert_extent_app(
-    decl: StructuralTypeNode,
-    out_apps: @mutable [u64],
-    out_len: u64
-) -> u64
-    requires out_len <= out_apps.length
-{
-    transition decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_extent_app {
-        true -> insert_sorted_unique_u64(out_apps, out_len, decl.extent_app_id),
-        false -> out_len
-    }
-}
-
-machine extent_dfs_loop(
-    types: @[StructuralTypeNode],
-    types_len: u64,
-    fields: @[FieldChildEdge],
-    pending: @mutable [u64],
-    sp: u64,
-    visited: @mutable [u64],
-    vis_len: u64,
-    out_apps: @mutable [u64],
-    out_len: u64,
-    budget: u64
+machine collect_application(
+    node: StructuralTypeNode,
+    applications: @mutable [u64],
+    count: u64
 ) -> ExtentDepsResult
-    requires types_len <= types.length
-    requires sp <= pending.length
-    requires vis_len <= visited.length
-    requires out_len <= out_apps.length
-    terminates by budget
+    requires count <= applications.length
 {
-    transition sp == 0u64 || budget == 0u64 {
-        true -> ExtentDepsResult { status: EXTENT_OK, count: out_len },
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let subject: u64 = pending[next_sp];
-            let next_budget: u64 = budget - 1u64;
-            transition contains_sorted_u64(@visited[..], vis_len, subject) {
-                true -> extent_dfs_loop(types, types_len, fields, pending, next_sp, visited, vis_len, out_apps, out_len, next_budget),
-                false -> {
-                    let pos: u64 = find_type_node(types, types_len, subject);
-                    transition pos < types_len {
-                        false -> ExtentDepsResult { status: EXTENT_ERR_MISSING_DECL, count: 0u64 },
-                        true -> {
-                            let new_vis: u64 = insert_sorted_unique_u64(visited, vis_len, subject);
-                            let decl: StructuralTypeNode = types[pos];
-                            let next_out: u64 = maybe_insert_extent_app(decl, out_apps, out_len);
-                            transition next_out <= out_apps.length {
-                                false -> ExtentDepsResult { status: EXTENT_OK, count: out_len },
-                                true -> {
-                                    let sp_after_arr: u64 = push_fixed_array_element(decl, pending, next_sp);
-                                    transition sp_after_arr <= pending.length {
-                                        false -> ExtentDepsResult { status: EXTENT_OK, count: next_out },
-                                        true -> {
-                                            let sp_after_fields: u64 = push_fields_checked(decl, fields, pending, sp_after_arr);
-                                            transition sp_after_fields <= pending.length {
-                                                false -> ExtentDepsResult { status: EXTENT_OK, count: next_out },
-                                                true ->
-                                                    extent_dfs_loop(
-                                                        types,
-                                                        types_len,
-                                                        fields,
-                                                        pending,
-                                                        sp_after_fields,
-                                                        visited,
-                                                        new_vis,
-                                                        out_apps,
-                                                        next_out,
-                                                        next_budget
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine push_fixed_array_element(
-    decl: StructuralTypeNode,
-    pending: @mutable [u64],
-    sp: u64
-) -> u64
-    requires sp <= pending.length
-{
-    transition decl.shape_kind == SHAPE_FIXED_ARRAY {
-        false -> sp,
+    match node.shape_kind == SHAPE_FIXED_ARRAY && node.has_extent_app {
+        false -> ExtentDepsResult { status: EXTENT_OK, count: count },
         true -> {
-            transition sp < pending.length {
-                false -> sp,
-                true -> {
-                    pending[sp] = decl.child_or_referent;
-                    sp + 1u64
+            let application: u64 = node.extent_app_id;
+            let position: u64 = match count == 0u64 || applications[count - 1u64] < application {
+                true -> count,
+                false -> application_position(@applications[..count], 0u64, count, application)
+            };
+            match {
+                position < count && applications[position] == application -> ExtentDepsResult { status: EXTENT_OK, count: count },
+                count == applications.length -> ExtentDepsResult { status: EXTENT_ERR_OUTPUT, count: 0 },
+                _ -> {
+                    insert_application_at(applications, count, position, application);
+                    ExtentDepsResult { status: EXTENT_OK, count: count + 1u64 }
                 }
             }
         }
     }
 }
 
-// Mirrors `inline_storage_extent_dependencies`.
+data PendingTypes [copy] {
+    head: u64;
+    status: u8;
+}
+
+machine clear_links(
+    links: @mutable [u64],
+    index: u64
+)
+    requires index <= links.length
+    terminates by links.length - index
+{
+    match index == links.length {
+        true -> {
+        },
+        false -> {
+            links[index] = 0u64;
+            clear_links(links, index + 1u64)
+        }
+    }
+}
+
+// A zero link means unseen. The tail links to itself, so popping a type
+// leaves a nonzero mark and even a backedge to slot zero is unambiguous.
+machine enqueue_type(
+    types: @[StructuralTypeNode],
+    links: @mutable [u64],
+    head: u64,
+    identity: u64
+) -> PendingTypes
+    requires types.length == links.length
+{
+    let slot: u64 = find_type_node(types, types.length, identity);
+    match {
+        identity == 0u64 || slot == types.length -> PendingTypes { head: 0, status: EXTENT_ERR_MISSING_DECL },
+        links[slot] != 0u64 -> PendingTypes { head: head, status: EXTENT_OK },
+        _ -> {
+            let handle: u64 = slot + 1u64;
+            links[slot] = match head == 0u64 {
+                true -> handle,
+                false -> head
+            };
+            PendingTypes { head: handle, status: EXTENT_OK }
+        }
+    }
+}
+
+machine enqueue_roots(
+    roots: @[u64],
+    index: u64,
+    types: @[StructuralTypeNode],
+    links: @mutable [u64],
+    pending: PendingTypes
+) -> PendingTypes
+    requires index <= roots.length && types.length == links.length
+    terminates by roots.length - index
+{
+    match index == roots.length || pending.status != EXTENT_OK {
+        true -> pending,
+        false -> {
+            let next: PendingTypes = enqueue_type(types, links, pending.head, roots[index]);
+            enqueue_roots(roots, index + 1u64, types, links, next)
+        }
+    }
+}
+
+machine enqueue_fields(
+    fields: @[FieldChildEdge],
+    index: u64,
+    types: @[StructuralTypeNode],
+    links: @mutable [u64],
+    pending: PendingTypes
+) -> PendingTypes
+    requires index <= fields.length && types.length == links.length
+    terminates by fields.length - index
+{
+    match index == fields.length || pending.status != EXTENT_OK {
+        true -> pending,
+        false -> {
+            let field: FieldChildEdge = fields[index];
+            let next: PendingTypes = match field.is_erased || !field.is_structural {
+                true -> pending,
+                false -> enqueue_type(types, links, pending.head, field.child_type_id)
+            };
+            enqueue_fields(fields, index + 1u64, types, links, next)
+        }
+    }
+}
+
+machine enqueue_children(
+    node: StructuralTypeNode,
+    fields: @[FieldChildEdge],
+    types: @[StructuralTypeNode],
+    links: @mutable [u64],
+    head: u64
+) -> PendingTypes
+    requires types.length == links.length
+{
+    let start: u64 = node.fields_start;
+    match {
+        node.shape_kind == SHAPE_FIXED_ARRAY -> enqueue_type(types, links, head, node.child_or_referent),
+        node.fields_len == 0u64 -> PendingTypes { head: head, status: EXTENT_OK },
+        start > fields.length || node.fields_len > fields.length - start -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
+        _ -> enqueue_fields(@fields[start..start + node.fields_len], 0u64, types, links, PendingTypes { head: head, status: EXTENT_OK })
+    }
+}
+
+machine collect_extents(
+    types: @[StructuralTypeNode],
+    fields: @[FieldChildEdge],
+    links: @mutable [u64],
+    pending: PendingTypes,
+    applications: @mutable [u64],
+    count: u64,
+    remaining: u64
+) -> ExtentDepsResult
+    requires types.length == links.length && count <= applications.length
+    terminates by remaining
+{
+    match {
+        pending.status != EXTENT_OK -> ExtentDepsResult { status: pending.status, count: 0 },
+        pending.head == 0u64 -> ExtentDepsResult { status: EXTENT_OK, count: count },
+        remaining == 0u64 || pending.head > types.length -> ExtentDepsResult { status: EXTENT_ERR_SCRATCH, count: 0 },
+        _ -> {
+            let slot: u64 = pending.head - 1u64;
+            let node: StructuralTypeNode = types[slot];
+            let next: u64 = match links[slot] == pending.head {
+                true -> 0u64,
+                false -> links[slot]
+            };
+            let result: ExtentDepsResult = collect_application(node, applications, count);
+            match {
+                result.status != EXTENT_OK -> result,
+                result.count > applications.length -> ExtentDepsResult { status: EXTENT_ERR_OUTPUT, count: 0 },
+                _ -> {
+                    let children: PendingTypes = enqueue_children(node, fields, types, links, next);
+                    collect_extents(types, fields, links, children, applications, result.count, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// One scratch link per declaration. Each type is queued at most once.
+// Only EXTENT_OK publishes a sorted, duplicate-free prefix of out_apps.
 public machine inline_storage_extent_dependencies(
     roots: @[u64],
-    roots_len: u64,
     types: @[StructuralTypeNode],
-    types_len: u64,
     fields: @[FieldChildEdge],
+    links: @mutable [u64],
     out_apps: @mutable [u64]
-) -> ExtentDepsResult
-    requires roots_len <= roots.length
-    requires roots_len <= 16u64
-    requires types_len <= types.length
-{
-    mutable pending: [u64; 32];
-    mutable visited: [u64; 32];
-    let sp0: u64 = copy_roots_step(roots, 0u64, roots_len, @mutable pending[..]);
-    transition sp0 <= 32u64 {
-        false -> ExtentDepsResult { status: EXTENT_OK, count: 0u64 },
-        true -> extent_dfs_loop(types, types_len, fields, @mutable pending[..], sp0, @mutable visited[..], 0u64, out_apps, 0u64, 128u64)
+) -> ExtentDepsResult {
+    match {
+        roots.length == 0u64 -> ExtentDepsResult { status: EXTENT_OK, count: 0 },
+        types.length > links.length -> ExtentDepsResult { status: EXTENT_ERR_SCRATCH, count: 0 },
+        _ -> {
+            clear_links(@mutable links[..types.length], 0u64);
+            let empty: PendingTypes = PendingTypes { head: 0, status: EXTENT_OK };
+            let pending: PendingTypes = enqueue_roots(roots, 0u64, types, @mutable links[..types.length], empty);
+            collect_extents(types, fields, @mutable links[..types.length], pending, out_apps, 0u64, types.length)
+        }
     }
 }
 

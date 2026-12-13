@@ -69,14 +69,21 @@ machine inline_storage_extent_dependencies_test()
         }
     ];
     let roots: [u64; 2] = [1u64, 2u64];
+    mutable links: [u64; 4];
     mutable apps: [u64; 8];
-    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], 2u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
     // Sorted unique apps [20, 50]; erased field's app 99 excluded; cycle handled cleanly
     expect(res.status == |sd|::EXTENT_OK && res.count == 2u64 && apps[0u64] == 20u64 && apps[1u64] == 50u64);
 
     // Missing root declaration returns EXTENT_ERR_MISSING_DECL
     let bad_roots: [u64; 1] = [777u64];
-    let bad_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@bad_roots[..], 1u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    let bad_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @bad_roots[..],
+        @types[..],
+        @fields[..],
+        @mutable links[..],
+        @mutable apps[..]
+    );
     expect(bad_res.status == |sd|::EXTENT_ERR_MISSING_DECL);
 }
 
@@ -329,7 +336,112 @@ machine dense_and_ascending_extent_dependencies_test()
         }
     ];
     let roots: [u64; 1] = [10u64];
+    mutable links: [u64; 4];
     mutable apps: [u64; 8];
-    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], 1u64, @types[..], 4u64, @fields[..], @mutable apps[..]);
+    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
     expect(res.status == |sd|::EXTENT_OK && res.count == 3u64 && apps[0u64] == 5u64 && apps[1u64] == 10u64 && apps[2u64] == 25u64);
+}
+
+machine last_field_after_repeated_edges_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+{
+    mutable fields: [|sd|::FieldChildEdge; 33];
+    mutable roots: [u64; 33];
+    fill(@mutable fields[..], @mutable roots[..], 0);
+    fields[32].child_type_id = 281474976710657u64;
+    mutable types: [|sd|::StructuralTypeNode; 2];
+    types[0].id = 1;
+    types[0].shape_kind = |sd|::SHAPE_RECORD;
+    types[0].fields_len = 33;
+    types[1].id = fields[32].child_type_id;
+    types[1].shape_kind = |sd|::SHAPE_FIXED_ARRAY;
+    types[1].child_or_referent = 1;
+    types[1].has_extent_app = true;
+    types[1].extent_app_id = 51;
+    mutable links: [u64; 2];
+    mutable apps: [u64; 1];
+    let complete: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
+    expect(complete.status == |sd|::EXTENT_OK && complete.count == 1 && apps[0] == 51);
+
+    let short: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..1], @types[..], @fields[..], @mutable links[..1], @mutable apps[..]);
+    expect(short.status == |sd|::EXTENT_ERR_SCRATCH && short.count == 0);
+    let truncated: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots[..1],
+        @types[..],
+        @fields[..32],
+        @mutable links[..],
+        @mutable apps[..]
+    );
+    expect(truncated.status == |sd|::EXTENT_ERR_FIELDS && truncated.count == 0);
+    let missing: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..1], @types[..1], @fields[..], @mutable links[..], @mutable apps[..]);
+    expect(missing.status == |sd|::EXTENT_ERR_MISSING_DECL && missing.count == 0);
+
+    machine fill(
+        fields: @mutable [|sd|::FieldChildEdge],
+        roots: @mutable [u64],
+        index: u64
+    )
+        requires index <= fields.length && fields.length == roots.length
+        terminates by fields.length - index
+    {
+        match index < fields.length {
+            false -> {
+            },
+            true -> {
+                roots[index] = 1;
+                fields[index].is_structural = true;
+                fields[index].child_type_id = 1;
+                fill(fields, roots, index + 1u64)
+            }
+        }
+    }
+}
+
+machine long_extent_cycle_and_output_capacity_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+{
+    mutable types: [|sd|::StructuralTypeNode; 300];
+    fill(@mutable types[..], 0);
+    let fields: [|sd|::FieldChildEdge; 0] = [];
+    let roots: [u64; 1] = [1];
+    mutable links: [u64; 300];
+    mutable apps: [u64; 2];
+    let complete: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
+    expect(complete.status == |sd|::EXTENT_OK && complete.count == 2 && apps[0] == 2 && apps[1] == 9);
+    let short: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..1]);
+    expect(short.status == |sd|::EXTENT_ERR_OUTPUT && short.count == 0);
+
+    // A full output can still accept another occurrence of the same application.
+    types[299].extent_app_id = 9;
+    let repeated: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..1]);
+    expect(repeated.status == |sd|::EXTENT_OK && repeated.count == 1 && apps[0] == 9);
+
+    machine fill(
+        types: @mutable [|sd|::StructuralTypeNode],
+        index: u64
+    )
+        requires index <= types.length && types.length == 300u64
+        terminates by types.length - index
+    {
+        match index < types.length {
+            false -> {
+            },
+            true -> {
+                types[index].id = index + 1u64;
+                types[index].shape_kind = |sd|::SHAPE_FIXED_ARRAY;
+                types[index].child_or_referent = match index == 299u64 {
+                    true -> 1u64,
+                    false -> index + 2u64
+                };
+                types[index].has_extent_app = true;
+                types[index].extent_app_id = match index == 299u64 {
+                    true -> 2u64,
+                    false -> 9u64
+                };
+                fill(types, index + 1u64)
+            }
+        }
+    }
 }
