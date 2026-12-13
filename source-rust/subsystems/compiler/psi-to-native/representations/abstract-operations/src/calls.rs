@@ -11,6 +11,7 @@ pointer-shaped `Access<P, T>` views are never mistaken for owned backing.
 
 use crate::{AbstractFunction, AbstractResult};
 use semantic_vocabulary::{ScalarType, StructuralDomainId, StructuralTypeId};
+use std::borrow::Cow;
 use terminal_psi::{
     BoundaryMachineResult, BoundaryStructuralResultDeclaration as ResultDeclaration,
     OutcomeSpecificCallEvidence, StructuralArgument, StructuralMultiplicity,
@@ -166,22 +167,27 @@ impl<'declaration> AbstractCallSignature<'declaration> {
     }
 }
 
-pub fn call_source(
+/// Borrow the supplied argument when the formal adds no projection and
+/// preserves its access. Otherwise the mapped source needs its own path.
+pub fn call_source<'a>(
     structural_parameters: &[ParameterDeclaration],
-    arguments: &[StructuralArgument],
+    arguments: &'a [StructuralArgument],
     formal: &StructuralArgument,
-) -> Option<StructuralArgument> {
+) -> Option<Cow<'a, StructuralArgument>> {
     let position =
         terminal_psi::structural_parameter_position(structural_parameters, formal.place)?;
     let argument = arguments.get(position)?;
+    if formal.path.is_empty() && formal.access == argument.access {
+        return Some(Cow::Borrowed(argument));
+    }
     let mut path = Vec::with_capacity(argument.path.len() + formal.path.len());
     path.extend_from_slice(&argument.path);
     path.extend_from_slice(&formal.path);
-    Some(StructuralArgument {
+    Some(Cow::Owned(StructuralArgument {
         place: argument.place,
         path,
         access: formal.access,
-    })
+    }))
 }
 
 #[cfg(test)]
