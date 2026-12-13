@@ -252,8 +252,12 @@ class GenerationBehaviorTests(unittest.TestCase):
 
         first, fixed = b'first tape', b'reproduced tape'
         packet = construct.digest(b'earlier packet')
+
+        def signed(name, tape):
+            return b'seed:' + name.encode() + b':' + tape
+
         builds = [
-            dict(stage=f'omega-{number}-self-build', runner_sha256=construct.digest(b'seed' + tape),
+            dict(stage=f'omega-{number}-self-build', runner_sha256=construct.digest(signed(f'omega-{number}', tape)),
                  input_sha256=packet, exit=0, stdout_bytes=len(fixed), stdout_sha256=construct.digest(fixed),
                  stderr_bytes=0, stderr_sha256=construct.digest(b''))
             for number, tape in enumerate((first, fixed), 1)
@@ -262,7 +266,7 @@ class GenerationBehaviorTests(unittest.TestCase):
                      reproduced_tape_sha256=construct.digest(fixed), stages=builds)
 
         def stamp(tape, path):
-            path.write_bytes(b'seed' + tape.read_bytes())
+            path.write_bytes(signed(path.name, tape.read_bytes()))
 
         with tempfile.TemporaryDirectory() as temp, patch.dict(rebuild.constructor, stamp_constructor=stamp):
             root = Path(temp)
@@ -276,7 +280,11 @@ class GenerationBehaviorTests(unittest.TestCase):
                 return rebuild.previous_compiler(previous, root)
 
             runner, identity = load(prior)
-            self.assertEqual(runner.read_bytes(), b'seed' + fixed)
+            self.assertEqual(runner.read_bytes(), signed('omega-2', fixed))
+            self.assertEqual(runner.with_suffix('.tape').read_bytes(), fixed)
+            for name in ('omega-1', 'omega-2'):
+                self.assertFalse((root / name).exists())
+                self.assertFalse((root / (name + '.tape')).exists())
             self.assertEqual(identity['runner_sha256'], builds[1]['runner_sha256'])
             self.assertEqual(identity['previous_report_sha256'], construct.digest((previous / 'result.json').read_bytes()))
             self.assertEqual(identity['previous_input_sha256'], packet)
