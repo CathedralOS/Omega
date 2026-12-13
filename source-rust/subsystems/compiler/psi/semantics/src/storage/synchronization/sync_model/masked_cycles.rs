@@ -7,16 +7,36 @@
 
 use super::predicates::ValuePredicate;
 use crate::storage::synchronization::lock_order::{ConflictCheck, LockResource};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 
-/// The source block owns a range in the feasible successor table.
+/// The source block owns a range in the feasible successor table. Store
+/// one-based handles so block and predicate zero are distinct from absence.
 #[derive(Default)]
 pub(in crate::storage::synchronization) struct MaskedCfgEdge {
-    pub target: Option<usize>,
-    pub must_unmask: bool,
-    /// Index of a wait predicate whose claim clears the wake cell. A
-    /// conflicting non-zero write can re-arm the cell within the machine.
-    pub consumed_wake: Option<usize>,
+    target: Option<NonZeroUsize>,
+    must_unmask: bool,
+    /// A conflicting non-zero write can re-arm a consumed wake cell.
+    consumed_wake: Option<NonZeroUsize>,
+}
+
+impl MaskedCfgEdge {
+    pub fn new(target: Option<usize>) -> Self {
+        Self {
+            target: target.and_then(|index| NonZeroUsize::new(index + 1)),
+            ..Self::default()
+        }
+    }
+
+    pub fn target(&self) -> Option<usize> {
+        self.target.map(|handle| handle.get() - 1)
+    }
+
+    /// Replace both facts on every visit, including when the claim disappears.
+    pub fn classify(&mut self, must_unmask: bool, consumed_wake: Option<usize>) {
+        self.must_unmask = must_unmask;
+        self.consumed_wake = consumed_wake.and_then(|index| NonZeroUsize::new(index + 1));
+    }
 }
 
 /// Walk each reachable row once. An active block retains its own continuation
@@ -62,12 +82,14 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
             }
             let edge = &successors[*next_edge];
             *next_edge += 1;
-            let Some(target) = edge.target else { continue };
+            let Some(target) = edge.target() else {
+                continue;
+            };
             if edge.must_unmask || reachable.get(target) != Some(&true) {
                 continue;
             }
-            if let Some(predicate_index) = edge.consumed_wake {
-                let (subject, _) = &wait_predicates[predicate_index];
+            if let Some(predicate) = edge.consumed_wake {
+                let (subject, _) = &wait_predicates[predicate.get() - 1];
                 if !non_zero_writes
                     .iter()
                     .any(|written| written.conflicts_with(subject))
@@ -96,17 +118,26 @@ mod tests {
     use super::*;
 
     fn masked(target: usize) -> MaskedCfgEdge {
-        MaskedCfgEdge {
-            target: Some(target),
-            ..Default::default()
-        }
+        MaskedCfgEdge::new(Some(target))
     }
 
     fn unmask(target: usize) -> MaskedCfgEdge {
-        MaskedCfgEdge {
-            must_unmask: true,
-            ..masked(target)
-        }
+        let mut edge = masked(target);
+        edge.classify(true, None);
+        edge
+    }
+
+    #[test]
+    fn default_edge_and_revisited_claim_keep_slot_zero_distinct() {
+        assert_eq!(MaskedCfgEdge::default().target(), None);
+        let mut edge = masked(0);
+        assert_eq!(edge.target(), Some(0));
+        edge.classify(false, Some(0));
+        assert_eq!(edge.consumed_wake, NonZeroUsize::new(1));
+        edge.classify(false, None);
+        assert_eq!(edge.consumed_wake, None);
+        assert_eq!(edge.target(), Some(0));
+        assert!(size_of::<MaskedCfgEdge>() <= 3 * size_of::<usize>());
     }
 
     fn acyclic(reachable: &[bool], ranges: &[Range<usize>], edges: &[MaskedCfgEdge]) -> bool {
@@ -116,15 +147,9 @@ mod tests {
     #[test]
     fn valid_interrupt_wait_loop_with_consumed_claim_self_edge_is_acyclic() {
         // The claim clears the cell. Only the idle path unmasks interrupts.
-        let edges = [
-            masked(1),
-            masked(2),
-            MaskedCfgEdge {
-                consumed_wake: Some(0),
-                ..masked(1)
-            },
-            unmask(1),
-        ];
+        let mut claim = masked(1);
+        claim.classify(false, Some(0));
+        let edges = [masked(1), masked(2), claim, unmask(1)];
         let predicates = [(LockResource::formal(0, vec![]), ValuePredicate::Ne(0))];
         let check = |writes: &[LockResource]| {
             masked_subgraph_is_acyclic(&[true; 3], &[0..1, 1..3, 3..4], &edges, &predicates, writes)

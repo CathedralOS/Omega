@@ -1,5 +1,6 @@
 use pipeline/03_check/06_lowered-psi-to-checked-psi/private_progress.omg as progress;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_extract.omg;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_model.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -1388,6 +1389,61 @@ machine check_masked_try_and_late_handler(
     mutable providers: |ptab|::ProviderTable;
     |arena|::reset_providers(@mutable providers, 1);
     require_true(!|checker|::check_machine_prov(prog, @providers, ir, cs) && cs.err_kind == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED && cs.err_pos == 92);
+}
+
+machine check_cycle_graph_limits(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable control: |sync_model|::MaskedCfg;
+    control.node_count = 256;
+    control.edge_count = 512;
+    // Node zero is unreachable, so unused rows cannot add a self-loop.
+    control.reachable[2] = true;
+    control.reachable[3] = true;
+    control.reachable[1] = true;
+    control.reachable[255] = true;
+    control.edges[0] = |sync_model|::MaskedCfgEdge {
+        from: 3,
+        to: 2,
+        must_unmask: false,
+        consumed_wake_edge: false
+    };
+    control.edges[1] = |sync_model|::MaskedCfgEdge {
+        from: 255,
+        to: 1,
+        must_unmask: false,
+        consumed_wake_edge: false
+    };
+    control.edges[2] = |sync_model|::MaskedCfgEdge {
+        from: 3,
+        to: 255,
+        must_unmask: false,
+        consumed_wake_edge: false
+    };
+    control.edges[511] = |sync_model|::MaskedCfgEdge { from: 1, to: 3, must_unmask: true, consumed_wake_edge: false };
+    require_true(|sync_model|::masked_subgraph_is_acyclic(@control));
+    control.edges[511].must_unmask = false;
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(@control));
+    control.edges[511].consumed_wake_edge = true;
+    require_true(|sync_model|::masked_subgraph_is_acyclic(@control));
+    control.edges[0].to = 3;
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(@control));
+
+    mutable locks: |sync_model|::LockGraph;
+    locks.node_count = 256;
+    locks.edge_count = 3;
+    locks.edges[0] = |sync_model|::LockEdge { before: 0, after: 255 };
+    locks.edges[1] = |sync_model|::LockEdge { before: 255, after: 1 };
+    locks.edges[2] = |sync_model|::LockEdge { before: 0, after: 1 };
+    require_true(|sync_model|::lock_order_is_acyclic(@locks));
+    locks.edges[2] = |sync_model|::LockEdge { before: 1, after: 0 };
+    require_true(!|sync_model|::lock_order_is_acyclic(@locks));
 }
 
 // A save followed by restore can leave an initially masked loop masked.
