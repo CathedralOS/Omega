@@ -2181,7 +2181,13 @@ For standalone process entry lowering (`source/application/construction/main.omg
 - resolve the sixteen ordinary Build target values for provider selection.
   The Alpha target, seven native targets, and five WebAssembly targets have
   `ProgramEntry` slots. Entries and providers are distinct per target.
-  Only an executed Alpha choice supplies the standalone process.
+  Each executed binding retains the resolved machine declaration in its
+  target's slot. The request must match both its file and its name. Only
+  an executed Alpha choice supplies the standalone process.
+  The [entry test](../../../tests/bootstrap/independent/build_target_rows.epsilon)
+  binds two identically named machines from different files and repeats the
+  Build without Alpha. The [hosted observer](../../../tests/bootstrap/independent/hosted_requests.epsilon)
+  checks the six hosted entries against the captured CLI request.
   For the five WebAssembly targets, `Build::bind_native` accepts an inferred
   `ForeignBinding::DllImport` literal containing a `DllImport::WasmImport`
   from the core `process/external_binding.omg` file. Both `module` and
