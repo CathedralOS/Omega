@@ -17,6 +17,19 @@ public data Receipt {
     case Intact(seal_count: u64);
 }
 
+// On indexed receipt the first index_size slots hold (machine,
+// obligation) pairs. An empty bucket has a zero machine ID.
+public machine index_size(
+    count: u64,
+    capacity: u64
+) -> u64 {
+    transition {
+        count > capacity -> 0,
+        count <= |wire|::U32_MAX_U64 && count <= capacity / 2 -> (count * 2),
+        _ -> capacity
+    }
+}
+
 // One slot per seal admits arbitrary ordering. Extra slots (up to twice
 // the count) reduce collisions. Ordered keys need no scratch.
 public machine read(
@@ -37,14 +50,7 @@ public machine read(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable enc: |digest|::DomainDigestEncoder;
-            let size: u64 = match count.value <= scratch.length {
-                false -> 0,
-                true ->
-                    match count.value <= |wire|::U32_MAX_U64 && count.value <= scratch.length / 2 {
-                        true -> count.value * 2,
-                        false -> scratch.length
-                    }
-            };
+            let size: u64 = index_size(count.value, scratch.length);
             mutable previous: |prefix|::IdentitySlot;
             let status: u8 = match size <= scratch.length && charge(work, size) {
                 true -> {
