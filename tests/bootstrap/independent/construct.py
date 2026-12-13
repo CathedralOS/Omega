@@ -63,6 +63,7 @@ CLI_PACKAGES = (
     ('psi_publication_records', 'source/subsystems/compiler/psi/artifact/publication', 0),
     ('selected_instruction_operations', 'source/subsystems/compiler/psi-to-native/representations/selected-instructions/operations', 0),
     ('source_admission', 'source/subsystems/compiler/source-to-psi/representations/source-files/custody', 0),
+    ('source_acquisition_selection', 'source/subsystems/package-manager/source-acquisition', 0),
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
@@ -72,7 +73,8 @@ CLI_DEPENDENCIES = {
         'compiler_math_kernel', 'compiler_psi', 'compiler_psi_to_native', 'compiler_source_to_psi',
         'execution_policy', 'omega_bignum', 'omega_interpreter', 'omega_package_manager',
         'omega_source', 'package_manager_local_capture_policy_and_identity', 'posix_loader',
-        'psi_artifact_codec', 'psi_artifact_wire', 'source_admission', 'system', 'wire',),
+        'psi_artifact_codec', 'psi_artifact_wire', 'source_admission', 'source_acquisition_selection',
+        'system', 'wire',),
     'compiler_foundation': ('wire',),
     'compiler_psi': ('compiler_foundation', 'wire',),
     'compiler_source_to_psi': ('compiler_foundation', 'compiler_math_kernel', 'compiler_psi',
