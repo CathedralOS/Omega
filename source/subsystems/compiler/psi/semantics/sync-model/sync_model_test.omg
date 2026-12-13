@@ -875,3 +875,65 @@ public machine test_check_lock_order_acyclic_csr()
     );
     require_true(cyc_res.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && cyc_res.machine_id == 9u64 && cyc_res.operation_id == 99u64);
 }
+
+public machine test_enabled_signal_bitset_tiers()
+    satisfies SyncModelTests::run
+    crashes? Trap
+{
+    mutable signals: |sm|::EnabledSignalBitset;
+    let samples: [u64; 8] = [
+        0u64,
+        63u64,
+        64u64,
+        300u64,
+        575u64,
+        576u64,
+        1000000u64,
+        |sm|::U64_MAX
+    ];
+    insert_samples(@mutable signals, @samples[..], 0u64);
+    verify_samples(@signals, @samples[..], 0u64);
+    require_true(!|sm|::enabled_signals_contains(@signals, 1u64));
+    require_true(!|sm|::enabled_signals_contains(@signals, 65u64));
+    require_true(!|sm|::enabled_signals_contains(@signals, 577u64));
+    require_true(signals.sparse_count == 3u64);
+
+    machine insert_samples(
+        set: @mutable |sm|::EnabledSignalBitset,
+        ids: @[u64],
+        entry_index: u64
+    )
+        requires entry_index <= ids.length
+        terminates by ids.length - entry_index
+        crashes? Trap
+    {
+        match entry_index < ids.length {
+            false -> {},
+            true -> {
+                let signal_id: u64 = ids[entry_index];
+                require_true(!|sm|::enabled_signals_contains(set, signal_id));
+                require_true(|sm|::enabled_signals_insert(set, signal_id));
+                require_true(|sm|::enabled_signals_insert(set, signal_id));
+                insert_samples(set, ids, entry_index + 1u64)
+            }
+        }
+    }
+
+    machine verify_samples(
+        set: @|sm|::EnabledSignalBitset,
+        ids: @[u64],
+        entry_index: u64
+    )
+        requires entry_index <= ids.length
+        terminates by ids.length - entry_index
+        crashes? Trap
+    {
+        match entry_index < ids.length {
+            false -> {},
+            true -> {
+                require_true(|sm|::enabled_signals_contains(set, ids[entry_index]));
+                verify_samples(set, ids, entry_index + 1u64)
+            }
+        }
+    }
+}

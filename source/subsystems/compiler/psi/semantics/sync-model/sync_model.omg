@@ -1953,3 +1953,123 @@ public machine check_lock_order_acyclic_csr(
         }
     }
 }
+
+// 1:1 mirror of Rust `EnabledSignals` in `sync_model/kernel.rs`:
+// inline `low_mask` for signal IDs `< 64`, dense packed `extra_words` for
+// `64 <= signal_id < 576`, and open-addressed `sparse_slots` for higher IDs.
+public const ENABLED_SIGNAL_DENSE_LIMIT: u64 = 576u64;
+public const ENABLED_SIGNAL_SPARSE_SLOTS: u64 = 32u64;
+
+public data EnabledSignalBitset {
+    low_mask: u64;
+    extra_words: [u64; 8];
+    sparse_slots: [u64; 32];
+    sparse_occupied: [bool; 32];
+    sparse_count: u64;
+}
+
+machine enabled_signal_sparse_slot(
+    signal_id: u64
+) -> u64
+    ensures result < ENABLED_SIGNAL_SPARSE_SLOTS
+{
+    let folded: u64 = (signal_id & 0xFFFF_FFFFu64) ^ (signal_id >> 32u64);
+    (folded ^ (folded >> 5u64) ^ (folded >> 11u64) ^ (folded >> 17u64)) & 31u64
+}
+
+machine enabled_signal_sparse_contains_loop(
+    signals: @EnabledSignalBitset,
+    signal_id: u64,
+    slot_index: u64,
+    steps_remaining: u64
+) -> bool
+    requires slot_index < ENABLED_SIGNAL_SPARSE_SLOTS
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> false,
+        false ->
+            match signals.sparse_occupied[slot_index] {
+                false -> false,
+                true ->
+                    match signals.sparse_slots[slot_index] == signal_id {
+                        true -> true,
+                        false -> enabled_signal_sparse_contains_loop(signals, signal_id, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+                    }
+            }
+    }
+}
+
+machine enabled_signal_sparse_insert_loop(
+    signals: @mutable EnabledSignalBitset,
+    signal_id: u64,
+    slot_index: u64,
+    steps_remaining: u64
+) -> bool
+    requires slot_index < ENABLED_SIGNAL_SPARSE_SLOTS
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> false,
+        false ->
+            match signals.sparse_occupied[slot_index] {
+                false -> {
+                    signals.sparse_occupied[slot_index] = true;
+                    signals.sparse_slots[slot_index] = signal_id;
+                    signals.sparse_count = saturating_add(signals.sparse_count, 1u64);
+                    true
+                },
+                true ->
+                    match signals.sparse_slots[slot_index] == signal_id {
+                        true -> true,
+                        false -> enabled_signal_sparse_insert_loop(signals, signal_id, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+                    }
+            }
+    }
+}
+
+public machine enabled_signals_contains(
+    signals: @EnabledSignalBitset,
+    signal_id: u64
+) -> bool {
+    match signal_id < 64u64 {
+        true -> (signals.low_mask & (1u64 << signal_id)) != 0u64,
+        false ->
+            match signal_id < ENABLED_SIGNAL_DENSE_LIMIT {
+                true -> {
+                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
+                    let bit_offset: u64 = signal_id & 63u64;
+                    (signals.extra_words[word_index] & (1u64 << bit_offset)) != 0u64
+                },
+                false -> {
+                    let start_slot: u64 = enabled_signal_sparse_slot(signal_id);
+                    enabled_signal_sparse_contains_loop(signals, signal_id, start_slot, ENABLED_SIGNAL_SPARSE_SLOTS)
+                }
+            }
+    }
+}
+
+public machine enabled_signals_insert(
+    signals: @mutable EnabledSignalBitset,
+    signal_id: u64
+) -> bool {
+    match signal_id < 64u64 {
+        true -> {
+            signals.low_mask = signals.low_mask | (1u64 << signal_id);
+            true
+        },
+        false ->
+            match signal_id < ENABLED_SIGNAL_DENSE_LIMIT {
+                true -> {
+                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
+                    let bit_offset: u64 = signal_id & 63u64;
+                    signals.extra_words[word_index] = signals.extra_words[word_index] | (1u64 << bit_offset);
+                    true
+                },
+                false -> {
+                    let start_slot: u64 = enabled_signal_sparse_slot(signal_id);
+                    enabled_signal_sparse_insert_loop(signals, signal_id, start_slot, ENABLED_SIGNAL_SPARSE_SLOTS)
+                }
+            }
+    }
+}

@@ -1,5 +1,166 @@
 use super::super::sync_model::lock_resource_must_equal;
 use super::*;
+use std::hash::{BuildHasher, Hash};
+
+struct SignalEntry<'a> {
+    resource: &'a LockResource,
+    condition: &'a SpinCondition,
+    resettable: bool,
+    initially_enabled: bool,
+}
+
+struct LockEntry<'a> {
+    resource: &'a LockResource,
+    condition: &'a SpinCondition,
+    machine: MachineId,
+    operation: OperationId,
+}
+
+/// Inline-first open-addressed lookup table mapping `(resource, condition)` to
+/// its first-use index in `signals`.
+#[derive(Default)]
+struct SignalIndexTable {
+    slots: Vec<u32>,
+}
+
+impl SignalIndexTable {
+    const INLINE_LIMIT: usize = 16;
+    const EMPTY: u32 = u32::MAX;
+
+    fn hash_key(resource: &LockResource, condition: &SpinCondition) -> usize {
+        let mut hasher = arena::BuildIndexHasher.build_hasher();
+        resource.hash(&mut hasher);
+        condition.hash(&mut hasher);
+        std::hash::Hasher::finish(&hasher) as usize
+    }
+
+    fn lookup(
+        &self,
+        signals: &[SignalEntry<'_>],
+        resource: &LockResource,
+        condition: &SpinCondition,
+    ) -> Option<usize> {
+        if self.slots.is_empty() {
+            return signals
+                .iter()
+                .position(|entry| entry.resource == resource && entry.condition == condition);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_key(resource, condition) & mask;
+        loop {
+            let stored = self.slots[slot_index];
+            if stored == Self::EMPTY {
+                return None;
+            }
+            let entry_index = stored as usize;
+            let entry = &signals[entry_index];
+            if entry.resource == resource && entry.condition == condition {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn record(&mut self, signals: &[SignalEntry<'_>], new_index: usize) {
+        if self.slots.is_empty() {
+            if signals.len() <= Self::INLINE_LIMIT {
+                return;
+            }
+            self.rebuild(signals, (signals.len() * 2).next_power_of_two().max(32));
+            return;
+        }
+        if signals.len() * 10 >= self.slots.len() * 7 {
+            self.rebuild(signals, self.slots.len() * 2);
+            return;
+        }
+        self.insert_slot(signals, new_index);
+    }
+
+    fn rebuild(&mut self, signals: &[SignalEntry<'_>], capacity: usize) {
+        self.slots.clear();
+        self.slots.resize(capacity, Self::EMPTY);
+        for entry_index in 0..signals.len() {
+            self.insert_slot(signals, entry_index);
+        }
+    }
+
+    fn insert_slot(&mut self, signals: &[SignalEntry<'_>], entry_index: usize) {
+        let entry = &signals[entry_index];
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_key(entry.resource, entry.condition) & mask;
+        while self.slots[slot_index] != Self::EMPTY {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = entry_index as u32;
+    }
+}
+
+/// Inline-first open-addressed lookup table mapping `LockResource` to its
+/// first-use index in `locks`.
+#[derive(Default)]
+struct LockIndexTable {
+    slots: Vec<u32>,
+}
+
+impl LockIndexTable {
+    const INLINE_LIMIT: usize = 16;
+    const EMPTY: u32 = u32::MAX;
+
+    fn hash_key(resource: &LockResource) -> usize {
+        arena::BuildIndexHasher.hash_one(resource) as usize
+    }
+
+    fn lookup(&self, locks: &[LockEntry<'_>], resource: &LockResource) -> Option<usize> {
+        if self.slots.is_empty() {
+            return locks.iter().position(|entry| entry.resource == resource);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_key(resource) & mask;
+        loop {
+            let stored = self.slots[slot_index];
+            if stored == Self::EMPTY {
+                return None;
+            }
+            let entry_index = stored as usize;
+            if locks[entry_index].resource == resource {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn record(&mut self, locks: &[LockEntry<'_>], new_index: usize) {
+        if self.slots.is_empty() {
+            if locks.len() <= Self::INLINE_LIMIT {
+                return;
+            }
+            self.rebuild(locks, (locks.len() * 2).next_power_of_two().max(32));
+            return;
+        }
+        if locks.len() * 10 >= self.slots.len() * 7 {
+            self.rebuild(locks, self.slots.len() * 2);
+            return;
+        }
+        self.insert_slot(locks, new_index);
+    }
+
+    fn rebuild(&mut self, locks: &[LockEntry<'_>], capacity: usize) {
+        self.slots.clear();
+        self.slots.resize(capacity, Self::EMPTY);
+        for entry_index in 0..locks.len() {
+            self.insert_slot(locks, entry_index);
+        }
+    }
+
+    fn insert_slot(&mut self, locks: &[LockEntry<'_>], entry_index: usize) {
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_key(locks[entry_index].resource) & mask;
+        while self.slots[slot_index] != Self::EMPTY {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = entry_index as u32;
+    }
+}
 
 /// Extract a read-only observation wait (completion/signal wait) from a single-cell `SpinWait`.
 pub(super) fn signal_wait(wait: &SpinWait) -> Option<(LockSubject, SpinCondition)> {
@@ -41,36 +202,11 @@ pub(super) fn check_worker_protocols(
     initial_stores: &[(LockResource, Scalar)],
 ) -> Option<PrivateWaitFailure> {
     // The events own the resource paths and conditions for the whole check.
-    // Keep rows in first-use order and sort only their lookup indices.
-    struct SignalEntry<'a> {
-        resource: &'a LockResource,
-        condition: &'a SpinCondition,
-        resettable: bool,
-        initially_enabled: bool,
-    }
-    struct LockEntry<'a> {
-        resource: &'a LockResource,
-        condition: &'a SpinCondition,
-        machine: MachineId,
-        operation: OperationId,
-    }
-
-    fn signal_slot(
-        signals: &[SignalEntry<'_>],
-        order: &[usize],
-        resource: &LockResource,
-        condition: &SpinCondition,
-    ) -> Result<usize, usize> {
-        order.binary_search_by_key(&(resource, condition), |&index| {
-            let signal = &signals[index];
-            (signal.resource, signal.condition)
-        })
-    }
-
-    let mut signals = Vec::new();
-    let mut signal_order = Vec::new();
+    // Keep rows in first-use order and index lookups in inline-first open tables.
+    let mut signals: Vec<SignalEntry<'_>> = Vec::new();
+    let mut signal_index_table = SignalIndexTable::default();
     let mut locks: Vec<LockEntry<'_>> = Vec::new();
-    let mut lock_order: Vec<usize> = Vec::new();
+    let mut lock_index_table = LockIndexTable::default();
     for events in worker_protocols {
         for event in events {
             match event {
@@ -79,8 +215,9 @@ pub(super) fn check_worker_protocols(
                     while_value,
                     ..
                 } => {
-                    if let Err(insert_slot) =
-                        signal_slot(&signals, &signal_order, subject, while_value)
+                    if signal_index_table
+                        .lookup(&signals, subject, while_value)
+                        .is_none()
                     {
                         let signal_index = signals.len();
                         signals.push(SignalEntry {
@@ -89,7 +226,7 @@ pub(super) fn check_worker_protocols(
                             resettable: false,
                             initially_enabled: false,
                         });
-                        signal_order.insert(insert_slot, signal_index);
+                        signal_index_table.record(&signals, signal_index);
                     }
                 }
                 ProtocolEvent::AcquireLock {
@@ -97,31 +234,27 @@ pub(super) fn check_worker_protocols(
                     while_value,
                     machine,
                     operation,
-                } => {
-                    match lock_order
-                        .binary_search_by(|&lock_index| locks[lock_index].resource.cmp(subject))
-                    {
-                        Ok(order_slot) => {
-                            if locks[lock_order[order_slot]].condition != while_value {
-                                return Some(PrivateWaitFailure {
-                                    machine: *machine,
-                                    operation: *operation,
-                                    cause: ProgressFailure::Unproved,
-                                });
-                            }
-                        }
-                        Err(insert_slot) => {
-                            let lock_index = locks.len();
-                            locks.push(LockEntry {
-                                resource: subject,
-                                condition: while_value,
+                } => match lock_index_table.lookup(&locks, subject) {
+                    Some(lock_index) => {
+                        if locks[lock_index].condition != while_value {
+                            return Some(PrivateWaitFailure {
                                 machine: *machine,
                                 operation: *operation,
+                                cause: ProgressFailure::Unproved,
                             });
-                            lock_order.insert(insert_slot, lock_index);
                         }
                     }
-                }
+                    None => {
+                        let lock_index = locks.len();
+                        locks.push(LockEntry {
+                            resource: subject,
+                            condition: while_value,
+                            machine: *machine,
+                            operation: *operation,
+                        });
+                        lock_index_table.record(&locks, lock_index);
+                    }
+                },
                 _ => {}
             }
         }
@@ -311,10 +444,9 @@ pub(super) fn check_worker_protocols(
                     machine,
                     operation,
                 } => {
-                    if let Ok(order_slot) =
-                        signal_slot(&signals, &signal_order, subject, while_value)
+                    if let Some(signal_index) =
+                        signal_index_table.lookup(&signals, subject, while_value)
                     {
-                        let signal_index = signal_order[order_slot];
                         let signal = SignalId(signal_index as u32);
                         if !signals[signal_index].initially_enabled && pool_word_count > 0 {
                             let pool_bits = if held_locks.is_empty() {
@@ -763,5 +895,50 @@ mod tests {
             check_worker_protocols(&[worker_zero, worker_one_ok], &[]).is_none(),
             "released lock 2 must not block worker 1 from enabling the signal"
         );
+    }
+
+    #[test]
+    fn check_worker_protocols_promotes_signal_and_lock_tables_past_inline_limit() {
+        let machine_a = MachineId::new(1).unwrap();
+        let wait_zero = SpinCondition {
+            comparison: Comparison::equal(scalar_u64(0)),
+            positive: true,
+        };
+        let lock_held = SpinCondition {
+            comparison: Comparison::equal(scalar_u64(1)),
+            positive: true,
+        };
+
+        // 24 distinct signals and 24 distinct locks exceed the inline-16 table threshold.
+        let mut worker_zero = Vec::new();
+        let mut worker_one = Vec::new();
+        for index in 0..24usize {
+            let lock_resource = LockResource::local(index, Vec::new());
+            let signal_resource = LockResource::local(100 + index, Vec::new());
+            worker_zero.push(ProtocolEvent::AcquireLock {
+                subject: lock_resource.clone(),
+                while_value: lock_held,
+                machine: machine_a,
+                operation: OperationId::new((index + 1) as u64).unwrap(),
+            });
+            worker_zero.push(ProtocolEvent::WriteSignal {
+                subject: lock_resource,
+                value: scalar_u64(0),
+                guaranteed: true,
+            });
+            worker_zero.push(ProtocolEvent::WaitSignal {
+                subject: signal_resource.clone(),
+                while_value: wait_zero,
+                held_locks: Vec::new(),
+                machine: machine_a,
+                operation: OperationId::new((100 + index) as u64).unwrap(),
+            });
+            worker_one.push(ProtocolEvent::WriteSignal {
+                subject: signal_resource,
+                value: scalar_u64(1),
+                guaranteed: true,
+            });
+        }
+        assert!(check_worker_protocols(&[worker_zero, worker_one], &[]).is_none());
     }
 }
