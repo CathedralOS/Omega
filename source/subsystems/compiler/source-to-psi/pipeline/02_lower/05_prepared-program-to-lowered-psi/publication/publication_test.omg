@@ -1294,18 +1294,162 @@ public machine test_calling_roster_and_visited_type_refs_fast_paths()
     fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_mismatch[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
     fail_if(|psc|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
 
-    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let r0: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], 0u64, 10u64);
-    fail_if(r0.status != |psc|::VISITED_NEW_TAIL || r0.new_count != 1u64);
-    let r1: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r0.new_count, 30u64);
-    fail_if(r1.status != |psc|::VISITED_NEW_TAIL || r1.new_count != 2u64);
-    let r2: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r1.new_count, 30u64);
+    mutable visited: [u64; 48] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let e: u64 = |psc|::VISITED_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable set: |psc|::VisitedTypeRefSet = |psc|::new_visited_type_ref_set();
+    let r0: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 10u64);
+    fail_if(r0.status != |psc|::VISITED_NEW_INLINE || r0.new_count != 1u64);
+    let r1: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 30u64);
+    fail_if(r1.status != |psc|::VISITED_NEW_INLINE || r1.new_count != 2u64);
+    let r2: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 30u64);
     fail_if(r2.status != |psc|::VISITED_ALREADY_SEEN || r2.new_count != 2u64);
-    let r3: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r2.new_count, 20u64);
-    fail_if(r3.status != |psc|::VISITED_NEW_BINARY || r3.new_count != 3u64);
-    let r4: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r3.new_count, 20u64);
-    fail_if(r4.status != |psc|::VISITED_ALREADY_SEEN || r4.new_count != 3u64);
-    fail_if(visited[0u64] != 10u64 || visited[1u64] != 20u64 || visited[2u64] != 30u64);
+    let r3: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 20u64);
+    fail_if(r3.status != |psc|::VISITED_NEW_INLINE || r3.new_count != 3u64);
+    let r4: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 20u64);
+    fail_if(r4.status != |psc|::VISITED_ALREADY_SEEN || r4.new_count != 3u64 || set.using_open_slots);
+
+    // Spill past 16 entries in descending order and verify open-table dedup.
+    _ = insert_reverse_visited_refs_step(25u64, @mutable set, @mutable visited[..], @mutable slots[..]);
+    fail_if(!set.using_open_slots || set.entry_count != 28u64);
+    let r_dup_inline: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 10u64);
+    let r_dup_open: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 115u64);
+    let r_new_open: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 200u64);
+    fail_if(r_dup_inline.status != |psc|::VISITED_ALREADY_SEEN || r_dup_open.status != |psc|::VISITED_ALREADY_SEEN);
+    fail_if(r_new_open.status != |psc|::VISITED_NEW_OPEN || set.entry_count != 29u64);
+}
+
+machine insert_reverse_visited_refs_step(
+    remaining: u64,
+    set: @mutable |psc|::VisitedTypeRefSet,
+    visited: @mutable [u64],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            _ = |psc|::insert_visited_type_ref(set, visited, slots, remaining + 100u64);
+            insert_reverse_visited_refs_step(remaining - 1u64, set, visited, slots)
+        }
+    }
 }
 
 public machine test_claim_bearing_types_reverse_parent_bfs()

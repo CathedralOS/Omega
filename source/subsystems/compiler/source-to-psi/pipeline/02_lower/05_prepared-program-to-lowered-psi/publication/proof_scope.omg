@@ -342,123 +342,228 @@ public machine validate_sorted_signature_rosters(
     }
 }
 
-public const VISITED_NEW_TAIL: u8 = 0u8;
-public const VISITED_NEW_BINARY: u8 = 1u8;
+public const VISITED_INLINE_LIMIT: u64 = 16u64;
+public const VISITED_EMPTY_SLOT: u64 = 18446744073709551615u64;
+public const VISITED_NEW_INLINE: u8 = 0u8;
+public const VISITED_NEW_OPEN: u8 = 1u8;
 public const VISITED_ALREADY_SEEN: u8 = 2u8;
 public const VISITED_FULL: u8 = 3u8;
+
+public data VisitedTypeRefSet [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
 
 public data VisitedInsertResult [copy] {
     status: u8;
     new_count: u64;
 }
 
-// Mirrors Rust `SelectionReferences::type_reference`: O(1) empty and
-// monotonic-tail check before binary search + shift into `visited`.
-public machine insert_visited_type_ref(
-    visited: @mutable [u64],
-    count: u64,
-    key: u64
-) -> VisitedInsertResult
-    requires count <= visited.length
-    ensures result.new_count <= visited.length
+public machine new_visited_type_ref_set(
+) -> VisitedTypeRefSet {
+    VisitedTypeRefSet { entry_count: 0u64, using_open_slots: false }
+}
+
+machine visited_type_ref_hash(
+    reference_key: u64
+) -> u64 {
+    let step_one: u64 = reference_key ^ (reference_key >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine clear_visited_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
 {
-    match count == 0u64 {
-        true ->
-            match visited.length == 0u64 {
-                true -> VisitedInsertResult { status: VISITED_FULL, new_count: 0u64 },
-                false -> {
-                    visited[0u64] = key;
-                    VisitedInsertResult { status: VISITED_NEW_TAIL, new_count: 1u64 }
-                }
-            },
+    transition slot_index == slot_count {
+        true -> slot_count,
         false -> {
-            let last: u64 = visited[count - 1u64];
-            match key > last {
+            slots[slot_index] = VISITED_EMPTY_SLOT;
+            clear_visited_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_visited_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == VISITED_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_visited_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_visited_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    visited: @[u64],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= visited.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = visited_type_ref_hash(visited[entry_index]) % slot_count;
+            _ = place_visited_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_visited_slots_step(entry_index + 1u64, entry_limit, slot_count, visited, slots)
+        }
+    }
+}
+
+machine has_visited_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    visited: @[u64],
+    reference_key: u64
+) -> bool
+    requires entry_limit <= visited.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> false,
+        false ->
+            match visited[entry_index] == reference_key {
+                true -> true,
+                false -> has_visited_inline_step(entry_index + 1u64, entry_limit, visited, reference_key)
+            }
+    }
+}
+
+machine insert_visited_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    visited: @mutable [u64],
+    slots: @mutable [u64],
+    reference_key: u64
+) -> VisitedInsertResult
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= visited.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> VisitedInsertResult { status: VISITED_FULL, new_count: entry_limit },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == VISITED_EMPTY_SLOT {
                 true ->
-                    match count >= visited.length {
-                        true -> VisitedInsertResult { status: VISITED_FULL, new_count: count },
-                        false -> {
-                            visited[count] = key;
-                            VisitedInsertResult { status: VISITED_NEW_TAIL, new_count: count + 1u64 }
-                        }
+                    match entry_limit < visited.length {
+                        true -> {
+                            visited[entry_limit] = reference_key;
+                            slots[slot_index] = entry_limit;
+                            VisitedInsertResult { status: VISITED_NEW_OPEN, new_count: entry_limit + 1u64 }
+                        },
+                        false -> VisitedInsertResult { status: VISITED_FULL, new_count: entry_limit }
                     },
                 false ->
-                    match key == last {
-                        true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: count },
+                    match stored_entry_index < entry_limit && stored_entry_index < visited.length {
+                        true ->
+                            match visited[stored_entry_index] == reference_key {
+                                true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: entry_limit },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    insert_visited_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, visited, slots, reference_key)
+                                }
+                            },
                         false -> {
-                            let pos: u64 = lower_bound(@visited[..], 0u64, count, key);
-                            match pos < count {
-                                true ->
-                                    match visited[pos] == key {
-                                        true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: count },
-                                        false ->
-                                            match count >= visited.length {
-                                                true -> VisitedInsertResult { status: VISITED_FULL, new_count: count },
-                                                false -> {
-                                                    shift_right(visited, count, pos);
-                                                    visited[pos] = key;
-                                                    VisitedInsertResult { status: VISITED_NEW_BINARY, new_count: count + 1u64 }
-                                                }
-                                            }
-                                    },
-                                false -> VisitedInsertResult { status: VISITED_FULL, new_count: count }
-                            }
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            insert_visited_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, visited, slots, reference_key)
                         }
                     }
             }
         }
     }
+}
 
-    machine lower_bound(
-        visited: @[u64],
-        low: u64,
-        high: u64,
-        key: u64
-    ) -> u64
-        requires low <= high
-        requires high <= visited.length
-        terminates by high - low
-        ensures result <= high
-    {
-        match low >= high {
-            true -> low,
-            false -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match visited[mid] < key {
-                    true -> {
-                        let next_low: u64 = mid + 1u64;
-                        match high - next_low < high - low {
-                            true -> lower_bound(visited, next_low, high, key),
-                            false -> low
+// Mirrors Rust `SelectionReferences::visited` (`VisitedTypeReferences`):
+// inline-16 fast path spilling into an open-addressed slot table without O(N^2) shifts.
+public machine insert_visited_type_ref(
+    set: @mutable VisitedTypeRefSet,
+    visited: @mutable [u64],
+    slots: @mutable [u64],
+    reference_key: u64
+) -> VisitedInsertResult
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match set.entry_count <= visited.length {
+        true -> set.entry_count,
+        false -> visited.length
+    };
+    let slot_count: u64 = slots.length;
+    match set.using_open_slots {
+        false ->
+            match has_visited_inline_step(0u64, entry_limit, @visited[..], reference_key) {
+                true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: entry_limit },
+                false ->
+                    match entry_limit < visited.length {
+                        false -> VisitedInsertResult { status: VISITED_FULL, new_count: entry_limit },
+                        true -> {
+                            visited[entry_limit] = reference_key;
+                            let next_count: u64 = entry_limit + 1u64;
+                            set.entry_count = next_count;
+                            match next_count > VISITED_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_visited_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_visited_slots_step(0u64, next_count, slot_count, @visited[..], slots);
+                                    set.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            VisitedInsertResult { status: VISITED_NEW_INLINE, new_count: next_count }
                         }
-                    },
-                    false ->
-                        match mid - low < high - low {
-                            true -> lower_bound(visited, low, mid, key),
-                            false -> low
-                        }
-                }
-            }
-        }
-    }
-
-    machine shift_right(
-        visited: @mutable [u64],
-        write_idx: u64,
-        stop_idx: u64
-    )
-        requires stop_idx <= write_idx
-        requires write_idx < visited.length
-        terminates by write_idx - stop_idx
-    {
-        match write_idx <= stop_idx {
-            true -> {
+                    }
             },
-            false -> {
-                let prev: u64 = write_idx - 1u64;
-                visited[write_idx] = visited[prev];
-                shift_right(visited, prev, stop_idx)
-            }
+        true -> {
+            let start_slot: u64 = visited_type_ref_hash(reference_key) % slot_count;
+            let insert_result: VisitedInsertResult = insert_visited_open_step(0u64, start_slot, slot_count, entry_limit, visited, slots, reference_key);
+            set.entry_count = insert_result.new_count;
+            insert_result
         }
     }
 }
