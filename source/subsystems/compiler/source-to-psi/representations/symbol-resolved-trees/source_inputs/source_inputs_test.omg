@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -136,4 +135,75 @@ public machine test_sorted_toolchain_identities_and_root_bijection()
     require_true(!b_conflict_r.compatible);
     let b_conflict_l: |si|::BijectionUpdate = |si|::record_root_bijection(@mutable pairs[..], b2.new_len, 20u64, 100u64);
     require_true(!b_conflict_l.compatible);
+}
+
+public machine test_finalize_kept_packages_and_two_pointer_filter()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let files: [|si|::SourceFileMeta; 5] = [
+        |si|::SourceFileMeta {
+            source_id: 0u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 30u64,
+            package_root_id: 3u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 1u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 10u64,
+            package_root_id: 1u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 2u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 20u64,
+            package_root_id: 2u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 3u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 10u64,
+            package_root_id: 1u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 4u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 30u64,
+            package_root_id: 3u64
+        }
+    ];
+    let selected_flags: [bool; 5] = [true, true, false, true, true];
+    mutable kept_packages: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let kept_count: u64 = |si|::finalize_kept_packages(@files[..], @selected_flags[..], @mutable kept_packages[..]);
+    require_true(kept_count == 2u64);
+    require_true(kept_packages[0u64] == 10u64 && kept_packages[1u64] == 30u64);
+
+    let deps: [|si|::PackageDependencyRow; 4] = [
+        |si|::PackageDependencyRow { package_identity: 5u64, edge_tag: 1u64 },
+        |si|::PackageDependencyRow { package_identity: 10u64, edge_tag: 2u64 },
+        |si|::PackageDependencyRow { package_identity: 20u64, edge_tag: 3u64 },
+        |si|::PackageDependencyRow { package_identity: 30u64, edge_tag: 4u64 }
+    ];
+    let zero_dep: |si|::PackageDependencyRow = |si|::PackageDependencyRow { package_identity: 0u64, edge_tag: 0u64 };
+    mutable filtered: [|si|::PackageDependencyRow; 4] = [zero_dep, zero_dep, zero_dep, zero_dep];
+    let filtered_count: u64 = |si|::filter_product_dependencies_two_pointer(@deps[..], @kept_packages[..], kept_count, @mutable filtered[..]);
+    require_true(filtered_count == 2u64);
+    require_true(filtered[0u64].package_identity == 10u64 && filtered[0u64].edge_tag == 2u64);
+    require_true(filtered[1u64].package_identity == 30u64 && filtered[1u64].edge_tag == 4u64);
 }
