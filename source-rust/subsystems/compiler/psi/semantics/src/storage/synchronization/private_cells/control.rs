@@ -55,7 +55,7 @@ impl ReturnedArms {
         }
         if right.len() == 1 {
             let arm = right[0];
-            if let Err(position) = find_sorted_slot_by(left, |existing| existing.cmp(&arm)) {
+            if let Err(position) = left.binary_search(&arm) {
                 if position == left.len() {
                     left.push(arm);
                 } else {
@@ -361,13 +361,126 @@ impl VisitedCoordinateSet {
     }
 }
 
+/// Min-priority queue paired with an open-addressed join table keyed by
+/// `Rc<Coordinate>`. Joins duplicate pending coordinates in O(1) and pops the
+/// minimum `Coordinate` in O(log N) with tombstone-free backward-shift removal,
+/// eliminating O(N^2) sorted-vector shifts of `Execution` states.
+struct PendingFrontier<V> {
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<Rc<Coordinate>>>,
+    slots: Vec<Option<(u64, Rc<Coordinate>, V)>>,
+    occupied: usize,
+}
+
+impl<V> Default for PendingFrontier<V> {
+    fn default() -> Self {
+        Self {
+            heap: std::collections::BinaryHeap::new(),
+            slots: Vec::new(),
+            occupied: 0,
+        }
+    }
+}
+
+impl<V> PendingFrontier<V> {
+    const INITIAL_SLOTS: usize = 16;
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.occupied == 0
+    }
+
+    #[cold]
+    fn grow_slots(&mut self) {
+        let next_slot_count = if self.slots.is_empty() {
+            Self::INITIAL_SLOTS
+        } else {
+            self.slots.len() * 2
+        };
+        let mask = next_slot_count - 1;
+        let mut next_slots = Vec::with_capacity(next_slot_count);
+        next_slots.resize_with(next_slot_count, || None);
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot_index = (entry.0 as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry);
+        }
+        self.slots = next_slots;
+    }
+
+    fn queue_or_join(&mut self, key: Coordinate, value: V, join: impl FnOnce(&mut V, V)) {
+        if (self.occupied + 1) * 4 > self.slots.len() * 3 {
+            self.grow_slots();
+        }
+        let hash = hash_coordinate(&key);
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            match &mut self.slots[slot_index] {
+                Some((existing_hash, existing_key, existing_value))
+                    if *existing_hash == hash && **existing_key == key =>
+                {
+                    join(existing_value, value);
+                    return;
+                }
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                slot @ None => {
+                    let key_rc = Rc::new(key);
+                    self.heap.push(std::cmp::Reverse(Rc::clone(&key_rc)));
+                    *slot = Some((hash, key_rc, value));
+                    self.occupied += 1;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn pop_min(&mut self) -> Option<(Coordinate, V)> {
+        let std::cmp::Reverse(key_rc) = self.heap.pop()?;
+        let hash = hash_coordinate(&key_rc);
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        let removed_value = loop {
+            match &self.slots[slot_index] {
+                Some((existing_hash, existing_key, _))
+                    if *existing_hash == hash && *existing_key == key_rc =>
+                {
+                    let (_, stored_rc, value) =
+                        self.slots[slot_index].take().expect("pending slot present");
+                    drop(stored_rc);
+                    self.occupied -= 1;
+                    let mut hole_index = slot_index;
+                    let mut probe_index = (hole_index + 1) & mask;
+                    while let Some((moved_hash, _, _)) = &self.slots[probe_index] {
+                        let home_index = (*moved_hash as usize) & mask;
+                        let probe_distance = probe_index.wrapping_sub(home_index) & mask;
+                        let hole_distance = hole_index.wrapping_sub(home_index) & mask;
+                        if hole_distance < probe_distance {
+                            self.slots[hole_index] = self.slots[probe_index].take();
+                            hole_index = probe_index;
+                        }
+                        probe_index = (probe_index + 1) & mask;
+                    }
+                    break value;
+                }
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => unreachable!("heap coordinate missing from pending table"),
+            }
+        };
+        let key = Rc::try_unwrap(key_rc)
+            .ok()
+            .expect("unique coordinate ownership after removal");
+        Some((key, removed_value))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Frontier<'m> {
     linear: Option<Execution<'m>>,
     linear_steps: usize,
     ranks: Facts<MachineId, Facts<BlockId, usize>>,
-    /// Sorted descending by `Coordinate` so popping the smallest coordinate is O(1).
-    pending: Vec<(Coordinate, Execution<'m>)>,
+    pending: PendingFrontier<Execution<'m>>,
     visited: VisitedCoordinateSet,
 }
 
@@ -414,11 +527,8 @@ impl<'m> Frontier<'m> {
         if self.visited.contains(&key) {
             return Err(path);
         }
-        match find_sorted_slot_by(&self.pending, |(existing, _)| key.cmp(existing)) {
-            Ok(index) => self.pending[index].1.join(path),
-            Err(index) if index == self.pending.len() => self.pending.push((key, path)),
-            Err(index) => self.pending.insert(index, (key, path)),
-        }
+        self.pending
+            .queue_or_join(key, path, |existing, incoming| existing.join(incoming));
         Ok(())
     }
 
@@ -426,42 +536,17 @@ impl<'m> Frontier<'m> {
         if self.linear.is_some() {
             return self.linear.take();
         }
-        let (key, path) = self.pending.pop()?;
+        let (key, path) = self.pending.pop_min()?;
         self.visited.insert(key);
         Some(path)
     }
 }
 
-fn find_sorted_slot_by<T>(
-    sorted: &[T],
-    cmp: impl Fn(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(last) = sorted.last() else {
-        return Err(0);
-    };
-    let last_index = sorted.len() - 1;
-    match cmp(last) {
-        std::cmp::Ordering::Less => return Err(sorted.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    match cmp(&sorted[0]) {
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match sorted[1..last_index].binary_search_by(cmp) {
-        Ok(offset) => Ok(1 + offset),
-        Err(offset) => Err(1 + offset),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Coordinate, Coverage, FramePosition, ReturnedArms, VisitedCoordinateSet};
+    use super::{
+        Coordinate, Coverage, FramePosition, PendingFrontier, ReturnedArms, VisitedCoordinateSet,
+    };
     use semantic_vocabulary::MachineId;
     use std::rc::Rc;
 
@@ -530,5 +615,50 @@ mod tests {
             assert!(visited.contains(&make_coordinate(step)));
         }
         assert!(!visited.contains(&make_coordinate(999)));
+    }
+
+    #[test]
+    fn pending_frontier_joins_duplicates_and_pops_in_canonical_order() {
+        let mut pending: PendingFrontier<u64> = PendingFrontier::default();
+        let make_coordinate = |op: usize| {
+            Coordinate(
+                vec![FramePosition {
+                    machine: MachineId::new(1).unwrap(),
+                    block_rank: op % 3,
+                    operation: op,
+                    cleanup: 0,
+                    arm: None,
+                    arrival: None,
+                }],
+                Rc::new(Vec::new()),
+            )
+        };
+        for op in (0..32usize).rev() {
+            pending.queue_or_join(make_coordinate(op), 1u64 << (op % 16), |acc, incoming| {
+                *acc |= incoming;
+            });
+        }
+        // Join into existing coordinates (must not create duplicate heap pops).
+        for op in (0..32usize).step_by(2) {
+            pending.queue_or_join(make_coordinate(op), 1u64 << 32, |acc, incoming| {
+                *acc |= incoming;
+            });
+        }
+        let mut popped = Vec::new();
+        while let Some((coord, mask)) = pending.pop_min() {
+            popped.push((coord, mask));
+        }
+        assert_eq!(popped.len(), 32);
+        assert!(pending.is_empty());
+        assert!(popped.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for (coord, mask) in popped {
+            let op = coord.0[0].operation;
+            let expected = if op % 2 == 0 {
+                (1u64 << (op % 16)) | (1u64 << 32)
+            } else {
+                1u64 << (op % 16)
+            };
+            assert_eq!(mask, expected);
+        }
     }
 }

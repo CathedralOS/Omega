@@ -314,3 +314,50 @@ public machine test_visited_coordinate_set_promotes_past_inline_threshold()
     verify_visited_coords_loop(@visited, 0u64, 32u64);
     assert_true(!|ccf|::visited_coordinate_set_contains(@visited, make_visited_coord_key(999u64)));
 }
+
+public machine test_pending_coordinate_queue_join_and_min_pop()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    mutable pending: |ccf|::PendingCoordinateQueue = |ccf|::pending_coordinate_queue_new();
+    let f1: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 1u64,
+        block_rank: 0u64,
+        operation: 1u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    let f3: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 1u64,
+        block_rank: 2u64,
+        operation: 5u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    let k1: |ccf|::VisitedCoordinateKey = |ccf|::VisitedCoordinateKey { head_frame: f1, stack_depth: 2u64, step_tag: 0u64 };
+    let k2: |ccf|::VisitedCoordinateKey = |ccf|::VisitedCoordinateKey { head_frame: f1, stack_depth: 1u64, step_tag: 0u64 };
+    let k3: |ccf|::VisitedCoordinateKey = |ccf|::VisitedCoordinateKey { head_frame: f3, stack_depth: 1u64, step_tag: 0u64 };
+    // Insert out of order + join into k1 and k3.
+    assert_true(|ccf|::pending_coordinate_queue_push_or_join(@mutable pending, k3, 1u64));
+    assert_true(|ccf|::pending_coordinate_queue_push_or_join(@mutable pending, k2, 2u64));
+    assert_true(|ccf|::pending_coordinate_queue_push_or_join(@mutable pending, k1, 4u64));
+    assert_true(|ccf|::pending_coordinate_queue_push_or_join(@mutable pending, k1, 8u64));
+    assert_true(|ccf|::pending_coordinate_queue_push_or_join(@mutable pending, k3, 16u64));
+    assert_true(pending.heap_len == 3u64 && pending.occupied_count == 3u64);
+
+    // Deeper stack (k1, depth 2) pops before shallower (k2, depth 1) before higher block_rank (k3).
+    let p1: |ccf|::PendingCoordinatePop = |ccf|::pending_coordinate_queue_pop_min(@mutable pending);
+    assert_true(p1.present && p1.key.stack_depth == 2u64 && p1.payload_mask == 12u64);
+    let p2: |ccf|::PendingCoordinatePop = |ccf|::pending_coordinate_queue_pop_min(@mutable pending);
+    assert_true(p2.present && p2.key.stack_depth == 1u64 && p2.key.head_frame.block_rank == 0u64 && p2.payload_mask == 2u64);
+    let p3: |ccf|::PendingCoordinatePop = |ccf|::pending_coordinate_queue_pop_min(@mutable pending);
+    assert_true(p3.present && p3.key.head_frame.block_rank == 2u64 && p3.payload_mask == 17u64);
+    let p4: |ccf|::PendingCoordinatePop = |ccf|::pending_coordinate_queue_pop_min(@mutable pending);
+    assert_true(!p4.present && pending.occupied_count == 0u64);
+}

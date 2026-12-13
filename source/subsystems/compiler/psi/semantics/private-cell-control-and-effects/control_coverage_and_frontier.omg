@@ -491,3 +491,259 @@ public machine visited_coordinate_set_insert(
         }
     }
 }
+
+// =========================================================================
+// 1:1 port of `control.rs::PendingFrontier` (min-heap + open-addressed join
+// table with tombstone-free backward-shift removal).
+// =========================================================================
+
+public const PENDING_COORD_SLOT_COUNT: u64 = 32u64;
+const PENDING_COORD_SLOT_MASK: u64 = 31u64;
+
+public data PendingCoordinateSlot [copy] {
+    occupied: bool;
+    hash_value: u64;
+    key: VisitedCoordinateKey;
+    payload_mask: u64;
+}
+
+public data PendingCoordinatePop [copy] {
+    present: bool;
+    key: VisitedCoordinateKey;
+    payload_mask: u64;
+}
+
+public data PendingCoordinateQueue [copy] {
+    heap_keys: [VisitedCoordinateKey; 32];
+    heap_len: u64;
+    slots: [PendingCoordinateSlot; 32];
+    occupied_count: u64;
+}
+
+public machine pending_coordinate_queue_new(
+) -> PendingCoordinateQueue {
+    zero_value::<PendingCoordinateQueue>()
+}
+
+machine visited_coord_key_lt(
+    left: VisitedCoordinateKey,
+    right: VisitedCoordinateKey
+) -> bool {
+    let c0: u64 = frame_pos_cmp(left.head_frame, right.head_frame);
+    let c1: u64 = chain_cmp(c0, cmp_u64(right.stack_depth, left.stack_depth));
+    chain_cmp(c1, cmp_u64(left.step_tag, right.step_tag)) == CMP_LT
+}
+
+machine pending_heap_sift_up(
+    keys: @mutable [VisitedCoordinateKey; 32],
+    child_index: u64
+)
+    requires child_index < PENDING_COORD_SLOT_COUNT
+    terminates by child_index
+{
+    transition child_index > 0u64 {
+        false -> {},
+        true -> {
+            let parent_index: u64 = (child_index - 1u64) / 2u64;
+            match visited_coord_key_lt(keys[child_index], keys[parent_index]) {
+                false -> {},
+                true -> {
+                    let temp: VisitedCoordinateKey = keys[parent_index];
+                    keys[parent_index] = keys[child_index];
+                    keys[child_index] = temp;
+                    pending_heap_sift_up(keys, parent_index)
+                }
+            }
+        }
+    }
+}
+
+machine pending_heap_sift_down(
+    keys: @mutable [VisitedCoordinateKey; 32],
+    heap_len: u64,
+    parent_index: u64,
+    remaining: u64
+)
+    requires heap_len <= PENDING_COORD_SLOT_COUNT && parent_index < PENDING_COORD_SLOT_COUNT
+    terminates by remaining
+{
+    transition remaining > 0u64 && parent_index < heap_len {
+        false -> {},
+        true -> {
+            let left_child: u64 = parent_index * 2u64 + 1u64;
+            transition left_child < heap_len && left_child < PENDING_COORD_SLOT_COUNT {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let use_right: bool = match right_child < heap_len && right_child < PENDING_COORD_SLOT_COUNT {
+                        true -> visited_coord_key_lt(keys[right_child], keys[left_child]),
+                        false -> false
+                    };
+                    let smallest_child: u64 = match use_right {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match visited_coord_key_lt(keys[smallest_child], keys[parent_index]) {
+                        false -> {},
+                        true -> {
+                            let temp: VisitedCoordinateKey = keys[parent_index];
+                            keys[parent_index] = keys[smallest_child];
+                            keys[smallest_child] = temp;
+                            pending_heap_sift_down(keys, heap_len, smallest_child, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pending_backward_shift(
+    slots: @mutable [PendingCoordinateSlot; 32],
+    hole_index: u64,
+    probe_index: u64,
+    remaining: u64
+)
+    requires hole_index < PENDING_COORD_SLOT_COUNT && probe_index < PENDING_COORD_SLOT_COUNT && remaining < PENDING_COORD_SLOT_COUNT
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let candidate: PendingCoordinateSlot = slots[probe_index];
+            match !candidate.occupied {
+                true -> {},
+                false -> {
+                    let home_index: u64 = candidate.hash_value & PENDING_COORD_SLOT_MASK;
+                    let probe_distance: u64 = (probe_index + PENDING_COORD_SLOT_COUNT - home_index) & PENDING_COORD_SLOT_MASK;
+                    let hole_distance: u64 = (hole_index + PENDING_COORD_SLOT_COUNT - home_index) & PENDING_COORD_SLOT_MASK;
+                    let next_probe: u64 = (probe_index + 1u64) & PENDING_COORD_SLOT_MASK;
+                    match hole_distance < probe_distance {
+                        true -> {
+                            slots[hole_index] = candidate;
+                            slots[probe_index].occupied = false;
+                            pending_backward_shift(slots, probe_index, next_probe, remaining - 1u64)
+                        },
+                        false -> pending_backward_shift(slots, hole_index, next_probe, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pending_coordinate_queue_push_or_join(
+    queue: @mutable PendingCoordinateQueue,
+    key: VisitedCoordinateKey,
+    payload_mask: u64
+) -> bool {
+    let hash_value: u64 = hash_coordinate_key(key);
+    probe_insert(queue, hash_value, key, payload_mask, hash_value & PENDING_COORD_SLOT_MASK, PENDING_COORD_SLOT_COUNT)
+
+    machine probe_insert(
+        q: @mutable PendingCoordinateQueue,
+        h: u64,
+        k: VisitedCoordinateKey,
+        mask_val: u64,
+        slot_index: u64,
+        remaining: u64
+    ) -> bool
+        requires slot_index < PENDING_COORD_SLOT_COUNT && remaining <= PENDING_COORD_SLOT_COUNT
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let current: PendingCoordinateSlot = q.slots[slot_index];
+                match !current.occupied {
+                    true ->
+                        match q.heap_len < PENDING_COORD_SLOT_COUNT && q.occupied_count < PENDING_COORD_SLOT_COUNT {
+                            false -> false,
+                            true -> {
+                                q.slots[slot_index] = PendingCoordinateSlot {
+                                    occupied: true,
+                                    hash_value: h,
+                                    key: k,
+                                    payload_mask: mask_val
+                                };
+                                let write_pos: u64 = q.heap_len;
+                                q.heap_keys[write_pos] = k;
+                                q.heap_len = write_pos + 1u64;
+                                q.occupied_count = q.occupied_count + 1u64;
+                                pending_heap_sift_up(@mutable q.heap_keys, write_pos);
+                                true
+                            }
+                        },
+                    false ->
+                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
+                            true -> {
+                                q.slots[slot_index].payload_mask = current.payload_mask | mask_val;
+                                true
+                            },
+                            false -> probe_insert(q, h, k, mask_val, (slot_index + 1u64) & PENDING_COORD_SLOT_MASK, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine pending_coordinate_queue_pop_min(
+    queue: @mutable PendingCoordinateQueue
+) -> PendingCoordinatePop {
+    let empty_key: VisitedCoordinateKey = zero_value::<VisitedCoordinateKey>();
+    match queue.heap_len == 0u64 || queue.heap_len > PENDING_COORD_SLOT_COUNT || queue.occupied_count == 0u64 {
+        true -> PendingCoordinatePop { present: false, key: empty_key, payload_mask: 0u64 },
+        false -> {
+            let min_key: VisitedCoordinateKey = queue.heap_keys[0u64];
+            let next_len: u64 = queue.heap_len - 1u64;
+            queue.heap_len = next_len;
+            match next_len > 0u64 {
+                true -> {
+                    queue.heap_keys[0u64] = queue.heap_keys[next_len];
+                    pending_heap_sift_down(@mutable queue.heap_keys, next_len, 0u64, PENDING_COORD_SLOT_COUNT);
+                },
+                false -> {}
+            };
+            let hash_value: u64 = hash_coordinate_key(min_key);
+            remove_slot(queue, hash_value, min_key, hash_value & PENDING_COORD_SLOT_MASK, PENDING_COORD_SLOT_COUNT)
+        }
+    }
+
+    machine remove_slot(
+        q: @mutable PendingCoordinateQueue,
+        h: u64,
+        k: VisitedCoordinateKey,
+        slot_index: u64,
+        remaining: u64
+    ) -> PendingCoordinatePop
+        requires slot_index < PENDING_COORD_SLOT_COUNT && remaining <= PENDING_COORD_SLOT_COUNT
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> PendingCoordinatePop { present: false, key: k, payload_mask: 0u64 },
+            true -> {
+                let current: PendingCoordinateSlot = q.slots[slot_index];
+                match !current.occupied {
+                    true -> PendingCoordinatePop { present: false, key: k, payload_mask: 0u64 },
+                    false ->
+                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
+                            true -> {
+                                q.slots[slot_index].occupied = false;
+                                match q.occupied_count > 0u64 {
+                                    true -> {
+                                        q.occupied_count = q.occupied_count - 1u64;
+                                    },
+                                    false -> {}
+                                };
+                                let next_probe: u64 = (slot_index + 1u64) & PENDING_COORD_SLOT_MASK;
+                                pending_backward_shift(@mutable q.slots, slot_index, next_probe, PENDING_COORD_SLOT_COUNT - 1u64);
+                                PendingCoordinatePop { present: true, key: k, payload_mask: current.payload_mask }
+                            },
+                            false -> remove_slot(q, h, k, (slot_index + 1u64) & PENDING_COORD_SLOT_MASK, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
