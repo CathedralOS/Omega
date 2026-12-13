@@ -1,0 +1,6 @@
+use tags.omg as kind;
+use read.omg as reader;
+machine main() -> u8 {
+    let stored: u8 in |kind|::Pages = 42 as +|kind|::Pages;
+    |reader|::read(stored)
+}

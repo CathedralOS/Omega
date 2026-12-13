@@ -1,0 +1,6 @@
+domain<T> T::Pages;
+machine main() -> u8 {
+    mutable value: u8 in Pages;
+    value = 42 as +Pages;
+    value as -Pages
+}

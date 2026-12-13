@@ -1,0 +1,6 @@
+domain<T> T::Pages;
+machine main() -> u8 {
+    let first: u8 in Pages = 42 as +Pages;
+    let second: u64 in Pages = first as u64 +Pages;
+    transition (second as -Pages) == 42 { true -> 42, _ -> 0 }
+}

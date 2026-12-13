@@ -1,0 +1,4 @@
+domain<T> T::Pages;
+machine qualify(value: u8) -> u8 in Pages { value as +Pages }
+machine read(tagged: u64 in Pages) -> u8 { 42 }
+machine main() -> u8 { read(qualify(42)) }
