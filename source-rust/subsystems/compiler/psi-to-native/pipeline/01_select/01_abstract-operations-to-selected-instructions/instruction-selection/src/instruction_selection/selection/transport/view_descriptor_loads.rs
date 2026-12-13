@@ -1483,18 +1483,19 @@ fn reuse_in_block(
                 )
             {
                 let key = (place, slot_opt, offset);
-                if let Some(&(_, existing)) = available_words.iter().find(|&&(k, _)| k == key)
-                    && same_register_class(function, existing, dst)
-                    && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
-                {
-                    if substitutions.is_empty() {
-                        substitutions.resize(function.virtual_registers.len(), None);
+                if let Some(word_pos) = available_words.iter().position(|&(k, _)| k == key) {
+                    let existing = available_words[word_pos].1;
+                    if same_register_class(function, existing, dst)
+                        && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
+                    {
+                        if substitutions.is_empty() {
+                            substitutions.resize(function.virtual_registers.len(), None);
+                        }
+                        substitutions[dst.0 as usize] = Some(existing);
+                        *any_substituted = true;
+                    } else {
+                        available_words[word_pos].1 = dst;
                     }
-                    substitutions[dst.0 as usize] = Some(existing);
-                    *any_substituted = true;
-                } else if let Some((_, slot)) = available_words.iter_mut().find(|(k, _)| *k == key)
-                {
-                    *slot = dst;
                 } else {
                     available_words.push((key, dst));
                 }
@@ -2363,7 +2364,7 @@ fn flush_merged_terminator_provenance(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum PureExpr {
     // Dominator-tree pure integer/address expressions (cleared at calls/clobbers):
     AddI64(VirtualRegisterId, VirtualRegisterId),
@@ -2415,6 +2416,209 @@ impl PureExpr {
                 | Self::BitsToFloat32(_)
                 | Self::MaterializeScalarFloatImm(_, _)
         )
+    }
+}
+
+#[derive(Default)]
+struct FnvExprHasher(u64);
+
+impl std::hash::Hasher for FnvExprHasher {
+    fn finish(&self) -> u64 {
+        let mut mixed = self.0;
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^= mixed >> 27;
+        mixed = mixed.wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+}
+
+fn hash_pure_expr(expr: PureExpr) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = FnvExprHasher::default();
+    expr.hash(&mut hasher);
+    hasher.finish() as usize
+}
+
+/// Scoped map from `PureExpr` to its earliest dominating `VirtualRegisterId`.
+/// Stays inline/linear up to 16 active entries (zero hash-table allocation),
+/// promotes to an open-addressed table past 16, and supports O(1) call-barrier
+/// clearing and scope restoration without cloning `entries`.
+#[derive(Default)]
+struct ScopedPureExprMap {
+    entries: Vec<(PureExpr, VirtualRegisterId)>,
+    active_start: usize,
+    slots: Vec<u32>,
+    active_unique_count: usize,
+}
+
+impl ScopedPureExprMap {
+    const INLINE_LIMIT: usize = 16;
+
+    fn is_empty(&self) -> bool {
+        self.entries.len() == self.active_start
+    }
+
+    fn checkpoint(&self) -> (usize, usize) {
+        (self.entries.len(), self.active_start)
+    }
+
+    fn clear_scope(&mut self) {
+        self.active_start = self.entries.len();
+        self.slots.clear();
+        self.active_unique_count = 0;
+    }
+
+    fn clear_all(&mut self) {
+        self.entries.clear();
+        self.active_start = 0;
+        self.slots.clear();
+        self.active_unique_count = 0;
+    }
+
+    fn rebuild_slots(&mut self) {
+        let active_len = self.entries.len() - self.active_start;
+        let capacity = (active_len * 2).next_power_of_two().max(32);
+        self.slots.clear();
+        self.slots.resize(capacity, u32::MAX);
+        self.active_unique_count = 0;
+        let mask = capacity - 1;
+        for entry_index in self.active_start..self.entries.len() {
+            let expr = self.entries[entry_index].0;
+            let mut pos = hash_pure_expr(expr) & mask;
+            loop {
+                let existing = self.slots[pos];
+                if existing == u32::MAX {
+                    self.slots[pos] = entry_index as u32;
+                    self.active_unique_count += 1;
+                    break;
+                }
+                if self.entries[existing as usize].0 == expr {
+                    break;
+                }
+                pos = (pos + 1) & mask;
+            }
+        }
+    }
+
+    fn find(&mut self, expr: PureExpr) -> Option<VirtualRegisterId> {
+        let active_len = self.entries.len() - self.active_start;
+        if active_len == 0 {
+            return None;
+        }
+        if self.slots.is_empty() {
+            if active_len <= Self::INLINE_LIMIT {
+                return self.entries[self.active_start..]
+                    .iter()
+                    .find(|&&(key, _)| key == expr)
+                    .map(|&(_, reg)| reg);
+            }
+            self.rebuild_slots();
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_pure_expr(expr) & mask;
+        while self.slots[pos] != u32::MAX {
+            let entry_index = self.slots[pos] as usize;
+            if self.entries[entry_index].0 == expr {
+                return Some(self.entries[entry_index].1);
+            }
+            pos = (pos + 1) & mask;
+        }
+        None
+    }
+
+    fn push(&mut self, expr: PureExpr, reg: VirtualRegisterId) {
+        let entry_index = self.entries.len();
+        self.entries.push((expr, reg));
+        if self.slots.is_empty() {
+            if self.entries.len() - self.active_start > Self::INLINE_LIMIT {
+                self.rebuild_slots();
+            }
+            return;
+        }
+        if (self.active_unique_count + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots();
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_pure_expr(expr) & mask;
+        loop {
+            let existing = self.slots[pos];
+            if existing == u32::MAX {
+                self.slots[pos] = entry_index as u32;
+                self.active_unique_count += 1;
+                return;
+            }
+            if self.entries[existing as usize].0 == expr {
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn remove_slot_if_matching(&mut self, expr: PureExpr, target_index: u32) {
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_pure_expr(expr) & mask;
+        while self.slots[pos] != u32::MAX {
+            if self.slots[pos] == target_index {
+                self.active_unique_count -= 1;
+                let mut hole = pos;
+                let mut next = (hole + 1) & mask;
+                while self.slots[next] != u32::MAX {
+                    let moved_index = self.slots[next];
+                    let ideal = hash_pure_expr(self.entries[moved_index as usize].0) & mask;
+                    let should_move = if hole < next {
+                        ideal <= hole || ideal > next
+                    } else {
+                        ideal <= hole && ideal > next
+                    };
+                    if should_move {
+                        self.slots[hole] = moved_index;
+                        hole = next;
+                    }
+                    next = (next + 1) & mask;
+                }
+                self.slots[hole] = u32::MAX;
+                return;
+            }
+            if self.entries[self.slots[pos] as usize].0 == expr {
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn restore_scope(&mut self, saved: (usize, usize)) {
+        let (saved_len, saved_active_start) = saved;
+        if self.active_start == saved_active_start {
+            if self.slots.is_empty() {
+                self.entries.truncate(saved_len);
+            } else {
+                while self.entries.len() > saved_len {
+                    let popped_index = (self.entries.len() - 1) as u32;
+                    let (expr, _) = self.entries.pop().expect("active entry");
+                    self.remove_slot_if_matching(expr, popped_index);
+                }
+            }
+        } else {
+            self.entries.truncate(saved_len);
+            self.active_start = saved_active_start;
+            self.slots.clear();
+            self.active_unique_count = 0;
+        }
     }
 }
 
@@ -2886,8 +3090,10 @@ fn reuse_pure_expressions(
         reach_marks: Vec<u32>,
         reach_epoch: u32,
         reach_stack: Vec<usize>,
-        local_exprs: Vec<(PureExpr, VirtualRegisterId)>,
-        imm64_of_vreg: Vec<(VirtualRegisterId, u64)>,
+        local_exprs: ScopedPureExprMap,
+        imm64_stamp: Vec<u32>,
+        imm64_val: Vec<u64>,
+        imm64_epoch: u32,
         cross_call_fp_consts: Vec<((u8, u64), VirtualRegisterId, usize)>,
         extended_fp_consts: Vec<VirtualRegisterId>,
     }
@@ -2935,13 +3141,15 @@ fn reuse_pure_expressions(
         true
     }
 
-    fn scan_block(
-        block_idx: usize,
-        ctx: &mut CseContext<'_>,
-        dom_exprs: &mut Vec<(PureExpr, VirtualRegisterId)>,
-    ) {
-        ctx.local_exprs.clear();
-        ctx.imm64_of_vreg.clear();
+    fn scan_block(block_idx: usize, ctx: &mut CseContext<'_>, dom_exprs: &mut ScopedPureExprMap) {
+        ctx.local_exprs.clear_all();
+        if ctx.max_cross_call_fp_consts > 0 {
+            ctx.imm64_epoch = ctx.imm64_epoch.wrapping_add(1);
+            if ctx.imm64_epoch == 0 {
+                ctx.imm64_stamp.fill(0);
+                ctx.imm64_epoch = 1;
+            }
+        }
         ctx.cross_call_fp_consts.clear();
         ctx.extended_fp_consts.clear();
         let mut call_epoch = 0usize;
@@ -2951,8 +3159,8 @@ fn reuse_pure_expressions(
 
         for inst in &block.instructions {
             if block_may_call && is_cse_call_barrier(inst) {
-                dom_exprs.clear();
-                ctx.local_exprs.clear();
+                dom_exprs.clear_scope();
+                ctx.local_exprs.clear_all();
                 if ctx.max_cross_call_fp_consts > 0 && inst.kind.call_target().is_some() {
                     call_epoch += 1;
                 } else {
@@ -2969,24 +3177,31 @@ fn reuse_pure_expressions(
                 && !ctx.usage.has_tied_use(dst)
                 && !ctx.usage.has_fixed_operand(dst)
             {
-                if let PureExpr::MaterializeI64(bits) = expr {
-                    ctx.imm64_of_vreg.push((dst, bits));
+                if ctx.max_cross_call_fp_consts > 0
+                    && let PureExpr::MaterializeI64(bits) = expr
+                {
+                    let dst_idx = dst.0 as usize;
+                    if dst_idx >= ctx.imm64_stamp.len() {
+                        let new_len = ctx.function.virtual_registers.len().max(dst_idx + 1);
+                        ctx.imm64_stamp.resize(new_len, 0);
+                        ctx.imm64_val.resize(new_len, 0);
+                    }
+                    ctx.imm64_stamp[dst_idx] = ctx.imm64_epoch;
+                    ctx.imm64_val[dst_idx] = bits;
                 }
                 let fp_const_key = if ctx.max_cross_call_fp_consts > 0 {
                     match expr {
                         PureExpr::MaterializeScalarFloatImm(fmt, bits) => Some((fmt, bits)),
-                        PureExpr::BitsToFloat64(src) => ctx
-                            .imm64_of_vreg
-                            .iter()
-                            .rev()
-                            .find(|&&(r, _)| r == src)
-                            .map(|&(_, bits)| (1u8, bits)),
-                        PureExpr::BitsToFloat32(src) => ctx
-                            .imm64_of_vreg
-                            .iter()
-                            .rev()
-                            .find(|&&(r, _)| r == src)
-                            .map(|&(_, bits)| (0u8, bits)),
+                        PureExpr::BitsToFloat64(src) => {
+                            let src_idx = src.0 as usize;
+                            (ctx.imm64_stamp.get(src_idx).copied() == Some(ctx.imm64_epoch))
+                                .then(|| (1u8, ctx.imm64_val[src_idx]))
+                        }
+                        PureExpr::BitsToFloat32(src) => {
+                            let src_idx = src.0 as usize;
+                            (ctx.imm64_stamp.get(src_idx).copied() == Some(ctx.imm64_epoch))
+                                .then(|| (0u8, ctx.imm64_val[src_idx]))
+                        }
                         _ => None,
                     }
                 } else {
@@ -2994,12 +3209,9 @@ fn reuse_pure_expressions(
                 };
 
                 let existing = if expr.is_same_block_only() {
-                    ctx.local_exprs
-                        .iter()
-                        .find(|&&(k, _)| k == expr)
-                        .map(|&(_, r)| r)
+                    ctx.local_exprs.find(expr)
                 } else {
-                    dom_exprs.iter().find(|&&(k, _)| k == expr).map(|&(_, r)| r)
+                    dom_exprs.find(expr)
                 };
 
                 let (existing, crossed_call_reg) = if let Some(prev) = existing {
@@ -3075,9 +3287,9 @@ fn reuse_pure_expressions(
                 }
 
                 if expr.is_same_block_only() {
-                    ctx.local_exprs.push((expr, dst));
+                    ctx.local_exprs.push(expr, dst);
                 } else {
-                    dom_exprs.push((expr, dst));
+                    dom_exprs.push(expr, dst);
                 }
             }
         }
@@ -3086,30 +3298,23 @@ fn reuse_pure_expressions(
     fn walk_dom_tree(
         block_idx: usize,
         ctx: &mut CseContext<'_>,
-        dom_exprs: &mut Vec<(PureExpr, VirtualRegisterId)>,
+        dom_exprs: &mut ScopedPureExprMap,
         visited: &mut [bool],
     ) {
         visited[block_idx] = true;
-        let saved_len = dom_exprs.len();
-        let saved_cleared = if ctx.block_has_call[block_idx] && saved_len > 0 {
-            Some(dom_exprs.clone())
-        } else {
-            None
-        };
+        let saved = dom_exprs.checkpoint();
         scan_block(block_idx, ctx, dom_exprs);
         for &child in ctx.cfg.dom_children(block_idx) {
             if dom_exprs.is_empty() || is_call_free_from_idom(block_idx, child, ctx) {
                 walk_dom_tree(child, ctx, dom_exprs, visited);
             } else {
-                let mut empty = Vec::new();
-                walk_dom_tree(child, ctx, &mut empty, visited);
+                let child_saved = dom_exprs.checkpoint();
+                dom_exprs.clear_scope();
+                walk_dom_tree(child, ctx, dom_exprs, visited);
+                dom_exprs.restore_scope(child_saved);
             }
         }
-        if let Some(saved) = saved_cleared {
-            *dom_exprs = saved;
-        } else {
-            dom_exprs.truncate(saved_len);
-        }
+        dom_exprs.restore_scope(saved);
     }
 
     let mut ctx = CseContext {
@@ -3129,19 +3334,21 @@ fn reuse_pure_expressions(
         reach_marks: Vec::new(),
         reach_epoch: 0,
         reach_stack: Vec::new(),
-        local_exprs: Vec::new(),
-        imm64_of_vreg: Vec::new(),
+        local_exprs: ScopedPureExprMap::default(),
+        imm64_stamp: Vec::new(),
+        imm64_val: Vec::new(),
+        imm64_epoch: 0,
         cross_call_fp_consts: Vec::new(),
         extended_fp_consts: Vec::new(),
     };
 
     if let Some(entry_idx) = cfg.entry_idx {
-        let mut dom_exprs = Vec::new();
+        let mut dom_exprs = ScopedPureExprMap::default();
         walk_dom_tree(entry_idx, &mut ctx, &mut dom_exprs, &mut visited);
     }
     for (block_idx, &was_visited) in visited.iter().enumerate() {
         if !was_visited {
-            let mut dom_exprs = Vec::new();
+            let mut dom_exprs = ScopedPureExprMap::default();
             scan_block(block_idx, &mut ctx, &mut dom_exprs);
         }
     }
@@ -3305,6 +3512,50 @@ mod euler_dominator_tests {
                     && dom_tout[node] <= dom_tout[ancestor];
                 assert_eq!(actual, expected, "mismatch for ({ancestor}, {node})");
             }
+        }
+    }
+
+    #[test]
+    fn scoped_pure_expr_map_inline_spill_restore_and_call_clear() {
+        let mut map = super::ScopedPureExprMap::default();
+        let r = |id: u32| super::VirtualRegisterId(id);
+
+        // Push 24 entries to trigger inline -> open-addressed promotion.
+        for i in 0u32..24 {
+            map.push(super::PureExpr::MaterializeI64(u64::from(i)), r(i + 100));
+        }
+        for i in 0u32..24 {
+            assert_eq!(
+                map.find(super::PureExpr::MaterializeI64(u64::from(i))),
+                Some(r(i + 100))
+            );
+        }
+
+        // Duplicate key in a child scope keeps first-match semantics and leaves
+        // outer binding intact after restore.
+        let child_cp = map.checkpoint();
+        map.push(super::PureExpr::MaterializeI64(5), r(999));
+        map.push(super::PureExpr::MaterializeI64(50), r(500));
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(5)), Some(r(105)));
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(50)), Some(r(500)));
+        map.restore_scope(child_cp);
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(5)), Some(r(105)));
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(50)), None);
+
+        // Call-barrier clear hides outer entries without cloning, then restore
+        // brings all 24 outer entries back cleanly.
+        let call_cp = map.checkpoint();
+        map.clear_scope();
+        assert!(map.is_empty());
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(0)), None);
+        map.push(super::PureExpr::MaterializeI64(0), r(777));
+        assert_eq!(map.find(super::PureExpr::MaterializeI64(0)), Some(r(777)));
+        map.restore_scope(call_cp);
+        for i in 0u32..24 {
+            assert_eq!(
+                map.find(super::PureExpr::MaterializeI64(u64::from(i))),
+                Some(r(i + 100))
+            );
         }
     }
 }
