@@ -408,65 +408,84 @@ fn source_machine<'a>(
     machine
 }
 
-// Source declarations survive target selection. Use OMEGA_HOSTED_CLI to
-// include the separately built source/application CLI in this comparison.
-#[test]
-fn published_source_declarations_survive_target_selection() {
+fn hosted_compiler() -> Option<std::path::PathBuf> {
+    std::env::var_os("OMEGA_HOSTED_CLI")
+        .map(std::fs::canonicalize)
+        .transpose()
+        .expect("resolve OMEGA_HOSTED_CLI")
+}
+
+fn publish_fixture(
+    compiler: &Path,
+    target: &str,
+    case: &str,
+    input: &str,
+) -> CanonicalTerminalArtifact {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
-        .map(std::fs::canonicalize)
-        .transpose()
-        .expect("resolve OMEGA_HOSTED_CLI");
+    let entry = root
+        .join("source-rust/application/tests/fixtures/psi/run")
+        .join(case)
+        .join(input);
+    let scratch = TemporaryDirectory::create("hosted-psi-declarations", false).unwrap();
+    let artifact = scratch.path().join("output.psi");
+    let output = Command::new(compiler)
+        .current_dir(&root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args(["--no-opt", "--target", target, "--emit-psi"])
+        .arg(&artifact)
+        .arg(&entry)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{compiler:?} on {case} for {target}: {output:?}"
+    );
+    let bytes = std::fs::read(&artifact).unwrap();
+    let decoded = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let module = decoded.semantic_module();
+    let selected = source_machine(module, "main.omg::main");
+    assert_eq!(
+        module.entry,
+        Some(TargetMachineCallable::Machine(selected.id)),
+        "{compiler:?} on {case} for {target}"
+    );
+    decoded
+}
+
+fn same_source_declaration(
+    a: &CanonicalTerminalArtifact,
+    b: &CanonicalTerminalArtifact,
+    path: &str,
+) -> bool {
+    let left = a.semantic_module();
+    let right = b.semantic_module();
+    source_machine(left, path)
+        .declaration
+        .as_ref()
+        .unwrap()
+        .same_identity_as(
+            &left.identities,
+            source_machine(right, path).declaration.as_ref().unwrap(),
+            &right.identities,
+        )
+}
+
+// Set OMEGA_HOSTED_CLI to the separately built source/application CLI to
+// check both compilers across all six supported hosted targets.
+#[test]
+fn published_source_declarations_survive_target_selection() {
+    let hosted = hosted_compiler();
     let rust = Path::new(env!("CARGO_BIN_EXE_omega"));
-    for (main, callee, imported) in [
-        (
-            "machine f(x: u13, y: i64) -> u13 { x <<% y }\nmachine main() { _ = f(3u13, 15i64); }\n",
-            "main.omg::f",
-            None,
-        ),
-        (
-            "machine main() { _ = f(3u17, 15i64); }\nmachine f(x: u17, y: i64) -> u17 reaches none { x <<% y }\n",
-            "main.omg::f",
-            None,
-        ),
-        (
-            "use foo/math.omg as math;\nmachine main() { _ = |math|::step(3u32); }\n",
-            "foo/math.omg::step",
-            Some("public machine step(x: u32) -> u32 { x }\n"),
-        ),
+    for (case, callee) in [
+        ("signed_shift", "main.omg::f"),
+        ("forward_reach", "main.omg::f"),
+        ("nested_source", "foo/math.omg::step"),
     ] {
-        let scratch = TemporaryDirectory::create("hosted-psi-declarations", false).unwrap();
-        let source = scratch.path().join("source");
-        std::fs::create_dir(&source).unwrap();
-        let entry = source.join("main.omg");
-        std::fs::write(&entry, main).unwrap();
-        if let Some(body) = imported {
-            std::fs::create_dir(source.join("foo")).unwrap();
-            std::fs::write(source.join("foo/math.omg"), body).unwrap();
-        }
-        let publish = |compiler: &Path, target: &str| {
-            let artifact = scratch.path().join("output.psi");
-            let output = Command::new(compiler)
-                .current_dir(&root)
-                .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
-                .args(["--no-opt", "--target", target, "--emit-psi"])
-                .arg(&artifact)
-                .arg(&entry)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{compiler:?} on {main}: {output:?}"
-            );
-            let bytes = std::fs::read(&artifact).unwrap();
-            std::fs::remove_file(&artifact).unwrap();
-            CanonicalTerminalArtifact::from_bytes(&bytes).unwrap()
-        };
-        let reference = publish(rust, "linux_x86_64");
+        let reference = publish_fixture(rust, "linux_x86_64", case, "main.omg");
         let mut subjects = vec![(rust, "linux_arm64")];
         if let Some(cli) = hosted.as_deref() {
             subjects.extend([(cli, "linux_x86_64"), (cli, "linux_arm64")]);
@@ -480,30 +499,12 @@ fn published_source_declarations_survive_target_selection() {
             }
         }
         for (compiler, target) in subjects {
-            let actual = publish(compiler, target);
-            let expected = reference.semantic_module();
-            let observed = actual.semantic_module();
+            let actual = publish_fixture(compiler, target, case, "main.omg");
             for path in ["main.omg::main", callee] {
-                let reference_machine = source_machine(expected, path);
-                let matched = source_machine(observed, path);
                 assert!(
-                    reference_machine
-                        .declaration
-                        .as_ref()
-                        .unwrap()
-                        .same_identity_as(
-                            &expected.identities,
-                            matched.declaration.as_ref().unwrap(),
-                            &observed.identities,
-                        ),
-                    "changed declaration for {path} in {main} from {compiler:?} for {target}"
+                    same_source_declaration(&reference, &actual, path),
+                    "changed declaration for {path} in {case} from {compiler:?} for {target}"
                 );
-                if path == "main.omg::main" {
-                    assert_eq!(
-                        observed.entry,
-                        Some(TargetMachineCallable::Machine(matched.id))
-                    );
-                }
             }
         }
     }

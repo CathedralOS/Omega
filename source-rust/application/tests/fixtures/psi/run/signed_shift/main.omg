@@ -1,0 +1,9 @@
+machine f(
+    x: u13,
+    y: i64
+) -> u13 {
+    x <<% y
+}
+machine main() {
+    _ = f(3u13, 15i64);
+}

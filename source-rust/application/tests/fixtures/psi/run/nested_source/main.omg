@@ -1,0 +1,4 @@
+use foo/math.omg;
+machine main() {
+    _ = |math|::step(3u32);
+}
