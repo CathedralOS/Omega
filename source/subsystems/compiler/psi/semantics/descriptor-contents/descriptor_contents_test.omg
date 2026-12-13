@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -198,4 +197,61 @@ machine incoming_memberships_select_test()
         @mutable out[..]
     );
     assert_true(!too_big.valid);
+}
+
+machine sparse_fixed_array_and_sorted_intersection_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+{
+    mutable out: [u64; 8];
+
+    // Empty FixedArray is rejected.
+    let all_only: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 1u64 }];
+    let empty_res: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 2u64, 2u64, 0u64, @all_only[..], @mutable out[..]);
+    assert_true(!empty_res.valid);
+
+    // Sparse 4096-element FixedArray with AllElements + FixedIndex(7) + FixedIndex(4095)
+    // meets via unmentioned representative without scanning all 4096 indices.
+    let sparse_rows: [|im|::ProjectedQualRow; 4] = [
+        |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 10u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 7u64, domain_id: 20u64 },
+        |im|::ProjectedQualRow {
+            kind: |im|::QUAL_FIXED_INDEX,
+            index: 4095u64,
+            domain_id: 30u64
+        },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 10u64 }
+    ];
+    let sparse_res: |im|::IncomingSelectResult = |im|::select_element_memberships(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        2u64,
+        2u64,
+        4096u64,
+        @sparse_rows[..],
+        @mutable out[..]
+    );
+    assert_true(sparse_res.valid && !sparse_res.used_uniform_fast_path && sparse_res.qual_count == 1u64 && out[0u64] == 10u64);
+
+    // Full fixed-index coverage on a 3-element array retains only domains present on every index (0, 1, 2).
+    let full_rows: [|im|::ProjectedQualRow; 7] = [
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 1u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 1u64, domain_id: 1u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 2u64, domain_id: 1u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 2u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 2u64, domain_id: 2u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 3u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 99u64, domain_id: 2u64 }
+    ];
+    let full_res: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 2u64, 2u64, 3u64, @full_rows[..], @mutable out[..]);
+    assert_true(full_res.valid && !full_res.used_uniform_fast_path && full_res.qual_count == 2u64);
+    assert_true(out[0u64] == 1u64 && out[1u64] == 3u64);
+
+    // Linear O(M + N) sorted intersection.
+    mutable left: [u64; 5] = [2u64, 5u64, 9u64, 14u64, 20u64];
+    let right: [u64; 4] = [1u64, 5u64, 14u64, 30u64];
+    let kept: u64 = |im|::intersect_sorted_u64(@mutable left[..], 5u64, @right[..], 4u64);
+    assert_true(kept == 2u64 && left[0u64] == 5u64 && left[1u64] == 14u64);
+
+    let empty_kept: u64 = |im|::intersect_sorted_u64(@mutable left[..], kept, @right[..], 0u64);
+    assert_true(empty_kept == 0u64);
 }

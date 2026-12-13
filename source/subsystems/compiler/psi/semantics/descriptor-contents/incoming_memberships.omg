@@ -1,6 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/incoming_memberships.rs`.
 // Selects incoming payload membership qualifications across address prefixes, ElementView
-// `AllElements` steps, and FixedArray elements (uniform fast path or bounded per-index meet).
+// `AllElements` steps, and FixedArray elements (uniform fast path, sparse unmentioned
+// representative fast path, or bounded per-domain coverage check).
 
 public const INC_SHAPE_OTHER: u8 = 0u8;
 public const INC_SHAPE_ELEMENT_VIEW: u8 = 1u8;
@@ -8,6 +9,8 @@ public const INC_SHAPE_FIXED_ARRAY: u8 = 2u8;
 
 public const QUAL_ALL_ELEMENTS: u8 = 0u8;
 public const QUAL_FIXED_INDEX: u8 = 1u8;
+
+public const MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH: u64 = 4096u64;
 
 public data ProjectedQualRow [copy] {
     kind: u8;
@@ -22,40 +25,219 @@ public data IncomingSelectResult [copy] {
     used_uniform_fast_path: bool;
 }
 
-machine has_fixed_index_qual_loop(
-    rows: @[ProjectedQualRow],
-    idx: u64
+data FixedIndexScanSummary [copy] {
+    has_fixed_index: bool;
+    distinct_in_bounds_count: u64;
+}
+
+machine contains_domain_loop(
+    values: @[u64],
+    count: u64,
+    target: u64,
+    value_index: u64
 ) -> bool
-    requires idx <= rows.length
-    terminates by rows.length - idx
+    requires count <= values.length
+    requires value_index <= count
+    terminates by count - value_index
 {
-    transition (idx == rows.length) {
+    transition (value_index == count) {
         true -> false,
         false -> {
-            transition (rows[idx].kind == QUAL_FIXED_INDEX) {
+            transition (values[value_index] == target) {
                 true -> true,
-                false -> has_fixed_index_qual_loop(rows, idx + 1u64)
+                false -> contains_domain_loop(values, count, target, value_index + 1u64)
             }
         }
     }
 }
 
-machine qual_exists_at_index_loop(
-    rows: @[ProjectedQualRow],
-    index: u64,
-    domain_id: u64,
-    idx: u64
-) -> bool
-    requires idx <= rows.length
-    terminates by rows.length - idx
+machine advance_right_sorted(
+    right: @[u64],
+    right_len: u64,
+    target: u64,
+    right_index: u64
+) -> u64
+    requires right_len <= right.length
+    requires right_index <= right_len
+    ensures result <= right_len
+    terminates by right_len - right_index
 {
-    transition (idx == rows.length) {
-        true -> false,
+    transition (right_index == right_len) {
+        true -> right_index,
         false -> {
-            let r: ProjectedQualRow = rows[idx];
-            transition (r.domain_id == domain_id && (r.kind == QUAL_ALL_ELEMENTS || r.index == index)) {
-                true -> true,
-                false -> qual_exists_at_index_loop(rows, index, domain_id, idx + 1u64)
+            transition (right[right_index] < target) {
+                true -> advance_right_sorted(right, right_len, target, right_index + 1u64),
+                false -> right_index
+            }
+        }
+    }
+}
+
+machine intersect_sorted_loop(
+    left: @mutable [u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64,
+    left_read_index: u64,
+    left_write_index: u64,
+    right_index: u64
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_read_index <= left_len
+    requires left_write_index <= left_len
+    requires right_index <= right_len
+    ensures result <= left_len
+    terminates by left_len - left_read_index
+{
+    transition (left_read_index >= left_len || left_write_index >= left_len) {
+        true -> left_write_index,
+        false -> {
+            let item: u64 = left[left_read_index];
+            let next_right: u64 = advance_right_sorted(right, right_len, item, right_index);
+            transition (next_right < right_len && right[next_right] == item) {
+                true -> {
+                    left[left_write_index] = item;
+                    intersect_sorted_loop(left, left_len, right, right_len, left_read_index + 1u64, left_write_index + 1u64, next_right)
+                },
+                false -> intersect_sorted_loop(left, left_len, right, right_len, left_read_index + 1u64, left_write_index, next_right)
+            }
+        }
+    }
+}
+
+// Intersects sorted `left[..left_len]` in place with sorted `right[..right_len]` in O(M + N) time.
+public machine intersect_sorted_u64(
+    left: @mutable [u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    ensures result <= left_len
+{
+    transition (left_len == 0u64 || right_len == 0u64) {
+        true -> 0u64,
+        false -> intersect_sorted_loop(left, left_len, right, right_len, 0u64, 0u64, 0u64)
+    }
+}
+
+machine clear_coverage_words(
+    words: @mutable [u64],
+    word_index: u64
+)
+    requires word_index <= words.length
+    terminates by words.length - word_index
+{
+    transition (word_index == words.length) {
+        true -> {},
+        false -> {
+            words[word_index] = 0u64;
+            clear_coverage_words(words, word_index + 1u64)
+        }
+    }
+}
+
+machine scan_fixed_indices_loop(
+    rows: @[ProjectedQualRow],
+    array_length: u64,
+    row_index: u64,
+    has_fixed_index: bool,
+    distinct_in_bounds_count: u64,
+    seen_words: @mutable [u64]
+) -> FixedIndexScanSummary
+    requires row_index <= rows.length
+    requires distinct_in_bounds_count <= MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH
+    requires seen_words.length == 64u64
+    terminates by rows.length - row_index
+{
+    transition (row_index == rows.length) {
+        true -> FixedIndexScanSummary {
+                has_fixed_index: has_fixed_index,
+                distinct_in_bounds_count: distinct_in_bounds_count
+            },
+        false -> {
+            let row: ProjectedQualRow = rows[row_index];
+            transition (row.kind == QUAL_FIXED_INDEX) {
+                true -> {
+                    transition (array_length <= MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH && row.index < array_length && distinct_in_bounds_count < array_length) {
+                        true -> {
+                            let word_index: u64 = row.index / 64u64;
+                            let bit_mask: u64 = 1u64 << (row.index % 64u64);
+                            let existing_word: u64 = seen_words[word_index];
+                            transition ((existing_word & bit_mask) == 0u64) {
+                                true -> {
+                                    seen_words[word_index] = existing_word | bit_mask;
+                                    scan_fixed_indices_loop(rows, array_length, row_index + 1u64, true, distinct_in_bounds_count + 1u64, seen_words)
+                                },
+                                false -> scan_fixed_indices_loop(rows, array_length, row_index + 1u64, true, distinct_in_bounds_count, seen_words)
+                            }
+                        },
+                        false -> scan_fixed_indices_loop(rows, array_length, row_index + 1u64, true, distinct_in_bounds_count, seen_words)
+                    }
+                },
+                false -> scan_fixed_indices_loop(rows, array_length, row_index + 1u64, has_fixed_index, distinct_in_bounds_count, seen_words)
+            }
+        }
+    }
+}
+
+machine domain_covers_all_indices_loop(
+    rows: @[ProjectedQualRow],
+    array_length: u64,
+    domain_id: u64,
+    row_index: u64,
+    covered_count: u64,
+    seen_words: @mutable [u64]
+) -> bool
+    requires array_length <= MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH
+    requires row_index <= rows.length
+    requires covered_count <= array_length
+    requires seen_words.length == 64u64
+    terminates by rows.length - row_index
+{
+    transition (covered_count >= array_length) {
+        true -> true,
+        false -> {
+            transition (row_index == rows.length) {
+                true -> false,
+                false -> {
+                    let row: ProjectedQualRow = rows[row_index];
+                    transition (row.domain_id == domain_id) {
+                        true -> {
+                            transition (row.kind == QUAL_ALL_ELEMENTS) {
+                                true -> true,
+                                false -> {
+                                    transition (row.index < array_length) {
+                                        true -> {
+                                            let word_index: u64 = row.index / 64u64;
+                                            let bit_mask: u64 = 1u64 << (row.index % 64u64);
+                                            let existing_word: u64 = seen_words[word_index];
+                                            transition ((existing_word & bit_mask) == 0u64) {
+                                                true -> {
+                                                    seen_words[word_index] = existing_word | bit_mask;
+                                                    domain_covers_all_indices_loop(
+                                                        rows,
+                                                        array_length,
+                                                        domain_id,
+                                                        row_index + 1u64,
+                                                        covered_count + 1u64,
+                                                        seen_words
+                                                    )
+                                                },
+                                                false ->
+                                                    domain_covers_all_indices_loop(rows, array_length, domain_id, row_index + 1u64, covered_count, seen_words)
+                                            }
+                                        },
+                                        false -> domain_covers_all_indices_loop(rows, array_length, domain_id, row_index + 1u64, covered_count, seen_words)
+                                    }
+                                }
+                            }
+                        },
+                        false -> domain_covers_all_indices_loop(rows, array_length, domain_id, row_index + 1u64, covered_count, seen_words)
+                    }
+                }
             }
         }
     }
@@ -63,102 +245,95 @@ machine qual_exists_at_index_loop(
 
 machine collect_for_index_loop(
     rows: @[ProjectedQualRow],
-    index: u64,
-    idx: u64,
+    element_index: u64,
+    row_index: u64,
     out: @mutable [u64],
     count: u64
 ) -> u64
-    requires idx <= rows.length
+    requires row_index <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates by rows.length - idx
+    terminates by rows.length - row_index
 {
-    transition (idx == rows.length) {
+    transition (row_index == rows.length) {
         true -> count,
         false -> {
-            let r: ProjectedQualRow = rows[idx];
-            transition ((r.kind == QUAL_ALL_ELEMENTS || r.index == index) && count < out.length) {
+            let row: ProjectedQualRow = rows[row_index];
+            transition ((row.kind == QUAL_ALL_ELEMENTS || row.index == element_index) && count < out.length) {
                 true -> {
-                    out[count] = r.domain_id;
-                    collect_for_index_loop(rows, index, idx + 1u64, out, count + 1u64)
+                    transition (contains_domain_loop(@out[..], count, row.domain_id, 0u64)) {
+                        true -> collect_for_index_loop(rows, element_index, row_index + 1u64, out, count),
+                        false -> {
+                            out[count] = row.domain_id;
+                            collect_for_index_loop(rows, element_index, row_index + 1u64, out, count + 1u64)
+                        }
+                    }
                 },
-                false -> collect_for_index_loop(rows, index, idx + 1u64, out, count)
+                false -> collect_for_index_loop(rows, element_index, row_index + 1u64, out, count)
             }
         }
     }
 }
 
-machine retain_common_for_index_loop(
+machine retain_full_coverage_domains_loop(
     rows: @[ProjectedQualRow],
-    index: u64,
+    array_length: u64,
     out: @mutable [u64],
     count: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64,
+    seen_words: @mutable [u64]
 ) -> u64
+    requires array_length <= MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH
     requires count <= out.length
-    requires read_idx <= count
-    requires write_idx <= count
+    requires read_index <= count
+    requires write_index <= count
+    requires seen_words.length == 64u64
     ensures result <= out.length
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    transition (read_idx >= count || write_idx >= count) {
-        true -> write_idx,
+    transition (read_index >= count || write_index >= count) {
+        true -> write_index,
         false -> {
-            let dom: u64 = out[read_idx];
-            transition (qual_exists_at_index_loop(rows, index, dom, 0u64)) {
+            let domain_id: u64 = out[read_index];
+            clear_coverage_words(seen_words, 0u64);
+            transition (domain_covers_all_indices_loop(rows, array_length, domain_id, 0u64, 0u64, seen_words)) {
                 true -> {
-                    out[write_idx] = dom;
-                    retain_common_for_index_loop(rows, index, out, count, read_idx + 1u64, write_idx + 1u64)
+                    out[write_index] = domain_id;
+                    retain_full_coverage_domains_loop(rows, array_length, out, count, read_index + 1u64, write_index + 1u64, seen_words)
                 },
-                false -> retain_common_for_index_loop(rows, index, out, count, read_idx + 1u64, write_idx)
+                false -> retain_full_coverage_domains_loop(rows, array_length, out, count, read_index + 1u64, write_index, seen_words)
             }
-        }
-    }
-}
-
-machine intersect_indices_loop(
-    rows: @[ProjectedQualRow],
-    length: u64,
-    index: u64,
-    out: @mutable [u64],
-    count: u64
-) -> u64
-    requires index <= length
-    requires count <= out.length
-    ensures result <= out.length
-    terminates by length - index
-{
-    transition (index == length || count == 0u64) {
-        true -> count,
-        false -> {
-            let kept: u64 = retain_common_for_index_loop(rows, index, out, count, 0u64, 0u64);
-            intersect_indices_loop(rows, length, index + 1u64, out, kept)
         }
     }
 }
 
 machine collect_all_elements_loop(
     rows: @[ProjectedQualRow],
-    idx: u64,
+    row_index: u64,
     out: @mutable [u64],
     count: u64
 ) -> u64
-    requires idx <= rows.length
+    requires row_index <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates by rows.length - idx
+    terminates by rows.length - row_index
 {
-    transition (idx == rows.length) {
+    transition (row_index == rows.length) {
         true -> count,
         false -> {
-            let r: ProjectedQualRow = rows[idx];
-            transition (r.kind == QUAL_ALL_ELEMENTS && count < out.length) {
+            let row: ProjectedQualRow = rows[row_index];
+            transition (row.kind == QUAL_ALL_ELEMENTS && count < out.length) {
                 true -> {
-                    out[count] = r.domain_id;
-                    collect_all_elements_loop(rows, idx + 1u64, out, count + 1u64)
+                    transition (contains_domain_loop(@out[..], count, row.domain_id, 0u64)) {
+                        true -> collect_all_elements_loop(rows, row_index + 1u64, out, count),
+                        false -> {
+                            out[count] = row.domain_id;
+                            collect_all_elements_loop(rows, row_index + 1u64, out, count + 1u64)
+                        }
+                    }
                 },
-                false -> collect_all_elements_loop(rows, idx + 1u64, out, count)
+                false -> collect_all_elements_loop(rows, row_index + 1u64, out, count)
             }
         }
     }
@@ -184,11 +359,11 @@ public machine select_element_memberships(
         false -> {
             transition (carrier_shape == INC_SHAPE_ELEMENT_VIEW) {
                 true -> {
-                    let cnt: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
                     IncomingSelectResult {
                         valid: true,
                         carrier_id: requested_element,
-                        qual_count: cnt,
+                        qual_count: qual_count,
                         used_uniform_fast_path: true
                     }
                 },
@@ -201,33 +376,58 @@ public machine select_element_memberships(
                                 used_uniform_fast_path: false
                             },
                         false -> {
-                            let uniform: bool = !has_fixed_index_qual_loop(projected, 0u64);
-                            transition (array_length > 4096u64 && !uniform) {
-                                true -> IncomingSelectResult {
-                                        valid: false,
-                                        carrier_id: 0u64,
-                                        qual_count: 0u64,
-                                        used_uniform_fast_path: false
-                                    },
+                            mutable seen_words: [u64; 64];
+                            let summary: FixedIndexScanSummary = scan_fixed_indices_loop(projected, array_length, 0u64, false, 0u64, @mutable seen_words[..]);
+                            transition (!summary.has_fixed_index) {
+                                true -> {
+                                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                                    IncomingSelectResult {
+                                        valid: true,
+                                        carrier_id: requested_element,
+                                        qual_count: qual_count,
+                                        used_uniform_fast_path: true
+                                    }
+                                },
                                 false -> {
-                                    transition (uniform) {
-                                        true -> {
-                                            let cnt: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
-                                            IncomingSelectResult {
-                                                valid: true,
-                                                carrier_id: requested_element,
-                                                qual_count: cnt,
-                                                used_uniform_fast_path: true
-                                            }
-                                        },
-                                        false -> {
-                                            let initial: u64 = collect_for_index_loop(projected, 0u64, 0u64, out, 0u64);
-                                            let common: u64 = intersect_indices_loop(projected, array_length, 1u64, out, initial);
-                                            IncomingSelectResult {
-                                                valid: true,
-                                                carrier_id: requested_element,
-                                                qual_count: common,
+                                    transition (array_length > MAX_NON_UNIFORM_FIXED_ARRAY_LENGTH) {
+                                        true -> IncomingSelectResult {
+                                                valid: false,
+                                                carrier_id: 0u64,
+                                                qual_count: 0u64,
                                                 used_uniform_fast_path: false
+                                            },
+                                        false -> {
+                                            // If at least one index in 0..array_length is unmentioned,
+                                            // that representative index receives only AllElements rows,
+                                            // so the exact meet across all elements is the AllElements set.
+                                            transition (summary.distinct_in_bounds_count < array_length) {
+                                                true -> {
+                                                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                                                    IncomingSelectResult {
+                                                        valid: true,
+                                                        carrier_id: requested_element,
+                                                        qual_count: qual_count,
+                                                        used_uniform_fast_path: false
+                                                    }
+                                                },
+                                                false -> {
+                                                    let initial: u64 = collect_for_index_loop(projected, 0u64, 0u64, out, 0u64);
+                                                    let common: u64 = retain_full_coverage_domains_loop(
+                                                        projected,
+                                                        array_length,
+                                                        out,
+                                                        initial,
+                                                        0u64,
+                                                        0u64,
+                                                        @mutable seen_words[..]
+                                                    );
+                                                    IncomingSelectResult {
+                                                        valid: true,
+                                                        carrier_id: requested_element,
+                                                        qual_count: common,
+                                                        used_uniform_fast_path: false
+                                                    }
+                                                }
                                             }
                                         }
                                     }
