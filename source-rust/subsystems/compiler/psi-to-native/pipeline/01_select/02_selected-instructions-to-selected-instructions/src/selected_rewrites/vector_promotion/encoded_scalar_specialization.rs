@@ -1176,136 +1176,160 @@ pub(super) fn specialize_encoded_scalar_codecs(
     };
 
     if has_internal_callee {
-        for _ in 0..8 {
-            let mut changed = false;
-            for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
-                for call in &caller_analysis.direct_calls {
-                    let callee = call.callee_idx;
-                    if externally_callable[callee] {
-                        continue;
+        let mut has_internal_call = vec![false; n];
+        let mut in_worklist = vec![false; n];
+        let mut pop_counts = vec![0u8; n];
+        let mut worklist = std::collections::VecDeque::new();
+        for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
+            if caller_analysis
+                .direct_calls
+                .iter()
+                .any(|call| !externally_callable[call.callee_idx])
+            {
+                has_internal_call[caller_idx] = true;
+                in_worklist[caller_idx] = true;
+                worklist.push_back(caller_idx);
+            }
+        }
+        while let Some(caller_idx) = worklist.pop_front() {
+            in_worklist[caller_idx] = false;
+            if pop_counts[caller_idx] >= 8 {
+                continue;
+            }
+            pop_counts[caller_idx] += 1;
+            let caller_analysis = &analyses[caller_idx];
+            for call in &caller_analysis.direct_calls {
+                let callee = call.callee_idx;
+                if externally_callable[callee] {
+                    continue;
+                }
+                let mut callee_changed = false;
+                for &(view, arg_vreg) in &call.reg_args {
+                    let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
+                        ConstLattice::Top,
+                        |src| {
+                            resolve_qword(
+                                caller_idx,
+                                src,
+                                &param_direct,
+                                &param_deref8,
+                                &incoming_direct8,
+                                &incoming_deref8,
+                                4,
+                            )
+                        },
+                    );
+                    let cur_direct = param_direct[callee]
+                        .get(&view)
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom);
+                    let next_direct = cur_direct.join(direct_val);
+                    if next_direct != cur_direct {
+                        param_direct[callee].insert(view, next_direct);
+                        callee_changed = true;
                     }
-                    for &(view, arg_vreg) in &call.reg_args {
-                        let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
-                            ConstLattice::Top,
-                            |src| {
-                                resolve_qword(
-                                    caller_idx,
-                                    src,
-                                    &param_direct,
-                                    &param_deref8,
-                                    &incoming_direct8,
-                                    &incoming_deref8,
-                                    4,
-                                )
-                            },
-                        );
-                        let cur_direct = param_direct[callee]
-                            .get(&view)
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom);
-                        let next_direct = cur_direct.join(direct_val);
-                        if next_direct != cur_direct {
-                            param_direct[callee].insert(view, next_direct);
-                            changed = true;
-                        }
 
-                        let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
-                            ConstLattice::Top,
-                            |orig| {
-                                resolve_ptr_deref8(
-                                    caller_idx,
-                                    orig,
-                                    &param_direct,
-                                    &param_deref8,
-                                    &incoming_direct8,
-                                    &incoming_deref8,
-                                )
-                            },
-                        );
-                        let cur_deref8 = param_deref8[callee]
-                            .get(&view)
-                            .copied()
-                            .unwrap_or(ConstLattice::Bottom);
-                        let next_deref8 = cur_deref8.join(deref8_val);
-                        if next_deref8 != cur_deref8 {
-                            param_deref8[callee].insert(view, next_deref8);
-                            changed = true;
-                        }
+                    let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
+                        ConstLattice::Top,
+                        |orig| {
+                            resolve_ptr_deref8(
+                                caller_idx,
+                                orig,
+                                &param_direct,
+                                &param_deref8,
+                                &incoming_direct8,
+                                &incoming_deref8,
+                            )
+                        },
+                    );
+                    let cur_deref8 = param_deref8[callee]
+                        .get(&view)
+                        .copied()
+                        .unwrap_or(ConstLattice::Bottom);
+                    let next_deref8 = cur_deref8.join(deref8_val);
+                    if next_deref8 != cur_deref8 {
+                        param_deref8[callee].insert(view, next_deref8);
+                        callee_changed = true;
                     }
-                    let has_out_qwords = !caller_analysis.outgoing_qwords.is_empty();
-                    let has_out_ptrs = !caller_analysis.outgoing_ptrs.is_empty();
-                    if has_out_qwords || has_out_ptrs {
-                        for &site in &call.invocation_sites {
-                            if has_out_qwords {
-                                for &((row_site, arg_idx, off), lat) in caller_analysis
-                                    .outgoing_qwords
-                                    .range_from(|(row_site, _, _)| *row_site < site)
-                                {
-                                    if row_site != site {
-                                        break;
-                                    }
-                                    if off == 8 {
-                                        let val = match lat {
-                                            QwordLattice::Known(src) => resolve_qword(
-                                                caller_idx,
-                                                src,
-                                                &param_direct,
-                                                &param_deref8,
-                                                &incoming_direct8,
-                                                &incoming_deref8,
-                                                4,
-                                            ),
-                                            QwordLattice::Bottom | QwordLattice::Top => {
-                                                ConstLattice::Top
-                                            }
-                                        };
-                                        let cur = incoming_direct8[callee]
-                                            .get(&arg_idx)
-                                            .copied()
-                                            .unwrap_or(ConstLattice::Bottom);
-                                        let next = cur.join(val);
-                                        if next != cur {
-                                            incoming_direct8[callee].insert(arg_idx, next);
-                                            changed = true;
-                                        }
-                                    }
+                }
+                let has_out_qwords = !caller_analysis.outgoing_qwords.is_empty();
+                let has_out_ptrs = !caller_analysis.outgoing_ptrs.is_empty();
+                if has_out_qwords || has_out_ptrs {
+                    for &site in &call.invocation_sites {
+                        if has_out_qwords {
+                            for &((row_site, arg_idx, off), lat) in caller_analysis
+                                .outgoing_qwords
+                                .range_from(|(row_site, _, _)| *row_site < site)
+                            {
+                                if row_site != site {
+                                    break;
                                 }
-                            }
-                            if has_out_ptrs {
-                                for &((row_site, arg_idx), maybe_orig) in caller_analysis
-                                    .outgoing_ptrs
-                                    .range_from(|(row_site, _)| *row_site < site)
-                                {
-                                    if row_site != site {
-                                        break;
-                                    }
-                                    let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
-                                        resolve_ptr_deref8(
+                                if off == 8 {
+                                    let val = match lat {
+                                        QwordLattice::Known(src) => resolve_qword(
                                             caller_idx,
-                                            orig,
+                                            src,
                                             &param_direct,
                                             &param_deref8,
                                             &incoming_direct8,
                                             &incoming_deref8,
-                                        )
-                                    });
-                                    let cur = incoming_deref8[callee]
+                                            4,
+                                        ),
+                                        QwordLattice::Bottom | QwordLattice::Top => {
+                                            ConstLattice::Top
+                                        }
+                                    };
+                                    let cur = incoming_direct8[callee]
                                         .get(&arg_idx)
                                         .copied()
                                         .unwrap_or(ConstLattice::Bottom);
                                     let next = cur.join(val);
                                     if next != cur {
-                                        incoming_deref8[callee].insert(arg_idx, next);
-                                        changed = true;
+                                        incoming_direct8[callee].insert(arg_idx, next);
+                                        callee_changed = true;
                                     }
+                                }
+                            }
+                        }
+                        if has_out_ptrs {
+                            for &((row_site, arg_idx), maybe_orig) in caller_analysis
+                                .outgoing_ptrs
+                                .range_from(|(row_site, _)| *row_site < site)
+                            {
+                                if row_site != site {
+                                    break;
+                                }
+                                let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+                                    resolve_ptr_deref8(
+                                        caller_idx,
+                                        orig,
+                                        &param_direct,
+                                        &param_deref8,
+                                        &incoming_direct8,
+                                        &incoming_deref8,
+                                    )
+                                });
+                                let cur = incoming_deref8[callee]
+                                    .get(&arg_idx)
+                                    .copied()
+                                    .unwrap_or(ConstLattice::Bottom);
+                                let next = cur.join(val);
+                                if next != cur {
+                                    incoming_deref8[callee].insert(arg_idx, next);
+                                    callee_changed = true;
                                 }
                             }
                         }
                     }
                 }
-            }
-            if !changed {
-                break;
+                if callee_changed
+                    && has_internal_call[callee]
+                    && !in_worklist[callee]
+                    && pop_counts[callee] < 8
+                {
+                    in_worklist[callee] = true;
+                    worklist.push_back(callee);
+                }
             }
         }
     }

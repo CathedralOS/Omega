@@ -567,3 +567,86 @@ public machine test_vector_slot_bfs_deep_undirected_chain()
     // Bits 0..=10 set => (1 << 11) - 1 = 2047; bits 12 and 13 remain unset.
     assert_eq_u64(reached, 2047u64);
 }
+
+public machine test_vector_range_csr_worklist_propagation()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // Quads:
+    //   0: slot 0 [0..16]  -> slot 1 [16..32]
+    //   1: slot 2 [0..16]  -> slot 1 [16..32]  (reverse propagation into slot 2)
+    //   2: slot 2 [0..16]  -> slot 3 [32..48]  (forward propagation into slot 3)
+    //   3: slot 1 [64..80] -> slot 4 [0..16]   (non-overlapping offset on slot 1 => must stay scalar)
+    let quads: [|ec|::VectorCopyQuad; 4] = [
+        |ec|::VectorCopyQuad {
+            has_source_slot: true,
+            source_slot_id: 0u32,
+            source_offset: 0u32,
+            has_dest_slot: true,
+            dest_slot_id: 1u32,
+            dest_offset: 16u32
+        },
+        |ec|::VectorCopyQuad {
+            has_source_slot: true,
+            source_slot_id: 2u32,
+            source_offset: 0u32,
+            has_dest_slot: true,
+            dest_slot_id: 1u32,
+            dest_offset: 16u32
+        },
+        |ec|::VectorCopyQuad {
+            has_source_slot: true,
+            source_slot_id: 2u32,
+            source_offset: 0u32,
+            has_dest_slot: true,
+            dest_slot_id: 3u32,
+            dest_offset: 32u32
+        },
+        |ec|::VectorCopyQuad {
+            has_source_slot: true,
+            source_slot_id: 1u32,
+            source_offset: 64u32,
+            has_dest_slot: true,
+            dest_slot_id: 4u32,
+            dest_offset: 0u32
+        }
+    ];
+    let blank_range: |ec|::VectorSlotRangeEntry = |ec|::VectorSlotRangeEntry { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
+    mutable vector_ranges: [|ec|::VectorSlotRangeEntry; 8] = [
+        blank_range,
+        blank_range,
+        blank_range,
+        blank_range,
+        blank_range,
+        blank_range,
+        blank_range,
+        blank_range
+    ];
+    let seeded: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    mutable slot_quad_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable slot_quad_indices: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable pop_counts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let final_count: u64 = |ec|::propagate_vector_ranges_csr_worklist(
+        5u64,
+        @quads[..],
+        @mutable vector_ranges[..],
+        seeded.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_u64(final_count, 4u64);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 0u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 1u32, 16u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 2u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 3u32, 32u32, 16u32), true);
+    // Unrelated range on slot 1 and disconnected slot 4 remain untouched.
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 1u32, 64u32, 16u32), false);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 4u32, 0u32, 16u32), false);
+    assert_eq_u32(pop_counts[4u64], 0u32);
+}

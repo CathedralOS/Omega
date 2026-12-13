@@ -1507,7 +1507,7 @@ pub(super) fn coalesce_16byte_vector_copies(
     }
 
     // 5. Propagate vector-typed slot ranges transitively across 16-byte copy
-    //    quads (e.g. local -> EdgeSnapshot -> StructuralBlockParameter).
+    //    quads via a slot-to-quad CSR worklist (e.g. local -> EdgeSnapshot -> StructuralBlockParameter).
     let is_vec_addr =
         |ranges: &FlatMap<FrameStorageSlotId, Vec<(u32, u32)>>, addr: CopyAddr| -> bool {
             match addr {
@@ -1518,26 +1518,114 @@ pub(super) fn coalesce_16byte_vector_copies(
                 CopyAddr::External { .. } => false,
             }
         };
-    for _ in 0..8 {
-        let mut changed = false;
+    if !vector_ranges.is_empty() {
+        let mut slot_list: Vec<FrameStorageSlotId> = Vec::with_capacity(all_quads.len() * 2);
         for q in &all_quads {
-            let src_vec = is_vec_addr(&vector_ranges, q.lo.src_addr);
-            let dst_vec = is_vec_addr(&vector_ranges, q.lo.dst_addr);
-            if src_vec
-                && !dst_vec
-                && let CopyAddr::Frame { slot, offset } = q.lo.dst_addr
-            {
-                changed |= add_vec_range(&mut vector_ranges, slot, offset, 16);
+            if let CopyAddr::Frame { slot, .. } = q.lo.src_addr {
+                slot_list.push(slot);
             }
-            if dst_vec
-                && !src_vec
-                && let CopyAddr::Frame { slot, offset } = q.lo.src_addr
-            {
-                changed |= add_vec_range(&mut vector_ranges, slot, offset, 16);
+            if let CopyAddr::Frame { slot, .. } = q.lo.dst_addr {
+                slot_list.push(slot);
             }
         }
-        if !changed {
-            break;
+        slot_list.sort_unstable();
+        slot_list.dedup();
+        let slot_count = slot_list.len();
+        if slot_count > 0 {
+            let mut slot_quad_offsets = vec![0usize; slot_count + 1];
+            for q in &all_quads {
+                let src_pos = match q.lo.src_addr {
+                    CopyAddr::Frame { slot, .. } => slot_list.binary_search(&slot).ok(),
+                    CopyAddr::External { .. } => None,
+                };
+                let dst_pos = match q.lo.dst_addr {
+                    CopyAddr::Frame { slot, .. } => slot_list.binary_search(&slot).ok(),
+                    CopyAddr::External { .. } => None,
+                };
+                if let Some(pos) = src_pos {
+                    slot_quad_offsets[pos + 1] += 1;
+                }
+                if let Some(pos) = dst_pos
+                    && dst_pos != src_pos
+                {
+                    slot_quad_offsets[pos + 1] += 1;
+                }
+            }
+            for slot_pos in 0..slot_count {
+                slot_quad_offsets[slot_pos + 1] += slot_quad_offsets[slot_pos];
+            }
+            let mut slot_quad_cursor = slot_quad_offsets[..slot_count].to_vec();
+            let mut slot_quad_indices = vec![0usize; slot_quad_offsets[slot_count]];
+            for (quad_index, q) in all_quads.iter().enumerate() {
+                let src_pos = match q.lo.src_addr {
+                    CopyAddr::Frame { slot, .. } => slot_list.binary_search(&slot).ok(),
+                    CopyAddr::External { .. } => None,
+                };
+                let dst_pos = match q.lo.dst_addr {
+                    CopyAddr::Frame { slot, .. } => slot_list.binary_search(&slot).ok(),
+                    CopyAddr::External { .. } => None,
+                };
+                if let Some(pos) = src_pos {
+                    let write_pos = slot_quad_cursor[pos];
+                    slot_quad_indices[write_pos] = quad_index;
+                    slot_quad_cursor[pos] = write_pos + 1;
+                }
+                if let Some(pos) = dst_pos
+                    && dst_pos != src_pos
+                {
+                    let write_pos = slot_quad_cursor[pos];
+                    slot_quad_indices[write_pos] = quad_index;
+                    slot_quad_cursor[pos] = write_pos + 1;
+                }
+            }
+
+            let mut in_worklist = vec![false; slot_count];
+            let mut pop_counts = vec![0u8; slot_count];
+            let mut worklist = std::collections::VecDeque::new();
+            for (slot_pos, &slot_id) in slot_list.iter().enumerate() {
+                if vector_ranges.contains_key(&slot_id)
+                    && slot_quad_offsets[slot_pos] < slot_quad_offsets[slot_pos + 1]
+                {
+                    in_worklist[slot_pos] = true;
+                    worklist.push_back(slot_pos);
+                }
+            }
+            while let Some(slot_pos) = worklist.pop_front() {
+                in_worklist[slot_pos] = false;
+                if pop_counts[slot_pos] >= 8 {
+                    continue;
+                }
+                pop_counts[slot_pos] += 1;
+                let start = slot_quad_offsets[slot_pos];
+                let end = slot_quad_offsets[slot_pos + 1];
+                for &quad_index in &slot_quad_indices[start..end] {
+                    let q = &all_quads[quad_index];
+                    let src_vec = is_vec_addr(&vector_ranges, q.lo.src_addr);
+                    let dst_vec = is_vec_addr(&vector_ranges, q.lo.dst_addr);
+                    if src_vec
+                        && !dst_vec
+                        && let CopyAddr::Frame { slot, offset } = q.lo.dst_addr
+                        && add_vec_range(&mut vector_ranges, slot, offset, 16)
+                        && let Ok(partner_pos) = slot_list.binary_search(&slot)
+                        && !in_worklist[partner_pos]
+                        && pop_counts[partner_pos] < 8
+                    {
+                        in_worklist[partner_pos] = true;
+                        worklist.push_back(partner_pos);
+                    }
+                    if dst_vec
+                        && !src_vec
+                        && let CopyAddr::Frame { slot, offset } = q.lo.src_addr
+                        && add_vec_range(&mut vector_ranges, slot, offset, 16)
+                        && let Ok(partner_pos) = slot_list.binary_search(&slot)
+                        && !in_worklist[partner_pos]
+                        && pop_counts[partner_pos] < 8
+                    {
+                        in_worklist[partner_pos] = true;
+                        worklist.push_back(partner_pos);
+                    }
+                }
+            }
         }
     }
     if vec256_rows.is_some() && !vec256_slots.is_empty() {

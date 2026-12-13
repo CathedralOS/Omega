@@ -908,3 +908,521 @@ public machine is_sorted_vector_range_overlap(
         }
     }
 }
+
+public data VectorCopyQuad [copy] {
+    has_source_slot: bool;
+    source_slot_id: u32;
+    source_offset: u32;
+    has_dest_slot: bool;
+    dest_slot_id: u32;
+    dest_offset: u32;
+}
+
+data RelaxQuadState [copy] {
+    range_count: u64;
+    ring_tail: u64;
+}
+
+// Mirrors `external_coalescing.rs::coalesce_vector_slot_copies` slot-to-quad CSR worklist:
+// propagates 16-byte vector ranges transitively across local frame copy quads without
+// rescanning unrelated quads each round.
+public machine propagate_vector_ranges_csr_worklist(
+    slot_count: u64,
+    quads: @[VectorCopyQuad],
+    vector_ranges: @mutable [VectorSlotRangeEntry],
+    initial_range_count: u64,
+    slot_quad_offsets: @mutable [u64],
+    slot_quad_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u32]
+) -> u64
+    requires slot_count <= 256u64
+    requires quads.length <= 1024u64
+    requires initial_range_count <= vector_ranges.length
+    requires slot_quad_offsets.length >= slot_count + 1u64
+    requires slot_quad_indices.length >= quads.length * 2u64
+    requires worklist.length >= slot_count + 1u64
+    requires in_worklist.length >= slot_count
+    requires pop_counts.length >= slot_count
+    ensures result <= vector_ranges.length
+{
+    zero_u64_slice(slot_quad_offsets, slot_count + 1u64, 0u64);
+    zero_bool_slice(in_worklist, slot_count, 0u64);
+    zero_u32_slice(pop_counts, slot_count, 0u64);
+    count_slot_quads(quads, slot_count, slot_quad_offsets, 0u64);
+    prefix_sum_offsets(slot_quad_offsets, slot_count, 0u64, 0u64);
+    fill_slot_quad_csr(quads, slot_count, slot_quad_offsets, slot_quad_indices, 0u64);
+    restore_slot_offsets(slot_quad_offsets, slot_count);
+    let initial_tail: u64 = seed_slots_from_ranges(slot_count, vector_ranges, initial_range_count, slot_quad_offsets, worklist, in_worklist, 0u64, 0u64);
+    let step_budget: u64 = slot_count * 8u64 + 1u64;
+    drain_slot_worklist(
+        slot_count,
+        quads,
+        vector_ranges,
+        initial_range_count,
+        slot_quad_offsets,
+        slot_quad_indices,
+        worklist,
+        in_worklist,
+        pop_counts,
+        0u64,
+        initial_tail,
+        step_budget
+    )
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_u32_slice(
+        items: @mutable [u32],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u32;
+                zero_u32_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine count_slot_quads(
+        copy_quads: @[VectorCopyQuad],
+        s_count: u64,
+        offsets: @mutable [u64],
+        quad_index: u64
+    )
+        requires s_count <= 256u64 && offsets.length >= s_count + 1u64 && quad_index <= copy_quads.length
+        terminates by copy_quads.length - quad_index
+    {
+        transition quad_index < copy_quads.length {
+            false -> {},
+            true -> {
+                let quad: VectorCopyQuad = copy_quads[quad_index];
+                let src_idx: u64 = quad.source_slot_id as u64;
+                let dst_idx: u64 = quad.dest_slot_id as u64;
+                match quad.has_source_slot && src_idx < s_count {
+                    true -> {
+                        let count_slot: u64 = src_idx + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                let distinct_dest: bool = quad.has_dest_slot && dst_idx < s_count && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
+                match distinct_dest {
+                    true -> {
+                        let count_slot: u64 = dst_idx + 1u64;
+                        offsets[count_slot] = offsets[count_slot] +% 1u64;
+                    },
+                    false -> {}
+                };
+                count_slot_quads(copy_quads, s_count, offsets, quad_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        s_count: u64,
+        slot_index: u64,
+        running_sum: u64
+    )
+        requires s_count <= 256u64 && offsets.length >= s_count + 1u64 && slot_index <= s_count
+        terminates by s_count - slot_index
+    {
+        transition slot_index < s_count {
+            false -> {
+                offsets[s_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[slot_index + 1u64];
+                offsets[slot_index] = running_sum;
+                prefix_sum_offsets(offsets, s_count, slot_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_slot_quad_csr(
+        copy_quads: @[VectorCopyQuad],
+        s_count: u64,
+        write_cursors: @mutable [u64],
+        csr_indices: @mutable [u64],
+        quad_index: u64
+    )
+        requires s_count <= 256u64 && write_cursors.length >= s_count + 1u64 && quad_index <= copy_quads.length
+        terminates by copy_quads.length - quad_index
+    {
+        transition quad_index < copy_quads.length {
+            false -> {},
+            true -> {
+                let quad: VectorCopyQuad = copy_quads[quad_index];
+                let src_idx: u64 = quad.source_slot_id as u64;
+                let dst_idx: u64 = quad.dest_slot_id as u64;
+                match quad.has_source_slot && src_idx < s_count {
+                    true -> {
+                        let write_pos: u64 = write_cursors[src_idx];
+                        match write_pos < csr_indices.length {
+                            true -> {
+                                csr_indices[write_pos] = quad_index;
+                                write_cursors[src_idx] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                let distinct_dest: bool = quad.has_dest_slot && dst_idx < s_count && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
+                match distinct_dest {
+                    true -> {
+                        let write_pos: u64 = write_cursors[dst_idx];
+                        match write_pos < csr_indices.length {
+                            true -> {
+                                csr_indices[write_pos] = quad_index;
+                                write_cursors[dst_idx] = write_pos +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_slot_quad_csr(copy_quads, s_count, write_cursors, csr_indices, quad_index + 1u64)
+            }
+        }
+    }
+
+    machine restore_slot_offsets(
+        offsets: @mutable [u64],
+        s_count: u64
+    )
+        requires s_count <= 256u64 && offsets.length >= s_count + 1u64
+    {
+        shift_back(offsets, s_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_slots_from_ranges(
+        s_count: u64,
+        ranges: @[VectorSlotRangeEntry],
+        r_count: u64,
+        offsets: @[u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        range_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires s_count <= 256u64 && r_count <= ranges.length
+        requires offsets.length >= s_count + 1u64 && wl.length >= s_count + 1u64 && in_wl.length >= s_count
+        requires range_index <= r_count && tail_index <= s_count
+        ensures result <= s_count
+        terminates by r_count - range_index
+    {
+        transition range_index < r_count {
+            false -> tail_index,
+            true -> {
+                let slot_idx: u64 = ranges[range_index].slot_id as u64;
+                match slot_idx < s_count && slot_idx < offsets.length && slot_idx + 1u64 < offsets.length && slot_idx < in_wl.length {
+                    false -> seed_slots_from_ranges(s_count, ranges, r_count, offsets, wl, in_wl, range_index + 1u64, tail_index),
+                    true -> {
+                        let has_incident: bool = offsets[slot_idx] < offsets[slot_idx + 1u64];
+                        match has_incident && !in_wl[slot_idx] && tail_index < s_count && tail_index < wl.length {
+                            true -> {
+                                wl[tail_index] = slot_idx;
+                                in_wl[slot_idx] = true;
+                                seed_slots_from_ranges(s_count, ranges, r_count, offsets, wl, in_wl, range_index + 1u64, tail_index + 1u64)
+                            },
+                            false -> seed_slots_from_ranges(s_count, ranges, r_count, offsets, wl, in_wl, range_index + 1u64, tail_index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine advance_ring_index(
+        ring_index: u64,
+        ring_capacity: u64
+    ) -> u64
+        requires ring_capacity > 0u64 && ring_index < ring_capacity
+        ensures result < ring_capacity
+    {
+        let next_index: u64 = ring_index +% 1u64;
+        match next_index < ring_capacity {
+            true -> next_index,
+            false -> 0u64
+        }
+    }
+
+    machine maybe_enqueue_slot(
+        s_count: u64,
+        slot_idx: u64,
+        offsets: @[u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        pops: @[u32],
+        ring_head: u64,
+        ring_tail: u64
+    ) -> u64
+        requires s_count <= 256u64 && offsets.length >= s_count + 1u64
+        requires wl.length >= s_count + 1u64 && in_wl.length >= s_count && pops.length >= s_count
+        requires ring_head < wl.length && ring_tail < wl.length
+        ensures result < wl.length
+    {
+        match slot_idx < s_count {
+            false -> ring_tail,
+            true -> {
+                match offsets[slot_idx] < offsets[slot_idx + 1u64] && !in_wl[slot_idx] && pops[slot_idx] < 8u32 {
+                    false -> ring_tail,
+                    true -> {
+                        let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
+                        match candidate_tail != ring_head {
+                            true -> {
+                                wl[ring_tail] = slot_idx;
+                                in_wl[slot_idx] = true;
+                                candidate_tail
+                            },
+                            false -> ring_tail
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine relax_slot_quads(
+        s_count: u64,
+        copy_quads: @[VectorCopyQuad],
+        ranges: @mutable [VectorSlotRangeEntry],
+        r_count: u64,
+        offsets: @[u64],
+        csr_indices: @[u64],
+        quad_pos: u64,
+        quad_end: u64,
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        pops: @[u32],
+        ring_head: u64,
+        ring_tail: u64
+    ) -> RelaxQuadState
+        requires s_count <= 256u64 && r_count <= ranges.length
+        requires offsets.length >= s_count + 1u64 && wl.length >= s_count + 1u64
+        requires in_wl.length >= s_count && pops.length >= s_count
+        requires quad_end <= csr_indices.length && quad_pos <= quad_end
+        requires ring_head < wl.length && ring_tail < wl.length
+        terminates by quad_end - quad_pos
+    {
+        transition quad_pos < quad_end {
+            false -> RelaxQuadState { range_count: r_count, ring_tail: ring_tail },
+            true -> {
+                let quad_index: u64 = csr_indices[quad_pos];
+                let step_state: RelaxQuadState = match quad_index < copy_quads.length {
+                    false -> RelaxQuadState { range_count: r_count, ring_tail: ring_tail },
+                    true -> {
+                        let quad: VectorCopyQuad = copy_quads[quad_index];
+                        let src_is_vec: bool = match quad.has_source_slot {
+                            true -> is_sorted_vector_range_overlap(ranges, r_count, quad.source_slot_id, quad.source_offset, 16u32),
+                            false -> false
+                        };
+                        let dst_is_vec: bool = match quad.has_dest_slot {
+                            true -> is_sorted_vector_range_overlap(ranges, r_count, quad.dest_slot_id, quad.dest_offset, 16u32),
+                            false -> false
+                        };
+                        match src_is_vec || dst_is_vec {
+                            false -> RelaxQuadState { range_count: r_count, ring_tail: ring_tail },
+                            true -> {
+                                let after_src: SortedRangeInsertResult = match quad.has_source_slot {
+                                    true -> add_sorted_vector_range(ranges, r_count, quad.source_slot_id, quad.source_offset, 16u32),
+                                    false -> SortedRangeInsertResult { inserted: false, range_count: r_count }
+                                };
+                                let tail_after_src: u64 = match after_src.inserted {
+                                    true -> maybe_enqueue_slot(s_count, quad.source_slot_id as u64, offsets, wl, in_wl, pops, ring_head, ring_tail),
+                                    false -> ring_tail
+                                };
+                                let src_count: u64 = after_src.range_count;
+                                let after_dst: SortedRangeInsertResult = match quad.has_dest_slot {
+                                    true -> add_sorted_vector_range(ranges, src_count, quad.dest_slot_id, quad.dest_offset, 16u32),
+                                    false -> SortedRangeInsertResult { inserted: false, range_count: src_count }
+                                };
+                                let tail_after_dst: u64 = match after_dst.inserted {
+                                    true -> maybe_enqueue_slot(s_count, quad.dest_slot_id as u64, offsets, wl, in_wl, pops, ring_head, tail_after_src),
+                                    false -> tail_after_src
+                                };
+                                RelaxQuadState {
+                                    range_count: after_dst.range_count,
+                                    ring_tail: tail_after_dst
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_state.range_count <= ranges.length && step_state.ring_tail < wl.length {
+                    true ->
+                        relax_slot_quads(
+                            s_count,
+                            copy_quads,
+                            ranges,
+                            step_state.range_count,
+                            offsets,
+                            csr_indices,
+                            quad_pos + 1u64,
+                            quad_end,
+                            wl,
+                            in_wl,
+                            pops,
+                            ring_head,
+                            step_state.ring_tail
+                        ),
+                    false -> RelaxQuadState { range_count: r_count, ring_tail: ring_tail }
+                }
+            }
+        }
+    }
+
+    machine drain_slot_worklist(
+        s_count: u64,
+        copy_quads: @[VectorCopyQuad],
+        ranges: @mutable [VectorSlotRangeEntry],
+        r_count: u64,
+        offsets: @[u64],
+        csr_indices: @[u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        pops: @mutable [u32],
+        ring_head: u64,
+        ring_tail: u64,
+        budget: u64
+    ) -> u64
+        requires s_count <= 256u64 && r_count <= ranges.length
+        requires offsets.length >= s_count + 1u64 && wl.length >= s_count + 1u64
+        requires in_wl.length >= s_count && pops.length >= s_count
+        requires ring_head < wl.length && ring_tail < wl.length
+        ensures result <= ranges.length
+        terminates by budget
+    {
+        transition ring_head == ring_tail || budget == 0u64 {
+            true -> r_count,
+            false -> {
+                let slot_idx: u64 = wl[ring_head];
+                let next_head: u64 = advance_ring_index(ring_head, wl.length);
+                match slot_idx < s_count {
+                    false ->
+                        drain_slot_worklist(s_count, copy_quads, ranges, r_count, offsets, csr_indices, wl, in_wl, pops, next_head, ring_tail, budget - 1u64),
+                    true -> {
+                        in_wl[slot_idx] = false;
+                        match pops[slot_idx] >= 8u32 {
+                            true ->
+                                drain_slot_worklist(
+                                    s_count,
+                                    copy_quads,
+                                    ranges,
+                                    r_count,
+                                    offsets,
+                                    csr_indices,
+                                    wl,
+                                    in_wl,
+                                    pops,
+                                    next_head,
+                                    ring_tail,
+                                    budget - 1u64
+                                ),
+                            false -> {
+                                pops[slot_idx] = pops[slot_idx] +% 1u32;
+                                let quad_start: u64 = offsets[slot_idx];
+                                let quad_end: u64 = offsets[slot_idx + 1u64];
+                                let next_state: RelaxQuadState = match quad_start <= quad_end && quad_end <= csr_indices.length {
+                                    true ->
+                                        relax_slot_quads(
+                                            s_count,
+                                            copy_quads,
+                                            ranges,
+                                            r_count,
+                                            offsets,
+                                            csr_indices,
+                                            quad_start,
+                                            quad_end,
+                                            wl,
+                                            in_wl,
+                                            pops,
+                                            next_head,
+                                            ring_tail
+                                        ),
+                                    false -> RelaxQuadState { range_count: r_count, ring_tail: ring_tail }
+                                };
+                                match next_state.range_count <= ranges.length && next_state.ring_tail < wl.length {
+                                    true ->
+                                        drain_slot_worklist(
+                                            s_count,
+                                            copy_quads,
+                                            ranges,
+                                            next_state.range_count,
+                                            offsets,
+                                            csr_indices,
+                                            wl,
+                                            in_wl,
+                                            pops,
+                                            next_head,
+                                            next_state.ring_tail,
+                                            budget - 1u64
+                                        ),
+                                    false -> r_count
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
