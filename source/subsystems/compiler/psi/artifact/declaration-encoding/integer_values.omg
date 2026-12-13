@@ -1,0 +1,129 @@
+// Wire integer values are signed or unsigned 128-bit words. Keep both
+// halves so a host-sized conversion cannot change their range or ordering.
+use error.omg as codec;
+use wire.omg;
+use places.omg;
+
+const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+
+public data IntegerValue [copy] {
+    sign_tag: u8;
+    low: u64;
+    high: u64;
+}
+
+public data IntegerRange [copy] {
+    integer_type: |places|::ScalarTypeWire;
+    minimum: IntegerValue;
+    maximum: IntegerValue;
+}
+
+public machine read_value(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out: @mutable IntegerValue
+) -> u8 {
+    let sign: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        sign.status != |codec|::CODEC_OK -> sign.status,
+        sign.value != 1 && sign.value != 2 -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let low: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            let high: |wire|::ReadU64Result = match low.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes),
+                false -> |wire|::ReadU64Result { status: low.status, value: 0 }
+            };
+            match high.status == |codec|::CODEC_OK {
+                false -> high.status,
+                true -> {
+                    $out = IntegerValue { sign_tag: sign.value, low: low.value, high: high.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+// Callers apply their own carrier restrictions and error precedence after
+// reading both endpoints. Proof scopes can use unbounded integers.
+public machine read_range(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out: @mutable IntegerRange
+) -> u8 {
+    let carrier: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    mutable minimum: IntegerValue;
+    let first: u8 = match carrier.status == |codec|::CODEC_OK {
+        true -> read_value(reader, bytes, @mutable minimum),
+        false -> carrier.status
+    };
+    mutable maximum: IntegerValue;
+    let last: u8 = match first == |codec|::CODEC_OK {
+        true -> read_value(reader, bytes, @mutable maximum),
+        false -> first
+    };
+    match last == |codec|::CODEC_OK {
+        true -> {
+            $out = IntegerRange {
+                integer_type: carrier.value,
+                minimum: minimum,
+                maximum: maximum
+            };
+        },
+        false -> {}
+    };
+    last
+}
+
+public machine valid_endpoints(
+    bounds: IntegerRange
+) -> bool {
+    admits(bounds.integer_type, bounds.minimum) && admits(bounds.integer_type, bounds.maximum) && less_or_equal(bounds.minimum, bounds.maximum)
+}
+
+public machine admits(
+    integer_type: |places|::ScalarTypeWire,
+    value: IntegerValue
+) -> bool {
+    let is_signed_value: bool = value.sign_tag == 1u8;
+    let width_bits: u16 = integer_type.width_bits;
+    transition {
+        is_signed_value != (integer_type.sub_tag == 1u8 || integer_type.sub_tag == 4u8) -> false,
+        integer_type.sub_tag == 4u8 || integer_type.sub_tag == 5u8 || width_bits >= 128u16 -> true,
+        width_bits == 0u16 -> false,
+        _ -> {
+            let magnitude_bits: u16 = match is_signed_value {
+                true -> width_bits - 1u16,
+                false -> width_bits
+            };
+            let is_negative: bool = is_signed_value && value.high >= SIGN_BIT_U64;
+            let folded_high: u64 = match is_negative {
+                true -> ~value.high,
+                false -> value.high
+            };
+            let folded_low: u64 = match is_negative {
+                true -> ~value.low,
+                false -> value.low
+            };
+            transition {
+                magnitude_bits < 64u16 -> (folded_high == 0u64 && (folded_low >>(magnitude_bits as u32)) == 0u64),
+                _ -> ((folded_high >>((magnitude_bits - 64u16) as u32)) == 0u64)
+            }
+        }
+    }
+}
+
+machine less_or_equal(
+    left: IntegerValue,
+    right: IntegerValue
+) -> bool {
+    transition {
+        left.sign_tag != right.sign_tag -> false,
+        left.sign_tag == 1u8 -> {
+            let left_key: u64 = left.high ^ SIGN_BIT_U64;
+            let right_key: u64 = right.high ^ SIGN_BIT_U64;
+            left_key < right_key || (left_key == right_key && left.low <= right.low)
+        },
+        _ -> (left.high < right.high || (left.high == right.high && left.low <= right.low))
+    }
+}

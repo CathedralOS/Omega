@@ -100,6 +100,101 @@ public machine test_field_type_variants()
     assert_true(reader.offset == bytes.length);
 }
 
+public machine test_bounded_field_boundary()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    // An unsigned 8-bit interval [0, 255] followed by a scalar boolean.
+    mutable bytes: [u8; 40];
+    bytes[0] = |sfw|::TAG_FIELD_BOUNDED_INTEGER;
+    bytes[1] = 2;
+    bytes[2] = 8;
+    bytes[4] = 2;
+    bytes[21] = 2;
+    bytes[22] = 255;
+    bytes[38] = |sfw|::TAG_FIELD_SCALAR;
+    bytes[39] = 1;
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, @bytes[..], @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 38);
+    match payload {
+        |sfw|::FieldType::BoundedInteger { bounds } -> {
+            assert_true(bounds.integer_type.width_bits == 8 && bounds.integer_type.sub_tag == 2);
+            assert_true(bounds.minimum.low == 0 && bounds.maximum.low == 255);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, @bytes[..], @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == bytes.length);
+}
+
+public machine test_atomic_signed_bounds_across_words()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    // The inclusive i65 limits are -2^64 and 2^64 - 1.
+    let bytes: @[u8] = "\x0a\x01\x41\0\x01\0\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x01\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\0\0\0\0";
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == bytes.length);
+    match payload {
+        |sfw|::FieldType::AtomicBoundedInteger { bounds } -> {
+            assert_true(bounds.integer_type.width_bits == 65 && bounds.integer_type.sub_tag == 1);
+            assert_true(bounds.minimum.low == 0 && bounds.minimum.high == 18446744073709551615u64);
+            assert_true(bounds.maximum.low == 18446744073709551615u64 && bounds.maximum.high == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_invalid_bounded_fields()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 38];
+    bytes[0] = |sfw|::TAG_FIELD_ATOMIC_BOUNDED_INTEGER;
+    bytes[1] = 2;
+    bytes[2] = 8;
+    bytes[4] = 2;
+    bytes[21] = 2;
+    check(@bytes[..37], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check(@bytes[..], |codec|::CODEC_OK);
+    bytes[5] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[23] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[23] = 0;
+    bytes[22] = 1;
+    bytes[21] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[21] = 0;
+    check(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[21] = 2;
+    bytes[1] = 3;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    // An unbounded unsigned carrier omits the width word.
+    bytes[2] = |sfw|::TAG_FIELD_BOUNDED_INTEGER;
+    bytes[3] = 5;
+    check(@bytes[2..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+
+    machine check(
+        input: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        mutable payload: |sfw|::FieldType;
+        assert_true(|sfw|::decode_field_type(@mutable reader, input, @mutable payload) == expected);
+    }
+}
+
 public machine test_declared_field_refusals()
     satisfies StructuralFieldWireTests::run
     crashes? Trap
@@ -116,9 +211,9 @@ public machine test_declared_field_refusals()
     reject("\x07\x01\x02\0", |codec|::CODEC_ERR_INVALID_TAG);
     reject("\x07\x01\x02", |codec|::CODEC_ERR_UNEXPECTED_END);
     reject("\x0b\0\0\0\0", |codec|::CODEC_ERR_UNEXPECTED_END);
-    reject("\x06", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x06", |codec|::CODEC_ERR_UNEXPECTED_END);
     reject("\x09", |codec|::CODEC_ERR_INVALID_TAG);
-    reject("\x0a", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x0a", |codec|::CODEC_ERR_UNEXPECTED_END);
     reject("\xff", |codec|::CODEC_ERR_INVALID_TAG);
 
     machine reject(
