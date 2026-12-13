@@ -1,6 +1,6 @@
 // Unit & parity tests for `check_site.omg`.
 
-use check_site.omg as cs;
+use check-site/check_site.omg as cs;
 
 public data CheckSiteTestBufs {
     a: |cs|::CompilerCheckSite;

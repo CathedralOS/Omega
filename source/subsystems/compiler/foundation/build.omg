@@ -9,7 +9,11 @@ use numeric-literals/numeric_literals_test.omg as nltest;
 use language-core/language_core_test.omg as lctest;
 use language-core/language_core_catalogs_test.omg as lccat;
 use semantic-records/semantic_records_test.omg as srtest;
+use semantic-records/semantic_records_propositions_test.omg as srptest;
 use measurements/measurements_test.omg as mtest;
+use check-site/check_site_test.omg as cstest;
+use compiler-identity/compiler_identity_test.omg as citest;
+use worker-budget/worker_budget_test.omg as wbtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -26,5 +30,9 @@ machine build(
     _ = builder.tests.group::<|lctest|::LanguageCoreTests::run>();
     _ = builder.tests.group::<|lccat|::LanguageCoreCatalogsTests::run>();
     _ = builder.tests.group::<|srtest|::SemanticRecordsTests::run, |srtest|::with_semantic_records_bufs>();
+    _ = builder.tests.group::<|srptest|::SemanticRecordsPropositionsTests::run, |srptest|::with_propositions_test_bufs>();
     _ = builder.tests.group::<|mtest|::MeasurementsTests::run, |mtest|::with_measurements_bufs>();
+    _ = builder.tests.group::<|cstest|::CheckSiteTests::run, |cstest|::with_check_site_bufs>();
+    _ = builder.tests.group::<|citest|::CompilerIdentityTests::run, |citest|::with_compiler_identity_bufs>();
+    _ = builder.tests.group::<|wbtest|::WorkerBudgetTests::run, |wbtest|::with_budget_bufs>();
 }

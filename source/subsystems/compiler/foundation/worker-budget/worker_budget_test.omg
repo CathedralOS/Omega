@@ -1,5 +1,5 @@
-use worker_budget.omg as wb;
-use parallel.omg as par;
+use worker-budget/worker_budget.omg as wb;
+use worker-budget/parallel.omg as par;
 
 public data BudgetTestBufs {
     pool: |wb|::BudgetPoolState;
@@ -38,8 +38,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }

@@ -1,0 +1,1863 @@
+// Value operations over the full 27-variant `Proposition` DAG arena:
+// atomicity predicates, canonical variant ranking, iterative structural equality,
+// total canonical ordering, deterministic hashing, deep cloning, full validation,
+// and nested commutative predicate equivalence.
+// 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/propositions/value_operations.rs`
+// and full-variant validation / commutative equivalence from `propositions.rs`.
+
+use numerics/integer_carrier.omg;
+use semantic-records/scalars.omg;
+use semantic-records/integer_types.omg;
+use semantic-records/scalar_terms.omg;
+use semantic-records/expression_ops.omg;
+use semantic-records/value_ids.omg;
+
+// Validation status codes for `FullPropArena` mirroring `PropositionError`.
+public const FULL_PROP_OK: u8 = 0u8;
+public const FULL_PROP_ERR_OUT_OF_BOUNDS: u8 = 1u8;
+public const FULL_PROP_ERR_CONJUNCTION_ARITY: u8 = 2u8;
+public const FULL_PROP_ERR_DISJUNCTION_ARITY: u8 = 3u8;
+public const FULL_PROP_ERR_TYPE_MISMATCH: u8 = 4u8;
+public const FULL_PROP_ERR_ORDERED_REQUIRES_INT: u8 = 5u8;
+public const FULL_PROP_ERR_NON_CANONICAL_MATH_EQ: u8 = 6u8;
+public const FULL_PROP_ERR_EMPTY_FLOAT_FIELD_PATH: u8 = 7u8;
+public const FULL_PROP_ERR_NON_CANONICAL_FLOAT_CMP: u8 = 8u8;
+public const FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT: u8 = 9u8;
+public const FULL_PROP_ERR_INVALID_KIND: u8 = 10u8;
+public const FULL_PROP_ERR_CAPACITY: u8 = 11u8;
+
+const PROP_CMP_STEP_NODE: u8 = 0u8;
+const PROP_CMP_STEP_ORDER: u8 = 1u8;
+
+public const MAX_PROP_WORK_STACK: u64 = 64u64;
+public const MAX_PROP_WORK_STEPS: u64 = 512u64;
+public const MAX_COMMUTATIVE_DEPTH: u64 = 16u64;
+
+public data PropWorkStep [copy] {
+    kind: u8;
+    order: u8;
+    left_index: u16;
+    right_index: u16;
+}
+
+public data CommutativeFrame [copy] {
+    phase: u8;
+    left_start: u16;
+    left_end: u16;
+    left_pos: u16;
+    right_start: u16;
+    right_end: u16;
+    right_pos: u16;
+    right_mask: u64;
+}
+
+public data PropWorkScratch {
+    steps: [PropWorkStep; 64];
+    hash_stack: [u16; 64];
+    comm_frames: [CommutativeFrame; 16];
+    expr_scratch: |expression_ops|::ExprWorkScratch;
+    math_scratch: |expression_ops|::ExprWorkScratch;
+}
+
+// ---------------------------------------------------------------------------
+// Atomicity, ranking, and StructuralPathSlice ordering / hashing
+// ---------------------------------------------------------------------------
+
+// Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
+public machine full_prop_is_atomic(
+    kind: u8
+) -> bool {
+    kind != |value_ids|::FULL_PROP_CONJUNCTION && kind != |value_ids|::FULL_PROP_DISJUNCTION && kind != |value_ids|::FULL_PROP_IMPLICATION && kind != |value_ids|::FULL_PROP_IS_MERE
+        && kind != |value_ids|::FULL_PROP_SQUASH && kind != |value_ids|::FULL_PROP_BOXED && kind != |value_ids|::FULL_PROP_UNIVERSAL
+}
+
+// Mirrors `proposition_rank` (`0..=26`, or `255` for invalid).
+public machine full_prop_rank(
+    kind: u8
+) -> u8 {
+    match kind <= |value_ids|::FULL_PROP_CPU_SUPPORTS {
+        true -> kind,
+        false -> 255u8
+    }
+}
+
+public machine cmp_structural_path_slice(
+    left_path: @|scalar_terms|::StructuralPathSlice,
+    right_path: @|scalar_terms|::StructuralPathSlice
+) -> u8 {
+    let root_ord: u8 = |expression_ops|::cmp_u64(left_path.root_place, right_path.root_place);
+    match root_ord != |expression_ops|::EXPR_CMP_EQ {
+        true -> root_ord,
+        false -> {
+            let left_len: u64 = match left_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+                true -> left_path.segment_count,
+                false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+            };
+            let right_len: u64 = match right_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+                true -> right_path.segment_count,
+                false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+            };
+            let shared: u64 = match left_len <= right_len {
+                true -> left_len,
+                false -> right_len
+            };
+            scan(left_path, right_path, 0u64, shared, left_len, right_len)
+        }
+    }
+
+    machine scan(
+        left_path: @|scalar_terms|::StructuralPathSlice,
+        right_path: @|scalar_terms|::StructuralPathSlice,
+        index: u64,
+        shared: u64,
+        left_len: u64,
+        right_len: u64
+    ) -> u8
+        requires index <= shared && shared <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+        terminates by shared - index
+    {
+        match index < shared {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let seg_ord: u8 = |expression_ops|::cmp_canonical_segment(left_path.segments[index], right_path.segments[index]);
+                match seg_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> seg_ord,
+                    false -> scan(left_path, right_path, index + 1u64, shared, left_len, right_len)
+                }
+            }
+        }
+    }
+}
+
+public machine hash_structural_path_slice(
+    seed: u64,
+    field_path: @|scalar_terms|::StructuralPathSlice
+) -> u64 {
+    let count: u64 = match field_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+        true -> field_path.segment_count,
+        false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+    };
+    let header: u64 = |expression_ops|::hash_mix_u64(|expression_ops|::hash_mix_u64(seed, field_path.root_place), count);
+    scan(header, field_path, 0u64, count)
+
+    machine scan(
+        state: u64,
+        field_path: @|scalar_terms|::StructuralPathSlice,
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= count && count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+        terminates by count - index
+    {
+        match index < count {
+            false -> state,
+            true -> scan(|expression_ops|::hash_canonical_segment(state, field_path.segments[index]), field_path, index + 1u64, count)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Iterative Proposition total ordering (`Ord`) and equality (`Eq`)
+// ---------------------------------------------------------------------------
+
+machine push_prop_step(
+    scratch: @mutable PropWorkScratch,
+    stack_len: u64,
+    step: PropWorkStep
+) -> u64
+    ensures result <= MAX_PROP_WORK_STACK
+{
+    match stack_len < MAX_PROP_WORK_STACK {
+        true -> {
+            scratch.steps[stack_len] = step;
+            stack_len + 1u64
+        },
+        false -> MAX_PROP_WORK_STACK
+    }
+}
+
+// Mirrors `cmp_proposition_iterative` in `propositions/value_operations.rs` 1:1.
+public machine full_prop_cmp(
+    left_props: @|value_ids|::FullPropArena,
+    left_maths: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_props: @|value_ids|::FullPropArena,
+    right_maths: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable PropWorkScratch
+) -> u8 {
+    scratch.steps[0u64] = PropWorkStep {
+        kind: PROP_CMP_STEP_NODE,
+        order: |expression_ops|::EXPR_CMP_EQ,
+        left_index: left_root,
+        right_index: right_root
+    };
+    loop_cmp(left_props, left_maths, left_scalars, right_props, right_maths, right_scalars, scratch, 1u64, MAX_PROP_WORK_STEPS)
+
+    machine loop_cmp(
+        left_props: @|value_ids|::FullPropArena,
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        right_props: @|value_ids|::FullPropArena,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires stack_len <= MAX_PROP_WORK_STACK
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> |expression_ops|::EXPR_CMP_EQ,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let step: PropWorkStep = scratch.steps[top_index];
+                match step.kind == PROP_CMP_STEP_ORDER {
+                    true ->
+                        match step.order != |expression_ops|::EXPR_CMP_EQ {
+                            true -> step.order,
+                            false ->
+                                loop_cmp(
+                                    left_props,
+                                    left_maths,
+                                    left_scalars,
+                                    right_props,
+                                    right_maths,
+                                    right_scalars,
+                                    scratch,
+                                    top_index,
+                                    remaining_steps - 1u64
+                                )
+                        },
+                    false -> {
+                        let left_idx: u64 = step.left_index as u64;
+                        let right_idx: u64 = step.right_index as u64;
+                        match left_idx >= left_props.node_len || left_idx >= |value_ids|::MAX_FULL_PROP_NODES || right_idx >= right_props.node_len
+                                || right_idx >= |value_ids|::MAX_FULL_PROP_NODES {
+                            true -> |expression_ops|::cmp_u64(left_idx, right_idx),
+                            false ->
+                                step_pair(
+                                    left_props,
+                                    left_maths,
+                                    left_scalars,
+                                    left_idx,
+                                    right_props,
+                                    right_maths,
+                                    right_scalars,
+                                    right_idx,
+                                    scratch,
+                                    top_index,
+                                    remaining_steps - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_pair(
+        left_props: @|value_ids|::FullPropArena,
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES && right_idx < |value_ids|::MAX_FULL_PROP_NODES && stack_len < MAX_PROP_WORK_STACK
+    {
+        let left_kind: u8 = left_props.nodes[left_idx].kind;
+        let right_kind: u8 = right_props.nodes[right_idx].kind;
+        let rank_ord: u8 = |expression_ops|::cmp_u64(full_prop_rank(left_kind) as u64, full_prop_rank(right_kind) as u64);
+        match rank_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> rank_ord,
+            false ->
+                match full_prop_is_atomic(left_kind) {
+                    true -> {
+                        let atomic_ord: u8 = cmp_atomic(
+                            left_props,
+                            left_maths,
+                            left_scalars,
+                            left_idx,
+                            right_props,
+                            right_maths,
+                            right_scalars,
+                            right_idx,
+                            left_kind,
+                            scratch
+                        );
+                        match atomic_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> atomic_ord,
+                            false -> loop_cmp(left_props, left_maths, left_scalars, right_props, right_maths, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    false ->
+                        cmp_compound(
+                            left_props,
+                            left_maths,
+                            left_scalars,
+                            left_idx,
+                            right_props,
+                            right_maths,
+                            right_scalars,
+                            right_idx,
+                            left_kind,
+                            scratch,
+                            stack_len,
+                            next_steps
+                        )
+                }
+        }
+    }
+
+    machine cmp_compound(
+        left_props: @|value_ids|::FullPropArena,
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES && right_idx < |value_ids|::MAX_FULL_PROP_NODES && stack_len < MAX_PROP_WORK_STACK
+    {
+        match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
+            true -> {
+                let left_start: u64 = left_props.nodes[left_idx].child_start as u64;
+                let left_len: u64 = left_props.nodes[left_idx].child_len as u64;
+                let right_start: u64 = right_props.nodes[right_idx].child_start as u64;
+                let right_len: u64 = right_props.nodes[right_idx].child_len as u64;
+                let after_len: u64 = push_prop_step(
+                    scratch,
+                    stack_len,
+                    PropWorkStep {
+                        kind: PROP_CMP_STEP_ORDER,
+                        order: |expression_ops|::cmp_u64(left_len, right_len),
+                        left_index: 0u16,
+                        right_index: 0u16
+                    }
+                );
+                let shared: u64 = match left_len <= right_len {
+                    true -> left_len,
+                    false -> right_len
+                };
+                let next_len: u64 = push_children_rev(left_props, left_start, right_props, right_start, shared, scratch, after_len);
+                loop_cmp(left_props, left_maths, left_scalars, right_props, right_maths, right_scalars, scratch, next_len, next_steps)
+            },
+            false ->
+                match kind == |value_ids|::FULL_PROP_IMPLICATION {
+                    true -> {
+                        let after_conc: u64 = push_prop_step(
+                            scratch,
+                            stack_len,
+                            PropWorkStep {
+                                kind: PROP_CMP_STEP_NODE,
+                                order: |expression_ops|::EXPR_CMP_EQ,
+                                left_index: left_props.nodes[left_idx].right_node,
+                                right_index: right_props.nodes[right_idx].right_node
+                            }
+                        );
+                        let after_prem: u64 = push_prop_step(
+                            scratch,
+                            after_conc,
+                            PropWorkStep {
+                                kind: PROP_CMP_STEP_NODE,
+                                order: |expression_ops|::EXPR_CMP_EQ,
+                                left_index: left_props.nodes[left_idx].left_node,
+                                right_index: right_props.nodes[right_idx].left_node
+                            }
+                        );
+                        loop_cmp(left_props, left_maths, left_scalars, right_props, right_maths, right_scalars, scratch, after_prem, next_steps)
+                    },
+                    false -> {
+                        let head_ord: u8 = match kind == |value_ids|::FULL_PROP_UNIVERSAL {
+                            false -> |expression_ops|::EXPR_CMP_EQ,
+                            true -> {
+                                let carrier_ord: u8 = |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier);
+                                match carrier_ord != |expression_ops|::EXPR_CMP_EQ {
+                                    true -> carrier_ord,
+                                    false ->
+                                        |expression_ops|::cmp_u64(
+                                            left_props.nodes[left_idx].secondary_identifier,
+                                            right_props.nodes[right_idx].secondary_identifier
+                                        )
+                                }
+                            }
+                        };
+                        match head_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> head_ord,
+                            false -> {
+                                let next_len: u64 = push_prop_step(
+                                    scratch,
+                                    stack_len,
+                                    PropWorkStep {
+                                        kind: PROP_CMP_STEP_NODE,
+                                        order: |expression_ops|::EXPR_CMP_EQ,
+                                        left_index: left_props.nodes[left_idx].left_node,
+                                        right_index: right_props.nodes[right_idx].left_node
+                                    }
+                                );
+                                loop_cmp(left_props, left_maths, left_scalars, right_props, right_maths, right_scalars, scratch, next_len, next_steps)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine push_children_rev(
+        left_props: @|value_ids|::FullPropArena,
+        left_start: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_start: u64,
+        remaining: u64,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROP_WORK_STACK
+        ensures result <= MAX_PROP_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match left_start < |value_ids|::MAX_FULL_PROP_CHILDREN && right_start < |value_ids|::MAX_FULL_PROP_CHILDREN && offset < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    false -> stack_len,
+                    true -> {
+                        let left_pos: u64 = left_start + offset;
+                        let right_pos: u64 = right_start + offset;
+                        match left_pos < |value_ids|::MAX_FULL_PROP_CHILDREN && right_pos < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_prop_step(
+                                    scratch,
+                                    stack_len,
+                                    PropWorkStep {
+                                        kind: PROP_CMP_STEP_NODE,
+                                        order: |expression_ops|::EXPR_CMP_EQ,
+                                        left_index: left_props.children[left_pos],
+                                        right_index: right_props.children[right_pos]
+                                    }
+                                );
+                                push_children_rev(left_props, left_start, right_props, right_start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cmp_atomic(
+        left_props: @|value_ids|::FullPropArena,
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES && right_idx < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match kind <= 11u8 {
+            true -> cmp_atomic_low(left_props, left_maths, left_scalars, left_idx, right_props, right_maths, right_scalars, right_idx, kind, scratch),
+            false -> cmp_atomic_high(left_props, left_scalars, left_idx, right_props, right_scalars, right_idx, kind, scratch)
+        }
+    }
+
+    machine cmp_scalar_pair(
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_a: u16,
+        left_b: u16,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_a: u16,
+        right_b: u16,
+        scratch: @mutable PropWorkScratch
+    ) -> u8 {
+        let first_ord: u8 = |expression_ops|::scalar_term_cmp(left_scalars, left_a, right_scalars, right_a, @mutable scratch.expr_scratch);
+        match first_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> first_ord,
+            false -> |expression_ops|::scalar_term_cmp(left_scalars, left_b, right_scalars, right_b, @mutable scratch.expr_scratch)
+        }
+    }
+
+    machine cmp_math_pair(
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_a: u16,
+        left_b: u16,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_a: u16,
+        right_b: u16,
+        scratch: @mutable PropWorkScratch
+    ) -> u8 {
+        let first_ord: u8 = |expression_ops|::integer_math_cmp(
+            left_maths,
+            left_scalars,
+            left_a,
+            right_maths,
+            right_scalars,
+            right_a,
+            @mutable scratch.math_scratch,
+            @mutable scratch.expr_scratch
+        );
+        match first_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> first_ord,
+            false ->
+                |expression_ops|::integer_math_cmp(
+                    left_maths,
+                    left_scalars,
+                    left_b,
+                    right_maths,
+                    right_scalars,
+                    right_b,
+                    @mutable scratch.math_scratch,
+                    @mutable scratch.expr_scratch
+                )
+        }
+    }
+
+    machine cmp_atomic_low(
+        left_props: @|value_ids|::FullPropArena,
+        left_maths: @|scalar_terms|::MathArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_maths: @|scalar_terms|::MathArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES && right_idx < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match kind {
+            0u8 -> |expression_ops|::EXPR_CMP_EQ,
+            1u8 -> |expression_ops|::EXPR_CMP_EQ,
+            2u8 -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier),
+            3u8 ->
+                cmp_scalar_pair(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            4u8 ->
+                cmp_scalar_pair(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            5u8 ->
+                cmp_scalar_pair(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            6u8 ->
+                cmp_math_pair(
+                    left_maths,
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_maths,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            7u8 ->
+                cmp_math_pair(
+                    left_maths,
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_maths,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            8u8 ->
+                cmp_math_pair(
+                    left_maths,
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_maths,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            9u8 -> {
+                let kind_ord: u8 = |expression_ops|::cmp_u64(
+                    left_props.nodes[left_idx].float_cmp_kind as u64,
+                    right_props.nodes[right_idx].float_cmp_kind as u64
+                );
+                match kind_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> kind_ord,
+                    false -> {
+                        let fmt_ord: u8 = |expression_ops|::cmp_u64(
+                            left_props.nodes[left_idx].float_format as u64,
+                            right_props.nodes[right_idx].float_format as u64
+                        );
+                        match fmt_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> fmt_ord,
+                            false -> {
+                                let left_ord: u8 = cmp_structural_path_slice(
+                                    @left_props.nodes[left_idx].left_field_path,
+                                    @right_props.nodes[right_idx].left_field_path
+                                );
+                                match left_ord != |expression_ops|::EXPR_CMP_EQ {
+                                    true -> left_ord,
+                                    false ->
+                                        cmp_structural_path_slice(@left_props.nodes[left_idx].right_field_path, @right_props.nodes[right_idx].right_field_path)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            10u8 -> {
+                let kind_ord: u8 = |expression_ops|::cmp_u64(
+                    left_props.nodes[left_idx].float_cmp_kind as u64,
+                    right_props.nodes[right_idx].float_cmp_kind as u64
+                );
+                match kind_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> kind_ord,
+                    false -> {
+                        let fmt_ord: u8 = |expression_ops|::cmp_u64(
+                            left_props.nodes[left_idx].float_format as u64,
+                            right_props.nodes[right_idx].float_format as u64
+                        );
+                        match fmt_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> fmt_ord,
+                            false ->
+                                cmp_scalar_pair(
+                                    left_scalars,
+                                    left_props.nodes[left_idx].left_node,
+                                    left_props.nodes[left_idx].right_node,
+                                    right_scalars,
+                                    right_props.nodes[right_idx].left_node,
+                                    right_props.nodes[right_idx].right_node,
+                                    scratch
+                                )
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let subj_ord: u8 = cmp_structural_path_slice(@left_props.nodes[left_idx].left_field_path, @right_props.nodes[right_idx].left_field_path);
+                match subj_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> subj_ord,
+                    false -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier)
+                }
+            }
+        }
+    }
+
+    machine cmp_atomic_high(
+        left_props: @|value_ids|::FullPropArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_props: @|value_ids|::FullPropArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES && right_idx < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match kind {
+            15u8 -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier),
+            16u8 -> {
+                let tag_ord: u8 = |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier);
+                match tag_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> tag_ord,
+                    false ->
+                        cmp_scalar_pair(
+                            left_scalars,
+                            left_props.nodes[left_idx].left_node,
+                            left_props.nodes[left_idx].right_node,
+                            right_scalars,
+                            right_props.nodes[right_idx].left_node,
+                            right_props.nodes[right_idx].right_node,
+                            scratch
+                        )
+                }
+            },
+            17u8 -> {
+                let src_ord: u8 = |expression_ops|::scalar_term_cmp(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    @mutable scratch.expr_scratch
+                );
+                match src_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> src_ord,
+                    false -> |expression_ops|::cmp_integer_type(left_props.nodes[left_idx].target_int_type, right_props.nodes[right_idx].target_int_type)
+                }
+            },
+            18u8 -> {
+                let src_ord: u8 = |expression_ops|::scalar_term_cmp(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    @mutable scratch.expr_scratch
+                );
+                match src_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> src_ord,
+                    false -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].float_format as u64, right_props.nodes[right_idx].float_format as u64)
+                }
+            },
+            19u8 -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier),
+            24u8 ->
+                cmp_scalar_pair(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            25u8 ->
+                cmp_scalar_pair(
+                    left_scalars,
+                    left_props.nodes[left_idx].left_node,
+                    left_props.nodes[left_idx].right_node,
+                    right_scalars,
+                    right_props.nodes[right_idx].left_node,
+                    right_props.nodes[right_idx].right_node,
+                    scratch
+                ),
+            _ -> |expression_ops|::cmp_u64(left_props.nodes[left_idx].identifier, right_props.nodes[right_idx].identifier)
+        }
+    }
+}
+
+public machine full_prop_eq(
+    left_props: @|value_ids|::FullPropArena,
+    left_maths: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_props: @|value_ids|::FullPropArena,
+    right_maths: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable PropWorkScratch
+) -> bool {
+    full_prop_cmp(left_props, left_maths, left_scalars, left_root, right_props, right_maths, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
+}
+
+// ---------------------------------------------------------------------------
+// Iterative Proposition structural hashing (`hash_proposition_iterative` 1:1)
+// ---------------------------------------------------------------------------
+
+machine push_prop_hash(
+    scratch: @mutable PropWorkScratch,
+    stack_len: u64,
+    prop_node: u16
+) -> u64
+    ensures result <= MAX_PROP_WORK_STACK
+{
+    match stack_len < MAX_PROP_WORK_STACK {
+        true -> {
+            scratch.hash_stack[stack_len] = prop_node;
+            stack_len + 1u64
+        },
+        false -> MAX_PROP_WORK_STACK
+    }
+}
+
+public machine full_prop_hash_into(
+    seed: u64,
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable PropWorkScratch
+) -> u64 {
+    scratch.hash_stack[0u64] = root;
+    loop_hash(seed, props, maths, scalars, scratch, 1u64, MAX_PROP_WORK_STEPS)
+
+    machine loop_hash(
+        state: u64,
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= MAX_PROP_WORK_STACK
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> state,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let prop_idx: u64 = scratch.hash_stack[top_index] as u64;
+                match prop_idx >= props.node_len || prop_idx >= |value_ids|::MAX_FULL_PROP_NODES {
+                    true -> loop_hash(|expression_ops|::hash_mix_u8(state, 255u8), props, maths, scalars, scratch, top_index, remaining_steps - 1u64),
+                    false -> hash_node(state, props, maths, scalars, prop_idx, scratch, top_index, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine hash_node(
+        state: u64,
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_idx: u64,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires prop_idx < |value_ids|::MAX_FULL_PROP_NODES && stack_len < MAX_PROP_WORK_STACK
+    {
+        let kind: u8 = props.nodes[prop_idx].kind;
+        let with_kind: u64 = |expression_ops|::hash_mix_u8(state, kind);
+        match full_prop_is_atomic(kind) {
+            true -> {
+                let next_state: u64 = hash_atomic(with_kind, props, maths, scalars, prop_idx, kind, scratch);
+                loop_hash(next_state, props, maths, scalars, scratch, stack_len, next_steps)
+            },
+            false -> hash_compound(with_kind, props, maths, scalars, prop_idx, kind, scratch, stack_len, next_steps)
+        }
+    }
+
+    machine hash_compound(
+        state: u64,
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires prop_idx < |value_ids|::MAX_FULL_PROP_NODES && stack_len < MAX_PROP_WORK_STACK
+    {
+        match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
+            true -> {
+                let start: u64 = props.nodes[prop_idx].child_start as u64;
+                let count: u64 = props.nodes[prop_idx].child_len as u64;
+                let with_count: u64 = |expression_ops|::hash_mix_u64(state, count);
+                let next_len: u64 = push_children_rev(props, start, count, scratch, stack_len);
+                loop_hash(with_count, props, maths, scalars, scratch, next_len, next_steps)
+            },
+            false ->
+                match kind == |value_ids|::FULL_PROP_IMPLICATION {
+                    true -> {
+                        let after_conc: u64 = push_prop_hash(scratch, stack_len, props.nodes[prop_idx].right_node);
+                        let after_prem: u64 = push_prop_hash(scratch, after_conc, props.nodes[prop_idx].left_node);
+                        loop_hash(state, props, maths, scalars, scratch, after_prem, next_steps)
+                    },
+                    false -> {
+                        let next_state: u64 = match kind == |value_ids|::FULL_PROP_UNIVERSAL {
+                            true ->
+                                |expression_ops|::hash_mix_u64(
+                                    |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier),
+                                    props.nodes[prop_idx].secondary_identifier
+                                ),
+                            false -> state
+                        };
+                        let next_len: u64 = push_prop_hash(scratch, stack_len, props.nodes[prop_idx].left_node);
+                        loop_hash(next_state, props, maths, scalars, scratch, next_len, next_steps)
+                    }
+                }
+        }
+    }
+
+    machine push_children_rev(
+        props: @|value_ids|::FullPropArena,
+        start: u64,
+        remaining: u64,
+        scratch: @mutable PropWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROP_WORK_STACK
+        ensures result <= MAX_PROP_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match start < |value_ids|::MAX_FULL_PROP_CHILDREN && offset < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    false -> stack_len,
+                    true -> {
+                        let pos: u64 = start + offset;
+                        match pos < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_prop_hash(scratch, stack_len, props.children[pos]);
+                                push_children_rev(props, start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_atomic(
+        state: u64,
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_idx: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch
+    ) -> u64
+        requires prop_idx < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match kind {
+            0u8 -> state,
+            1u8 -> state,
+            2u8 -> |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier),
+            3u8 -> hash_scalar_pair(state, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            4u8 -> hash_scalar_pair(state, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            5u8 -> hash_scalar_pair(state, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            6u8 -> hash_math_pair(state, maths, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            7u8 -> hash_math_pair(state, maths, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            8u8 -> hash_math_pair(state, maths, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            9u8 -> {
+                let header: u64 = |expression_ops|::hash_mix_u8(
+                    |expression_ops|::hash_mix_u8(state, props.nodes[prop_idx].float_cmp_kind),
+                    props.nodes[prop_idx].float_format
+                );
+                hash_structural_path_slice(hash_structural_path_slice(header, @props.nodes[prop_idx].left_field_path), @props.nodes[prop_idx].right_field_path)
+            },
+            10u8 -> {
+                let header: u64 = |expression_ops|::hash_mix_u8(
+                    |expression_ops|::hash_mix_u8(state, props.nodes[prop_idx].float_cmp_kind),
+                    props.nodes[prop_idx].float_format
+                );
+                hash_scalar_pair(header, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch)
+            },
+            11u8 -> |expression_ops|::hash_mix_u64(hash_structural_path_slice(state, @props.nodes[prop_idx].left_field_path), props.nodes[prop_idx].identifier),
+            15u8 -> |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier),
+            16u8 -> {
+                let with_tag: u64 = |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier);
+                hash_scalar_pair(with_tag, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch)
+            },
+            17u8 -> {
+                let with_src: u64 = |expression_ops|::scalar_term_hash_into(state, scalars, props.nodes[prop_idx].left_node, @mutable scratch.expr_scratch);
+                |expression_ops|::hash_integer_type(with_src, props.nodes[prop_idx].target_int_type)
+            },
+            18u8 -> {
+                let with_src: u64 = |expression_ops|::scalar_term_hash_into(state, scalars, props.nodes[prop_idx].left_node, @mutable scratch.expr_scratch);
+                |expression_ops|::hash_mix_u8(with_src, props.nodes[prop_idx].float_format)
+            },
+            19u8 -> |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier),
+            24u8 -> hash_scalar_pair(state, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            25u8 -> hash_scalar_pair(state, scalars, props.nodes[prop_idx].left_node, props.nodes[prop_idx].right_node, scratch),
+            _ -> |expression_ops|::hash_mix_u64(state, props.nodes[prop_idx].identifier)
+        }
+    }
+
+    machine hash_scalar_pair(
+        state: u64,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u16,
+        right_node: u16,
+        scratch: @mutable PropWorkScratch
+    ) -> u64 {
+        let after_left: u64 = |expression_ops|::scalar_term_hash_into(state, scalars, left_node, @mutable scratch.expr_scratch);
+        |expression_ops|::scalar_term_hash_into(after_left, scalars, right_node, @mutable scratch.expr_scratch)
+    }
+
+    machine hash_math_pair(
+        state: u64,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u16,
+        right_node: u16,
+        scratch: @mutable PropWorkScratch
+    ) -> u64 {
+        let after_left: u64 = |expression_ops|::integer_math_hash_into(
+            state,
+            maths,
+            scalars,
+            left_node,
+            @mutable scratch.math_scratch,
+            @mutable scratch.expr_scratch
+        );
+        |expression_ops|::integer_math_hash_into(after_left, maths, scalars, right_node, @mutable scratch.math_scratch, @mutable scratch.expr_scratch)
+    }
+}
+
+public machine full_prop_hash(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable PropWorkScratch
+) -> u64 {
+    full_prop_hash_into(|expression_ops|::HASH_OFFSET_BASIS, props, maths, scalars, root, scratch)
+}
+
+// ---------------------------------------------------------------------------
+// Deep cloning (`clone_proposition_iterative` 1:1 over flat arenas)
+// ---------------------------------------------------------------------------
+
+public machine full_prop_clone_arena(
+    source: @|value_ids|::FullPropArena,
+    destination: @mutable |value_ids|::FullPropArena
+) -> u8 {
+    match source.node_len > |value_ids|::MAX_FULL_PROP_NODES || source.child_len > |value_ids|::MAX_FULL_PROP_CHILDREN || source.scalar_ref_len > |value_ids|::MAX_FULL_PROP_SCALAR_REFS {
+        true -> FULL_PROP_ERR_CAPACITY,
+        false -> {
+            copy_nodes(source, destination, 0u64, source.node_len);
+            copy_children(source, destination, 0u64, source.child_len);
+            copy_refs(source, destination, 0u64, source.scalar_ref_len);
+            destination.node_len = source.node_len;
+            destination.child_len = source.child_len;
+            destination.scalar_ref_len = source.scalar_ref_len;
+            FULL_PROP_OK
+        }
+    }
+
+    machine copy_nodes(
+        source: @|value_ids|::FullPropArena,
+        destination: @mutable |value_ids|::FullPropArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= |value_ids|::MAX_FULL_PROP_NODES
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.nodes[index] = source.nodes[index];
+                copy_nodes(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_children(
+        source: @|value_ids|::FullPropArena,
+        destination: @mutable |value_ids|::FullPropArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= |value_ids|::MAX_FULL_PROP_CHILDREN
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.children[index] = source.children[index];
+                copy_children(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_refs(
+        source: @|value_ids|::FullPropArena,
+        destination: @mutable |value_ids|::FullPropArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= |value_ids|::MAX_FULL_PROP_SCALAR_REFS
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.scalar_refs[index] = source.scalar_refs[index];
+                copy_refs(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Full 27-variant Proposition validation (`Proposition::validate_leaf` 1:1)
+// ---------------------------------------------------------------------------
+
+public machine full_prop_validate_node(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    prop_index: u64,
+    scratch: @mutable PropWorkScratch
+) -> u8
+    requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+{
+    let kind: u8 = props.nodes[prop_index].kind;
+    match kind <= 14u8 {
+        true -> check_low(props, maths, scalars, prop_index, kind, scratch),
+        false -> check_high(props, scalars, prop_index, kind)
+    }
+
+    machine check_low(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_index: u64,
+        kind: u8,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        let left_node: u64 = props.nodes[prop_index].left_node as u64;
+        let right_node: u64 = props.nodes[prop_index].right_node as u64;
+        match kind {
+            0u8 -> FULL_PROP_OK,
+            1u8 -> FULL_PROP_OK,
+            2u8 -> FULL_PROP_OK,
+            3u8 -> check_equal(scalars, left_node, right_node),
+            4u8 -> check_ordered(scalars, left_node, right_node),
+            5u8 -> check_ordered(scalars, left_node, right_node),
+            6u8 -> check_math_equal(maths, scalars, left_node, right_node, scratch),
+            7u8 -> check_math_pair_bounds(maths, left_node, right_node),
+            8u8 -> check_math_pair_bounds(maths, left_node, right_node),
+            9u8 -> check_ieee_float_field_cmp(props, prop_index),
+            10u8 -> check_scalar_ieee_float_cmp(props, scalars, prop_index, scratch),
+            11u8 -> FULL_PROP_OK,
+            12u8 -> check_nary(props, prop_index, FULL_PROP_ERR_CONJUNCTION_ARITY),
+            13u8 -> check_nary(props, prop_index, FULL_PROP_ERR_DISJUNCTION_ARITY),
+            14u8 ->
+                match left_node < prop_index && right_node < prop_index {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_OUT_OF_BOUNDS
+                },
+            _ -> FULL_PROP_ERR_INVALID_KIND
+        }
+    }
+
+    machine check_high(
+        props: @|value_ids|::FullPropArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_index: u64,
+        kind: u8
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        let left_node: u64 = props.nodes[prop_index].left_node as u64;
+        let right_node: u64 = props.nodes[prop_index].right_node as u64;
+        match kind {
+            15u8 -> FULL_PROP_OK,
+            16u8 ->
+                match left_node < scalars.node_len && right_node < scalars.node_len && left_node < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_OUT_OF_BOUNDS
+                },
+            17u8 -> check_float_to_int_exact(props, scalars, prop_index, left_node),
+            18u8 -> check_int_to_float_exact(scalars, left_node),
+            19u8 -> FULL_PROP_OK,
+            20u8 -> check_unary_prop(left_node, prop_index),
+            21u8 -> check_unary_prop(left_node, prop_index),
+            22u8 -> check_unary_prop(left_node, prop_index),
+            23u8 -> check_unary_prop(left_node, prop_index),
+            24u8 -> check_hw_pair(scalars, left_node, 16u16, right_node, 8u16),
+            25u8 -> check_hw_pair(scalars, left_node, 32u16, right_node, 64u16),
+            26u8 -> FULL_PROP_OK,
+            _ -> FULL_PROP_ERR_INVALID_KIND
+        }
+    }
+
+    machine check_unary_prop(
+        inner: u64,
+        prop_index: u64
+    ) -> u8 {
+        match inner < prop_index {
+            true -> FULL_PROP_OK,
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS
+        }
+    }
+
+    machine check_equal(
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u64,
+        right_node: u64
+    ) -> u8 {
+        match left_node < scalars.node_len && right_node < scalars.node_len && left_node < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true ->
+                match |scalar_terms|::scalar_type_equals(
+                        |scalar_terms|::full_scalar_node_type(@scalars.nodes[left_node]),
+                        |scalar_terms|::full_scalar_node_type(@scalars.nodes[right_node])
+                    ) {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_TYPE_MISMATCH
+                }
+        }
+    }
+
+    machine check_ordered(
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u64,
+        right_node: u64
+    ) -> u8 {
+        match left_node < scalars.node_len && right_node < scalars.node_len && left_node < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let left_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[left_node]);
+                let right_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[right_node]);
+                match |scalar_terms|::scalar_type_equals(left_ty, right_ty) {
+                    false -> FULL_PROP_ERR_TYPE_MISMATCH,
+                    true ->
+                        match left_ty.kind == |scalars|::SCALAR_TYPE_INTEGER {
+                            true -> FULL_PROP_OK,
+                            false -> FULL_PROP_ERR_ORDERED_REQUIRES_INT
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_math_pair_bounds(
+        maths: @|scalar_terms|::MathArena,
+        left_node: u64,
+        right_node: u64
+    ) -> u8 {
+        match left_node < maths.node_len && right_node < maths.node_len && left_node < |scalar_terms|::MAX_MATH_NODES && right_node < |scalar_terms|::MAX_MATH_NODES {
+            true -> FULL_PROP_OK,
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS
+        }
+    }
+
+    machine check_math_equal(
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u64,
+        right_node: u64,
+        scratch: @mutable PropWorkScratch
+    ) -> u8 {
+        match left_node < maths.node_len && right_node < maths.node_len && left_node < |scalar_terms|::MAX_MATH_NODES && right_node < |scalar_terms|::MAX_MATH_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true ->
+                match |expression_ops|::integer_math_cmp(
+                        maths,
+                        scalars,
+                        left_node as u16,
+                        maths,
+                        scalars,
+                        right_node as u16,
+                        @mutable scratch.math_scratch,
+                        @mutable scratch.expr_scratch
+                    ) == |expression_ops|::EXPR_CMP_GT {
+                    true -> FULL_PROP_ERR_NON_CANONICAL_MATH_EQ,
+                    false -> FULL_PROP_OK
+                }
+        }
+    }
+
+    machine check_ieee_float_field_cmp(
+        props: @|value_ids|::FullPropArena,
+        prop_index: u64
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match props.nodes[prop_index].left_field_path.segment_count == 0u64 || props.nodes[prop_index].right_field_path.segment_count == 0u64 {
+            true -> FULL_PROP_ERR_EMPTY_FLOAT_FIELD_PATH,
+            false ->
+                match |scalar_terms|::ieee_float_cmp_is_symmetric(props.nodes[prop_index].float_cmp_kind) && cmp_structural_path_slice(
+                        @props.nodes[prop_index].left_field_path,
+                        @props.nodes[prop_index].right_field_path
+                    ) == |expression_ops|::EXPR_CMP_GT {
+                    true -> FULL_PROP_ERR_NON_CANONICAL_FLOAT_CMP,
+                    false -> FULL_PROP_OK
+                }
+        }
+    }
+
+    machine check_scalar_ieee_float_cmp(
+        props: @|value_ids|::FullPropArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_index: u64,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        let left_node: u64 = props.nodes[prop_index].left_node as u64;
+        let right_node: u64 = props.nodes[prop_index].right_node as u64;
+        match left_node < scalars.node_len && right_node < scalars.node_len && left_node < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let expected: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_ieee_float(props.nodes[prop_index].float_format);
+                let left_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[left_node]);
+                let right_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[right_node]);
+                match |scalar_terms|::scalar_type_equals(left_ty, expected) && |scalar_terms|::scalar_type_equals(right_ty, expected) {
+                    false -> FULL_PROP_ERR_TYPE_MISMATCH,
+                    true ->
+                        match |scalar_terms|::ieee_float_cmp_is_symmetric(props.nodes[prop_index].float_cmp_kind) && |expression_ops|::scalar_term_cmp(
+                                scalars,
+                                props.nodes[prop_index].left_node,
+                                scalars,
+                                props.nodes[prop_index].right_node,
+                                @mutable scratch.expr_scratch
+                            ) == |expression_ops|::EXPR_CMP_GT {
+                            true -> FULL_PROP_ERR_NON_CANONICAL_FLOAT_CMP,
+                            false -> FULL_PROP_OK
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_float_to_int_exact(
+        props: @|value_ids|::FullPropArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_index: u64,
+        source_node: u64
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        match source_node < scalars.node_len && source_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[source_node]);
+                let target_ty: |integer_types|::IntegerType = props.nodes[prop_index].target_int_type;
+                let target_fixed: bool = target_ty.carrier == |scalars|::INT_CARRIER_FIXED && !target_ty.width.is_param && target_ty.width.bits >= 1u16
+                    && target_ty.width.bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
+                match source_ty.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && target_fixed {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT
+                }
+            }
+        }
+    }
+
+    machine check_int_to_float_exact(
+        scalars: @|scalar_terms|::FullScalarArena,
+        source_node: u64
+    ) -> u8 {
+        match source_node < scalars.node_len && source_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[source_node]);
+                let source_fixed: bool = source_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && source_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
+                    && source_ty.int_bits >= 1u16 && source_ty.int_bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
+                match source_fixed {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT
+                }
+            }
+        }
+    }
+
+    machine check_nary(
+        props: @|value_ids|::FullPropArena,
+        prop_index: u64,
+        arity_err: u8
+    ) -> u8
+        requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    {
+        let start: u64 = props.nodes[prop_index].child_start as u64;
+        let count: u64 = props.nodes[prop_index].child_len as u64;
+        match count < 2u64 {
+            true -> arity_err,
+            false ->
+                match start <= props.child_len && count <= props.child_len - start && start + count <= |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+                    true -> scan_kids(props, start, start + count, prop_index)
+                }
+        }
+    }
+
+    machine scan_kids(
+        props: @|value_ids|::FullPropArena,
+        position: u64,
+        end: u64,
+        prop_index: u64
+    ) -> u8
+        requires position <= end && end <= |value_ids|::MAX_FULL_PROP_CHILDREN
+        terminates by end - position
+    {
+        match position < end {
+            false -> FULL_PROP_OK,
+            true ->
+                match (props.children[position] as u64) < prop_index {
+                    true -> scan_kids(props, position + 1u64, end, prop_index),
+                    false -> FULL_PROP_ERR_OUT_OF_BOUNDS
+                }
+        }
+    }
+
+    machine check_hw_pair(
+        scalars: @|scalar_terms|::FullScalarArena,
+        first_node: u64,
+        first_bits: u16,
+        second_node: u64,
+        second_bits: u16
+    ) -> u8 {
+        match first_node < scalars.node_len && second_node < scalars.node_len && first_node < |scalar_terms|::MAX_FULL_SCALAR_NODES && second_node < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let first_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[first_node]);
+                let second_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalars.nodes[second_node]);
+                let first_ok: bool = first_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && first_ty.int_carrier == |scalars|::INT_CARRIER_FIXED && first_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED
+                    && first_ty.int_bits == first_bits;
+                let second_ok: bool = second_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && second_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
+                    && second_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && second_ty.int_bits == second_bits;
+                match first_ok && second_ok {
+                    true -> FULL_PROP_OK,
+                    false -> FULL_PROP_ERR_TYPE_MISMATCH
+                }
+            }
+        }
+    }
+}
+
+public machine full_prop_validate_arena(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    limit: u64,
+    scratch: @mutable PropWorkScratch
+) -> u8 {
+    match limit > props.node_len || limit > |value_ids|::MAX_FULL_PROP_NODES {
+        true -> FULL_PROP_ERR_OUT_OF_BOUNDS,
+        false -> scan(props, maths, scalars, 0u64, limit, scratch)
+    }
+
+    machine scan(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        prop_index: u64,
+        limit: u64,
+        scratch: @mutable PropWorkScratch
+    ) -> u8
+        requires prop_index <= limit && limit <= |value_ids|::MAX_FULL_PROP_NODES
+        terminates by limit - prop_index
+    {
+        match prop_index < limit {
+            false -> FULL_PROP_OK,
+            true -> {
+                let status: u8 = full_prop_validate_node(props, maths, scalars, prop_index, scratch);
+                match status == FULL_PROP_OK {
+                    true -> scan(props, maths, scalars, prop_index + 1u64, limit, scratch),
+                    false -> status
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nested commutative predicate equivalence (`Proposition::same_commutative_predicate`)
+// using an explicit iterative frame stack (zero non-terminal call recursion).
+// ---------------------------------------------------------------------------
+
+const COMM_PHASE_FORWARD: u8 = 0u8;
+const COMM_PHASE_REVERSE: u8 = 1u8;
+
+public machine full_prop_same_commutative(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_root: u16,
+    scratch: @mutable PropWorkScratch
+) -> bool {
+    enter_pair(props, maths, scalars, left_root, right_root, scratch, 0u64, MAX_PROP_WORK_STEPS)
+
+    machine enter_pair(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_node: u16,
+        right_node: u16,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires frame_len <= MAX_COMMUTATIVE_DEPTH && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 3u64
+    {
+        match remaining_steps == 0u64 {
+            true -> false,
+            false -> {
+                let left_idx: u64 = left_node as u64;
+                let right_idx: u64 = right_node as u64;
+                match left_idx >= props.node_len || left_idx >= |value_ids|::MAX_FULL_PROP_NODES || right_idx >= props.node_len || right_idx >= |value_ids|::MAX_FULL_PROP_NODES {
+                    true -> resume_frame(props, maths, scalars, false, scratch, frame_len, remaining_steps - 1u64),
+                    false ->
+                        match left_idx == right_idx {
+                            true -> resume_frame(props, maths, scalars, true, scratch, frame_len, remaining_steps - 1u64),
+                            false -> compare_valid_pair(props, maths, scalars, left_idx, right_idx, scratch, frame_len, remaining_steps)
+                        }
+                }
+            }
+        }
+    }
+
+    machine compare_valid_pair(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_idx: u64,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES
+            && right_idx < |value_ids|::MAX_FULL_PROP_NODES
+            && frame_len <= MAX_COMMUTATIVE_DEPTH
+            && remaining_steps >= 1u64
+            && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 2u64
+    {
+        let left_kind: u8 = props.nodes[left_idx].kind;
+        let right_kind: u8 = props.nodes[right_idx].kind;
+        match left_kind == right_kind {
+            false -> resume_frame(props, maths, scalars, false, scratch, frame_len, remaining_steps - 1u64),
+            true ->
+                match left_kind == |value_ids|::FULL_PROP_EQUAL {
+                    true -> {
+                        let left_a: u16 = props.nodes[left_idx].left_node;
+                        let left_b: u16 = props.nodes[left_idx].right_node;
+                        let right_a: u16 = props.nodes[right_idx].left_node;
+                        let right_b: u16 = props.nodes[right_idx].right_node;
+                        let direct: bool = |expression_ops|::scalar_term_eq(scalars, left_a, scalars, right_a, @mutable scratch.expr_scratch)
+                            && |expression_ops|::scalar_term_eq(scalars, left_b, scalars, right_b, @mutable scratch.expr_scratch);
+                        let matched: bool = match direct {
+                            true -> true,
+                            false ->
+                                |expression_ops|::scalar_term_eq(scalars, left_a, scalars, right_b, @mutable scratch.expr_scratch) && |expression_ops|::scalar_term_eq(
+                                    scalars,
+                                    left_b,
+                                    scalars,
+                                    right_a,
+                                    @mutable scratch.expr_scratch
+                                )
+                        };
+                        resume_frame(props, maths, scalars, matched, scratch, frame_len, remaining_steps - 1u64)
+                    },
+                    false ->
+                        match left_kind == |value_ids|::FULL_PROP_CONJUNCTION || left_kind == |value_ids|::FULL_PROP_DISJUNCTION {
+                            true -> push_member_set(props, maths, scalars, left_idx, right_idx, scratch, frame_len, remaining_steps),
+                            false -> {
+                                let matched: bool = full_prop_eq(props, maths, scalars, left_idx as u16, props, maths, scalars, right_idx as u16, scratch);
+                                resume_frame(props, maths, scalars, matched, scratch, frame_len, remaining_steps - 1u64)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_member_set(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_idx: u64,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires left_idx < |value_ids|::MAX_FULL_PROP_NODES
+            && right_idx < |value_ids|::MAX_FULL_PROP_NODES
+            && frame_len <= MAX_COMMUTATIVE_DEPTH
+            && remaining_steps >= 1u64
+            && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 1u64
+    {
+        let left_start: u64 = props.nodes[left_idx].child_start as u64;
+        let left_count: u64 = props.nodes[left_idx].child_len as u64;
+        let right_start: u64 = props.nodes[right_idx].child_start as u64;
+        let right_count: u64 = props.nodes[right_idx].child_len as u64;
+        let bounds_ok: bool = left_start <= props.child_len && left_count <= props.child_len - left_start && left_start + left_count <= |value_ids|::MAX_FULL_PROP_CHILDREN
+            && right_start <= props.child_len && right_count <= props.child_len - right_start && right_start + right_count <= |value_ids|::MAX_FULL_PROP_CHILDREN;
+        match bounds_ok {
+            false -> resume_frame(props, maths, scalars, false, scratch, frame_len, remaining_steps - 1u64),
+            true ->
+                match left_count == 0u64 || right_count == 0u64 {
+                    true -> resume_frame(props, maths, scalars, left_count == 0u64 && right_count == 0u64, scratch, frame_len, remaining_steps - 1u64),
+                    false ->
+                        match frame_len >= MAX_COMMUTATIVE_DEPTH || left_start >= |value_ids|::MAX_FULL_PROP_CHILDREN || right_start >= |value_ids|::MAX_FULL_PROP_CHILDREN {
+                            true -> {
+                                let fallback: bool = full_prop_eq(props, maths, scalars, left_idx as u16, props, maths, scalars, right_idx as u16, scratch);
+                                resume_frame(props, maths, scalars, fallback, scratch, frame_len, remaining_steps - 1u64)
+                            },
+                            false -> {
+                                scratch.comm_frames[frame_len] = CommutativeFrame {
+                                    phase: COMM_PHASE_FORWARD,
+                                    left_start: left_start as u16,
+                                    left_end: (left_start + left_count) as u16,
+                                    left_pos: left_start as u16,
+                                    right_start: right_start as u16,
+                                    right_end: (right_start + right_count) as u16,
+                                    right_pos: right_start as u16,
+                                    right_mask: 0u64
+                                };
+                                enter_pair(
+                                    props,
+                                    maths,
+                                    scalars,
+                                    props.children[left_start],
+                                    props.children[right_start],
+                                    scratch,
+                                    frame_len + 1u64,
+                                    remaining_steps - 1u64
+                                )
+                            }
+                        }
+                }
+        }
+    }
+
+    machine resume_frame(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        child_matched: bool,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires frame_len <= MAX_COMMUTATIVE_DEPTH && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 3u64
+    {
+        match frame_len == 0u64 {
+            true -> child_matched,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = frame_len - 1u64;
+                        let frame: CommutativeFrame = scratch.comm_frames[top];
+                        match frame.phase == COMM_PHASE_FORWARD {
+                            true -> advance_forward(props, maths, scalars, child_matched, frame, top, scratch, frame_len, remaining_steps),
+                            false -> advance_reverse(props, maths, scalars, child_matched, frame, top, scratch, frame_len, remaining_steps)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine advance_forward(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        child_matched: bool,
+        frame: CommutativeFrame,
+        top: u64,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires top < frame_len && frame_len <= MAX_COMMUTATIVE_DEPTH && remaining_steps >= 1u64 && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 2u64
+    {
+        let right_start: u64 = frame.right_start as u64;
+        let right_end: u64 = frame.right_end as u64;
+        let right_pos: u64 = frame.right_pos as u64;
+        let left_start: u64 = frame.left_start as u64;
+        let left_end: u64 = frame.left_end as u64;
+        let left_pos: u64 = frame.left_pos as u64;
+        match child_matched {
+            true -> {
+                let offset: u64 = match right_pos >= right_start {
+                    true -> right_pos - right_start,
+                    false -> 64u64
+                };
+                let next_mask: u64 = match offset < 64u64 {
+                    true -> frame.right_mask | (1u64 << offset),
+                    false -> frame.right_mask
+                };
+                let next_left: u64 = left_pos + 1u64;
+                match next_left < left_end && next_left < |value_ids|::MAX_FULL_PROP_CHILDREN && right_start < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    true -> {
+                        scratch.comm_frames[top].left_pos = next_left as u16;
+                        scratch.comm_frames[top].right_pos = frame.right_start;
+                        scratch.comm_frames[top].right_mask = next_mask;
+                        enter_pair(props, maths, scalars, props.children[next_left], props.children[right_start], scratch, frame_len, remaining_steps - 1u64)
+                    },
+                    false -> {
+                        let right_count: u64 = match right_end >= right_start {
+                            true -> right_end - right_start,
+                            false -> 0u64
+                        };
+                        let all_masked: bool = right_count > 0u64 && right_count <= 64u64 && next_mask == (18446744073709551615u64 >>(64u64 - right_count));
+                        match all_masked {
+                            true -> resume_frame(props, maths, scalars, true, scratch, top, remaining_steps - 1u64),
+                            false -> {
+                                scratch.comm_frames[top].phase = COMM_PHASE_REVERSE;
+                                scratch.comm_frames[top].right_mask = next_mask;
+                                start_reverse_at(
+                                    props,
+                                    maths,
+                                    scalars,
+                                    right_start,
+                                    left_start,
+                                    right_start,
+                                    right_end,
+                                    next_mask,
+                                    top,
+                                    scratch,
+                                    frame_len,
+                                    remaining_steps
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                let next_right: u64 = right_pos + 1u64;
+                match next_right < right_end && next_right < |value_ids|::MAX_FULL_PROP_CHILDREN && left_pos < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    true -> {
+                        scratch.comm_frames[top].right_pos = next_right as u16;
+                        enter_pair(props, maths, scalars, props.children[left_pos], props.children[next_right], scratch, frame_len, remaining_steps - 1u64)
+                    },
+                    false -> resume_frame(props, maths, scalars, false, scratch, top, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine advance_reverse(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        child_matched: bool,
+        frame: CommutativeFrame,
+        top: u64,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires top < frame_len && frame_len <= MAX_COMMUTATIVE_DEPTH && remaining_steps >= 1u64 && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 2u64
+    {
+        let right_start: u64 = frame.right_start as u64;
+        let right_end: u64 = frame.right_end as u64;
+        let right_pos: u64 = frame.right_pos as u64;
+        let left_start: u64 = frame.left_start as u64;
+        let left_end: u64 = frame.left_end as u64;
+        let left_pos: u64 = frame.left_pos as u64;
+        match child_matched {
+            true ->
+                start_reverse_at(
+                    props,
+                    maths,
+                    scalars,
+                    right_pos + 1u64,
+                    left_start,
+                    right_start,
+                    right_end,
+                    frame.right_mask,
+                    top,
+                    scratch,
+                    frame_len,
+                    remaining_steps
+                ),
+            false -> {
+                let next_left: u64 = left_pos + 1u64;
+                match next_left < left_end && next_left < |value_ids|::MAX_FULL_PROP_CHILDREN && right_pos < |value_ids|::MAX_FULL_PROP_CHILDREN {
+                    true -> {
+                        scratch.comm_frames[top].left_pos = next_left as u16;
+                        enter_pair(props, maths, scalars, props.children[right_pos], props.children[next_left], scratch, frame_len, remaining_steps - 1u64)
+                    },
+                    false -> resume_frame(props, maths, scalars, false, scratch, top, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine start_reverse_at(
+        props: @|value_ids|::FullPropArena,
+        maths: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        candidate_right: u64,
+        left_start: u64,
+        right_start: u64,
+        right_end: u64,
+        mask: u64,
+        top: u64,
+        scratch: @mutable PropWorkScratch,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires top < frame_len && frame_len <= MAX_COMMUTATIVE_DEPTH && remaining_steps >= 1u64 && remaining_steps <= MAX_PROP_WORK_STEPS
+        terminates by remaining_steps * 4u64 + 1u64
+    {
+        let next_unmatched: u64 = match candidate_right <= right_end {
+            true -> skip_masked_right(candidate_right, right_start, right_end, mask),
+            false -> right_end
+        };
+        match next_unmatched < right_end && next_unmatched < |value_ids|::MAX_FULL_PROP_CHILDREN && left_start < |value_ids|::MAX_FULL_PROP_CHILDREN {
+            false -> resume_frame(props, maths, scalars, true, scratch, top, remaining_steps - 1u64),
+            true -> {
+                scratch.comm_frames[top].right_pos = next_unmatched as u16;
+                scratch.comm_frames[top].left_pos = left_start as u16;
+                enter_pair(props, maths, scalars, props.children[next_unmatched], props.children[left_start], scratch, frame_len, remaining_steps - 1u64)
+            }
+        }
+    }
+
+    machine skip_masked_right(
+        position: u64,
+        right_start: u64,
+        right_end: u64,
+        mask: u64
+    ) -> u64
+        requires position <= right_end
+        terminates by right_end - position
+    {
+        match position < right_end {
+            false -> position,
+            true -> {
+                let offset: u64 = match position >= right_start {
+                    true -> position - right_start,
+                    false -> 64u64
+                };
+                let already_matched: bool = offset < 64u64 && ((mask >> offset) & 1u64) != 0u64;
+                match already_matched {
+                    true -> skip_masked_right(position + 1u64, right_start, right_end, mask),
+                    false -> position
+                }
+            }
+        }
+    }
+}
