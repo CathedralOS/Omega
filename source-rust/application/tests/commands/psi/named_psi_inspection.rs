@@ -383,6 +383,31 @@ fn saved_generic_trait_defaults_keep_the_declared_method_arity() {
     );
 }
 
+// Machine numbers and interned offsets belong to a single artifact. Locate
+// each source declaration independently, including in the reference artifact.
+fn source_machine<'a>(
+    module: &'a terminal_psi::TerminalModule,
+    path: &str,
+) -> &'a terminal_psi::TerminalMachine {
+    let suffix = format!("path({path}))");
+    let mut machines = module.machines.iter().filter(|machine| {
+        machine.declaration.as_ref().is_some_and(|declaration| {
+            module
+                .identities
+                .text(declaration.machine.identity())
+                .is_some_and(|name| name.ends_with(&suffix))
+        })
+    });
+    let machine = machines
+        .next()
+        .unwrap_or_else(|| panic!("missing source declaration for {path}"));
+    assert!(
+        machines.next().is_none(),
+        "duplicate declaration for {path}"
+    );
+    machine
+}
+
 // Source declarations survive target selection. Use OMEGA_HOSTED_CLI to
 // include the separately built source/application CLI in this comparison.
 #[test]
@@ -450,34 +475,21 @@ fn published_source_declarations_survive_target_selection() {
             let actual = publish(compiler, target);
             let expected = reference.semantic_module();
             let observed = actual.semantic_module();
-            // Machine numbers and interned offsets belong to a single product.
-            // Rust also publishes toolchain machines alongside the source ones.
             for path in ["main.omg::main", callee] {
-                let suffix = format!("path({path}))");
-                let declaration = expected
-                    .machines
-                    .iter()
-                    .filter_map(|m| m.declaration.as_ref())
-                    .find(|decl| {
-                        expected
-                            .identities
-                            .text(decl.machine.identity())
-                            .is_some_and(|name| name.ends_with(&suffix))
-                    })
-                    .unwrap_or_else(|| panic!("missing Rust declaration for {path}"));
-                let mut matches = observed.machines.iter().filter(|machine| {
-                    machine.declaration.as_ref().is_some_and(|candidate| {
-                        declaration.same_identity_as(
+                let reference_machine = source_machine(expected, path);
+                let matched = source_machine(observed, path);
+                assert!(
+                    reference_machine
+                        .declaration
+                        .as_ref()
+                        .unwrap()
+                        .same_identity_as(
                             &expected.identities,
-                            candidate,
+                            matched.declaration.as_ref().unwrap(),
                             &observed.identities,
-                        )
-                    })
-                });
-                let matched = matches
-                .next()
-                .unwrap_or_else(|| panic!("missing or changed declaration for {path} in {main} from {compiler:?} for {target}"));
-                assert!(matches.next().is_none(), "duplicate declaration for {path}");
+                        ),
+                    "changed declaration for {path} in {main} from {compiler:?} for {target}"
+                );
                 if path == "main.omg::main" {
                     assert_eq!(
                         observed.entry,
