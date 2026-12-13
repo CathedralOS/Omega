@@ -374,6 +374,10 @@ impl Input {
         if let Some(width) = register.unsigned_width {
             let maximum = (1i128 << width) - 1;
             return Some(match prior() {
+                // A singleton supplies all the input bits, including those
+                // discarded here. Truncating an interval's endpoints would
+                // be unsound across a wrap. Keep the extension as producer.
+                Some((low, high)) if low == high => (low & maximum, low & maximum),
                 Some((low, high)) if low >= 0 && high <= maximum => (low, high),
                 _ => (0, maximum),
             });
