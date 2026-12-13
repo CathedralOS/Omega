@@ -200,6 +200,88 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
 }
 
 #[test]
+fn projected_case_tags_follow_the_nested_storage_home() {
+    use crate::boundary::structural_inputs::case_membership::{
+        StructuralCaseContents, case_projection_in_value_is_active, stored_case_at_projection,
+    };
+    use crate::boundary::values::StructuralRuntimePlace;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let first = StructuralCaseId::new(1).unwrap();
+    let wide = StructuralCaseId::new((1 << 32) + 1).unwrap();
+    let sum = |fields| StructuralTypeShape::Sum {
+        cases: vec![
+            StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                identity: TerminalIdentityIndex(2),
+                id: first,
+                fields: Vec::new(),
+            },
+            StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                identity: TerminalIdentityIndex(3),
+                id: wide,
+                fields,
+            },
+        ],
+    };
+    let payload = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(1).unwrap(),
+        identity: TerminalIdentityIndex(1),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(structural_type(2)),
+        storage: None,
+    };
+    let declarations = [
+        affine_declaration(1, sum(vec![payload])),
+        affine_declaration(2, sum(Vec::new())),
+    ];
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    let root = value(77, 1, vec![StructuralPathSegment::FixedIndex(4)]);
+    let path = [
+        StructuralPathSegment::Case(wide),
+        field("left"),
+        StructuralPathSegment::Case(first),
+    ];
+    let outer = StructuralRuntimePlace::from(&root);
+    let mut inner = outer.clone();
+    inner.path.extend_from_slice(&path[..2]);
+    let tag = |identity, case| StructuralCaseContents {
+        structural_type: structural_type(identity),
+        case,
+    };
+    let mut cases = BTreeMap::from([
+        (outer.clone(), tag(1, wide)),
+        (inner.clone(), tag(2, first)),
+    ]);
+    let active =
+        |cases: &BTreeMap<_, _>| case_projection_in_value_is_active(&types, &root, cases, &path);
+    let stored =
+        |cases: &BTreeMap<_, _>| stored_case_at_projection(&types, &root, cases, &path[..2]);
+
+    assert_eq!(stored(&cases), Some(first));
+    assert!(active(&cases).unwrap());
+    cases.insert(inner.clone(), tag(2, wide));
+    assert!(!active(&cases).unwrap());
+    for invalid in [tag(1, first), tag(2, StructuralCaseId::new(9).unwrap())] {
+        cases.insert(inner.clone(), invalid);
+        assert_eq!(stored(&cases), None);
+        assert!(active(&cases).is_err());
+    }
+    cases.remove(&inner);
+    assert!(active(&cases).is_err());
+    // An inactive outer payload does not need a nested tag.
+    cases.insert(outer, tag(1, first));
+    assert!(!active(&cases).unwrap());
+}
+
+#[test]
 fn omission_cleans_up_the_occupied_member_in_its_own_namespace() {
     for authored_layout in [false, true] {
         check_omitted_member_cleanup(authored_layout);

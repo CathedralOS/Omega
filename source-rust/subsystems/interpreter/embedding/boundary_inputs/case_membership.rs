@@ -1,8 +1,9 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralFieldNamespace, StructuralRuntimePlace, TerminalStructuralValue,
+    structural_storage_path,
 };
-use crate::engine::custody::{project_structural_value, resolve_structural_path_type};
+use crate::engine::custody::resolve_structural_path_type;
 use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, PlaceId, StructuralCaseId, StructuralTypeId,
@@ -38,18 +39,31 @@ impl CaseSelections for BTreeMap<StructuralRuntimePlace, StructuralCaseContents>
     }
 }
 
+// Reading the tag needs only the storage key. Projecting the value would
+// also select its qualifications and copy the path into a second owner.
+fn case_home(root: &TerminalStructuralValue, suffix_length: usize) -> StructuralRuntimePlace {
+    let mut path = Vec::with_capacity(root.path.len() + suffix_length);
+    path.extend_from_slice(&root.path);
+    StructuralRuntimePlace {
+        opaque_identity: root.opaque_identity,
+        path,
+    }
+}
+
 pub(crate) fn stored_case_at_projection(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     root: &TerminalStructuralValue,
     cases: &impl CaseSelections,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralCaseId> {
-    let selected = project_structural_value(types, root, path).ok()?;
-    let contents = cases.selected(types, &StructuralRuntimePlace::from(&selected))?;
-    let declaration = types.get(&selected.structural_type)?;
-    let cases = declaration.shape.sum_cases()?;
-    (contents.structural_type == selected.structural_type
-        && terminal_psi::find_structural_case(cases, contents.case).is_some())
+    let selected_type = resolve_structural_path_type(types, root.structural_type, path).ok()?;
+    let suffix = structural_storage_path(path);
+    let mut home = case_home(root, suffix.len());
+    home.path.extend_from_slice(suffix);
+    let contents = cases.selected(types, &home)?;
+    let declared_cases = types.get(&selected_type)?.shape.sum_cases()?;
+    (contents.structural_type == selected_type
+        && terminal_psi::find_structural_case(declared_cases, contents.case).is_some())
     .then_some(contents.case)
 }
 
@@ -547,9 +561,29 @@ pub(crate) fn case_projection_in_value_is_active(
     cases: &impl CaseSelections,
     path: &[StructuralPathSegment],
 ) -> Result<bool, TerminalInterpretError> {
-    case_projection_with_membership_is_active(types, root.structural_type, path, &|prefix| {
-        stored_case_at_projection(types, root, cases, prefix)
-    })
+    // Only case segments need a lookup. Their storage prefixes grow in
+    // path order, so append each segment once and keep the same home.
+    let Some(last_case) = path
+        .iter()
+        .rposition(|segment| matches!(segment, StructuralPathSegment::Case(_)))
+    else {
+        return Ok(true);
+    };
+    let mut home = case_home(root, last_case);
+    check_case_projection(
+        types,
+        root.structural_type,
+        &path[..=last_case],
+        |prefix, selected_type| {
+            let suffix = structural_storage_path(prefix);
+            let copied = home.path.len() - root.path.len();
+            home.path.extend_from_slice(&suffix[copied..]);
+            Ok(cases
+                .selected(types, &home)
+                .filter(|contents| contents.structural_type == selected_type)
+                .map(|contents| contents.case))
+        },
+    )
 }
 
 pub(crate) fn active_projected_qualifications(
@@ -591,24 +625,25 @@ pub(crate) fn case_projection_with_checked_membership_is_active(
         &[StructuralPathSegment],
     ) -> Result<Option<StructuralCaseId>, TerminalInterpretError>,
 ) -> Result<bool, TerminalInterpretError> {
-    let mut selected = path
-        .iter()
-        .enumerate()
-        .filter_map(|(position, segment)| {
-            if let StructuralPathSegment::Case(case) = segment {
-                Some((position, *case))
-            } else {
-                None
-            }
-        })
-        .peekable();
-    if selected.peek().is_none() {
-        return Ok(true);
-    }
-    for (position, case) in selected {
+    check_case_projection(types, structural_type, path, |prefix, _| membership(prefix))
+}
+
+fn check_case_projection(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    structural_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    mut membership: impl FnMut(
+        &[StructuralPathSegment],
+        StructuralTypeId,
+    ) -> Result<Option<StructuralCaseId>, TerminalInterpretError>,
+) -> Result<bool, TerminalInterpretError> {
+    for (position, segment) in path.iter().enumerate() {
+        let StructuralPathSegment::Case(case) = segment else {
+            continue;
+        };
         let prefix = &path[..position];
         let selected_type = resolve_structural_path_type(types, structural_type, prefix)?;
-        let stored = membership(prefix)?.ok_or(malformed())?;
+        let stored = membership(prefix, selected_type)?.ok_or(malformed())?;
         let declaration = types.declaration(&selected_type)?;
         let Some(declared_cases) = declaration.shape.sum_cases() else {
             return Err(malformed());
@@ -616,7 +651,7 @@ pub(crate) fn case_projection_with_checked_membership_is_active(
         if terminal_psi::find_structural_case(declared_cases, stored).is_none() {
             return Err(malformed());
         }
-        if stored != case {
+        if stored != *case {
             return Ok(false);
         }
     }
