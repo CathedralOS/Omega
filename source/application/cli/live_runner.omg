@@ -1419,7 +1419,7 @@ public machine run_os_argv(
         |console|::Console::write_line("  --build-dir <dir>          Default output directory when -o is omitted");
         |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Terminal Psi wire artifact");
         |console|::Console::write_line("  --inputs <file>            Run newline-delimited batch inputs via Psi host");
-        |console|::Console::write_line("  --outputs <dir>            Write results.tsv and termination.tsv to <dir>");
+        |console|::Console::write_line("  --outputs <new-dir>        Record stdout, stderr and termination.tsv for a single run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
         |console|::Console::write_line("  --disable-optimization <ExactName> Disable one rule (repeatable, distinct names)");

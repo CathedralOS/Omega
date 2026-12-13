@@ -1,0 +1,145 @@
+// One execution writes two raw streams and a final termination record.
+// Explicit process exit, including zero, differs from a unit return.
+use {omega_interpreter}/psi_host.omg as phost;
+use {omega_interpreter}/psi_wire_codec.omg as wire;
+use {wire}/codec_bytes.omg as codec;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use cli/live_runner_helpers.omg as helpers;
+use cli/executable_output.omg as output;
+
+public data Termination [copy] {
+    complete: bool;
+    len: u64;
+}
+
+public machine termination(
+    result: |phost|::PsiHostRunResult,
+    trap: bool,
+    out: @mutable [u8]
+) -> Termination {
+    let record: |codec|::WriteResult = match {
+        result.outcome == |wire|::PSI_OUTCOME_UNAVAILABLE -> |codec|::write_bytes(out, 0, "psi\tunavailable\tUnsupportedCapability(NativeCodeLayout)\n"),
+        result.host_err != 0 -> |codec|::write_bytes(out, 0, "psi\tfailed\thost service rejected or failed\n"),
+        result.outcome == |wire|::PSI_OUTCOME_RETURNED && result.exited_via_host -> write_exit(out, result.exit_code & 4294967295u64),
+        result.outcome == |wire|::PSI_OUTCOME_RETURNED -> |codec|::write_bytes(out, 0, "psi\treturn\n"),
+        result.outcome == |wire|::PSI_OUTCOME_FAULTED && trap -> |codec|::write_bytes(out, 0, "psi\tcrash\tTrap\n"),
+        result.outcome == |wire|::PSI_OUTCOME_PAUSED -> |codec|::write_bytes(out, 0, "psi\tincomplete\tpsi work budget exhausted\n"),
+        _ -> |codec|::write_bytes(out, 0, "psi\tfailed\tinterpreter did not complete\n")
+    };
+    let complete: bool = result.host_err == 0 && (result.outcome == |wire|::PSI_OUTCOME_RETURNED || (result.outcome == |wire|::PSI_OUTCOME_FAULTED && trap));
+    match record.ok {
+        true -> Termination { complete: complete, len: record.next_pos },
+        _ -> Termination { complete: false, len: 0 }
+    }
+
+    machine write_exit(
+        out: @mutable [u8],
+        bits: u64
+    ) -> |codec|::WriteResult
+        requires bits <= 4294967295
+    {
+        let negative: bool = bits >= 2147483648;
+        let prefix: |codec|::WriteResult = match negative {
+            true -> |codec|::write_bytes(out, 0, "psi\texit\t-"),
+            _ -> |codec|::write_bytes(out, 0, "psi\texit\t")
+        };
+        let magnitude: u64 = match negative {
+            true -> 4294967296u64 - bits,
+            _ -> bits
+        };
+        mutable digits: [u8; 11];
+        digits[10] = 10;
+        let start: u64 = decimal(@mutable digits, magnitude, 10);
+        transition prefix.ok && start < 10 {
+            true -> |codec|::write_bytes(out, prefix.next_pos, @digits[start..11]),
+            _ -> |codec|::WriteResult { ok: false, next_pos: 0 }
+        }
+    }
+    machine decimal(
+        digits: @mutable [u8; 11],
+        value: u64,
+        end: u64
+    ) -> u64
+        requires end <= 10
+        terminates by end
+    {
+        transition end > 0 {
+            true -> {
+                let index: u64 = end - 1;
+                digits[index] = (48 + (value % 10)) as u8;
+                transition value < 10 {
+                    true -> index,
+                    _ -> decimal(digits, value / 10, index)
+                }
+            },
+            _ -> 11
+        }
+    }
+}
+
+public data Publication {
+    case Recorded(complete: bool);
+    case Failed;
+}
+
+public machine write(
+    directory: @[u8],
+    result: |phost|::PsiHostRunResult,
+    trap: bool,
+    env: @|phost|::PsiHostEnv
+) -> Publication
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    mutable line: [u8; 128];
+    let record: Termination = termination(result, trap, @mutable line[..]);
+    transition directory.length > 0 && |bytes|::no_nul(directory) && record.len > 0 && record.len <= 128 && env.stdout_len <= 2048 && env.stderr_len <= 1024 {
+        true ->
+            match blocks? |fs|::Filesystem::create_dir(directory as + |paths|::Path) {
+                |fs|::UnitResult::Ok -> {
+                    let streams: bool = !record.complete || (blocks? write_file(directory, "stdout", @env.stdout_buf[0..env.stdout_len]) && blocks? write_file(
+                        directory,
+                        "stderr",
+                        @env.stderr_buf[0..env.stderr_len]
+                    ));
+                    match streams && blocks? write_file(directory, "termination.tsv", @line[0..record.len]) {
+                        true -> Publication::Recorded { complete: record.complete },
+                        _ -> Publication::Failed
+                    }
+                },
+                _ -> Publication::Failed
+            },
+        _ -> Publication::Failed
+    }
+}
+
+machine write_file(
+    directory: @[u8],
+    name: @[u8],
+    data: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    mutable path: [u8; 2080];
+    let size: u64 = |helpers|::join_dir_file(directory, name, @mutable path[..]);
+    transition size > 0 && size <= 2080 && |bytes|::no_nul(@path[0..size]) {
+        true ->
+            match blocks? |fs|::Filesystem::create_new(@path[0..size] as + |paths|::Path) {
+                |fs|::OpenResult::Ok { file } -> {
+                    let written: bool = blocks? |output|::write_bytes(file, data);
+                    match blocks? |fs|::Filesystem::close(file) {
+                        |fs|::UnitResult::Ok -> written,
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> false
+    }
+}
