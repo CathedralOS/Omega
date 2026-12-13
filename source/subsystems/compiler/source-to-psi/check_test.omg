@@ -4473,6 +4473,32 @@ machine check_exact_unsigned_order(
     require_true(!compile_and_check_mono(reversed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_explicit_result_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Check the callee first so the checker already knows its implementation.
+    let hidden: @[u8] = "machine value(x:u64) -> u64 { 5 } machine add(x:u64) -> u64 { value(x) + 1 }";
+    require_true(!compile_and_check_mono(hidden, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let later: @[u8] = "machine add(x:u64) -> u64 { value(x) + 1 } machine value(x:u64) -> u64 { 5 }";
+    require_true(!compile_and_check_mono(later, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let weak: @[u8] = "machine value(x:u64) -> u64 ensures result <= 18446744073709551615 { 5 } machine add(x:u64) -> u64 { value(x) + 1 }";
+    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let identity: @[u8] = "machine value(x:u64) -> u64 { x } machine add() -> u64 { value(5) + 1 }";
+    require_true(!compile_and_check_mono(identity, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let promised: @[u8] = "machine value(x:u64) -> u64 ensures result <= 9 { 5 } machine add(x:u64) -> u64 { value(x) + 1 }";
+    require_true(compile_and_check_mono(promised, ts, prog, mono, ir, cs));
+    let guarded: @[u8] = "machine value(x:u64) -> u64 { x } machine add(x:u64) -> u64 { let n:u64 = value(x); match n < 9 { true -> n + 1, _ -> 0 } }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+}
+
 machine check_symbolic_postcondition_arithmetic(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

@@ -2809,99 +2809,10 @@ public machine check_call_inst(
         };
         let cmin: |cint|::SmInt = |cint|::carrier_min(ty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(ty);
-        let not_self_par: bool = callee_id != ir.decl_id && (ir.decl_id == 0 || ir.decl_id >= |arena|::MAX_DECLS || prog.decls[ir.decl_id].parent_decl != callee_id);
-        let gen_ok: bool = !is_contract_call && !|psi|::is_borrow_type(ty) && ty != |psi|::TY_SLICE && callee_id > 0 && callee_id < |arena|::MAX_DECLS
-            && not_self_par && cs.ret_sum_dcount == prog.decl_count && prog.decl_count >= 1 && (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)) == cs.ret_sum_gen;
-        let ok: bool = match gen_ok && callee_id < |arena|::MAX_DECLS {
-            true -> apply_sum(ir, callee_id, first_a, argc, dst, cmin, cmax, cs),
-            _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
-        };
+        // Only the result carrier is known here. Lowered ensures clauses
+        // and caller guards refine it independently of callee check order.
+        let ok: bool = |cint|::set_val_bounds(dst, cmin, cmax, cs);
         finalize_call_ret_pure(prog, ir, idx, callee_id, first_a, argc, dst, ty, is_contract_call, ok, cs)
-    }
-
-    machine apply_sum(
-        ir: @|psi|::TerminalMachine,
-        callee_id: u64,
-        first_a: u64,
-        argc: u64,
-        dst: u64,
-        cmin: |cint|::SmInt,
-        cmax: |cint|::SmInt,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires callee_id < |arena|::MAX_DECLS, dst < |psi|::MAX_VALS
-    {
-        let fl: u8 = cs.ret_sum_valid[callee_id];
-        let slo: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 1) & 1, mag: cs.ret_sum_lo[callee_id] };
-        let shi: |cint|::SmInt = |cint|::SmInt { neg: (fl >> 2) & 1, mag: cs.ret_sum_hi[callee_id] };
-        let rmask: u8 = cs.ret_ge_param_mask[callee_id];
-        let nlo0: |cint|::SmInt = |cint|::sm_max(cmin, slo);
-        let nlo: |cint|::SmInt = match rmask != 0 && first_a > 0 && first_a < |psi|::MAX_CALL_ARGS && argc < 128 && first_a + argc <= 512 {
-            true -> raise_lo_from_args(ir, cs, rmask, first_a, argc, 0, nlo0),
-            _ -> nlo0
-        };
-        let lmask: u8 = cs.ret_le_param_mask[callee_id];
-        let nhi0: |cint|::SmInt = |cint|::sm_min(cmax, shi);
-        let nhi: |cint|::SmInt = match lmask != 0 && first_a > 0 && first_a < 512 && argc < 128 && first_a + argc <= 512 {
-            true -> lower_hi_from_args(ir, cs, lmask, first_a, argc, 0, nhi0),
-            _ -> nhi0
-        };
-        transition (fl & 1) == 1 && |cint|::sm_le(nlo, nhi) {
-            true -> |cint|::set_val_bounds(dst, nlo, nhi, cs),
-            _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
-        }
-    }
-
-    machine lower_hi_from_args(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        lmask: u8,
-        first_a: u64,
-        argc: u64,
-        k: u64,
-        acc: |cint|::SmInt
-    ) -> |cint|::SmInt
-        requires first_a < 512, argc < 128, first_a + argc <= 512, k <= 8
-        terminates by 8u64 - k
-    {
-        transition k < 8 && k < argc && first_a + k < 512 {
-            true -> {
-                let bit: u8 = (1u64 << k) as u8;
-                let avid: u64 = ir.call_args[first_a + k];
-                let next_acc: |cint|::SmInt = match (lmask & bit) != 0 && avid > 0 && avid < 1024 && cs.val_known[avid] == 1 {
-                    true -> |cint|::sm_min(acc, |cint|::SmInt { neg: cs.val_hi_neg[avid], mag: cs.val_hi[avid] }),
-                    _ -> acc
-                };
-                lower_hi_from_args(ir, cs, lmask, first_a, argc, k + 1, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine raise_lo_from_args(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        rmask: u8,
-        first_a: u64,
-        argc: u64,
-        k: u64,
-        acc: |cint|::SmInt
-    ) -> |cint|::SmInt
-        requires first_a < |psi|::MAX_CALL_ARGS, argc < 128, first_a + argc <= 512, k <= 8
-        terminates by 8u64 - k
-    {
-        transition k < 8 && k < argc && first_a + k < 512 {
-            true -> {
-                let bit: u8 = (1u64 << k) as u8;
-                let avid: u64 = ir.call_args[first_a + k];
-                let next_acc: |cint|::SmInt = match (rmask & bit) != 0 && avid > 0 && avid < 1024 && cs.val_known[avid] == 1 {
-                    true -> |cint|::sm_max(acc, |cint|::SmInt { neg: cs.val_lo_neg[avid], mag: cs.val_lo[avid] }),
-                    _ -> acc
-                };
-                raise_lo_from_args(ir, cs, rmask, first_a, argc, k + 1, next_acc)
-            },
-            _ -> acc
-        }
     }
 }
 
