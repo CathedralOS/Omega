@@ -1,10 +1,13 @@
-// Build plan for Stage 06 mathematical equality abstraction, summand counting, expansion planning, and AC canonicalization.
+// Build plan for Stage 06 mathematical equality abstraction, summand counting, expansion planning,
+// AC canonicalization, declaration resolution, bounded equality search, and finite-sum rules.
 
 use equality_test.omg as test_mod;
+use declarations_and_search_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_equality" };
     _ = builder.tests.group::<|test_mod|::EqualityTests::run>();
+    _ = builder.tests.group::<|declarations_and_search_test|::DeclarationsAndSearchTests::run>();
 }
