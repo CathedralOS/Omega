@@ -1520,6 +1520,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "wire",
             "omega_source_text",
             "omega_record_storage",
+            "psi_application_identity",
+            "psi_effect_contracts",
             "psi_publication_records",
             "psi_callable_encoding",
             "psi_declaration_encoding",
@@ -1642,6 +1644,14 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "compiler_math_kernel",
     ),
     ("source/subsystems/compiler/psi", "compiler_psi"),
+    (
+        "source/subsystems/compiler/psi/identities/applications",
+        "psi_application_identity",
+    ),
+    (
+        "source/subsystems/compiler/psi/machines/effect-contracts",
+        "psi_effect_contracts",
+    ),
     (
         "source/subsystems/compiler/psi/semantics/sync-model",
         "sync_model",
