@@ -37,7 +37,7 @@ impl<'a> Storage<'a> {
         leaf: &Lineage,
     ) -> Option<&[ObservedRead]> {
         let observations = &self.observations[index(block.get())];
-        if observations.reads.is_empty() {
+        if !observations.has_reads() {
             return None;
         }
         observations.reads_for(&self.observation_key(tables, leaf))
@@ -48,7 +48,9 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
     ) -> Checked<()> {
+        let mut block_reads = Vec::new();
         for block in &self.lowered.blocks {
+            block_reads.clear();
             for (before, operation) in block.operations.iter().enumerate() {
                 let (leaf, descriptor) = match self.read_source(operation)? {
                     Some(ReadSource::Place(leaf)) => (leaf, None),
@@ -118,7 +120,7 @@ impl<'a> Storage<'a> {
                     })?
                     .id;
                 let key = self.observation_key(tables, &leaf.place);
-                self.forming().observations[index(block.id.get())].push_read(
+                block_reads.push((
                     key,
                     ObservedRead {
                         payloads,
@@ -126,7 +128,10 @@ impl<'a> Storage<'a> {
                         position: before + 1,
                         value,
                     },
-                );
+                ));
+            }
+            if !block_reads.is_empty() {
+                self.forming().observations[index(block.id.get())].set_reads(&mut block_reads);
             }
         }
         Ok(())

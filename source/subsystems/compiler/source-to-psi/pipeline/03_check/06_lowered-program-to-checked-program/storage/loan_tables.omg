@@ -1017,3 +1017,237 @@ public machine lookup_block_write_range(
         }
     }
 }
+
+public data BlockEntryObservation [copy] {
+    place_key: u64;
+    value_id: u64;
+}
+
+public data BlockReadObservationRow [copy] {
+    cell_key: u64;
+    read_position: u64;
+    value_id: u64;
+}
+
+public data BlockReadObservationMeta [copy] {
+    cell_count: u64;
+    read_count: u64;
+}
+
+// Stable insertion sort by `place_key` preserves earliest declared entry value.
+machine shift_entry_obs_down(
+    idx: u64,
+    key: BlockEntryObservation,
+    rows: @mutable [BlockEntryObservation]
+)
+    requires idx < rows.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            rows[0u64] = key;
+        },
+        false ->
+            match key.place_key < rows[idx - 1u64].place_key {
+                true -> {
+                    rows[idx] = rows[idx - 1u64];
+                    shift_entry_obs_down(idx - 1u64, key, rows)
+                },
+                false -> {
+                    rows[idx] = key;
+                }
+            }
+    }
+}
+
+machine sort_entry_obs_loop(
+    i: u64,
+    count: u64,
+    rows: @mutable [BlockEntryObservation]
+)
+    requires i <= count && count <= rows.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            let key: BlockEntryObservation = rows[i];
+            shift_entry_obs_down(i, key, rows);
+            sort_entry_obs_loop(i + 1u64, count, rows)
+        }
+    }
+}
+
+machine dedup_entry_obs_loop(
+    read_idx: u64,
+    write_idx: u64,
+    count: u64,
+    rows: @mutable [BlockEntryObservation]
+) -> u64
+    requires write_idx <= read_idx && read_idx <= count && count <= rows.length
+    requires write_idx > 0u64
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx >= count {
+        true -> write_idx,
+        false -> {
+            let row: BlockEntryObservation = rows[read_idx];
+            match row.place_key == rows[write_idx - 1u64].place_key {
+                true -> dedup_entry_obs_loop(read_idx + 1u64, write_idx, count, rows),
+                false -> {
+                    rows[write_idx] = row;
+                    dedup_entry_obs_loop(read_idx + 1u64, write_idx + 1u64, count, rows)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reaching/reaching.rs::BlockObservations::finalize_entries`.
+public machine finalize_block_entry_observations(
+    rows: @mutable [BlockEntryObservation],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            sort_entry_obs_loop(1u64, count, rows);
+            dedup_entry_obs_loop(1u64, 1u64, count, rows)
+        }
+    }
+}
+
+// Stable insertion sort by `cell_key` preserves authored operation order within each cell.
+machine shift_read_obs_down(
+    idx: u64,
+    key: BlockReadObservationRow,
+    rows: @mutable [BlockReadObservationRow]
+)
+    requires idx < rows.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            rows[0u64] = key;
+        },
+        false ->
+            match key.cell_key < rows[idx - 1u64].cell_key {
+                true -> {
+                    rows[idx] = rows[idx - 1u64];
+                    shift_read_obs_down(idx - 1u64, key, rows)
+                },
+                false -> {
+                    rows[idx] = key;
+                }
+            }
+    }
+}
+
+machine sort_read_obs_loop(
+    i: u64,
+    count: u64,
+    rows: @mutable [BlockReadObservationRow]
+)
+    requires i <= count && count <= rows.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            let key: BlockReadObservationRow = rows[i];
+            shift_read_obs_down(i, key, rows);
+            sort_read_obs_loop(i + 1u64, count, rows)
+        }
+    }
+}
+
+machine pack_read_obs_csr_loop(
+    row_idx: u64,
+    count: u64,
+    cell_count: u64,
+    rows: @[BlockReadObservationRow],
+    out_cells: @mutable [u64],
+    out_offsets: @mutable [u64]
+) -> u64
+    requires row_idx <= count && count <= rows.length
+    requires cell_count <= row_idx
+    requires count <= out_cells.length && count < out_offsets.length
+    ensures result <= count
+    terminates by count - row_idx
+{
+    match row_idx >= count {
+        true -> {
+            out_offsets[cell_count] = count;
+            cell_count
+        },
+        false -> {
+            let cell: u64 = rows[row_idx].cell_key;
+            let is_new: bool = match cell_count == 0u64 {
+                true -> true,
+                false -> out_cells[cell_count - 1u64] != cell
+            };
+            match is_new {
+                true -> {
+                    out_offsets[cell_count] = row_idx;
+                    out_cells[cell_count] = cell;
+                    pack_read_obs_csr_loop(row_idx + 1u64, count, cell_count + 1u64, rows, out_cells, out_offsets)
+                },
+                false -> pack_read_obs_csr_loop(row_idx + 1u64, count, cell_count, rows, out_cells, out_offsets)
+            }
+        }
+    }
+}
+
+// Mirrors `reaching/reaching.rs::BlockObservations::set_reads`.
+public machine build_block_read_observations_csr(
+    rows: @mutable [BlockReadObservationRow],
+    count: u64,
+    out_cells: @mutable [u64],
+    out_offsets: @mutable [u64]
+) -> BlockReadObservationMeta
+    requires count <= rows.length
+    requires count <= out_cells.length && count < out_offsets.length
+    ensures result.cell_count <= count
+    ensures result.read_count == count
+{
+    match count == 0u64 {
+        true -> {
+            out_offsets[0u64] = 0u64;
+            BlockReadObservationMeta { cell_count: 0u64, read_count: 0u64 }
+        },
+        false -> {
+            match count > 1u64 {
+                true -> sort_read_obs_loop(1u64, count, rows),
+                false -> {}
+            };
+            let cells: u64 = pack_read_obs_csr_loop(0u64, count, 0u64, rows, out_cells, out_offsets);
+            BlockReadObservationMeta { cell_count: cells, read_count: count }
+        }
+    }
+}
+
+// Mirrors `reaching/reaching.rs::BlockObservations::reads_for`.
+public machine lookup_block_read_observations_range(
+    cells: @[u64],
+    offsets: @[u64],
+    cell_count: u64,
+    target_cell: u64
+) -> SliceRange
+    requires cell_count <= cells.length
+    requires cell_count < offsets.length
+{
+    match cell_count == 0u64 {
+        true -> SliceRange { start: 0u64, end: 0u64 },
+        false -> {
+            let pos: u64 = bsearch_root_place(cells, target_cell, 0u64, cell_count, cell_count);
+            match pos < cell_count && cells[pos] == target_cell {
+                true -> SliceRange { start: offsets[pos], end: offsets[pos + 1u64] },
+                false -> SliceRange { start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
