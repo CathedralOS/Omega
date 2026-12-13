@@ -67,8 +67,7 @@ public machine reset_elf64(
     ) {
         transition i < lim && i <= 65760 {
             true -> step32(img, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step32(
@@ -113,8 +112,7 @@ public machine reset_elf64(
         img.bytes[i + 31] = 0;
         transition i + 32 < lim && i + 32 <= 65760 {
             true -> step32(img, i + 32, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -240,8 +238,7 @@ machine write_start_and_code(
         transition {
             i <= 65520 && i + 16 <= out.len -> step16(img, out, i),
             i < out.len && i < |emit|::OUT_BUF_CAP -> step(img, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step16(
@@ -755,8 +752,7 @@ public machine emit_elf64_debug(
         {
             transition i < s.length && dst < 65792 && i < 65792 - dst {
                 true -> step(img, dst, s, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step(

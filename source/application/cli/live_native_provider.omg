@@ -110,8 +110,7 @@ public LinuxNativeProviderExecution satisfies NativeProviderExecution {
                     true -> {
                         session.provider_images[import_index] = |loader|::open_provider_image(@locator.object[..locator.object_length]);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 session.provider_images[import_index].handle
             },

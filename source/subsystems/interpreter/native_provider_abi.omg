@@ -106,7 +106,15 @@ machine checked_value_abi(
                 true -> 1,
                 _ -> 0
             };
-            transition shape.byte_count > 0 && validate_types(checked_program, @mutable shape, @mutable pending_types, @mutable pending_offsets, @mutable pending_allow_borrow, 1, 512) {
+            transition shape.byte_count > 0 && validate_types(
+                    checked_program,
+                    @mutable shape,
+                    @mutable pending_types,
+                    @mutable pending_offsets,
+                    @mutable pending_allow_borrow,
+                    1,
+                    512
+                ) {
                 true -> shape,
                 _ -> unsupported_value()
             }

@@ -3827,13 +3827,11 @@ public machine emit_x64_with_ready_plan(
             true -> {
                 out.decl_code_lengths[did] = (out.len - body_start) as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && abi == |obuf|::ABI_SYSV64 && prog.access_policies.dirty != 0 {
             true -> record_issued_results(prog, ir, out, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && track && start_fix <= |obuf|::OUT_MAX_FIXUPS && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS {
             true -> {
@@ -3873,17 +3871,14 @@ public machine emit_x64_with_ready_plan(
                             true -> {
                                 out.dirty_decl_max = target;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 record_issued_results(prog, ir, out, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4143,8 +4138,7 @@ public machine emit_x64_with_ready_plan(
             |psi|::FIELD_INFO_IS_ERASED -> {
                 native_instruction.imm = 4;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
@@ -5172,15 +5166,13 @@ public machine bind_linux_write(
                     true -> {
                         output.dirty_decl_max = callee;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match output.tracked_code_end == start && output.tracked_fixup_end == first_fixup {
                     true -> {
                         output.tracked_code_end = output.len;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -5238,8 +5230,7 @@ public machine patch_linux_entry_calls(
                 seen[i] = 0;
                 clear_seen(seen, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
