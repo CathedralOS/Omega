@@ -8,7 +8,6 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-progra
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 use cli/standalone.omg as cli;
-use cli/standalone_core.omg as sa_cor;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {system}/filesystem.omg as fs;
 use cli/project_loader_pool.omg as pl_pool;
