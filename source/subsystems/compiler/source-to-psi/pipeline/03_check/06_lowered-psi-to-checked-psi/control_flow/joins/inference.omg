@@ -1,0 +1,540 @@
+// 1:1 port of Stage 06 `control_flow/joins/inference.rs`:
+// O(P + E) CSR dependency worklists for `ForwardedViewRoots` and
+// `MonotoneInputBounds` join-parameter bound inference.
+
+public const VIEW_ROOT_UNKNOWN: u8 = 0u8;
+public const VIEW_ROOT_FORMAL: u8 = 1u8;
+public const VIEW_ROOT_NONE: u8 = 2u8;
+
+public data ViewRootState [copy] {
+    kind: u8;
+    formal_place: u64;
+    exact: bool;
+}
+
+public machine propagate_edge_view_root(
+    source_root: ViewRootState,
+    edge_exact: bool
+) -> ViewRootState {
+    match source_root.kind == VIEW_ROOT_FORMAL {
+        true -> ViewRootState {
+                kind: VIEW_ROOT_FORMAL,
+                formal_place: source_root.formal_place,
+                exact: source_root.exact && edge_exact
+            },
+        false -> source_root
+    }
+}
+
+public machine merge_view_root(
+    current_root: ViewRootState,
+    incoming_root: ViewRootState
+) -> ViewRootState {
+    match current_root.kind == VIEW_ROOT_NONE || incoming_root.kind == VIEW_ROOT_NONE {
+        true -> ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false },
+        false ->
+            match incoming_root.kind == VIEW_ROOT_UNKNOWN {
+                true -> current_root,
+                false ->
+                    match current_root.kind == VIEW_ROOT_UNKNOWN {
+                        true -> incoming_root,
+                        false ->
+                            match current_root.formal_place == incoming_root.formal_place {
+                                true ->
+                                    ViewRootState {
+                                        kind: VIEW_ROOT_FORMAL,
+                                        formal_place: current_root.formal_place,
+                                        exact: current_root.exact && incoming_root.exact
+                                    },
+                                false -> ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false }
+                            }
+                    }
+            }
+    }
+}
+
+machine view_root_equal(
+    left_root: ViewRootState,
+    right_root: ViewRootState
+) -> bool {
+    left_root.kind == right_root.kind && left_root.formal_place == right_root.formal_place && left_root.exact == right_root.exact
+}
+
+machine seed_view_root_worklist_step(
+    place_index: u64,
+    place_count: u64,
+    roots: @[ViewRootState],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires place_count <= roots.length
+    requires place_count <= in_worklist.length
+    requires place_index <= place_count
+    requires worklist_length <= worklist.length
+    terminates by place_count - place_index
+{
+    transition place_index == place_count {
+        true -> worklist_length,
+        false ->
+            match roots[place_index].kind != VIEW_ROOT_UNKNOWN && worklist_length < worklist.length && place_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[place_index] = true;
+                    worklist[worklist_length] = place_index as u32;
+                    seed_view_root_worklist_step(place_index + 1u64, place_count, roots, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[place_index] = false;
+                    seed_view_root_worklist_step(place_index + 1u64, place_count, roots, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine propagate_view_root_edges_step(
+    edge_index: u64,
+    edge_end: u64,
+    place_count: u64,
+    source_root: ViewRootState,
+    edge_targets: @[u32],
+    edge_exacts: @[bool],
+    roots: @mutable [ViewRootState],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires edge_end <= edge_targets.length
+    requires edge_end <= edge_exacts.length
+    requires edge_index <= edge_end
+    requires place_count <= roots.length
+    requires place_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> worklist_length,
+        false -> {
+            let target_place: u64 = edge_targets[edge_index] as u64;
+            match target_place < place_count && target_place < roots.length && target_place < in_worklist.length {
+                false ->
+                    propagate_view_root_edges_step(
+                        edge_index + 1u64,
+                        edge_end,
+                        place_count,
+                        source_root,
+                        edge_targets,
+                        edge_exacts,
+                        roots,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let incoming_root: ViewRootState = propagate_edge_view_root(source_root, edge_exacts[edge_index]);
+                    let current_root: ViewRootState = roots[target_place];
+                    let next_root: ViewRootState = merge_view_root(current_root, incoming_root);
+                    match view_root_equal(current_root, next_root) {
+                        true ->
+                            propagate_view_root_edges_step(
+                                edge_index + 1u64,
+                                edge_end,
+                                place_count,
+                                source_root,
+                                edge_targets,
+                                edge_exacts,
+                                roots,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        false -> {
+                            roots[target_place] = next_root;
+                            match !in_worklist[target_place] && worklist_length < worklist.length && target_place <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[target_place] = true;
+                                    worklist[worklist_length] = target_place as u32;
+                                    propagate_view_root_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        place_count,
+                                        source_root,
+                                        edge_targets,
+                                        edge_exacts,
+                                        roots,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_view_root_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        place_count,
+                                        source_root,
+                                        edge_targets,
+                                        edge_exacts,
+                                        roots,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine forwarded_view_roots_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    place_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    edge_exacts: @[bool],
+    roots: @mutable [ViewRootState],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires place_count <= 4096u64
+    requires place_count + 1u64 <= edge_offsets.length
+    requires place_count <= roots.length
+    requires place_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let source_place: u64 = worklist[remaining_length] as u64;
+            match source_place < place_count && source_place + 1u64 < edge_offsets.length {
+                false ->
+                    forwarded_view_roots_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        place_count,
+                        edge_offsets,
+                        edge_targets,
+                        edge_exacts,
+                        roots,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[source_place] = false;
+                    let source_root: ViewRootState = roots[source_place];
+                    let edge_start: u64 = edge_offsets[source_place] as u64;
+                    let edge_end: u64 = edge_offsets[source_place + 1u64] as u64;
+                    let next_length: u64 = match edge_start <= edge_end && edge_end <= edge_targets.length && edge_end <= edge_exacts.length {
+                        true ->
+                            propagate_view_root_edges_step(
+                                edge_start,
+                                edge_end,
+                                place_count,
+                                source_root,
+                                edge_targets,
+                                edge_exacts,
+                                roots,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            forwarded_view_roots_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                place_count,
+                                edge_offsets,
+                                edge_targets,
+                                edge_exacts,
+                                roots,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `inference::solve_forwarded_view_roots_worklist`: settles view-root
+// ancestry over a flat CSR dependency graph in O(P + E) worklist pops (each
+// place advances at most 3 times: Unknown -> Formal(exact) -> Formal(subslice) -> None).
+public machine solve_forwarded_view_roots_worklist(
+    place_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    edge_exacts: @[bool],
+    roots: @mutable [ViewRootState],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires place_count <= 4096u64
+    requires place_count + 1u64 <= edge_offsets.length
+    requires place_count <= roots.length
+    requires place_count <= in_worklist.length
+    requires place_count <= worklist.length
+{
+    let initial_length: u64 = seed_view_root_worklist_step(0u64, place_count, roots, in_worklist, worklist, 0u64);
+    let budget: u64 = (place_count * 3u64) + 1u64;
+    match initial_length <= worklist.length {
+        true -> forwarded_view_roots_worklist_loop(budget, initial_length, place_count, edge_offsets, edge_targets, edge_exacts, roots, in_worklist, worklist),
+        false -> 0u64
+    }
+}
+
+// Monotone bound greatest-fixed-point worklist for parameter-to-parameter /
+// monotone-op dependency edges where each value holds a 2-bit bound mask:
+//   bit 0 = input <= value (lower bound)
+//   bit 1 = value <= input (upper bound)
+// Bit transitions only drop 1 -> 0 along dependency edges.
+machine propagate_monotone_bound_drop_step(
+    dep_edge_index: u64,
+    dep_edge_end: u64,
+    value_count: u64,
+    source_mask: u8,
+    dep_targets: @[u32],
+    dep_preserve_masks: @[u8],
+    bound_masks: @mutable [u8],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires dep_edge_end <= dep_targets.length
+    requires dep_edge_end <= dep_preserve_masks.length
+    requires dep_edge_index <= dep_edge_end
+    requires value_count <= bound_masks.length
+    requires value_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by dep_edge_end - dep_edge_index
+{
+    transition dep_edge_index == dep_edge_end {
+        true -> worklist_length,
+        false -> {
+            let target_value: u64 = dep_targets[dep_edge_index] as u64;
+            match target_value < value_count && target_value < bound_masks.length && target_value < in_worklist.length {
+                false ->
+                    propagate_monotone_bound_drop_step(
+                        dep_edge_index + 1u64,
+                        dep_edge_end,
+                        value_count,
+                        source_mask,
+                        dep_targets,
+                        dep_preserve_masks,
+                        bound_masks,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let allowed_mask: u8 = source_mask | (3u8 ^ (dep_preserve_masks[dep_edge_index] & 3u8));
+                    let current_mask: u8 = bound_masks[target_value];
+                    let next_mask: u8 = current_mask & allowed_mask;
+                    match next_mask != current_mask {
+                        false ->
+                            propagate_monotone_bound_drop_step(
+                                dep_edge_index + 1u64,
+                                dep_edge_end,
+                                value_count,
+                                source_mask,
+                                dep_targets,
+                                dep_preserve_masks,
+                                bound_masks,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        true -> {
+                            bound_masks[target_value] = next_mask;
+                            match !in_worklist[target_value] && worklist_length < worklist.length && target_value <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[target_value] = true;
+                                    worklist[worklist_length] = target_value as u32;
+                                    propagate_monotone_bound_drop_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        value_count,
+                                        source_mask,
+                                        dep_targets,
+                                        dep_preserve_masks,
+                                        bound_masks,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_monotone_bound_drop_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        value_count,
+                                        source_mask,
+                                        dep_targets,
+                                        dep_preserve_masks,
+                                        bound_masks,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_monotone_drop_worklist_step(
+    value_index: u64,
+    value_count: u64,
+    bound_masks: @[u8],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires value_count <= bound_masks.length
+    requires value_count <= in_worklist.length
+    requires value_index <= value_count
+    requires worklist_length <= worklist.length
+    terminates by value_count - value_index
+{
+    transition value_index == value_count {
+        true -> worklist_length,
+        false ->
+            match bound_masks[value_index] != 3u8 && worklist_length < worklist.length && value_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[value_index] = true;
+                    worklist[worklist_length] = value_index as u32;
+                    seed_monotone_drop_worklist_step(value_index + 1u64, value_count, bound_masks, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[value_index] = false;
+                    seed_monotone_drop_worklist_step(value_index + 1u64, value_count, bound_masks, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine monotone_bound_drop_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    value_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    dep_preserve_masks: @[u8],
+    bound_masks: @mutable [u8],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4096u64
+    requires value_count + 1u64 <= dep_offsets.length
+    requires value_count <= bound_masks.length
+    requires value_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let source_value: u64 = worklist[remaining_length] as u64;
+            match source_value < value_count && source_value + 1u64 < dep_offsets.length {
+                false ->
+                    monotone_bound_drop_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        value_count,
+                        dep_offsets,
+                        dep_targets,
+                        dep_preserve_masks,
+                        bound_masks,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[source_value] = false;
+                    let source_mask: u8 = bound_masks[source_value];
+                    let dep_start: u64 = dep_offsets[source_value] as u64;
+                    let dep_end: u64 = dep_offsets[source_value + 1u64] as u64;
+                    let next_length: u64 = match dep_start <= dep_end && dep_end <= dep_targets.length && dep_end <= dep_preserve_masks.length {
+                        true ->
+                            propagate_monotone_bound_drop_step(
+                                dep_start,
+                                dep_end,
+                                value_count,
+                                source_mask,
+                                dep_targets,
+                                dep_preserve_masks,
+                                bound_masks,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            monotone_bound_drop_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                value_count,
+                                dep_offsets,
+                                dep_targets,
+                                dep_preserve_masks,
+                                bound_masks,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `inference::MonotoneInputBounds` worklist narrowing: drops 2-bit
+// (lower | upper) bound bits along flat CSR dependencies in O(V + E).
+public machine solve_monotone_bound_drops_worklist(
+    value_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    dep_preserve_masks: @[u8],
+    bound_masks: @mutable [u8],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4096u64
+    requires value_count + 1u64 <= dep_offsets.length
+    requires value_count <= bound_masks.length
+    requires value_count <= in_worklist.length
+    requires value_count <= worklist.length
+{
+    let initial_length: u64 = seed_monotone_drop_worklist_step(0u64, value_count, bound_masks, in_worklist, worklist, 0u64);
+    let budget: u64 = (value_count * 2u64) + 1u64;
+    match initial_length <= worklist.length {
+        true ->
+            monotone_bound_drop_worklist_loop(
+                budget,
+                initial_length,
+                value_count,
+                dep_offsets,
+                dep_targets,
+                dep_preserve_masks,
+                bound_masks,
+                in_worklist,
+                worklist
+            ),
+        false -> 0u64
+    }
+}
