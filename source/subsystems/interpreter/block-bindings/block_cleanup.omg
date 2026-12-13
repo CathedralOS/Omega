@@ -41,102 +41,78 @@ public data EntryClaimList [copy] {
     specs: [EntryClaimSpec; 8];
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
+machine search_place(
+    entries: @[FrontierEntry],
+    start: u64,
+    end: u64,
+    place: u64
 ) -> u64
-    ensures result <= a
-    ensures result <= b
+    requires start <= end && end <= entries.length
+    terminates by end - start
 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    match start == end {
+        true -> start,
+        false -> {
+            let middle: u64 = start + (end - start) / 2u64;
+            transition {
+                middle < start || middle >= end -> start,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
+                entries[middle].place < place -> search_place(entries, middle + 1u64, end, place),
+                _ -> search_place(entries, start, middle, place)
+            }
+        }
     }
 }
 
 machine lower_bound_place(
-    table: FrontierTable,
-    target_place: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires table.len <= 8u64
-    requires lo <= table.len
-    requires span <= table.len - lo
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < table.len - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match table.entries[mid].place < target_place {
-                        true -> lower_bound_place(table, target_place, mid + 1u64, span_minus_one - half),
-                        false -> lower_bound_place(table, target_place, lo, half)
-                    }
-                }
-            }
-        }
+    entries: @[FrontierEntry],
+    place: u64
+) -> u64 {
+    transition {
+        entries.length == 0u64 -> 0u64,
+        entries[0u64].place >= place -> 0u64,
+        entries[entries.length - 1u64].place < place -> entries.length,
+        entries.length <= 2u64 -> 1u64,
+        _ -> search_place(entries, 1u64, entries.length - 1u64, place)
     }
 }
 
-// Range-scoped O(log N) place presence check mirroring `frontier_has_place`.
 public machine frontier_has_place(
-    table: FrontierTable,
+    table: @FrontierTable,
     place: u64
 ) -> bool
     requires table.len <= 8u64
 {
-    let raw: u64 = lower_bound_place(table, place, 0u64, table.len);
-    let idx: u64 = min_u64(raw, 8u64);
-    transition (idx >= table.len || idx >= 8u64) {
-        true -> false,
-        false -> {
-            table.entries[idx].place == place
-        }
-    }
+    let entries: @[FrontierEntry] = @table.entries[..table.len];
+    let start: u64 = lower_bound_place(entries, place);
+    start < entries.length && entries[start].place == place
 }
 
+// Only place order is required here. Check all paths of that place.
 machine scan_projected_from(
-    table: FrontierTable,
+    entries: @[FrontierEntry],
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool
-    requires table.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= entries.length
+    terminates by entries.length - index
 {
-    transition (idx >= table.len || idx >= 8u64) {
-        true -> false,
-        false -> {
-            let entry: FrontierEntry = table.entries[idx];
-            transition (entry.place != place) {
-                true -> false,
-                false -> {
-                    transition (entry.path_len > 0u64) {
-                        true -> true,
-                        false -> scan_projected_from(table, place, idx + 1u64)
-                    }
-                }
-            }
-        }
+    transition {
+        index == entries.length || entries[index].place != place -> false,
+        entries[index].path_len > 0u64 -> true,
+        _ -> scan_projected_from(entries, place, index + 1u64)
     }
 }
 
-// Range-scoped projected-path check mirroring `frontier_has_projected_place`.
 public machine frontier_has_projected_place(
-    table: FrontierTable,
+    table: @FrontierTable,
     place: u64
 ) -> bool
     requires table.len <= 8u64
 {
-    let raw: u64 = lower_bound_place(table, place, 0u64, table.len);
-    let idx: u64 = min_u64(raw, 8u64);
-    scan_projected_from(table, place, idx)
+    let entries: @[FrontierEntry] = @table.entries[..table.len];
+    let start: u64 = lower_bound_place(entries, place);
+    start < entries.length && scan_projected_from(entries, place, start)
 }
 
 machine pick_bool(
@@ -265,68 +241,51 @@ public machine check_block_entry_claims(
 }
 
 machine unsettled_frontier_step(
-    frontier: FrontierTable,
-    has_returned: bool,
+    entries: @[FrontierEntry],
     returned_place: u64,
-    idx: u64
+    index: u64
 ) -> bool
-    requires frontier.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= entries.length
+    terminates by entries.length - index
 {
-    transition (idx >= frontier.len || idx >= 8u64) {
-        true -> false,
-        false -> {
-            let entry: FrontierEntry = frontier.entries[idx];
-            let is_returned: bool = has_returned && entry.place == returned_place;
-            transition (!is_returned) {
-                true -> true,
-                false -> unsettled_frontier_step(frontier, has_returned, returned_place, idx + 1u64)
-            }
-        }
+    transition {
+        index == entries.length -> false,
+        entries[index].place != returned_place -> true,
+        _ -> unsettled_frontier_step(entries, returned_place, index + 1u64)
     }
 }
 
 machine unsettled_claims_step(
-    claims: ClaimTable,
+    claims: @[ClaimEntry],
     has_returned: bool,
     returned_place: u64,
-    idx: u64
+    index: u64
 ) -> bool
-    requires claims.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= claims.length
+    terminates by claims.length - index
 {
-    transition (idx >= claims.len || idx >= 8u64) {
-        true -> false,
-        false -> {
-            let claim: ClaimEntry = claims.entries[idx];
-            let is_returned: bool = has_returned && claim.place == returned_place;
-            transition (claim.kept && !is_returned) {
-                true -> true,
-                false -> unsettled_claims_step(claims, has_returned, returned_place, idx + 1u64)
-            }
-        }
+    transition {
+        index == claims.length -> false,
+        claims[index].kept && (!has_returned || claims[index].place != returned_place) -> true,
+        _ -> unsettled_claims_step(claims, has_returned, returned_place, index + 1u64)
     }
 }
 
-// Mirrors `prepare_cleanup_actions` non-successor return frontier settlement check.
+// Only a structural return may carry ownership out of the block.
 public machine check_cleanup_exit_settled(
     exit_kind: u64,
     returned_place: u64,
-    frontier: FrontierTable,
-    claims: ClaimTable
+    frontier: @FrontierTable,
+    claims: @ClaimTable
 ) -> bool
     requires frontier.len <= 8u64
     requires claims.len <= 8u64
 {
-    transition (exit_kind == EXIT_SUCCESSOR) {
-        true -> true,
-        false -> {
-            let has_ret: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
-            let bad_affine: bool = unsettled_frontier_step(frontier, has_ret, returned_place, 0u64);
-            let bad_claims: bool = unsettled_claims_step(claims, has_ret, returned_place, 0u64);
-            !bad_affine && !bad_claims
-        }
+    let has_returned: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
+    transition {
+        exit_kind == EXIT_SUCCESSOR -> true,
+        !has_returned && frontier.len != 0u64 -> false,
+        unsettled_frontier_step(@frontier.entries[..frontier.len], returned_place, 0u64) -> false,
+        _ -> !unsettled_claims_step(@claims.entries[..claims.len], has_returned, returned_place, 0u64)
     }
 }

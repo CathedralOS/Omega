@@ -9,8 +9,8 @@ use crate::boundary::structural_inputs::case_membership::{
 use crate::engine::custody::{
     AffineFrontier, StructuralHomes, bind_active_retained_arguments,
     bind_active_structural_arguments, bind_affine_frontier, bind_sparse_arguments,
-    projected_ownership_claims, resolve_single_structural_argument, verified_structural_place,
-    whole_path_discard,
+    frontier_place_range, projected_ownership_claims, resolve_single_structural_argument,
+    verified_structural_place, whole_path_discard,
 };
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::scalar_storage::ScalarCell;
@@ -29,29 +29,58 @@ use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use terminal_semantics::{borrowed_storage_parameter, view_descriptor_parameter};
 
-fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
-    StructuralAffineDiscard {
-        place,
-        path: Vec::new(),
-        structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
-    }
+fn frontier_at_place(
+    frontier: &SortedIdSet<StructuralAffineDiscard>,
+    place: PlaceId,
+) -> &[StructuralAffineDiscard] {
+    &frontier.as_slice()[frontier_place_range(frontier, place)]
 }
 
 fn frontier_has_place(frontier: &SortedIdSet<StructuralAffineDiscard>, place: PlaceId) -> bool {
-    frontier
-        .range(frontier_place_start(place)..)
-        .next()
-        .is_some_and(|entry| entry.place == place)
+    !frontier_at_place(frontier, place).is_empty()
 }
 
 fn frontier_has_projected_place(
     frontier: &SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
-    frontier
-        .range(frontier_place_start(place)..)
-        .take_while(|entry| entry.place == place)
-        .any(|entry| !entry.path.is_empty())
+    // Empty paths sort before every projection of the same place.
+    frontier_at_place(frontier, place)
+        .last()
+        .is_some_and(|entry| !entry.path.is_empty())
+}
+
+fn retire_source_ownership(
+    sources: &SortedIdSet<PlaceId>,
+    claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
+    frontier: &mut SortedIdSet<StructuralAffineDiscard>,
+) {
+    let mut remaining = sources.as_slice();
+    match remaining {
+        [] => return,
+        [source] => {
+            claims.retain(|_, claim| claim.place != Some(*source));
+            let range = frontier_place_range(frontier, *source);
+            if !range.is_empty() {
+                frontier.remove_range(range);
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    // Claims are ordered by identity. Only the frontier and owned sources
+    // share place order, so we can advance through those two tables together.
+    claims.retain(|_, claim| claim.place.is_none_or(|place| !sources.contains(&place)));
+    frontier.retain(|entry| {
+        while let Some((source, rest)) = remaining.split_first() {
+            if *source >= entry.place {
+                return *source != entry.place;
+            }
+            remaining = rest;
+        }
+        true
+    });
 }
 
 pub(super) enum CleanupExit<'a> {
@@ -149,12 +178,12 @@ impl BlockBindings {
         execution: &mut TerminalExecution,
         target: BlockId,
     ) -> Result<(), TerminalInterpretError> {
+        retire_source_ownership(
+            &self.owned_sources,
+            &mut execution.live_claims,
+            &mut execution.live_affine_frontier,
+        );
         for source in &self.owned_sources {
-            if !execution.live_claims.is_empty() {
-                execution
-                    .live_claims
-                    .retain(|_, claim| claim.place != Some(*source));
-            }
             if let Some(retired) = execution.structural_values.remove(source) {
                 let origin = execution
                     .reference_referents
@@ -169,25 +198,14 @@ impl BlockBindings {
             execution.scalar_array_values.remove(source);
             execution.element_view_values.remove(source);
             execution.primitive_loan_values.remove(source);
-            if !execution.live_affine_frontier.is_empty() {
-                crate::engine::custody::remove_frontier_entries_for_place(
-                    &mut execution.live_affine_frontier,
-                    *source,
-                    |_| true,
-                );
-            }
         }
         execution.retire_reentered_results(target)?;
         for destination in self.structural.keys() {
             if let Some(previous) = execution.structural_values.remove(destination) {
-                let origin = execution
-                    .reference_referents
-                    .get(&crate::boundary::values::StructuralRuntimePlace::from(
-                        &previous,
-                    ))
-                    .cloned();
-                execution.record_retired_structural_home(*destination, previous.clone(), origin);
-                execution.queue_retired_descriptor_home((&previous).into());
+                let home = crate::boundary::values::StructuralRuntimePlace::from(&previous);
+                let origin = execution.reference_referents.get(&home).cloned();
+                execution.record_retired_structural_home(*destination, previous, origin);
+                execution.queue_retired_descriptor_home(home);
             }
             execution.aggregate_argument_backings.remove(destination);
             execution.scalar_array_values.remove(destination);
@@ -806,11 +824,8 @@ impl TerminalExecution<'_> {
                                 self.stored_case_at_discard(&self.structural_values, current)
                             },
                         )?;
-                        if self
-                            .live_affine_frontier
-                            .range(frontier_place_start(argument.place)..)
-                            .take_while(|entry| entry.place == argument.place)
-                            .ne(carried.iter())
+                        if frontier_at_place(&self.live_affine_frontier, argument.place)
+                            != carried.as_slice()
                             || projected_sources.contains(&argument.place)
                         {
                             return Err(TerminalInterpretError::AffineFrontierMismatch);
