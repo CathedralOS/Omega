@@ -116,12 +116,12 @@ machine close_scalar(
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        sites.ambiguous || sites.matched != layout.seal_count -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        // A matching operand alone cannot prove site uniqueness, types or goal equality.
+        // One operand per key still cannot prove site ID uniqueness, types or goal equality.
         layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
