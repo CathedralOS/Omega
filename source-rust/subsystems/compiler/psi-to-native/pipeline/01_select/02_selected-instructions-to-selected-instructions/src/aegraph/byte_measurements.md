@@ -263,6 +263,21 @@ without early clobbers.
 Direct-only plans can use X9 through X15. The reader reports integer
 views, vector lanes and private X8 or X19 inputs separately.
 
+For a scalar passed directly in one ARM64 register, replay also compares
+the visit register's declared source value and full scalar type with its
+contract argument. The declaration must name the sole writer. Count
+edge definitions too and require the write before the call in the same
+block. The check runs on every full visit, even without a priced region.
+It covers single-register arguments in both banks. Split arguments,
+structural fragments, indirect pointers, stack and private inputs receive
+no scalar identity credit.
+
+This check uses the argument's original inline namespace. It does not
+establish what value the writer read. A pass that reuses another value's
+register before a visit can prevent certification, even when the words
+are equal. The final selected snapshot may also reuse a register after
+a visit. Verify such reuse separately before inferring continuity.
+
 This checks consistency within the capture. It does not derive the ABI
 plan, validate stack contents, establish vector width or prove the role
 of a private input. Indirect calls, x86-64 and bypasses get no credit

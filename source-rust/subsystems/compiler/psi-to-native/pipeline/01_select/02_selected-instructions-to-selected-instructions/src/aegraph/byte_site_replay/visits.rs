@@ -31,7 +31,18 @@ struct Call {
     operands: Vec<(usize, u32)>,
     declarations: String,
     references: String,
-    input_views: Vec<Option<(u32, u32)>>,
+    input_views: Vec<InputView>,
+}
+
+pub(super) struct ScalarInput {
+    pub(super) register: usize,
+    pub(super) producer: u32,
+    pub(super) call: usize,
+}
+
+struct InputView {
+    register: usize,
+    fixed: Option<(u32, u32)>,
 }
 
 struct Contract {
@@ -45,6 +56,7 @@ struct Contract {
 struct ArmInputs {
     calls: usize,
     checked: usize,
+    scalar_registers: usize,
     vectors: usize,
     private: usize,
 }
@@ -90,7 +102,14 @@ fn field<'a>(record: &'a str, name: &str) -> &'a str {
 }
 
 impl ArmInputs {
-    fn check(&mut self, call: &Call, contract: &Contract) {
+    fn check(
+        &mut self,
+        call: &Call,
+        contract: &Contract,
+        registers: &[&str],
+        position: usize,
+        scalars: &mut Vec<ScalarInput>,
+    ) {
         let mut arguments = list(&contract.arguments);
         let mut inputs = call.input_views.iter();
         let mut integers = Vec::new();
@@ -107,7 +126,11 @@ impl ArmInputs {
             };
             assert_eq!(placement, destination, "wrong argument placement");
             assert!(placement.starts_with("ValuePlacement { "));
-            for location in list(field(placement, "locations: ")) {
+            let locations = field(placement, "locations: ");
+            let scalar = argument.starts_with("Scalar { ") && list(locations).count() == 1;
+            for location in list(locations) {
+                let source = (scalar && location.starts_with("Register { "))
+                    .then(|| field(argument, "source: "));
                 let register = if location.starts_with("Register { ") {
                     field(location, "register: ")
                 } else if location.starts_with("Indirect { ") {
@@ -131,8 +154,10 @@ impl ArmInputs {
                 let number = number.parse::<u32>().unwrap();
                 match bank {
                     // Direct-only calls can extend X0..X7 to X9..X15.
-                    "Aarch64X" if matches!(number, 0..=7 | 9..=15) => integers.push(number),
-                    "Aarch64V" if number <= 7 => vectors.push(number),
+                    "Aarch64X" if matches!(number, 0..=7 | 9..=15) => {
+                        integers.push((number, source))
+                    }
+                    "Aarch64V" if number <= 7 => vectors.push((number, source)),
                     _ => panic!("unknown ARM64 argument register"),
                 }
             }
@@ -141,42 +166,97 @@ impl ArmInputs {
         // The plan is in parameter order, while call reads are in register
         // order. Require increasing slots within each bank before comparing.
         assert!(
-            integers.windows(2).all(|pair| pair[0] < pair[1]),
+            integers.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "duplicate or reversed integer input"
         );
         assert!(
-            vectors.windows(2).all(|pair| pair[0] < pair[1]),
+            vectors.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "duplicate or reversed vector input"
         );
         // X and W alternate. An indirect result pointer in X8 is private.
-        for number in integers {
+        for (number, source) in integers {
+            let input = inputs.next().expect("missing integer input");
             assert_eq!(
-                inputs.next(),
-                Some(&Some((0, 2 * number))),
+                input.fixed,
+                Some((0, 2 * number)),
                 "wrong ARM64 argument view"
             );
+            self.check_scalar(source, input, registers, position, scalars);
             self.checked += 1;
         }
-        if inputs.as_slice().first() == Some(&Some((0, 16))) {
+        if inputs
+            .as_slice()
+            .first()
+            .is_some_and(|input| input.fixed == Some((0, 16)))
+        {
             inputs.next();
             self.private += 1;
         }
         // Each vector lane has Q, D and S views. Check the lane and class
         // without assuming the argument's floating-point precision.
-        for number in vectors {
+        for (number, source) in vectors {
+            let input = inputs.next().expect("missing vector input");
             let first = 66 + 3 * number;
             assert!(
-                matches!(inputs.next(), Some(Some((class, view))) if (2..=4).contains(class) && *view == first + *class - 2),
+                matches!(input.fixed, Some((class, view)) if (2..=4).contains(&class) && view == first + class - 2),
                 "wrong ARM64 vector lane"
             );
+            self.check_scalar(source, input, registers, position, scalars);
             self.vectors += 1;
         }
         // The optional suspension owner is appended after ordinary inputs.
         match inputs.as_slice() {
             [] => {}
-            [Some((0, 38))] => self.private += 1,
+            [input] if input.fixed == Some((0, 38)) => self.private += 1,
             _ => panic!("unexpected ARM64 input"),
         }
+    }
+
+    // Before the post-visit copy rewrites, a single-register scalar is
+    // marshalled into a fresh instruction result. In an inline copy its
+    // ValueId is still in the source contract's namespace. The visit reader
+    // independently compares the whole register declaration to DAGPASS2.
+    fn check_scalar(
+        &mut self,
+        source: Option<&str>,
+        input: &InputView,
+        registers: &[&str],
+        position: usize,
+        scalars: &mut Vec<ScalarInput>,
+    ) {
+        let Some(source) = source else { return };
+        assert!(source.starts_with("AbstractResult { "));
+        let expected = field(source, "value: ")
+            .strip_prefix("ValueId(")
+            .unwrap()
+            .strip_suffix(')')
+            .unwrap();
+        let expected = positive(expected);
+        let mut declaration = registers[input.register].split('~').skip(2);
+        let scalar = declaration.next().unwrap();
+        assert_eq!(
+            scalar,
+            field(source, "scalar_type: ").replace(' ', ""),
+            "wrong ARM64 scalar type"
+        );
+        let result = declaration
+            .next()
+            .unwrap()
+            .strip_prefix("InstructionResult{instruction:SelectedInstructionId(")
+            .expect("missing ARM64 scalar result");
+        let (instruction, value) = result.split_once("),source_value:ValueId(").unwrap();
+        let producer = instruction.parse::<u32>().unwrap();
+        assert_eq!(
+            positive(value.strip_suffix(")}").unwrap()),
+            expected,
+            "wrong ARM64 scalar identity"
+        );
+        scalars.push(ScalarInput {
+            register: input.register,
+            producer,
+            call: position,
+        });
+        self.scalar_registers += 1;
     }
 }
 
@@ -307,11 +387,12 @@ impl Call {
                         .strip_prefix("Some(RegisterViewId(")
                         .and_then(|value| value.strip_suffix("))"))
                         .and_then(|value| value.parse().ok());
-                    input_views.push(
-                        fixed
+                    input_views.push(InputView {
+                        register,
+                        fixed: fixed
                             .filter(|_| access == "Use" && tie == "None" && early == "false }")
                             .map(|view| (class, view)),
-                    );
+                    });
                 }
                 match access {
                     "Use" => write!(reads, "{register},").unwrap(),
@@ -454,7 +535,8 @@ impl Visits {
         architecture: &str,
         sites: &str,
         bindings: &str,
-    ) {
+    ) -> Vec<ScalarInput> {
+        let mut scalars = Vec::new();
         let index = self
             .pending
             .iter()
@@ -480,7 +562,7 @@ impl Visits {
         let mut current = None;
         let mut reason = None;
         let mut calls = visit.calls.iter().peekable();
-        for site in sites.split_terminator(',') {
+        for (position, site) in sites.split_terminator(',').enumerate() {
             let kind = site.as_bytes()[0];
             assert!(
                 kind == b't' || bypass == matches!(kind, b'u' | b'n'),
@@ -523,6 +605,22 @@ impl Visits {
                         "wrong call values or obligations"
                     );
                     call.check(opcode, reads, writes, &registers);
+                    if architecture == "Aarch64" {
+                        let index = visit
+                            .contracts
+                            .binary_search_by_key(&call.instruction, |row| row.instruction)
+                            .unwrap();
+                        let contract = &visit.contracts[index];
+                        if contract.target.starts_with("Machine(") {
+                            self.arm_inputs.check(
+                                call,
+                                contract,
+                                &registers,
+                                position,
+                                &mut scalars,
+                            );
+                        }
+                    }
                 } else {
                     assert!(
                         ![
@@ -555,20 +653,9 @@ impl Visits {
             self.bypassed += 1;
             self.bypassed_calls += visit.calls.len();
         } else {
-            if architecture == "Aarch64" {
-                for call in &visit.calls {
-                    let index = visit
-                        .contracts
-                        .binary_search_by_key(&call.instruction, |row| row.instruction)
-                        .unwrap();
-                    let contract = &visit.contracts[index];
-                    if contract.target.starts_with("Machine(") {
-                        self.arm_inputs.check(call, contract);
-                    }
-                }
-            }
             self.bound += visit.calls.len();
         }
+        scalars
     }
 
     pub(super) fn finish(self) {
@@ -578,11 +665,12 @@ impl Visits {
             let ArmInputs {
                 calls,
                 checked,
+                scalar_registers,
                 vectors,
                 private,
             } = self.arm_inputs;
             eprintln!(
-                "DAG ARM64 direct inputs calls={calls} integer_views={checked} vector_lanes={vectors} private_views={private}"
+                "DAG ARM64 direct inputs calls={calls} integer_views={checked} vector_lanes={vectors} private_views={private} scalar_registers={scalar_registers}"
             );
         }
         eprintln!(
@@ -604,48 +692,86 @@ mod tests {
     #[test]
     fn direct_arguments_use_the_recorded_arm64_destinations() {
         let placement = "ValuePlacement { shape: ValueShape { class: Integer, byte_size: 4, alignment: 4 }, locations: [Register { register: Aarch64X(0), value_byte_offset: 0, byte_size: 4 }] }";
+        let call = CALL.replace("ActivationOwner","InstructionResult { instruction: SelectedInstructionId(47), source_value: ValueId(8) }");
+        let input = INPUT.replacen(
+            "ActivationOwner",
+            "InstructionResult{instruction:SelectedInstructionId(47),source_value:ValueId(8)}",
+            1,
+        );
         let contract = CONTRACT.replace(
             "\t[]\t[]\t[]\tNone",
-            &format!("\t[Scalar {{ placement: {placement} }}]\t[{placement}]\t[]\tNone"),
+            &format!("\t[Scalar {{ source: AbstractResult {{ value: ValueId(8), scalar_type: u32 }}, placement: {placement} }}]\t[{placement}]\t[]\tNone"),
         );
         let read = |call: &str, contract: &str| {
             let mut visits = Visits::default();
             visits.record(call);
             visits.record(contract);
             visits.record(SUMMARY);
-            visits.bind(7, 5, "Aarch64", "b88.7,t92,", INPUT);
+            let sites = "p47,b88.7,t92,";
+            let input = input.replace("!CallUnit", "!CopyI64~1,~0,~v8,;CallUnit");
+            let scalars = visits.bind(7, 5, "Aarch64", sites, &input);
+            let bindings = super::super::bindings::Input::new(7, 1, sites, &input);
+            bindings.check_scalar_inputs(&scalars);
+            assert_eq!(visits.arm_inputs.scalar_registers, 1);
             visits.arm_inputs.checked
         };
-        assert_eq!(read(CALL, &contract), 1);
+        assert_eq!(read(&call, &contract), 1);
+        let check = |sites, rows: &str, call| {
+            let input = input.replace("!CallUnit", &format!("!{rows}CallUnit"));
+            let bindings = super::super::bindings::Input::new(7, 1, sites, &input);
+            bindings.check_scalar_inputs(&[super::ScalarInput {
+                register: 0,
+                producer: 47,
+                call,
+            }]);
+        };
+        let copy = "CopyI64~1,~0,~v8,;";
+        check("p47,b88.7,t92,", copy, 1);
+        for (sites, rows, call) in [
+            ("p46,b88.7,t92,", copy, 1),
+            ("p47,b88.7,t92,", "CopyI64~1,~1,~v8,;", 1),
+            (
+                "p47,p48,b88.7,t92,",
+                "CopyI64~1,~0,~v8,;CopyI64~1,~0,~v8,;",
+                2,
+            ),
+            ("p47,t48,b88.7,t92,", "CopyI64~1,~0,~v8,;~~~;", 2),
+            ("p47,b88.7,t92,", copy, 0),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(sites, rows, call)).is_err());
+        }
         let stack = "ValuePlacement { shape: ValueShape { class: BorrowedReference, byte_size: 24, alignment: 8 }, locations: [Indirect { pointer: Stack { stack_byte_offset: 0, alignment: 8 }, copy_stack_byte_offset: Some(8), byte_size: 24, alignment: 8 }] }";
         let nested = contract.replace(
             &format!("}}]\t[{placement}]"),
             &format!("}}, Structural {{ target: TargetStructuralArgument {{ source: Placement({placement}), destination: {stack} }} }}]\t[{placement}, {stack}]"),
         );
         assert_ne!(contract, nested);
-        assert_eq!(read(CALL, &nested), 1);
+        assert_eq!(read(&call, &nested), 1);
         let extended = contract.replace("Aarch64X(0)", "Aarch64X(15)");
-        assert_eq!(read(&CALL.replace("ViewId(0)", "ViewId(30)"), &extended), 1);
+        assert_eq!(read(&call.replace("ViewId(0)", "ViewId(30)"), &extended), 1);
         for number in [8, 19] {
             let private = contract.replace("Aarch64X(0)", &format!("Aarch64X({number})"));
-            let renamed = CALL.replace("ViewId(0)", &format!("ViewId({})", 2 * number));
+            let renamed = call.replace("ViewId(0)", &format!("ViewId({})", 2 * number));
             assert!(std::panic::catch_unwind(|| read(&renamed, &private)).is_err());
         }
         for changed in [
-            CALL.replace("ViewId(0)", "ViewId(2)"),
-            CALL.replace("Some(RegisterViewId(0))", "None"),
-            CALL.replace("tied_to: None", "tied_to: Some(0)"),
-            CALL.replace("early_clobber: false", "early_clobber: true"),
+            call.replace("ViewId(0)", "ViewId(2)"),
+            call.replace("Some(RegisterViewId(0))", "None"),
+            call.replace("tied_to: None", "tied_to: Some(0)"),
+            call.replace("early_clobber: false", "early_clobber: true"),
         ] {
             assert!(std::panic::catch_unwind(|| read(&changed, &contract)).is_err());
         }
         for changed in [
+            contract.replace("ValueId(8)", "ValueId(7)"),
+            contract.replace("scalar_type: u32", "scalar_type: i32"),
+            contract.replace("scalar_type: u32", "scalar_type: u64"),
             contract.replace("placement: ", "bogus: "),
             contract.replacen("Aarch64X(0)", "Aarch64X(1)", 1),
             contract.replace("Aarch64X(0)", "Aarch64X(1)"),
             contract.replace(&format!("[{placement}]"), "[]"),
         ] {
-            assert!(std::panic::catch_unwind(|| read(CALL, &changed)).is_err());
+            assert!(std::panic::catch_unwind(|| read(&call, &changed)).is_err());
         }
     }
 
@@ -657,7 +783,14 @@ mod tests {
             visits.record(CALL);
             let visit = &mut visits.pending[0];
             let call = &mut visit.calls[0];
-            call.input_views = inputs.iter().copied().map(Some).collect();
+            call.input_views = inputs
+                .iter()
+                .copied()
+                .map(|fixed| super::InputView {
+                    register: 0,
+                    fixed: Some(fixed),
+                })
+                .collect();
             let mut counts = super::ArmInputs::default();
             counts.check(
                 call,
@@ -667,6 +800,9 @@ mod tests {
                     arguments: format!("[Scalar {{ placement: {placement} }}]"),
                     placements: format!("[{placement}]"),
                 },
+                &[],
+                0,
+                &mut Vec::new(),
             );
             (counts.checked, counts.vectors, counts.private)
         };
