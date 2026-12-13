@@ -12,6 +12,42 @@ public data AllocIdentityResult [copy] {
     next: u64;
 }
 
+// Start with the static place IDs, then append the borrowed argument and
+// referent IDs in turn. Sort and deduplicate the used prefix before allocation.
+public machine append_entry_identities(
+    reserved: @mutable [u64],
+    used: u64,
+    roots: @[u64]
+) -> u64
+    requires used <= reserved.length
+    requires roots.length <= reserved.length - used
+    ensures result == used + roots.length
+    ensures result <= reserved.length
+{
+    copy_root_identities(reserved, used, roots, 0u64);
+    used + roots.length
+}
+
+machine copy_root_identities(
+    reserved: @mutable [u64],
+    start: u64,
+    roots: @[u64],
+    index: u64
+)
+    requires start <= reserved.length
+    requires roots.length <= reserved.length - start
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    transition index < roots.length {
+        false -> {},
+        true -> {
+            reserved[start + index] = roots[index];
+            copy_root_identities(reserved, start, roots, index + 1u64)
+        }
+    }
+}
+
 machine sorted_contains_inner(
     reserved: @[u64],
     hi: u64,

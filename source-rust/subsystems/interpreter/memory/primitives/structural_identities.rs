@@ -14,13 +14,13 @@ pub(crate) struct LocalStructuralIdentities {
 impl LocalStructuralIdentities {
     pub(crate) fn new<'a>(
         structural_places: impl IntoIterator<Item = &'a StructuralPlaceDeclaration>,
-        arguments: &[TerminalStructuralValue],
+        supplied_identities: impl IntoIterator<Item = u64>,
     ) -> Self {
         Self {
             reserved: structural_places
                 .into_iter()
                 .map(|place| place.id.get())
-                .chain(arguments.iter().map(|value| value.opaque_identity))
+                .chain(supplied_identities)
                 .collect(),
             next: Some(0),
             exposure_namespace: new_exposure_namespace(),
@@ -103,4 +103,28 @@ pub(crate) fn new_exposure_namespace() -> Option<u64> {
         next.checked_add(1)
     })
     .ok()
+}
+
+#[test]
+fn entry_identities_reserve_places_arguments_and_referents() {
+    use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
+
+    let places = [StructuralPlaceDeclaration {
+        id: PlaceId::new(3).unwrap(),
+        kind: StructuralPlaceKind::Parameter { position: 0 },
+    }];
+    let arguments = [5, 0];
+    let referents = [1, 5, 3];
+    let mut identities =
+        LocalStructuralIdentities::new(&places, arguments.into_iter().chain(referents));
+    assert_eq!(identities.allocate(), Ok(2));
+    assert_eq!(identities.allocate(), Ok(4));
+    assert_eq!(identities.allocate(), Ok(6));
+    for reserved in [0, 1, 3, 5] {
+        assert!(!identities.owns_allocated(reserved));
+    }
+    assert!(identities.owns_allocated(2));
+
+    let mut empty = LocalStructuralIdentities::new([], []);
+    assert_eq!(empty.allocate(), Ok(0));
 }

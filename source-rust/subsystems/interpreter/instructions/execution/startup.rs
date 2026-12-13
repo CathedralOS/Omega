@@ -89,28 +89,22 @@ impl<'artifact> TerminalExecution<'artifact> {
             inputs.access_view_establishments,
             inputs.arguments,
         )?;
-        let identity_roots: std::borrow::Cow<'_, [TerminalStructuralValue]> =
-            if inputs.access_view_establishments.is_empty() {
-                std::borrow::Cow::Borrowed(inputs.arguments)
-            } else {
-                let mut roots = Vec::with_capacity(
-                    inputs.arguments.len() + inputs.access_view_establishments.len(),
-                );
-                roots.extend_from_slice(inputs.arguments);
-                roots.extend(
-                    inputs
-                        .access_view_establishments
-                        .iter()
-                        .map(|establishment| establishment.referent.clone()),
-                );
-                std::borrow::Cow::Owned(roots)
-            };
+        let supplied_identities = inputs
+            .arguments
+            .iter()
+            .chain(
+                inputs
+                    .access_view_establishments
+                    .iter()
+                    .map(|entry| &entry.referent),
+            )
+            .map(|root| root.opaque_identity);
         let mut local_structural_identities = LocalStructuralIdentities::new(
             program
                 .machines()
                 .values()
                 .flat_map(|machine| machine.structural_places.iter()),
-            &identity_roots,
+            supplied_identities,
         );
         Self::reserve_projected_host_identities(
             &program,
