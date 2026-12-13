@@ -55,7 +55,7 @@ bytes validates structure.
 The external-supply component records a checked machine's external executable
 supplies: full callable signature, requirement, binding, target, and producer
 identity, omitting evaluator accounting and reconstruction receipts. Its
-`OMEGA-EXTERNAL-SUPPLY-POLICY` encoding is version 10. Callable and external
+`OMEGA-EXTERNAL-SUPPLY-POLICY` encoding is version 80. Callable and external
 rows preserve the authored target context across activation changes, with
 family-member handles keeping it even when selection clears target markers.
 Inactive private leaves remain disclosed with bindings normalized for their own
@@ -78,7 +78,7 @@ selection (including unused placement-only and checked-copy choices), and actual
 calling demands. The selecting package owns its choices and demands even for
 foreign opaques and carriers. The controlling build's empty lifetime list stays
 distinct from a called requirement's list; names, spans, and compiler receipts
-stay out of policy identity. `OMEGA-REPRESENTATION-POLICY` version 14 embeds
+stay out of policy identity. `OMEGA-REPRESENTATION-POLICY` version 80 embeds
 full calling and conformance meanings under one budget, checking ownership,
 producer/selection links, and opaque-use coverage. It is inert policy, not
 native evidence or an accepted lock.
@@ -100,7 +100,7 @@ through short borrowed reads of plan-layout rows, schemas, and the matched node,
 rebuilding handle spans only where members change while keeping source links,
 lifetime checks, and full signatures.
 
-`OMEGA-SELECTED-PROVIDER-POLICY` version 24 stores grants inside their
+`OMEGA-SELECTED-PROVIDER-POLICY` version 80 stores grants inside their
 normalized plan and links atomic family coordinates by canonical plan index.
 Recovery checks family coverage and structural links under one shared budget.
 Generic declaration families stay separate from D29 demands and implementation
@@ -112,7 +112,7 @@ full method schema in declaration order (including unpermitted methods), root
 static and lifetime parameter lists, structured signatures, and checked calling
 context if present. Generic declarations stay symbolic rather than inventing a
 closed provider or calling application, and an explicit empty class set differs
-from absence. `OMEGA-TERMINAL-PERMISSION-POLICY` version 13 shares the service
+from absence. `OMEGA-TERMINAL-PERMISSION-POLICY` version 80 shares the service
 codec and recovery budget with nested contracts and calling applications.
 Accepted schema digests remain compiler-matching inputs rather than baseline
 payload (UEFI's semantic schema still excludes its separate calling receipts).
@@ -124,7 +124,7 @@ The callable component records boundary, public, selected-build, private
 admission-claim, and private external-callable APIs for one checked root and
 target. Private external leaves keep their own outer contracts and operational
 promises even when unused; equal requirement and binding do not imply equal leaf
-policy. `OMEGA-CALLABLE-POLICY` version 18 keeps full static and lifetime
+policy. `OMEGA-CALLABLE-POLICY` version 80 keeps full static and lifetime
 signatures, ordered contracts, overload identities, and actual conformance
 lifetime arguments alongside their equality partition. Published reach,
 invocation, suspension, blocking, and termination promises stay separate from

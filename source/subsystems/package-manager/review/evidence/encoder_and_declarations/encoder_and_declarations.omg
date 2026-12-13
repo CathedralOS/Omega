@@ -97,8 +97,6 @@ public data ReviewEncoder [copy] {
     policy_depth: u64;
     maximum_policy_depth: u64;
     membership_error: u8;
-    encoded_applied_service: bool;
-    encoded_applied_provider: bool;
 }
 
 public machine encoder_init_bounded(
@@ -118,9 +116,7 @@ public machine encoder_init_bounded(
         remaining_elements: 0u64,
         policy_depth: 0u64,
         maximum_policy_depth: 0u64,
-        membership_error: 0u8,
-        encoded_applied_service: false,
-        encoded_applied_provider: false
+        membership_error: 0u8
     }
 }
 
@@ -143,9 +139,7 @@ public machine encoder_init_row_measure(
         remaining_elements: elements,
         policy_depth: 0u64,
         maximum_policy_depth: depth,
-        membership_error: 0u8,
-        encoded_applied_service: false,
-        encoded_applied_provider: false
+        membership_error: 0u8
     }
 }
 
@@ -168,9 +162,7 @@ public machine encoder_init_row_output(
         remaining_elements: elements,
         policy_depth: 0u64,
         maximum_policy_depth: depth,
-        membership_error: 0u8,
-        encoded_applied_service: false,
-        encoded_applied_provider: false
+        membership_error: 0u8
     }
 }
 
@@ -195,8 +187,7 @@ public machine encoder_record_membership_error(
         true -> {
             enc.membership_error = err_code;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -246,8 +237,7 @@ public machine encoder_exit_nested(
         true -> {
             enc.policy_depth = enc.policy_depth - 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -259,8 +249,7 @@ public machine encoder_append_byte(
     ensures enc.output_len <= MAX_OUT
 {
     match enc.exceeded {
-        true -> {
-        },
+        true -> {},
         false ->
             match enc.encoded_bytes >= enc.maximum_bytes {
                 true -> {
@@ -269,8 +258,7 @@ public machine encoder_append_byte(
                 false -> {
                     enc.encoded_bytes = enc.encoded_bytes + 1u64;
                     match enc.write_binary {
-                        false -> {
-                        },
+                        false -> {},
                         true ->
                             match enc.output_len >= MAX_OUT {
                                 true -> {
@@ -337,39 +325,6 @@ public machine encoder_boolean(
     encoder_append_byte(enc, b);
 }
 
-// 1:1 port of `Encoder::versioned_policy_bytes` header patching when `encoded_applied_service` is set.
-public machine patch_versioned_header(
-    enc: @mutable ReviewEncoder,
-    magic_len: u64,
-    applied_version: u16
-) -> bool
-    requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
-    match !enc.write_binary || enc.exceeded {
-        true -> false,
-        false ->
-            match magic_len > MAX_OUT - 2u64 {
-                true -> false,
-                false ->
-                    match magic_len + 2u64 > enc.output_len {
-                        true -> false,
-                        false -> {
-                            match enc.encoded_applied_service {
-                                true -> {
-                                    enc.output[magic_len] = (applied_version & 0xffu16) as u8;
-                                    enc.output[magic_len + 1u64] = ((applied_version >> 8u16) & 0xffu16) as u8;
-                                },
-                                false -> {
-                                }
-                            };
-                            true
-                        }
-                    }
-            }
-    }
-}
-
 // 1:1 port of `declarations/dependency_trust.rs`: encode representation target.
 public machine encode_representation_target(
     enc: @mutable ReviewEncoder,
@@ -403,8 +358,7 @@ public machine encode_machine_register(
         true -> {
             encoder_append_byte(enc, indexed_slot);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

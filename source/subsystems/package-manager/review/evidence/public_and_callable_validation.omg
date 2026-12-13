@@ -16,7 +16,6 @@ public const CRASH_GUARD_TRUTH: u8 = 0u8;
 public const CRASH_GUARD_EXPRESSION: u8 = 1u8;
 
 // Domain requirement tags (`PackageReviewDomainRequirements`).
-public const DOMAIN_REQ_LEGACY: u8 = 0u8;
 public const DOMAIN_REQ_INHERITED: u8 = 1u8;
 public const DOMAIN_REQ_ALIAS: u8 = 2u8;
 

@@ -155,14 +155,6 @@ public machine test_terminal_service_permissions_and_opaque_occurrence_order()
     satisfies RepresentationAndTerminalChecksTests::run
     crashes? Trap
 {
-    let safe_classes: [u8; 2] = [|checks|::AUTHORITY_OTHER, |checks|::AUTHORITY_OTHER];
-    let net_classes: [u8; 2] = [
-        |checks|::AUTHORITY_OTHER,
-        |checks|::AUTHORITY_HOST_NETWORK_STACK
-    ];
-    require_true(!|checks|::has_network_authority(@safe_classes[..]));
-    require_true(|checks|::has_network_authority(@net_classes[..]));
-
     // >16 sorted method requirements take the binary-search path.
     let sorted_methods: [u64; 18] = [
         10u64,

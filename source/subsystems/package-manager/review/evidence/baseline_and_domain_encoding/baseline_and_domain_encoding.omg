@@ -3,8 +3,6 @@
 //   - encoding/encode/terminal_permissions.rs (physical terminal authority class sequence encoding)
 //   - encoding/encode/public_api/declarations.rs (zero-allocation streaming domain_issuance_row & encode_domain_uses)
 
-public const BASELINE_WITH_NETWORK_AUTHORITY: u16 = 69u16;
-
 public const OP_SCOPED_FILESYSTEM_EXECUTION: u8 = 0u8;
 public const OP_UNSCOPED_FILESYSTEM_EXECUTION: u8 = 1u8;
 public const OP_PROGRAM_LAUNCH: u8 = 2u8;
@@ -51,7 +49,6 @@ public const DOMAIN_USE_RESULT: u8 = 1u8;
 public const DOMAIN_USE_FIELD: u8 = 2u8;
 public const DOMAIN_USE_PREDICATE: u8 = 3u8;
 
-public const DOMAIN_REQ_LEGACY: u8 = 0u8;
 public const DOMAIN_REQ_INHERITED: u8 = 1u8;
 public const DOMAIN_REQ_ALIAS: u8 = 2u8;
 
@@ -176,8 +173,7 @@ public machine wire_push_u8(
     v: u8
 ) {
     match buf.status != ENC_OK {
-        true -> {
-        },
+        true -> {},
         false ->
             match buf.len >= buf.max_bytes || buf.len >= MAX_WIRE_BYTES {
                 true -> {
@@ -240,8 +236,7 @@ machine wire_push_digest32_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             wire_push_u8(buf, digest[idx]);
             wire_push_digest32_loop(buf, digest, idx + 1u64, remaining - 1u64)
@@ -265,8 +260,7 @@ machine push_octet_digits(
     ensures out.len <= 16u64
 {
     match out.len > 13u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let v: u16 = octet as u16;
             let hundreds: u16 = v / 100u16;
@@ -310,8 +304,7 @@ machine push_ip_dot(
     ensures out.len <= 16u64
 {
     match out.len >= 16u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let p0: u64 = out.len;
             out.bytes[p0] = 46u8;
@@ -349,8 +342,7 @@ machine wire_push_ipv4_bytes_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             wire_push_u8(buf, ip.bytes[idx]);
             wire_push_ipv4_bytes_loop(buf, ip, idx + 1u64, remaining - 1u64)
@@ -373,8 +365,7 @@ machine encode_physical_classes_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let tag: u8 = classes[idx];
             match tag >= AUTH_CLASS_COUNT || (has_prev && prev >= tag) {
@@ -433,8 +424,7 @@ machine encode_grants_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             encode_grant(buf, grants[idx]);
             encode_grants_loop(buf, grants, idx + 1u64, remaining - 1u64)
@@ -454,8 +444,7 @@ public machine encode_bounds(
             wire_push_u64_le(buf, bounds.fs_limits.maximum_total_logical_bytes);
             wire_push_u64_le(buf, bounds.fs_limits.maximum_object_extent);
         },
-        false -> {
-        }
+        false -> {}
     };
     wire_push_bool(buf, bounds.has_eval_limits);
     match bounds.has_eval_limits {
@@ -469,18 +458,16 @@ public machine encode_bounds(
             wire_push_u64_le(buf, bounds.eval_limits.maximum_result_cells);
             wire_push_u64_le(buf, bounds.eval_limits.maximum_result_text_bytes);
         },
-        false -> {
-        }
+        false -> {}
     };
     wire_push_u64_le(buf, bounds.required_output_count);
     wire_push_bool(buf, bounds.artifact_only);
 }
 
-// 1:1 port of `baseline.rs::request` including schema-gated network authority and zero-alloc peer address formatting.
+// 1:1 port of `baseline.rs::request` including unconditional network authority and zero-alloc peer address formatting.
 public machine encode_restricted_build_request(
     buf: @mutable WireBuf,
-    req: RestrictedBuildRequest,
-    schema: u16
+    req: RestrictedBuildRequest
 )
     requires req.peer_authority_count <= 16u64
     requires req.read_grant_count <= 4u64
@@ -497,8 +484,7 @@ public machine encode_restricted_build_request(
                     wire_push_digest32(buf, req.program_image_sha256);
                     wire_push_u64_le(buf, req.program_timeout_ms);
                 },
-                false -> {
-                }
+                false -> {}
             };
             match req.operation_tag == OP_SEND_DATAGRAM || req.operation_tag == OP_RECEIVE_DATAGRAM_REPLY {
                 true -> {
@@ -506,14 +492,9 @@ public machine encode_restricted_build_request(
                     wire_push_u64_le(buf, ip.len);
                     wire_push_ipv4_bytes_loop(buf, ip, 0u64, ip.len);
                     wire_push_u32_le(buf, req.max_datagram_bytes);
-                    match schema >= BASELINE_WITH_NETWORK_AUTHORITY {
-                        true -> encode_physical_classes(buf, req.peer_authority, req.peer_authority_count),
-                        false -> {
-                        }
-                    }
+                    encode_physical_classes(buf, req.peer_authority, req.peer_authority_count);
                 },
-                false -> {
-                }
+                false -> {}
             };
             wire_push_u64_le(buf, req.read_grant_count);
             encode_grants_loop(buf, req.read_grants, 0u64, req.read_grant_count);
@@ -523,14 +504,12 @@ public machine encode_restricted_build_request(
             wire_push_bool(buf, req.has_build_profile);
             match req.has_build_profile {
                 true -> wire_push_u8(buf, req.build_profile_tag),
-                false -> {
-                }
+                false -> {}
             };
             wire_push_bool(buf, req.has_target_profile);
             match req.has_target_profile {
                 true -> wire_push_u8(buf, req.target_profile_tag),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -585,8 +564,7 @@ machine encode_routes_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             wire_push_u64_le(buf, routes[idx]);
             encode_routes_loop(buf, routes, idx + 1u64, remaining - 1u64)
@@ -608,8 +586,7 @@ machine encode_domain_issuance(
             wire_push_u64_le(buf, route_count);
             encode_routes_loop(buf, routes, 0u64, route_count);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -651,8 +628,7 @@ machine stream_restricted_atoms_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let atom: DomainRequirementAtom = atoms[idx];
             match atom.has_issuance {
@@ -666,8 +642,7 @@ machine stream_restricted_atoms_loop(
                             encode_domain_issuance(buf, true, atom.route_ids, atom.route_count);
                         }
                     },
-                false -> {
-                }
+                false -> {}
             };
             stream_restricted_atoms_loop(buf, atoms, idx + 1u64, remaining - 1u64)
         }
@@ -681,16 +656,17 @@ public machine encode_domain_issuance_row(
     requires shape.route_count <= 4u64
     requires shape.atom_count <= 8u64
 {
-    wire_push_u64_le(buf, shape.domain_nominal_id);
-    encode_domain_issuance(buf, shape.has_issuance, shape.route_ids, shape.route_count);
-    match shape.requirements_kind == DOMAIN_REQ_LEGACY {
-        true -> wire_push_u64_le(buf, 0u64),
+    match shape.requirements_kind != DOMAIN_REQ_INHERITED && shape.requirements_kind != DOMAIN_REQ_ALIAS {
+        true -> {
+            buf.status = ENC_INVALID;
+        },
         false -> {
+            wire_push_u64_le(buf, shape.domain_nominal_id);
+            encode_domain_issuance(buf, shape.has_issuance, shape.route_ids, shape.route_count);
             let restricted_count: u64 = count_restricted_atoms_loop(shape.atoms, 0u64, shape.atom_count, 0u64);
             wire_push_u64_le(buf, restricted_count);
             match restricted_count == 0u64 {
-                true -> {
-                },
+                true -> {},
                 false -> stream_restricted_atoms_loop(buf, shape.atoms, 0u64, shape.atom_count)
             }
         }
@@ -710,8 +686,7 @@ machine encode_domain_uses_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let u: DomainUse = uses[idx];
             wire_push_u64_le(buf, u.owner_nominal_id);

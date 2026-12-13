@@ -96,9 +96,9 @@ own format while the manager checks outer framing and cross-child links.
 Acceptance children use:
 
 ```text
-acceptance_schema 11
+acceptance_schema 80
 rows <count>
-row <callable|terminal_permission|external_supply|dangerous_capability|restricted_build_request|service_audit|native_binding|component_assumption>
+row <callable|terminal_permission|external_supply|dangerous_capability|restricted_build_request|service_audit|native_binding|component_assumption|domain_issuance>
 key <BLAKE3 of canonical row coordinate bytes>
 meaning <byte length>
 <complete canonical readable risk-row text>

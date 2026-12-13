@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -91,30 +90,42 @@ public machine test_restricted_build_request_and_terminal_authority()
         target_profile_tag: 0u8
     };
 
-    // Schema >= BASELINE_WITH_NETWORK_AUTHORITY includes 8-byte count + 2 authority bytes (10 bytes extra).
-    mutable buf_new_schema: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_restricted_build_request(@mutable buf_new_schema, req, |enc|::BASELINE_WITH_NETWORK_AUTHORITY);
-    assert_true(buf_new_schema.status == |enc|::ENC_OK);
+    // Peer authority classes are always encoded unconditionally (2 extra class bytes vs empty authority).
+    mutable buf_with_auth: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_restricted_build_request(@mutable buf_with_auth, req);
+    assert_true(buf_with_auth.status == |enc|::ENC_OK);
 
-    mutable buf_old_schema: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_restricted_build_request(@mutable buf_old_schema, req, 68u16);
-    assert_true(buf_old_schema.status == |enc|::ENC_OK);
-    assert_true(buf_old_schema.len <= |enc|::MAX_WIRE_BYTES);
-    match buf_old_schema.len <= |enc|::MAX_WIRE_BYTES {
-        true -> assert_true(buf_new_schema.len == buf_old_schema.len + 10u64),
+    mutable req_empty_auth: |enc|::RestrictedBuildRequest = req;
+    req_empty_auth.peer_authority_count = 0u64;
+    mutable buf_empty_auth: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_restricted_build_request(@mutable buf_empty_auth, req_empty_auth);
+    assert_true(buf_empty_auth.status == |enc|::ENC_OK);
+    assert_true(buf_empty_auth.len <= |enc|::MAX_WIRE_BYTES);
+    match buf_empty_auth.len <= |enc|::MAX_WIRE_BYTES {
+        true -> assert_true(buf_with_auth.len == buf_empty_auth.len + 2u64),
         false -> assert_true(false)
     };
-    assert_true(buf_new_schema.bytes[0u64] == |enc|::OP_SEND_DATAGRAM);
+    assert_true(buf_with_auth.bytes[0u64] == |enc|::OP_SEND_DATAGRAM);
     // Length prefix of "127.0.10.254" is 12 at offset 1.
-    assert_true(buf_new_schema.bytes[1u64] == 12u8);
+    assert_true(buf_with_auth.bytes[1u64] == 12u8);
+    assert_true(buf_with_auth.bytes[25u64] == 2u8);
+    assert_true(buf_with_auth.bytes[33u64] == |enc|::AUTH_HOST_NETWORK_STACK);
+    assert_true(buf_with_auth.bytes[34u64] == |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    assert_true(buf_empty_auth.bytes[25u64] == 0u8);
 
-    // Reject non-canonical (unsorted/duplicate) physical authority classes.
+    // Reject non-canonical (unsorted/duplicate) physical authority classes both directly and inside a request.
     mutable bad_auth: [u8; 16];
     bad_auth[0u64] = |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT;
     bad_auth[1u64] = |enc|::AUTH_HOST_NETWORK_STACK;
     mutable bad_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
     |enc|::encode_physical_classes(@mutable bad_buf, bad_auth, 2u64);
     assert_true(bad_buf.status == |enc|::ENC_INVALID);
+
+    mutable req_unsorted_auth: |enc|::RestrictedBuildRequest = req;
+    req_unsorted_auth.peer_authority = bad_auth;
+    mutable unsorted_req_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_restricted_build_request(@mutable unsorted_req_buf, req_unsorted_auth);
+    assert_true(unsorted_req_buf.status == |enc|::ENC_INVALID);
 }
 
 public machine test_semantic_dependency_and_domain_issuance_streaming()
@@ -185,21 +196,35 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
     assert_true(dom_buf.bytes[17u64] == 10u8);
     assert_true(dom_buf.bytes[42u64] == 30u8);
 
-    // Legacy requirements always emit 0 restricted requirements.
-    let legacy_shape: |enc|::DomainShape = |enc|::DomainShape {
+    // Alias requirements with zero restricted atoms emit 0 restricted requirements.
+    let alias_unrestricted_shape: |enc|::DomainShape = |enc|::DomainShape {
         domain_nominal_id: 7u64,
         has_issuance: false,
         route_ids: zero_routes,
         route_count: 0u64,
-        requirements_kind: |enc|::DOMAIN_REQ_LEGACY,
+        requirements_kind: |enc|::DOMAIN_REQ_ALIAS,
+        atoms: atoms,
+        atom_count: 0u64
+    };
+    mutable alias_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_domain_issuance_row(@mutable alias_buf, alias_unrestricted_shape);
+    assert_true(alias_buf.status == |enc|::ENC_OK);
+    assert_true(alias_buf.len == 17u64);
+    assert_true(alias_buf.bytes[9u64] == 0u8);
+
+    // Retired/unknown domain requirement tag (0u8) fails closed.
+    let invalid_req_shape: |enc|::DomainShape = |enc|::DomainShape {
+        domain_nominal_id: 7u64,
+        has_issuance: false,
+        route_ids: zero_routes,
+        route_count: 0u64,
+        requirements_kind: 0u8,
         atoms: atoms,
         atom_count: 3u64
     };
-    mutable legacy_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_domain_issuance_row(@mutable legacy_buf, legacy_shape);
-    assert_true(legacy_buf.status == |enc|::ENC_OK);
-    assert_true(legacy_buf.len == 17u64);
-    assert_true(legacy_buf.bytes[9u64] == 0u8);
+    mutable invalid_req_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_domain_issuance_row(@mutable invalid_req_buf, invalid_req_shape);
+    assert_true(invalid_req_buf.status == |enc|::ENC_INVALID);
 
     // Domain uses sequence encoding.
     mutable uses: [|enc|::DomainUse; 8];

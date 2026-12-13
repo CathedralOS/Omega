@@ -39,10 +39,6 @@ public const OBJECT_COFF: u8 = 2u8;
 public const OBJECT_WASM_MODULE: u8 = 3u8;
 public const OBJECT_WASM_COMPONENT: u8 = 4u8;
 
-public const AUTHORITY_OTHER: u8 = 0u8;
-public const AUTHORITY_HOST_NETWORK_STACK: u8 = 1u8;
-public const AUTHORITY_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 2u8;
-
 const LINEAR_METHOD_LOOKUP_LIMIT: u64 = 16u64;
 
 public data RepresentationTarget [copy] {
@@ -573,31 +569,6 @@ public machine validate_representation_policy(
                 }
             },
             _ -> CHECK_OK
-        }
-    }
-}
-
-public machine has_network_authority(
-    authority_classes: @[u8]
-) -> bool {
-    scan(authority_classes, 0u64)
-
-    machine scan(
-        authority_classes: @[u8],
-        class_index: u64
-    ) -> bool
-        requires class_index <= authority_classes.length
-        terminates by authority_classes.length - class_index
-    {
-        transition class_index < authority_classes.length {
-            true -> {
-                let authority_class: u8 = authority_classes[class_index];
-                match authority_class == AUTHORITY_HOST_NETWORK_STACK || authority_class == AUTHORITY_OFF_MACHINE_NETWORK_TRANSMIT {
-                    true -> true,
-                    _ -> scan(authority_classes, class_index + 1u64)
-                }
-            },
-            _ -> false
         }
     }
 }

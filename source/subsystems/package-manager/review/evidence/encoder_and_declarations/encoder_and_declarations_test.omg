@@ -11,15 +11,14 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
     }
 }
 
-public machine test_encoder_modes_limits_and_version_backpatch()
+public machine test_encoder_modes_limits_and_header_encoding()
     satisfies EncoderAndDeclarationsTests::run
     crashes? Trap
 {
@@ -34,14 +33,12 @@ public machine test_encoder_modes_limits_and_version_backpatch()
     |ead|::encoder_u64(@mutable meas, 0x0102030405060708u64);
     assert_true(meas.encoded_bytes == 12u64 && meas.output_len == 0u64 && !meas.exceeded);
 
-    // 2. Output mode (`write_binary = true`) writes exact LE bytes and patches applied_version.
+    // 2. Output mode (`write_binary = true`) writes exact LE bytes for the single current schema version.
     mutable out: |ead|::ReviewEncoder = |ead|::encoder_init_row_output(32u64, 10u64, 4u64);
     |ead|::encoder_append_byte(@mutable out, 0x4fu8);
     |ead|::encoder_append_byte(@mutable out, 0x4du8);
-    |ead|::encoder_u16(@mutable out, 61u16);
-    out.encoded_applied_service = true;
-    assert_true(|ead|::patch_versioned_header(@mutable out, 2u64, 66u16));
-    assert_true(out.output[0u64] == 0x4fu8 && out.output[1u64] == 0x4du8 && out.output[2u64] == 66u8 && out.output[3u64] == 0u8);
+    |ead|::encoder_u16(@mutable out, 80u16);
+    assert_true(out.output_len == 4u64 && out.output[0u64] == 0x4fu8 && out.output[1u64] == 0x4du8 && out.output[2u64] == 80u8 && out.output[3u64] == 0u8);
 
     // 3. First membership error latches and overrides check().
     |ead|::encoder_record_membership_error(@mutable out, 3u8);
