@@ -93,48 +93,94 @@ machine is_strictly_sorted_symbols_loop(
     }
 }
 
-machine insert_symbol_into_sorted_prefix_loop(
+machine sift_down_symbols(
     symbols: @mutable [SymbolKey],
-    slot_index: u64,
-    inserted_symbol: SymbolKey
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires slot_index < symbols.length
-    terminates by slot_index
+    requires heap_len <= symbols.length, root_index < heap_len
+    terminates by steps_remaining
 {
-    transition slot_index > 0u64 {
-        false -> {
-            symbols[0u64] = inserted_symbol;
-        },
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let previous_symbol: SymbolKey = symbols[slot_index - 1u64];
-            match symbol_less(inserted_symbol, previous_symbol) {
-                false -> {
-                    symbols[slot_index] = inserted_symbol;
-                },
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < symbols.length {
                 true -> {
-                    symbols[slot_index] = previous_symbol;
-                    insert_symbol_into_sorted_prefix_loop(symbols, slot_index - 1u64, inserted_symbol)
-                }
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < symbols.length && symbol_less(
+                            symbols[left_child],
+                            symbols[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < symbols.length && symbol_less(symbols[root_index], symbols[largest_child]) {
+                        true -> {
+                            let tmp: SymbolKey = symbols[root_index];
+                            symbols[root_index] = symbols[largest_child];
+                            symbols[largest_child] = tmp;
+                            sift_down_symbols(symbols, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_symbols_loop(
+machine build_symbols_heap(
     symbols: @mutable [SymbolKey],
-    sort_index: u64,
+    symbol_count: u64,
+    remaining: u64
+)
+    requires symbol_count <= symbols.length, remaining <= symbol_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_symbols(symbols, symbol_count, node_index, symbol_count);
+            build_symbols_heap(symbols, symbol_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_symbols_heap(
+    symbols: @mutable [SymbolKey],
+    heap_len: u64
+)
+    requires heap_len <= symbols.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_symbol: SymbolKey = symbols[0u64];
+            symbols[0u64] = symbols[last_index];
+            symbols[last_index] = top_symbol;
+            sift_down_symbols(symbols, last_index, 0u64, last_index);
+            extract_symbols_heap(symbols, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_symbols_heapsort(
+    symbols: @mutable [SymbolKey],
     symbol_count: u64
 )
-    requires sort_index <= symbol_count, symbol_count <= symbols.length
-    terminates by symbol_count - sort_index
+    requires symbol_count <= symbols.length
 {
-    transition sort_index < symbol_count {
+    match symbol_count <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let current_symbol: SymbolKey = symbols[sort_index];
-            insert_symbol_into_sorted_prefix_loop(symbols, sort_index, current_symbol);
-            sort_symbols_loop(symbols, sort_index + 1u64, symbol_count)
+            build_symbols_heap(symbols, symbol_count, symbol_count / 2u64);
+            extract_symbols_heap(symbols, symbol_count)
         }
     }
 }
@@ -172,7 +218,7 @@ public machine normalize_and_validate_unique_binders(
             match already_strictly_sorted {
                 true -> true,
                 false -> {
-                    sort_symbols_loop(binders, 1u64, binder_count);
+                    sort_symbols_heapsort(binders, binder_count);
                     !has_duplicate_adjacent_symbols_loop(binders, 0u64, binder_count - 1u64)
                 }
             }
