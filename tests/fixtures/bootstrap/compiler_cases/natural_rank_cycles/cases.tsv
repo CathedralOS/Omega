@@ -24,6 +24,10 @@ stale-nested-increment	refuse	2	0	step(next)
 stale-limit	refuse	2	0	step(i, next)
 helper-descent	exit	42
 helper-restores-fuel	refuse	2	0	walk(left + 1)
+helper-advance	exit	42
+helper-undo-advance	refuse	2	0	walk(next - 1, end)
+helper-unbound	refuse	2	0	visit(limit, step + 1)
+helper-same-step	refuse	2
 stale-inline-divisor	refuse	2	0	step(next)
 stale-inline-shift	refuse	2	0	step(next)
 stale-inline-decrement	refuse	2	0	step(next)

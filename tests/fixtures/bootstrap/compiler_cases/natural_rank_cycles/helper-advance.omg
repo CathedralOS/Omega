@@ -1,0 +1,17 @@
+machine main() -> u8 {
+    walk(0, 4)
+    machine walk(step: u64, limit: u64) -> u8
+        requires step <= limit
+        terminates by limit - step
+    {
+        transition step >= limit {
+            true -> 42,
+            _ -> visit(limit, step + 1)
+        }
+    }
+    machine visit(end: u64, next: u64) -> u8
+        requires next <= end
+    {
+        walk(next, end)
+    }
+}
