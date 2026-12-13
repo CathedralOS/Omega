@@ -6,6 +6,7 @@ use allocation.omg as al;
 use source_sites.omg as ss;
 use backing_geometry.omg as bg;
 use verify_published_objects.omg as vpo;
+use fact_transport.omg as ft;
 
 public trait PublishedObjectsTests {
     machine run()
@@ -449,4 +450,269 @@ public machine test_verify_published_objects_abis_and_gates()
     mutable gates_no_thread: |vpo|::PhysicalReplayGates = gates;
     gates_no_thread.has_threading = false;
     require_true(|vpo|::verify_physical_originals_gates(gates_no_thread) == |vpo|::AUDIT_ERR_STAGE_FAILED);
+}
+
+public machine test_fact_transport_classification_and_exact_tokens()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 1. Range and order classification.
+    let expected_range: |ft|::SignedRange128 = |ft|::SignedRange128 { min_hi: 0i64, min_lo: 10u64, max_hi: 0i64, max_lo: 20u64 };
+    let widened_range: |ft|::SignedRange128 = |ft|::SignedRange128 { min_hi: 0i64, min_lo: 5u64, max_hi: 0i64, max_lo: 20u64 };
+    let narrowed_range: |ft|::SignedRange128 = |ft|::SignedRange128 { min_hi: 0i64, min_lo: 12u64, max_hi: 0i64, max_lo: 18u64 };
+    require_true(|ft|::classify_range(expected_range, false, expected_range) == |ft|::RANGE_LOST);
+    require_true(|ft|::classify_range(expected_range, true, expected_range) == |ft|::RANGE_PRESERVED);
+    require_true(|ft|::classify_range(expected_range, true, widened_range) == |ft|::RANGE_WIDENED);
+    require_true(|ft|::classify_range(expected_range, true, narrowed_range) == |ft|::RANGE_OVER_NARROWED);
+
+    // ValueOrder bitmasks: `<` = 1, `==` = 2, `<=` = 3, `>` = 4, `!=` = 5, all = 7.
+    require_true(|ft|::classify_order(3u8, false, 0u8) == |ft|::ORDER_LOST);
+    require_true(|ft|::classify_order(3u8, true, 3u8) == |ft|::ORDER_PRESERVED);
+    require_true(|ft|::classify_order(3u8, true, 7u8) == |ft|::ORDER_WIDENED);
+    require_true(|ft|::classify_order(3u8, true, 1u8) == |ft|::ORDER_STRENGTHENED);
+
+    // 2. Exact operand matching: exact, commutative swap, non-commutative swap rejected, folded immediate.
+    require_true(|ft|::check_exact_operands(|ft|::EXACT_ADD, true, 1u64, true, 2u64, true, 1u64, true, 2u64) == |ft|::OPERAND_EXACT);
+    require_true(|ft|::check_exact_operands(|ft|::EXACT_ADD, true, 1u64, true, 2u64, true, 2u64, true, 1u64) == |ft|::OPERAND_COMMUTED);
+    require_true(|ft|::check_exact_operands(|ft|::EXACT_SUBTRACT, true, 1u64, true, 2u64, true, 2u64, true, 1u64) == |ft|::OPERAND_MISMATCH);
+    require_true(|ft|::check_exact_operands(|ft|::EXACT_MULTIPLY, true, 1u64, true, 2u64, true, 2u64, false, 0u64) == |ft|::OPERAND_COMMUTED);
+    require_true(|ft|::check_exact_operands(|ft|::EXACT_ADD, true, 1u64, false, 0u64, true, 1u64, true, 2u64) == |ft|::OPERAND_MISMATCH);
+
+    // 3. Exact token reconciliation: clean + commuted + strict absent + forged + zero digest.
+    let fact_a: [u8; 32] = key32(11u8);
+    let fact_b: [u8; 32] = key32(22u8);
+    let fact_forged: [u8; 32] = key32(99u8);
+    let fact_zero: [u8; 32] = key32(0u8);
+
+    mutable upstream_ok: [|ft|::ExactOperationTokenRecord; 2] = [
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 2u64,
+            operator_kind: |ft|::EXACT_ADD,
+            obligation_id: 7u64,
+            accepted_fact: fact_b,
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: true,
+            right_value_id: 20u64
+        },
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 3u64,
+            accepted_fact: fact_a,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        }
+    ];
+    let downstream_ok: [|ft|::ExactOperationTokenRecord; 2] = [
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 3u64,
+            accepted_fact: fact_a,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 2u64,
+            operator_kind: |ft|::EXACT_ADD,
+            obligation_id: 7u64,
+            accepted_fact: fact_b,
+            has_left_value: true,
+            left_value_id: 20u64,
+            has_right_value: true,
+            right_value_id: 10u64
+        }
+    ];
+    mutable retained_flags: [bool; 4] = [false, false, false, false];
+    mutable invalid_flags: [bool; 4] = [false, false, false, false];
+    let clean_report: |ft|::FactTransportAuditReport = |ft|::audit_exact_token_records(
+        @mutable upstream_ok[..],
+        2u64,
+        @downstream_ok[..],
+        2u64,
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        true
+    );
+    require_true(|ft|::report_is_clean(@clean_report, true));
+    require_true(|ft|::report_denominators_conserved(@clean_report));
+    require_true(clean_report.exact_tokens_in == 2u64 && clean_report.exact_tokens_retained == 2u64 && clean_report.exact_tokens_commuted == 1u64);
+    require_true(|ft|::report_preserved_count(@clean_report) == 1u64);
+
+    // Forged + zero-digest + missing strict token all conserve denominators and fail strict cleanliness.
+    mutable upstream_mixed: [|ft|::ExactOperationTokenRecord; 2] = [upstream_ok[0u64], upstream_ok[1u64]];
+    let downstream_bad: [|ft|::ExactOperationTokenRecord; 2] = [
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 3u64,
+            accepted_fact: fact_forged,
+            has_left_value: true,
+            left_value_id: 1u64,
+            has_right_value: true,
+            right_value_id: 2u64
+        },
+        |ft|::ExactOperationTokenRecord {
+            machine_id: 2u64,
+            operator_kind: |ft|::EXACT_ADD,
+            obligation_id: 7u64,
+            accepted_fact: fact_zero,
+            has_left_value: true,
+            left_value_id: 10u64,
+            has_right_value: true,
+            right_value_id: 20u64
+        }
+    ];
+    let bad_report: |ft|::FactTransportAuditReport = |ft|::audit_exact_token_records(
+        @mutable upstream_mixed[..],
+        2u64,
+        @downstream_bad[..],
+        2u64,
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        true
+    );
+    require_true(!|ft|::report_is_clean(@bad_report, true));
+    require_true(|ft|::report_denominators_conserved(@bad_report));
+    require_true(bad_report.exact_tokens_in == 4u64 && bad_report.exact_tokens_absent == 2u64 && bad_report.exact_tokens_substituted == 2u64);
+    require_true(bad_report.unexplained_loss_violations == 2u64 && bad_report.silent_substitution_violations == 2u64);
+}
+
+public machine test_fact_transport_provenance_and_sealed_index_orders()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 1. Provenance obligations: dedup, retained, missing, and fabricated.
+    mutable up_prov: [|ft|::ObligationProvenanceKey; 3] = [
+        |ft|::ObligationProvenanceKey { machine_id: 2u64, obligation_id: 9u64 },
+        |ft|::ObligationProvenanceKey { machine_id: 1u64, obligation_id: 4u64 },
+        |ft|::ObligationProvenanceKey { machine_id: 2u64, obligation_id: 9u64 }
+    ];
+    mutable down_prov: [|ft|::ObligationProvenanceKey; 2] = [
+        |ft|::ObligationProvenanceKey { machine_id: 1u64, obligation_id: 4u64 },
+        |ft|::ObligationProvenanceKey { machine_id: 3u64, obligation_id: 99u64 }
+    ];
+    mutable obs_flags: [bool; 3] = [false, false, false];
+    let prov_report: |ft|::FactTransportAuditReport = |ft|::audit_selected_provenance_obligations(
+        @mutable up_prov[..],
+        3u64,
+        @mutable down_prov[..],
+        2u64,
+        @mutable obs_flags[..],
+        true
+    );
+    require_true(|ft|::report_denominators_conserved(@prov_report));
+    require_true(!|ft|::report_is_clean(@prov_report, true));
+    require_true(prov_report.provenance_obligations_in == 3u64 && prov_report.provenance_obligations_retained == 1u64);
+    require_true(prov_report.provenance_obligations_absent == 1u64 && prov_report.provenance_obligations_substituted == 1u64);
+    require_true(prov_report.unexplained_loss_violations == 1u64 && prov_report.silent_substitution_violations == 1u64);
+
+    // 2. Sealed index orders: Stage 00 -> Stage 02 -> Stage 04 -> Stage 06 clean & altered/forged.
+    let fact_1: [u8; 32] = key32(1u8);
+    let fact_2: [u8; 32] = key32(2u8);
+    let expected_s00: [|ft|::ExpectedStage00IndexSeal; 2] = [
+        |ft|::ExpectedStage00IndexSeal {
+            machine_id: 1u64,
+            operation_id: 10u64,
+            obligation_id: 1u64,
+            index_value_id: 3u64,
+            length_value_id: 4u64
+        },
+        |ft|::ExpectedStage00IndexSeal {
+            machine_id: 1u64,
+            operation_id: 20u64,
+            obligation_id: 2u64,
+            index_value_id: 5u64,
+            length_value_id: 6u64
+        }
+    ];
+    let abs_clean: [|ft|::SealedIndexOrderRecord; 2] = [
+        |ft|::SealedIndexOrderRecord {
+            machine_id: 1u64,
+            operation_id: 10u64,
+            obligation_id: 1u64,
+            index_value_id: 3u64,
+            length_value_id: 4u64,
+            accepted_fact: fact_1
+        },
+        |ft|::SealedIndexOrderRecord {
+            machine_id: 1u64,
+            operation_id: 20u64,
+            obligation_id: 2u64,
+            index_value_id: 5u64,
+            length_value_id: 6u64,
+            accepted_fact: fact_2
+        }
+    ];
+    mutable m0: [bool; 4] = [false, false, false, false];
+    mutable f0: [bool; 4] = [false, false, false, false];
+    mutable m4: [bool; 4] = [false, false, false, false];
+    mutable m6: [bool; 4] = [false, false, false, false];
+    let seal_ok: |ft|::FactTransportAuditReport = |ft|::audit_sealed_index_orders_across_stages(
+        true,
+        @expected_s00[..],
+        2u64,
+        @abs_clean[..],
+        2u64,
+        @abs_clean[..],
+        2u64,
+        @abs_clean[..],
+        2u64,
+        @mutable m0[..],
+        @mutable f0[..],
+        @mutable m4[..],
+        @mutable m6[..]
+    );
+    require_true(|ft|::report_is_clean(@seal_ok, true) && |ft|::report_denominators_conserved(@seal_ok));
+    require_true(seal_ok.sealed_index_orders_in == 2u64 && seal_ok.sealed_index_orders_preserved == 2u64);
+
+    // Altered Stage 06 seal + forged extra Stage 06 seal both caught while conserving denominators.
+    let sel_altered: [|ft|::SealedIndexOrderRecord; 3] = [
+        abs_clean[0u64],
+        |ft|::SealedIndexOrderRecord {
+            machine_id: 1u64,
+            operation_id: 20u64,
+            obligation_id: 2u64,
+            index_value_id: 99u64,
+            length_value_id: 6u64,
+            accepted_fact: fact_2
+        },
+        |ft|::SealedIndexOrderRecord {
+            machine_id: 1u64,
+            operation_id: 30u64,
+            obligation_id: 3u64,
+            index_value_id: 7u64,
+            length_value_id: 8u64,
+            accepted_fact: fact_1
+        }
+    ];
+    let seal_bad: |ft|::FactTransportAuditReport = |ft|::audit_sealed_index_orders_across_stages(
+        true,
+        @expected_s00[..],
+        2u64,
+        @abs_clean[..],
+        2u64,
+        @abs_clean[..],
+        2u64,
+        @sel_altered[..],
+        3u64,
+        @mutable m0[..],
+        @mutable f0[..],
+        @mutable m4[..],
+        @mutable m6[..]
+    );
+    require_true(!|ft|::report_is_clean(@seal_bad, true) && |ft|::report_denominators_conserved(@seal_bad));
+    require_true(seal_bad.sealed_index_orders_in == 3u64 && seal_bad.sealed_index_orders_preserved == 1u64 && seal_bad.sealed_index_orders_substituted == 2u64);
+    require_true(seal_bad.silent_substitution_violations == 2u64);
+
+    // Merge combines reports and preserves denominator conservation.
+    mutable merged: |ft|::FactTransportAuditReport = seal_ok;
+    |ft|::merge_fact_transport_reports(@mutable merged, @prov_report);
+    require_true(|ft|::report_denominators_conserved(@merged));
+    require_true(|ft|::report_total_facts_in(@merged) == 5u64);
 }
