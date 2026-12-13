@@ -1,6 +1,7 @@
 use bindings_inventory.omg as bi;
 use execution_scheduling.omg as es;
 use file_observations.omg as fo;
+use orchestration_contracts.omg as oc;
 use plan_and_wasm.omg as pw;
 use result_assessment.omg as ra;
 
@@ -669,4 +670,131 @@ public machine test_execution_scheduling_capture_and_psi_adapters()
     require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, false) == |es|::WIN_WALK_ABSENT);
     require_true(|es|::classify_windows_private_walk_step(false, 0u32, true, false, true) == |es|::WIN_WALK_ERR_NOT_REGULAR_FILE);
     require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, true) == |es|::WIN_WALK_CONTINUE);
+}
+
+public machine test_native_psi_and_wasm_orchestration_contracts()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    // 1. Native/Wasm staging (`native.rs::{stage, stage_cohort_entry}`).
+    let wasm_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(true, false, true, true, 77u64, false, false, false, false);
+    require_true(wasm_staged.engine_status == |ra|::ENGINE_OK && wasm_staged.staged_kind == |oc|::STAGED_KIND_WASM);
+    require_true(wasm_staged.can_exit && wasm_staged.has_cohort_entry && wasm_staged.cohort_entry_id == 77u64);
+
+    let native_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, true, true, true, true);
+    require_true(native_staged.engine_status == |ra|::ENGINE_OK && native_staged.staged_kind == |oc|::STAGED_KIND_NATIVE);
+
+    let missing_native: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, false, false, false, 0u64, true, true, true, true);
+    require_true(missing_native.engine_status == |ra|::ENGINE_FAILED);
+
+    let temp_dir_failed: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, false, true, true, true);
+    require_true(temp_dir_failed.engine_status == |ra|::ENGINE_UNAVAILABLE);
+
+    // 2. Native bounded capture budget & outcome assessment (`native.rs::tests`).
+    let budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+        stdout_bytes: 3u64,
+        stderr_bytes: 3u64,
+        combined_output_bytes: 5u64,
+        file_capture_bytes: |es|::TEST_FILE_CAPTURE_BYTES
+    };
+    require_true(|oc|::validate_native_capture_budget(budget, 2u64, 3u64) == |es|::CAPTURE_ERR_NONE);
+    require_true(|oc|::validate_native_capture_budget(budget, 4u64, 0u64) == |es|::CAPTURE_ERR_OUTPUT_OVERFLOW);
+    require_true(|oc|::validate_native_capture_budget(budget, 3u64, 3u64) == |es|::CAPTURE_ERR_AGGREGATE_OVERFLOW);
+
+    let ok_capture: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+        native_staged,
+        true,
+        true,
+        |es|::CAPTURE_ERR_NONE,
+        false,
+        true,
+        |ra|::EXIT_OBS_EXITED,
+        0i32,
+        2u64
+    );
+    require_true(ok_capture.engine_status == |ra|::ENGINE_OK && ok_capture.declared_file_count == 2u64);
+    let file_err_capture: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+        native_staged,
+        true,
+        true,
+        |es|::CAPTURE_ERR_NONE,
+        false,
+        false,
+        |ra|::EXIT_OBS_EXITED,
+        0i32,
+        2u64
+    );
+    require_true(file_err_capture.engine_status == |ra|::ENGINE_INCOMPLETE);
+
+    // 3. Psi artifact preparation, cohort sharing vs reload, and sorted path binary search (`psi.rs`).
+    let shared_spilled: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, true, |ra|::ENGINE_OK, 99u64);
+    require_true(shared_spilled.has_cohort_entry && shared_spilled.cohort_entry_id == 99u64);
+    let resolved_preloaded: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(true, shared_spilled, true, true, false);
+    require_true(resolved_preloaded.engine_status == |ra|::ENGINE_OK && resolved_preloaded.used_shared_preloaded && !resolved_preloaded.reloaded_from_spill);
+    let resolved_reloaded: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(true, shared_spilled, false, false, true);
+    require_true(resolved_reloaded.engine_status == |ra|::ENGINE_OK && !resolved_reloaded.used_shared_preloaded && resolved_reloaded.reloaded_from_spill);
+    let missing_prepared: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(false, shared_spilled, false, false, true);
+    require_true(missing_prepared.engine_status == |ra|::ENGINE_FAILED);
+
+    let sorted_keys: [u64; 4] = [10u64, 25u64, 40u64, 90u64];
+    require_true(|oc|::contains_sorted_path_key(@sorted_keys[..], 25u64));
+    require_true(|oc|::contains_sorted_path_key(@sorted_keys[..], 90u64));
+    require_true(!|oc|::contains_sorted_path_key(@sorted_keys[..], 33u64));
+
+    // 4. Wasmtime discovery precedence (`wasm.rs::discover_wasmtime_with`).
+    let path_flags: [bool; 3] = [false, true, true];
+    let env_ok: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(true, true, @path_flags[..], true);
+    require_true(env_ok.engine_status == |ra|::ENGINE_OK && env_ok.source_kind == |oc|::DISCOVERY_ENV_BIN);
+    // Missing explicit OMEGA_WASMTIME_BIN must fail immediately without falling back to PATH.
+    let env_missing: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(true, false, @path_flags[..], true);
+    require_true(env_missing.engine_status == |ra|::ENGINE_UNAVAILABLE && env_missing.source_kind == |oc|::DISCOVERY_ERR_ENV_MISSING);
+    let path_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @path_flags[..], true);
+    require_true(path_hit.engine_status == |ra|::ENGINE_OK && path_hit.source_kind == |oc|::DISCOVERY_PATH_ENTRY && path_hit.matched_path_index == 1u64);
+    let no_path_flags: [bool; 2] = [false, false];
+    let default_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], true);
+    require_true(default_hit.engine_status == |ra|::ENGINE_OK && default_hit.source_kind == |oc|::DISCOVERY_DEFAULT_PATH);
+    let none_found: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], false);
+    require_true(none_found.engine_status == |ra|::ENGINE_UNAVAILABLE && none_found.source_kind == |oc|::DISCOVERY_ERR_NOT_FOUND);
+
+    // 5. WASI private path validation, invocation flags, and trap reconciliation (`wasm.rs`).
+    let valid_rel: [u8; 12] = "sub/file.txt";
+    require_true(|oc|::validate_wasi_private_relative_path(@valid_rel[..]) == |oc|::WASI_PATH_OK);
+    let abs_path: [u8; 8] = "/etc/foo";
+    require_true(|oc|::validate_wasi_private_relative_path(@abs_path[..]) == |oc|::WASI_PATH_ERR_EMPTY_OR_ABSOLUTE);
+    let escape_path: [u8; 9] = "a/../b.tx";
+    require_true(|oc|::validate_wasi_private_relative_path(@escape_path[..]) == |oc|::WASI_PATH_ERR_ESCAPES_ROOT);
+
+    // Core Wasm module with shared memory flags = 0x03 (min=1, max=2, shared) -> sets threads+shared-memory.
+    let shared_wasm: [u8; 15] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        5u8,
+        1u8,
+        3u8,
+        1u8,
+        2u8,
+        0u8
+    ];
+    let p2_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM32_WASI_P2, false, @shared_wasm[..], true);
+    require_true((p2_flags & |oc|::WASM_FLAG_COMPONENT_MODEL_CLI) != 0u32);
+    require_true((p2_flags & |oc|::WASM_FLAG_WASI_ARGV0) != 0u32);
+    require_true((p2_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) != 0u32);
+    require_true((p2_flags & |oc|::WASM_FLAG_SHARED_MEMORY_THREADS) != 0u32);
+    require_true((p2_flags & |oc|::WASM_FLAG_MEMORY64) == 0u32);
+
+    let wasm64_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM64_WASI, false, @shared_wasm[0..8], false);
+    require_true((wasm64_flags & |oc|::WASM_FLAG_MEMORY64) != 0u32);
+    require_true((wasm64_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) == 0u32);
+
+    let trap_stderr: [u8; 56] = "user\nError: failed to run `t.wasm`\nCaused by:\nwasm trap:";
+    let trap_status: |oc|::WasmObservationStatus = |oc|::reconcile_wasm_observation_status(|ra|::EXIT_OBS_EXITED, 134i32, @trap_stderr[..]);
+    require_true(trap_status.engine_status == |ra|::ENGINE_OK && trap_status.exit_kind == |ra|::EXIT_OBS_WASM_TRAP);
+    require_true(trap_status.stripped_trap_trailer && trap_status.trimmed_stderr_length == 5u64);
 }

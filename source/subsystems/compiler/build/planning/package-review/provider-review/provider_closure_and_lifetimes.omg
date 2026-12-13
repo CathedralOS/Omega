@@ -1,0 +1,558 @@
+// Provider-review closure contracts for boundary callable projection, static
+// shared byte-view result lifetime checks, boundary output dependency matching,
+// structural field domain retention, local argument retention, and indexed
+// installation-reach resolution.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/{crash_and_callables,reference_outputs,structural_data,preparation,projection}.rs` 1:1.
+
+use preparation_and_structural.omg as prep;
+use reference_outputs_and_requirements.omg as ref_out;
+
+// Target context & role tags (`crash_and_callables.rs::boundary_callable`).
+public const TARGET_CONTEXT_INDEPENDENT: u8 = 0u8;
+public const TARGET_CONTEXT_SPECIFIC: u8 = 1u8;
+
+public const CALLABLE_ROLE_BOUNDARY: u8 = 1u8;
+public const CALLABLE_SUPPLY_BOUNDARY: u8 = 1u8;
+public const CHECKED_REACH_NO_BODY: u8 = 0u8;
+public const CRASH_INTERFACE_PUBLISHED_CEILING: u8 = 1u8;
+public const INFERRED_CRASH_UNKNOWN: u8 = 0u8;
+public const WRITE_FRAME_OPAQUE: u8 = 0u8;
+
+// Signature lifetime check status (`crash_and_callables.rs::check_requirement_result_lifetimes`).
+public const SIG_LIFETIME_OK: u8 = 0u8;
+public const SIG_LIFETIME_UNSERVED_EMBEDDED: u8 = 1u8;
+public const SIG_LIFETIME_UNSERVED_FRONTIER: u8 = 2u8;
+public const SIG_LIFETIME_OTHER_ERROR: u8 = 3u8;
+
+// Result lifetime check verdict.
+public const RESULT_LIFETIME_OK: u8 = 0u8;
+public const RESULT_LIFETIME_ERR_MISSING_RESULT: u8 = 1u8;
+public const RESULT_LIFETIME_ERR_MISMATCH: u8 = 2u8;
+public const RESULT_LIFETIME_ERR_UNSERVED: u8 = 3u8;
+
+// Borrowed result leaf kinds & tip shapes (`crash_and_callables.rs::nominal_static_shared_byte_view_groups_match`).
+public const LEAF_KIND_REFERENCE: u8 = 0u8;
+public const LEAF_KIND_VIEW: u8 = 1u8;
+
+public const TIP_SHAPE_OTHER: u8 = 0u8;
+public const TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED: u8 = 1u8;
+public const TIP_SHAPE_BORROWED_BYTE_VIEW_MUTABLE: u8 = 2u8;
+
+public data BoundaryCallableProjection [copy] {
+    target_context: u8;
+    role: u8;
+    supply: u8;
+    checked_service_reach_kind: u8;
+    crash_interface: u8;
+    inferred_crash: u8;
+    write_frame_completeness: u8;
+    unresolved_installation_reach_count: u64;
+    concrete_service_reach_count: u64;
+    checked_may_suspend: bool;
+    checked_may_block: bool;
+    declared_may_suspend: bool;
+    declared_may_block: bool;
+    checked_termination_kind: u8;
+}
+
+public data DeclaredResultLifetimeRow [copy] {
+    input_count: u64;
+    result_count: u64;
+    group_key: u64;
+}
+
+public data StructuralParamSummary [copy] {
+    structural_access: u8;
+    borrowed_leaf_count: u64;
+}
+
+public data BorrowedResultLeafRow [copy] {
+    leaf_kind: u8;
+    tip_shape: u8;
+}
+
+public data ServiceMethodPolicyProjection [copy] {
+    completion_kind: u8;
+    requirement_owner_id: u64;
+    requirement_id: u64;
+    parameter_count: u64;
+    has_result: bool;
+    result_type_id: u64;
+    may_suspend: bool;
+    may_block: bool;
+    admitted_same_stack_bytes: u64;
+    terminates_guarantee: bool;
+    calling_count: u64;
+}
+
+public data OutputDependencyRow [copy] {
+    source_region_id: u64;
+    result_path_key: u64;
+    reference_access: u8;
+}
+
+public data StructuralFieldDomainRow [copy] {
+    field_id: u64;
+    declared_start: u64;
+    declared_count: u64;
+    published_start: u64;
+    published_count: u64;
+}
+
+public data InstallationReachIndexRow [copy] {
+    requirement_id: u64;
+    target_context_id: u64;
+    upper_bound_reach_id: u64;
+}
+
+public data IndexedReachLookupResult [copy] {
+    found: bool;
+    used_target_independent_fallback: bool;
+    upper_bound_reach_id: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Boundary callable & service method policy projection (`crash_and_callables.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `crash_and_callables.rs::boundary_callable`.
+public machine project_boundary_callable_policy(
+    is_installation: bool,
+    declared_reach_count: u64,
+    declared_may_suspend: bool,
+    declared_may_block: bool,
+    termination_kind: u8
+) -> BoundaryCallableProjection {
+    BoundaryCallableProjection {
+        target_context: TARGET_CONTEXT_INDEPENDENT,
+        role: CALLABLE_ROLE_BOUNDARY,
+        supply: CALLABLE_SUPPLY_BOUNDARY,
+        checked_service_reach_kind: CHECKED_REACH_NO_BODY,
+        crash_interface: CRASH_INTERFACE_PUBLISHED_CEILING,
+        inferred_crash: INFERRED_CRASH_UNKNOWN,
+        write_frame_completeness: WRITE_FRAME_OPAQUE,
+        unresolved_installation_reach_count: match is_installation {
+            true -> 1u64,
+            false -> 0u64
+        },
+        concrete_service_reach_count: match is_installation {
+            true -> 0u64,
+            false -> declared_reach_count
+        },
+        checked_may_suspend: false,
+        checked_may_block: false,
+        declared_may_suspend: declared_may_suspend,
+        declared_may_block: declared_may_block,
+        checked_termination_kind: termination_kind
+    }
+}
+
+// Mirrors `crash_and_callables.rs::nominal_static_shared_byte_view_groups_match`.
+public machine nominal_static_shared_byte_view_groups_match(
+    result_is_structural: bool,
+    has_valid_parameter_order: bool,
+    parameter_spelling_count: u64,
+    parameter_order_count: u64,
+    lifetime_param_count: u64,
+    groups: @[DeclaredResultLifetimeRow],
+    structural_params: @[StructuralParamSummary],
+    output_leaves: @[BorrowedResultLeafRow]
+) -> bool {
+    let header_ok: bool = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_param_count >= groups.length
+        && output_leaves.length > 0u64;
+    match !header_ok {
+        true -> false,
+        false ->
+            match !all_groups_input_free_with_results(groups, 0u64) {
+                true -> false,
+                false ->
+                    match !all_params_owned_without_borrows(structural_params, 0u64) {
+                        true -> false,
+                        false -> all_leaves_shared_byte_views(output_leaves, 0u64)
+                    }
+            }
+    }
+
+    machine all_groups_input_free_with_results(
+        rows: @[DeclaredResultLifetimeRow],
+        row_index: u64
+    ) -> bool
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
+            false -> true,
+            true ->
+                match rows[row_index].input_count == 0u64 && rows[row_index].result_count > 0u64 {
+                    true -> all_groups_input_free_with_results(rows, row_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine all_params_owned_without_borrows(
+        params: @[StructuralParamSummary],
+        param_index: u64
+    ) -> bool
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        match param_index < params.length {
+            false -> true,
+            true ->
+                match params[param_index].structural_access == |prep|::STRUCTURAL_ACCESS_OWNED && params[param_index].borrowed_leaf_count == 0u64 {
+                    true -> all_params_owned_without_borrows(params, param_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine all_leaves_shared_byte_views(
+        leaves: @[BorrowedResultLeafRow],
+        leaf_index: u64
+    ) -> bool
+        requires leaf_index <= leaves.length
+        terminates by leaves.length - leaf_index
+    {
+        match leaf_index < leaves.length {
+            false -> true,
+            true ->
+                match leaves[leaf_index].leaf_kind == LEAF_KIND_VIEW && leaves[leaf_index].tip_shape == TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED {
+                    true -> all_leaves_shared_byte_views(leaves, leaf_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Mirrors `crash_and_callables.rs::check_requirement_result_lifetimes`.
+public machine check_requirement_result_lifetimes(
+    group_count: u64,
+    has_result_spelling: bool,
+    signature_lifetime_status: u8,
+    signature_groups_match: bool,
+    retained_fallback_ok: bool,
+    nominal_static_view_ok: bool
+) -> u8 {
+    match group_count == 0u64 {
+        true -> RESULT_LIFETIME_OK,
+        false ->
+            match !has_result_spelling {
+                true -> RESULT_LIFETIME_ERR_MISSING_RESULT,
+                false ->
+                    match signature_lifetime_status == SIG_LIFETIME_OK {
+                        true ->
+                            match signature_groups_match {
+                                true -> RESULT_LIFETIME_OK,
+                                false -> RESULT_LIFETIME_ERR_MISMATCH
+                            },
+                        false ->
+                            match signature_lifetime_status == SIG_LIFETIME_UNSERVED_EMBEDDED || signature_lifetime_status == SIG_LIFETIME_UNSERVED_FRONTIER {
+                                true ->
+                                    match retained_fallback_ok || nominal_static_view_ok {
+                                        true -> RESULT_LIFETIME_OK,
+                                        false -> RESULT_LIFETIME_ERR_UNSERVED
+                                    },
+                                false -> RESULT_LIFETIME_ERR_UNSERVED
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `crash_and_callables.rs::service_method_policy`.
+public machine project_service_method_policy(
+    completion_kind: u8,
+    requirement_owner_id: u64,
+    requirement_id: u64,
+    parameter_count: u64,
+    has_result: bool,
+    result_type_id: u64,
+    may_suspend: bool,
+    may_block: bool,
+    admitted_same_stack_bytes: u64,
+    terminates_guarantee: bool
+) -> ServiceMethodPolicyProjection {
+    ServiceMethodPolicyProjection {
+        completion_kind: completion_kind,
+        requirement_owner_id: requirement_owner_id,
+        requirement_id: requirement_id,
+        parameter_count: parameter_count,
+        has_result: has_result,
+        result_type_id: match has_result {
+            true -> result_type_id,
+            false -> 0u64
+        },
+        may_suspend: may_suspend,
+        may_block: may_block,
+        admitted_same_stack_bytes: admitted_same_stack_bytes,
+        terminates_guarantee: terminates_guarantee,
+        calling_count: 0u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Boundary output dependencies & lifetime retention (`reference_outputs.rs`)
+// ---------------------------------------------------------------------------
+
+machine contains_region_id(
+    admitted_regions: @[u64],
+    region_id: u64,
+    region_index: u64
+) -> bool
+    requires region_index <= admitted_regions.length
+    terminates by admitted_regions.length - region_index
+{
+    match region_index < admitted_regions.length {
+        false -> false,
+        true ->
+            match admitted_regions[region_index] == region_id {
+                true -> true,
+                false -> contains_region_id(admitted_regions, region_id, region_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `reference_outputs.rs::{signature_root_env, boundary_output_dependencies}`:
+// checks that every output dependency references an admitted input region and
+// maps its reference access into a valid structural borrow access.
+public machine verify_boundary_output_dependencies(
+    admitted_input_regions: @[u64],
+    output_dependencies: @[OutputDependencyRow],
+    structural_accesses_out: @mutable [u8]
+) -> bool
+    requires output_dependencies.length <= structural_accesses_out.length
+{
+    verify_step(admitted_input_regions, output_dependencies, structural_accesses_out, 0u64)
+
+    machine verify_step(
+        admitted: @[u64],
+        dependencies: @[OutputDependencyRow],
+        accesses_out: @mutable [u8],
+        dependency_index: u64
+    ) -> bool
+        requires dependencies.length <= accesses_out.length
+        requires dependency_index <= dependencies.length
+        terminates by dependencies.length - dependency_index
+    {
+        match dependency_index < dependencies.length {
+            false -> true,
+            true -> {
+                let row: OutputDependencyRow = dependencies[dependency_index];
+                match !contains_region_id(admitted, row.source_region_id, 0u64) {
+                    true -> false,
+                    false -> {
+                        accesses_out[dependency_index] = |ref_out|::structural_access_from_reference_access(row.reference_access);
+                        verify_step(admitted, dependencies, accesses_out, dependency_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Structural field domain retention & local argument retention (`structural_data.rs`, `preparation.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `structural_data.rs::field_domains_retained`: verifies that every
+// structural field's published domain list matches its expanded declared domains.
+public machine verify_structural_field_domains_retained(
+    fields: @[StructuralFieldDomainRow],
+    declared_domain_pool: @[u64],
+    published_domain_pool: @[u64]
+) -> bool {
+    check_field(fields, declared_domain_pool, published_domain_pool, 0u64)
+
+    machine check_field(
+        field_rows: @[StructuralFieldDomainRow],
+        declared_pool: @[u64],
+        published_pool: @[u64],
+        field_index: u64
+    ) -> bool
+        requires field_index <= field_rows.length
+        terminates by field_rows.length - field_index
+    {
+        match field_index < field_rows.length {
+            false -> true,
+            true -> {
+                let field_row: StructuralFieldDomainRow = field_rows[field_index];
+                let declared_in_bounds: bool = field_row.declared_start <= declared_pool.length && field_row.declared_count <= declared_pool.length - field_row.declared_start;
+                let published_in_bounds: bool = field_row.published_start <= published_pool.length && field_row.published_count <= published_pool.length - field_row.published_start;
+                match !declared_in_bounds || !published_in_bounds {
+                    true -> false,
+                    false -> {
+                        let declared_end: u64 = field_row.declared_start + field_row.declared_count;
+                        let published_end: u64 = field_row.published_start + field_row.published_count;
+                        let matched: bool = |prep|::published_domains_match_declared(
+                            @declared_pool[field_row.declared_start..declared_end],
+                            field_row.declared_count,
+                            @published_pool[field_row.published_start..published_end],
+                            field_row.published_count
+                        );
+                        match matched {
+                            true -> check_field(field_rows, declared_pool, published_pool, field_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `preparation.rs::all_local_arguments_retained`: checks every local
+// generic/const/type argument identity appears in the sorted retained table.
+public machine verify_all_local_arguments_retained(
+    local_arguments: @[u64],
+    sorted_retained_arguments: @[u64]
+) -> bool {
+    check_argument(local_arguments, sorted_retained_arguments, 0u64)
+
+    machine binary_contains(
+        sorted_table: @[u64],
+        target_id: u64,
+        low: u64,
+        high: u64
+    ) -> bool
+        requires low <= high && high <= sorted_table.length
+        terminates by high - low
+    {
+        match low < high {
+            false -> false,
+            true -> {
+                let midpoint: u64 = low + (high - low) / 2u64;
+                let value: u64 = sorted_table[midpoint];
+                match value == target_id {
+                    true -> true,
+                    false ->
+                        match value < target_id {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_contains(sorted_table, target_id, next_low, high),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match midpoint - low < high - low {
+                                    true -> binary_contains(sorted_table, target_id, low, midpoint),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_argument(
+        arguments: @[u64],
+        retained: @[u64],
+        argument_index: u64
+    ) -> bool
+        requires argument_index <= arguments.length
+        terminates by arguments.length - argument_index
+    {
+        match argument_index < arguments.length {
+            false -> true,
+            true ->
+                match binary_contains(retained, arguments[argument_index], 0u64, retained.length) {
+                    true -> check_argument(arguments, retained, argument_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Indexed installation reach lookup with target-independent fallback (`projection.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `projection.rs::resolve_indexed_installation_reach`:
+// looks up `(requirement_id, target_context_id)` in a sorted index; if not
+// found and `target_context_id != 0`, falls back to `(requirement_id, 0)`.
+public machine resolve_indexed_installation_reach(
+    sorted_index: @[InstallationReachIndexRow],
+    requirement_id: u64,
+    target_context_id: u64
+) -> IndexedReachLookupResult {
+    let exact_pos: u64 = find_exact(sorted_index, requirement_id, target_context_id, 0u64, sorted_index.length);
+    match exact_pos < sorted_index.length {
+        true ->
+            IndexedReachLookupResult {
+                found: true,
+                used_target_independent_fallback: false,
+                upper_bound_reach_id: sorted_index[exact_pos].upper_bound_reach_id
+            },
+        false ->
+            match target_context_id != 0u64 {
+                true -> {
+                    let fallback_pos: u64 = find_exact(sorted_index, requirement_id, 0u64, 0u64, sorted_index.length);
+                    match fallback_pos < sorted_index.length {
+                        true ->
+                            IndexedReachLookupResult {
+                                found: true,
+                                used_target_independent_fallback: true,
+                                upper_bound_reach_id: sorted_index[fallback_pos].upper_bound_reach_id
+                            },
+                        false -> IndexedReachLookupResult {
+                                found: false,
+                                used_target_independent_fallback: false,
+                                upper_bound_reach_id: 0u64
+                            }
+                    }
+                },
+                false -> IndexedReachLookupResult {
+                        found: false,
+                        used_target_independent_fallback: false,
+                        upper_bound_reach_id: 0u64
+                    }
+            }
+    }
+
+    machine row_less_than_key(
+        row: InstallationReachIndexRow,
+        req_id: u64,
+        ctx_id: u64
+    ) -> bool {
+        row.requirement_id < req_id || (row.requirement_id == req_id && row.target_context_id < ctx_id)
+    }
+
+    machine find_exact(
+        rows: @[InstallationReachIndexRow],
+        req_id: u64,
+        ctx_id: u64,
+        low: u64,
+        high: u64
+    ) -> u64
+        requires low <= high && high <= rows.length
+        ensures result <= rows.length
+        terminates by high - low
+    {
+        match low < high {
+            false -> rows.length,
+            true -> {
+                let midpoint: u64 = low + (high - low) / 2u64;
+                let row: InstallationReachIndexRow = rows[midpoint];
+                match row.requirement_id == req_id && row.target_context_id == ctx_id {
+                    true -> midpoint,
+                    false ->
+                        match row_less_than_key(row, req_id, ctx_id) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high - next_low < high - low {
+                                    true -> find_exact(rows, req_id, ctx_id, next_low, high),
+                                    false -> rows.length
+                                }
+                            },
+                            false ->
+                                match midpoint - low < high - low {
+                                    true -> find_exact(rows, req_id, ctx_id, low, midpoint),
+                                    false -> rows.length
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

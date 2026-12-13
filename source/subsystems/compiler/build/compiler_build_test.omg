@@ -1,0 +1,108 @@
+// Root integration tests for `source/subsystems/compiler/build/` (`compiler_build`)
+// verifying wiring across project-build, model, settings, publication, build-time,
+// planning, package-review, provider-review, and registered-tests.
+
+use compiler_build.omg as root_build;
+use {compiler_project_build}/project_build.omg;
+use {compiler_build_model}/contracts.omg as model_contracts;
+use {product_publication}/output.omg as pub_output;
+use {build_time_evaluation}/scalars.omg as build_scalars;
+use {build_planning}/observations.omg as plan_obs;
+use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
+use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
+use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
+use {build_registered_tests_observations}/result_assessment.omg as test_ra;
+
+public trait CompilerBuildRootTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_root_build_admission_and_project_build_wiring()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    mutable product_state: |pub_output|::CompletedProductState;
+    product_state.product_kind = 0u8;
+
+    let ok_admission: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
+        |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
+        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        product_state
+    );
+    require_true(ok_admission.status == |root_build|::ROOT_BUILD_READY);
+    require_true(ok_admission.measurement_current && ok_admission.rollback_empty);
+    require_true(ok_admission.elf_explicit_count == 0u64);
+    require_true(ok_admission.build_time_status == |build_scalars|::SCALAR_OK && ok_admission.can_retain_psi);
+
+    // Negative twin: outdated usage schema version refuses at measurement gate.
+    let bad_schema: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
+        0u32,
+        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        product_state
+    );
+    require_true(bad_schema.status == |root_build|::ROOT_BUILD_ERR_MEASUREMENT && !bad_schema.rollback_empty);
+
+    // Negative twin: missing providers refuses at build-time supply gate.
+    let missing_providers: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
+        |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
+        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
+        false,
+        2u64,
+        0u64,
+        0u64,
+        product_state
+    );
+    require_true(missing_providers.status == |root_build|::ROOT_BUILD_ERR_BUILD_TIME);
+
+    // Project-build wiring check.
+    let grants: |project_build|::PlanningServiceGrants = |root_build|::default_project_build_grants();
+    require_true(grants.has_query_service && grants.has_dependency_service && grants.has_provider_service);
+    let empty_inputs: |project_build|::PackageCompilationInputsSummary = |root_build|::project_build_empty_inputs();
+    require_true(!empty_inputs.has_root_package_name && empty_inputs.source_inputs_digest == 0u64);
+}
+
+public machine test_root_planning_review_and_registered_tests_wiring()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    let exit_zero: |plan_obs|::ProcessExitObservation = |root_build|::planning_exit_observation_exited(0i32);
+    let exit_code_opt: |plan_obs|::OptI32 = |plan_obs|::exit_obs_code(exit_zero);
+    require_true(exit_code_opt.some && exit_code_opt.value == 0i32);
+
+    let sources: [|pkg_closure|::ToolchainSourceCoordinate; 2] = [
+        |pkg_closure|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 3u64, source_digest: 42u64 },
+        |pkg_closure|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 1u64, source_digest: 84u64 }
+    ];
+    require_true(|root_build|::package_review_lookup_toolchain_source(@sources[..], 2u64, 1u64) == 1u64);
+    require_true(|root_build|::package_review_lookup_toolchain_source(@sources[..], 9u64, 1u64) == 2u64);
+
+    let proj: |prov_closure|::BoundaryCallableProjection = |root_build|::provider_review_boundary_projection(true, 3u64, false, true, 1u8);
+    require_true(proj.unresolved_installation_reach_count == 1u64 && proj.concrete_service_reach_count == 0u64);
+
+    let staged_native: |test_orch|::StagedTestOutcome = |root_build|::registered_test_stage_decision(false, true, true, true, true, true, true);
+    require_true(staged_native.engine_status == |test_ra|::ENGINE_OK && staged_native.staged_kind == |test_orch|::STAGED_KIND_NATIVE && staged_native.can_exit);
+    let staged_missing: |test_orch|::StagedTestOutcome = |root_build|::registered_test_stage_decision(false, false, false, true, true, true, true);
+    require_true(staged_missing.engine_status == |test_ra|::ENGINE_FAILED);
+}

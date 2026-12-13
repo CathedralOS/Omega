@@ -1,0 +1,368 @@
+// Unit tests for `source/subsystems/source/source.omg` (1:1 twin of
+// `source-rust/subsystems/source/source.rs` plus facade integration tests
+// across lexer, format, rewrite, complexity, and analysis).
+
+use source.omg as src;
+use format/format.omg as fmt;
+use rewrite/rules.omg as rw_rules;
+use rewrite/transaction.omg as rw_txn;
+use complexity/work_algebra.omg as cx_work;
+use analysis/model.omg as an_model;
+use analysis/timings.omg as an_timings;
+
+public data SourceTestWorkspace {
+    source_workspace: |src|::SourceWorkspace;
+    deep_buffer: [u8; 4200];
+    format_output: [u8; 512];
+}
+
+public trait SourceFacadeTests {
+    machine run(
+        workspace: @mutable SourceTestWorkspace
+    )
+        crashes? Trap;
+}
+
+public data SourceFacadeTestFn = machine(workspace: @mutable SourceTestWorkspace) crashes? Trap;
+
+public machine with_source_workspace<const Test: SourceFacadeTestFn>()
+    crashes? Trap
+{
+    mutable workspace: SourceTestWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {
+    }
+    machine failed()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
+        true -> false,
+        false -> compare_at(left, right, 0u64)
+    }
+
+    machine compare_at(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length
+        requires byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_at(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine contains_substring(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    match needle.length == 0u64 {
+        true -> true,
+        false ->
+            match needle.length > haystack.length {
+                true -> false,
+                false -> search_from(haystack, needle, 0u64, haystack.length - needle.length)
+            }
+    }
+
+    machine matches_here(
+        text: @[u8],
+        pattern: @[u8],
+        start_offset: u64,
+        pattern_index: u64
+    ) -> bool
+        requires start_offset <= text.length
+        requires pattern.length <= text.length - start_offset
+        requires pattern_index <= pattern.length
+        terminates by pattern.length - pattern_index
+    {
+        transition pattern_index < pattern.length {
+            true ->
+                match text[start_offset + pattern_index] == pattern[pattern_index] {
+                    true -> matches_here(text, pattern, start_offset, pattern_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+
+    machine search_from(
+        text: @[u8],
+        pattern: @[u8],
+        start_offset: u64,
+        max_start: u64
+    ) -> bool
+        requires pattern.length <= text.length
+        requires max_start == text.length - pattern.length
+        requires start_offset <= max_start
+        terminates by max_start - start_offset
+    {
+        match matches_here(text, pattern, start_offset, 0u64) {
+            true -> true,
+            false ->
+                match start_offset < max_start {
+                    true -> search_from(text, pattern, start_offset + 1u64, max_start),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine write_slice(
+    destination: @mutable [u8],
+    cursor: u64,
+    chunk: @[u8]
+) -> u64
+    requires cursor <= destination.length
+    requires chunk.length <= destination.length - cursor
+    ensures result == cursor + chunk.length
+{
+    copy_loop(destination, cursor, chunk, 0u64)
+
+    machine copy_loop(
+        target: @mutable [u8],
+        base_offset: u64,
+        source_chunk: @[u8],
+        chunk_index: u64
+    ) -> u64
+        requires base_offset <= target.length
+        requires source_chunk.length <= target.length - base_offset
+        requires chunk_index <= source_chunk.length
+        ensures result == base_offset + source_chunk.length
+        terminates by source_chunk.length - chunk_index
+    {
+        match chunk_index < source_chunk.length {
+            true -> {
+                target [base_offset + chunk_index] = source_chunk[chunk_index];
+                copy_loop(target, base_offset, source_chunk, chunk_index + 1u64)
+            },
+            false -> base_offset + source_chunk.length
+        }
+    }
+}
+
+machine write_repeated_byte(
+    destination: @mutable [u8],
+    cursor: u64,
+    repeated_byte: u8,
+    repeat_count: u64
+) -> u64
+    requires cursor <= destination.length
+    requires repeat_count <= destination.length - cursor
+    ensures result == cursor + repeat_count
+{
+    fill_loop(destination, cursor, repeated_byte, repeat_count, 0u64)
+
+    machine fill_loop(
+        target: @mutable [u8],
+        base_offset: u64,
+        fill_byte: u8,
+        total_count: u64,
+        written_count: u64
+    ) -> u64
+        requires base_offset <= target.length
+        requires total_count <= target.length - base_offset
+        requires written_count <= total_count
+        ensures result == base_offset + total_count
+        terminates by total_count - written_count
+    {
+        match written_count < total_count {
+            true -> {
+                target [base_offset + written_count] = fill_byte;
+                fill_loop(target, base_offset, fill_byte, total_count, written_count + 1u64)
+            },
+            false -> base_offset + total_count
+        }
+    }
+}
+
+// Mirrors `source.rs::tests::parse_file_handles_deep_types_expressions_and_diagnostics_on_one_mib_stack`:
+// 1,000-level nested `[u8]` AND 1,000-level nested `(1)` in one source file pass;
+// 1,030-level nested `[u8]` fails cleanly with `"nesting is too deep"` and exact byte span.
+public machine test_parse_deep_nesting_accepted_and_rejected(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    let prefix_one: [u8; 20] = "data Boxed { value: ";
+    let type_leaf: [u8; 2] = "u8";
+    let middle_decl: [u8; 18] = " }\nconst X: u64 = ";
+    let expr_leaf: [u8; 1] = "1";
+    let suffix_decl: [u8; 2] = ";\n";
+
+    let cursor_after_prefix: u64 = write_slice(@mutable workspace.deep_buffer[..], 0u64, @prefix_one[..]);
+    let cursor_after_lbrack: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], cursor_after_prefix, 91u8, 1000u64);
+    let cursor_after_type: u64 = write_slice(@mutable workspace.deep_buffer[..], cursor_after_lbrack, @type_leaf[..]);
+    let cursor_after_rbrack: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], cursor_after_type, 93u8, 1000u64);
+    let cursor_after_mid: u64 = write_slice(@mutable workspace.deep_buffer[..], cursor_after_rbrack, @middle_decl[..]);
+    let cursor_after_lparen: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], cursor_after_mid, 40u8, 1000u64);
+    let cursor_after_expr: u64 = write_slice(@mutable workspace.deep_buffer[..], cursor_after_lparen, @expr_leaf[..]);
+    let cursor_after_rparen: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], cursor_after_expr, 41u8, 1000u64);
+    let accepted_length: u64 = write_slice(@mutable workspace.deep_buffer[..], cursor_after_rparen, @suffix_decl[..]);
+
+    let accepted_outcome: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@workspace.deep_buffer[0..accepted_length], @mutable workspace.source_workspace);
+    require_true(accepted_outcome.ok);
+    require_true(accepted_outcome.status == |src|::PARSE_OK);
+    // Outer `{` plus 1,000 nested `[` equals depth 1,001 <= 1,024.
+    require_true(accepted_outcome.max_depth == 1001u64);
+
+    // Now test 1,030-level nested type -> must be rejected with nesting diagnostic.
+    let rejected_prefix: [u8; 22] = "data TooDeep { value: ";
+    let rejected_suffix: [u8; 3] = " }\n";
+    let rej_cursor_one: u64 = write_slice(@mutable workspace.deep_buffer[..], 0u64, @rejected_prefix[..]);
+    let rej_cursor_two: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], rej_cursor_one, 91u8, 1030u64);
+    let rej_cursor_three: u64 = write_slice(@mutable workspace.deep_buffer[..], rej_cursor_two, @type_leaf[..]);
+    let rej_cursor_four: u64 = write_repeated_byte(@mutable workspace.deep_buffer[..], rej_cursor_three, 93u8, 1030u64);
+    let rejected_length: u64 = write_slice(@mutable workspace.deep_buffer[..], rej_cursor_four, @rejected_suffix[..]);
+
+    let rejected_outcome: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@workspace.deep_buffer[0..rejected_length], @mutable workspace.source_workspace);
+    require_true(!rejected_outcome.ok);
+    require_true(rejected_outcome.status == |src|::PARSE_ERR_NESTING_TOO_DEEP);
+    require_true(rejected_outcome.line == 1u64);
+    // Outer `{` takes depth 1, first 1023 `[` reach depth 1024, 1024th `[` (offset 22 + 1023 = 1045) fails.
+    require_true(rejected_outcome.span_start == 1045u64);
+    require_true(rejected_outcome.span_end == 1046u64);
+
+    let fake_path: [u8; 12] = "too_deep.omg";
+    let diag_len: u64 = |src|::format_parse_diagnostic(@fake_path[..], rejected_outcome, @mutable workspace.source_workspace.diagnostic_buffer[..]);
+    let needle_nesting: [u8; 19] = "nesting is too deep";
+    require_true(contains_substring(@workspace.source_workspace.diagnostic_buffer[0..diag_len], @needle_nesting[..]));
+}
+
+// Positive and negative UTF-8 validation, line/column spans, and diagnostic formatting.
+public machine test_utf8_validation_and_diagnostic_formatting(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    // Valid multi-byte UTF-8 inside a comment on line 2.
+    let valid_source: [u8; 42] = "const A: u64 = 1;\n// ok\nconst B: u64 = 2;\n";
+    let valid_utf8: |src|::Utf8ValidationOutcome = |src|::validate_utf8_span(@valid_source[..]);
+    require_true(valid_utf8.ok && valid_utf8.valid_up_to == 42u64 && valid_utf8.error_length == 0u64);
+
+    let valid_parse: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@valid_source[..], @mutable workspace.source_workspace);
+    require_true(valid_parse.ok && valid_parse.status == |src|::PARSE_OK);
+
+    // Invalid UTF-8 byte (0xFF) on line 2, column 4 (offset 6 in "ab\ncde\xFFz").
+    let bad_bytes: [u8; 8] = [97u8, 98u8, 10u8, 99u8, 100u8, 101u8, 255u8, 122u8];
+    let bad_utf8: |src|::Utf8ValidationOutcome = |src|::validate_utf8_span(@bad_bytes[..]);
+    require_true(!bad_utf8.ok && bad_utf8.valid_up_to == 6u64 && bad_utf8.error_length == 1u64);
+
+    let bad_parse: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@bad_bytes[..], @mutable workspace.source_workspace);
+    require_true(!bad_parse.ok);
+    require_true(bad_parse.status == |src|::PARSE_ERR_INVALID_UTF8);
+    require_true(bad_parse.line == 2u64 && bad_parse.column == 4u64);
+    require_true(bad_parse.span_start == 6u64 && bad_parse.span_end == 7u64);
+
+    let sample_path: [u8; 7] = "bad.omg";
+    let diag_len: u64 = |src|::format_parse_diagnostic(@sample_path[..], bad_parse, @mutable workspace.source_workspace.diagnostic_buffer[..]);
+    let expected_diag: [u8; 39] = "bad.omg:2:4: invalid UTF-8 (bytes 6..7)";
+    require_true(bytes_equal(@workspace.source_workspace.diagnostic_buffer[0..diag_len], @expected_diag[..]));
+
+    // Overlong 2-byte UTF-8 sequence (0xC0 0xAF) and surrogate (0xED 0xA0 0x80) must fail closed.
+    let overlong_bytes: [u8; 2] = [192u8, 175u8];
+    require_true(!|src|::validate_utf8_span(@overlong_bytes[..]).ok);
+    let surrogate_bytes: [u8; 3] = [237u8, 160u8, 128u8];
+    require_true(!|src|::validate_utf8_span(@surrogate_bytes[..]).ok);
+    // Valid 4-byte UTF-8 codepoint (U+1F600: F0 9F 98 80).
+    let valid_four_byte: [u8; 4] = [240u8, 159u8, 152u8, 128u8];
+    require_true(|src|::validate_utf8_span(@valid_four_byte[..]).ok);
+}
+
+// Negative syntax twins: mismatched delimiter, unclosed delimiter, unterminated string/comment, lex error.
+public machine test_syntax_error_refusals(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    let mismatched_src: [u8; 21] = "machine m(a: u64] {}\n";
+    let mismatched_out: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@mismatched_src[..], @mutable workspace.source_workspace);
+    require_true(!mismatched_out.ok && mismatched_out.status == |src|::PARSE_ERR_MISMATCHED_DELIMITER);
+
+    let unclosed_src: [u8; 16] = "data Foo { a: u8";
+    let unclosed_out: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@unclosed_src[..], @mutable workspace.source_workspace);
+    require_true(!unclosed_out.ok && unclosed_out.status == |src|::PARSE_ERR_UNCLOSED_DELIMITER);
+
+    let unmatched_src: [u8; 12] = "const X = 1)";
+    let unmatched_out: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@unmatched_src[..], @mutable workspace.source_workspace);
+    require_true(!unmatched_out.ok && unmatched_out.status == |src|::PARSE_ERR_UNMATCHED_CLOSER);
+
+    let unterminated_str: [u8; 16] = "const S = \"oops\n";
+    let str_out: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@unterminated_str[..], @mutable workspace.source_workspace);
+    require_true(!str_out.ok && str_out.status == |src|::PARSE_ERR_UNTERMINATED_STRING);
+
+    let unterminated_cmt: [u8; 17] = "/* outer /* inner";
+    let cmt_out: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@unterminated_cmt[..], @mutable workspace.source_workspace);
+    require_true(!cmt_out.ok && cmt_out.status == |src|::PARSE_ERR_UNTERMINATED_COMMENT);
+}
+
+// Facade integration across format, rewrite, complexity, and analysis inside `omega_source`.
+public machine test_source_subsystem_facade_integration(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    // 1. Format facade.
+    let unformatted: [u8; 28] = "machine ok(  ) -> u64 { 1 }\n";
+    let format_res: |fmt|::FormatResult = |src|::format_source_text(@unformatted[..], @mutable workspace.source_workspace, @mutable workspace.format_output[..]);
+    require_true(format_res.ok && format_res.out_len > 0u64);
+    require_true(|src|::default_format_rules().indent_width == 4u64);
+
+    // 2. Rewrite rules, token scanning, and transaction path validation facade.
+    let rule_name: [u8; 22] = "redundant-call-markers";
+    require_true(|src|::lookup_rewrite_rule(@rule_name[..]) == |rw_rules|::RULE_REDUNDANT_CALL_MARKERS);
+    let unknown_rule: [u8; 7] = "unknown";
+    require_true(|src|::lookup_rewrite_rule(@unknown_rule[..]) == |rw_rules|::RULE_UNKNOWN);
+    require_true(|src|::scan_rewrite_tokens(@unformatted[..], @mutable workspace.source_workspace));
+    require_true(workspace.source_workspace.rewrite_tokens.token_count > 0u64);
+
+    let good_target: [u8; 12] = "src/main.omg";
+    require_true(|src|::validate_rewrite_target_path(@good_target[..]) == |rw_txn|::TXN_OK);
+    let bad_target: [u8; 3] = "a\nb";
+    require_true(|src|::validate_rewrite_target_path(@bad_target[..]) != |rw_txn|::TXN_OK);
+
+    // 3. Complexity budget & review facade.
+    require_true(|src|::compare_complexity_budget(10u64, 20u64) == |cx_work|::BUDGET_COVERED);
+    require_true(|src|::compare_complexity_budget(25u64, 20u64) == |cx_work|::BUDGET_ABOVE_NOT_ESTABLISHED);
+    let baseline: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let higher: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 14u64 };
+    require_true(|src|::review_complexity_report(higher, baseline, true) == |cx_work|::REVIEW_CEILING_INCREASED);
+    require_true(|src|::review_complexity_report(baseline, baseline, true) == |cx_work|::REVIEW_UNCHANGED);
+
+    // 4. Analysis model & timings facade.
+    let default_cfg: |an_model|::Config = |src|::default_analysis_config();
+    require_true(|src|::validate_analysis_config(default_cfg) == |an_model|::CONFIG_OK);
+    let timings: |an_timings|::Timings = |src|::default_analysis_timings();
+    require_true(timings.layout.calls == 0u64 && timings.report.elapsed_nanos == 0u64);
+}
