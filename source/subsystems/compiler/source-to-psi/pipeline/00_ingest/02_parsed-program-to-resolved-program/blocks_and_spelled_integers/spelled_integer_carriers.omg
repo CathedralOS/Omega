@@ -151,53 +151,91 @@ machine keys_strictly_ascending(
     }
 }
 
-machine insert_into_sorted_prefix(
+machine sift_down_keys(
     keys: @mutable [u32],
-    position: u64,
-    value: u32
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    terminates by position
+    requires heap_len <= keys.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition position == 0u64 || position >= keys.length {
-        true ->
-            match position < keys.length {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < keys.length {
                 true -> {
-                    keys[position] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < keys.length && keys[right_child] > keys[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < keys.length && keys[largest_child] > keys[root_index] {
+                        true -> {
+                            let tmp: u32 = keys[root_index];
+                            keys[root_index] = keys[largest_child];
+                            keys[largest_child] = tmp;
+                            sift_down_keys(keys, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                }
-            },
-        false -> {
-            let previous_position: u64 = position - 1u64;
-            let previous_value: u32 = keys[previous_position];
-            match previous_value > value {
-                true -> {
-                    keys[position] = previous_value;
-                    insert_into_sorted_prefix(keys, previous_position, value)
-                },
-                false -> {
-                    keys[position] = value;
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine insertion_sort_keys(
+machine build_keys_heap(
     keys: @mutable [u32],
     limit: u64,
-    current_position: u64
+    remaining: u64
 )
-    requires current_position <= limit && limit <= keys.length
-    terminates by limit - current_position
+    requires limit <= keys.length && remaining <= limit
+    terminates by remaining
 {
-    transition current_position >= limit {
+    transition remaining > 0u64 {
         true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_keys(keys, limit, node_index, limit);
+            build_keys_heap(keys, limit, node_index)
         },
+        false -> {}
+    }
+}
+
+machine extract_keys_heap(
+    keys: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= keys.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_key: u32 = keys[0u64];
+            keys[0u64] = keys[last_index];
+            keys[last_index] = top_key;
+            sift_down_keys(keys, last_index, 0u64, last_index);
+            extract_keys_heap(keys, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_keys_heapsort(
+    keys: @mutable [u32],
+    limit: u64
+)
+    requires limit <= keys.length
+{
+    match limit <= 1u64 {
+        true -> {},
         false -> {
-            let current_value: u32 = keys[current_position];
-            insert_into_sorted_prefix(keys, current_position, current_value);
-            insertion_sort_keys(keys, limit, current_position + 1u64)
+            build_keys_heap(keys, limit, limit / 2u64);
+            extract_keys_heap(keys, limit)
         }
     }
 }
@@ -247,7 +285,7 @@ public machine sort_and_deduplicate_carrier_keys(
             transition keys_strictly_ascending(@keys[..], limit, 1u64) {
                 true -> limit,
                 false -> {
-                    insertion_sort_keys(keys, limit, 1u64);
+                    sort_keys_heapsort(keys, limit);
                     let first_value: u32 = keys[0u64];
                     compact_sorted_unique_keys(keys, limit, 1u64, 1u64, first_value)
                 }

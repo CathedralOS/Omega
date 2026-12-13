@@ -97,50 +97,95 @@ machine seh_is_strictly_sorted(
     }
 }
 
-machine seh_insert_into_prefix(
+machine seh_sift_down(
     set: @mutable SortedExpressionHandles,
-    j: u64,
-    key: ExprHandleKey
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires j < SEH_MAX_KEYS
+    requires heap_len <= SEH_MAX_KEYS && root_index < heap_len
     reaches none
-    terminates by j
+    terminates by steps_remaining
 {
-    transition j > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let prev: ExprHandleKey = set.keys[j - 1u64];
-            transition ehk_lt(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition left_child < heap_len && left_child < SEH_MAX_KEYS {
                 true -> {
-                    set.keys[j] = prev;
-                    seh_insert_into_prefix(set, j - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < SEH_MAX_KEYS && ehk_lt(set.keys[left_child], set.keys[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition largest_child < heap_len && largest_child < SEH_MAX_KEYS && ehk_lt(set.keys[root_index], set.keys[largest_child]) {
+                        true -> {
+                            let tmp: ExprHandleKey = set.keys[root_index];
+                            set.keys[root_index] = set.keys[largest_child];
+                            set.keys[largest_child] = tmp;
+                            seh_sift_down(set, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        _ -> {}
+                    }
                 },
-                _ -> {
-                    set.keys[j] = key;
-                }
+                _ -> {}
             }
         },
-        _ -> {
-            set.keys[0u64] = key;
-        }
+        _ -> {}
     }
 }
 
-machine seh_insertion_sort(
+machine seh_build_heap(
     set: @mutable SortedExpressionHandles,
-    i: u64,
+    len: u64,
+    remaining: u64
+)
+    requires len <= SEH_MAX_KEYS && remaining <= len
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            seh_sift_down(set, len, node_index, len);
+            seh_build_heap(set, len, node_index)
+        },
+        _ -> {}
+    }
+}
+
+machine seh_extract_heap(
+    set: @mutable SortedExpressionHandles,
+    heap_len: u64
+)
+    requires heap_len <= SEH_MAX_KEYS
+    reaches none
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_key: ExprHandleKey = set.keys[0u64];
+            set.keys[0u64] = set.keys[last_index];
+            set.keys[last_index] = top_key;
+            seh_sift_down(set, last_index, 0u64, last_index);
+            seh_extract_heap(set, last_index)
+        },
+        _ -> {}
+    }
+}
+
+machine seh_heapsort(
+    set: @mutable SortedExpressionHandles,
     len: u64
 )
-    requires len <= SEH_MAX_KEYS && i <= len
+    requires len <= SEH_MAX_KEYS
     reaches none
-    terminates by len - i
 {
-    transition i < len {
-        true -> {
-            let key: ExprHandleKey = set.keys[i];
-            seh_insert_into_prefix(set, i, key);
-            seh_insertion_sort(set, i + 1u64, len)
-        },
+    transition len <= 1u64 {
+        true -> {},
         _ -> {
+            seh_build_heap(set, len, len / 2u64);
+            seh_extract_heap(set, len)
         }
     }
 }
@@ -183,17 +228,15 @@ public machine seh_finalize(
     transition len > 1u64 && len <= SEH_MAX_KEYS {
         true -> {
             transition seh_is_strictly_sorted(set, 0u64, len) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
-                    seh_insertion_sort(set, 1u64, len);
+                    seh_heapsort(set, len);
                     let unique_len: u64 = seh_dedup_sorted(set, 1u64, 1u64, len);
                     set.len = unique_len;
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
