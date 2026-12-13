@@ -310,8 +310,7 @@ machine OmegaScalarCompiler::membership_domain(@mutable self, source: @[u8], val
         }
     }
     machine scoped(owner: i32, item: OmegaRelativeSpan) {
-        return self.unit_declaration(source, self.parser.sources.unit_at(item.start),
-            self.declaration_unit(OmegaDeclarationKind::Data, owner), item.start, item.end, OmegaDeclarationKind::Domain);
+        return self.attached_domain(source, owner, item.start, item.end);
     }
 }
 

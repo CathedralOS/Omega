@@ -13,3 +13,25 @@ predicate	refuse	2	0	Key = Token
 protected	refuse	2	0	Key = Token
 indexed	refuse	2	0	Key = Token
 duplicate	refuse	2	0	Key = Token
+attached-alias	exit	42
+attached-direct	exit	42
+attached-duplicate	refuse	2	0	Key = Token
+attached-indexed	refuse	2	0	Key = Token
+attached-late	exit	42
+attached-marker	refuse	1	0	Second { value
+attached-predicate	refuse	2	0	Key = Token
+attached-private	refuse	2	0	Key = Token
+attached-protected	refuse	2	0	Key = Token
+attached-scalar	refuse	2	0	Key = Token
+attached-wrong	refuse	2	0	Key = Token
+attached-shadow	refuse	2	0	Key = Token
+attached-unknown	refuse	2	0	Key = Token
+ambiguous-scope	refuse	2	0	Key = Token
+excess-scope	refuse	2	0	Key = Token
+missing-scope	refuse	2	0	Key = Token
+local-scope	refuse	2	0	Key = Token
+one-scope	exit	42
+space-scope	exit	42
+alternate	exit	42
+wrong-declaration	refuse	2	0	Key = Token
+attached-lexer	exit	42

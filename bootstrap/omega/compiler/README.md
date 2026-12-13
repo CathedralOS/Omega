@@ -536,6 +536,10 @@ can name a specific record in the declaring file. For example, the
 uses `StripWorkerSlot in |strip_state|::StripSlotMemory` with an imported
 slot type. The marker and record must both resolve to the declarations in
 [strip_pool_state.omg](../../../source/library/system/strip_pool_state.omg).
+The longer spelling `|strip_state|::StripWorkerSlot::StripSlotMemory`
+selects the same marker. The parser keeps the boundaries of the carrier
+and its member across comments and nested type arguments. The selected
+record must match both the argument and the marker's declared carrier.
 The [marker controls](../../../tests/fixtures/bootstrap/compiler_cases/record_markers/cases.tsv)
 check this identity without establishing membership for a value. An access
 policy or predicate still requires its own checks.

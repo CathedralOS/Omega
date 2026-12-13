@@ -609,6 +609,10 @@ data OmegaTypeReferenceSyntax {
 data OmegaTypeDomainSyntax {
     previous: i32;
     name: OmegaRelativeSpan;
+    // Boundaries around :: for one attached member, including any trivia.
+    // A bare or file-selected name has carrier_end = 0. Deeper paths use -1.
+    carrier_end: i32;
+    member_start: i32;
     application: i32;
 }
 
@@ -1558,6 +1562,8 @@ data OmegaNestedTypeFrame {
     constraint_depth: i32;
     domain_name_start: i32;
     domain_name_end: i32;
+    domain_carrier_end: i32;
+    domain_member_start: i32;
     last_domain: i32;
     array_first: i32;
     array_frame_count: i32;
@@ -1838,6 +1844,8 @@ data OmegaParser {
     type_constraint_depth: i32;
     type_domain_name_start: i32;
     type_domain_name_end: i32;
+    type_domain_carrier_end: i32;
+    type_domain_member_start: i32;
     type_last_domain: i32;
     type_root: i32;
     type_array_frame_count: i32;
