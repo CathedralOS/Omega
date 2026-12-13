@@ -129,7 +129,7 @@ mod tests {
         fs::write(&file, b"binary").unwrap();
         fs::write(root.join("outside"), b"other").unwrap();
         let report = "published native output to build/cli\n";
-        let parse = |text| application::published_executable(&root, &build, text);
+        let parse = |text: &str| application::published_executable(&root, &build, text);
         assert_eq!(parse(report).unwrap(), file.canonicalize().unwrap());
         assert!(parse(&report.repeat(2)).is_err());
         assert!(parse("published native output to build/../outside\n").is_err());
