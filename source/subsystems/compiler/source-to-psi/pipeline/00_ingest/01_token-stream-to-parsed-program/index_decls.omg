@@ -48,7 +48,6 @@ machine scan_one_variant(
             k_after == |lex|::TOK_SEMI -> emit_v(ts, n_idx, p_idx + 1, tag_val, 0, 0, prog),
             k_after == |lex|::TOK_CASE || k_after == |lex|::TOK_HASH || k_after == |lex|::TOK_RBRACE -> emit_v(ts, n_idx, p_idx, tag_val, 0, 0, prog),
             k_after == |lex|::TOK_LPAREN -> do_paren(src, ts, n_idx, p_idx + 1, tag_val, first_f, prog),
-            k_after == |lex|::TOK_LBRACE -> do_brace(ts, n_idx, p_idx + 1, tag_val, first_f, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, p_idx))
         }
     }
@@ -65,23 +64,6 @@ machine scan_one_variant(
         terminates?
     {
         let vp: |icor|::VariantPayloadRes = |ilay|::scan_variant_paren_fields(src, ts, start_i, prog);
-        transition vp.next_tok > start_i {
-            true -> emit_v(ts, n_idx, vp.next_tok, tag_val, first_f, vp.field_count, prog),
-            _ -> 0
-        }
-    }
-    machine do_brace(
-        ts: @|lex|::TokenStream,
-        n_idx: u64,
-        start_i: u64,
-        tag_val: u8,
-        first_f: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires n_idx < 4094
-        terminates?
-    {
-        let vp: |icor|::VariantPayloadRes = |ityp|::scan_variant_brace_fields(ts, start_i, prog);
         transition vp.next_tok > start_i {
             true -> emit_v(ts, n_idx, vp.next_tok, tag_val, first_f, vp.field_count, prog),
             _ -> 0

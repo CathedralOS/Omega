@@ -101,47 +101,6 @@ public machine scan_one_paren_field(
     }
 }
 
-public machine scan_variant_brace_fields(
-    ts: @|lex|::TokenStream,
-    i: u64,
-    prog: @mutable |pops|::ProgramArena
-) -> |icor|::VariantPayloadRes {
-    walk(ts, i, 0, prog)
-
-    machine walk(
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        fc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> |icor|::VariantPayloadRes
-        requires fc <= 32
-        terminates by 32u64 - fc
-    {
-        let k: u16 = |icor|::tok_kind(ts, cur);
-        transition {
-            k == |lex|::TOK_RBRACE && cur < 4094 && |icor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI ->
-                |icor|::VariantPayloadRes { next_tok: cur + 2, field_count: fc },
-            k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> |icor|::VariantPayloadRes { next_tok: cur + 1, field_count: fc },
-            cur <= ts.count && cur < 4092 && fc < 32 -> {
-                let next_i: u64 = |icor|::scan_one_brace_field(ts, cur, prog);
-                match next_i > cur {
-                    true -> walk(ts, next_i, fc + 1, prog),
-                    _ -> |icor|::VariantPayloadRes { next_tok: 0, field_count: 0 }
-                }
-            },
-            _ -> err_vb(prog, |icor|::tok_start(ts, cur))
-        }
-    }
-
-    machine err_vb(
-        prog: @mutable |pops|::ProgramArena,
-        pos: u64
-    ) -> |icor|::VariantPayloadRes {
-        _ = |arena|::fail_program(prog, pos);
-        |icor|::VariantPayloadRes { next_tok: 0, field_count: 0 }
-    }
-}
-
 // Standalone acyclic helper for scanning one generic binder inside `<...>`.
 public machine scan_one_gparam(
     src: @[u8],

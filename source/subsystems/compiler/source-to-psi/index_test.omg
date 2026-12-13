@@ -862,6 +862,23 @@ machine index_optional_data_semicolons(
     require_true(!|index|::scan_file("data Bad { case A(x: u8) B }", ts, prog));
 }
 
+machine index_case_payload_syntax(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Payload declarations use parentheses. Braces still construct a case.
+    let src: @[u8] = "data Packet { case Empty; case Item(value: u8); } machine make() -> Packet { Packet::Item { value: 1 } }";
+    require_true(|index|::scan_file(src, ts, prog) && prog.decl_count == 2 && prog.variant_count == 2);
+    require_true(prog.variants[2].field_count == 1 && prog.members[1].type_len == 2);
+    require_true(!|index|::scan_file("data Bad { case A { x: u8 } }", ts, prog) && prog.err_pos == 18);
+    require_true(!|index|::scan_file("data Bad { case A {}; }", ts, prog));
+    require_true(!|index|::scan_file("data Bad { case A { x: u8; y: u16; }; }", ts, prog));
+}
+
 machine index_file(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
