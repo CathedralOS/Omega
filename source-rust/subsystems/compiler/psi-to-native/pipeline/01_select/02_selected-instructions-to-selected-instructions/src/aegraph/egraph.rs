@@ -1251,19 +1251,23 @@ impl AeGraph {
         let target = self.find(target_class);
         let canon = node.canonicalize(|c| self.find(c));
 
+        // O(1) fast path: during saturation most rewrites rediscover an e-node
+        // already present in `target`, so skip the O(V+E) acyclicity DFS.
+        let hash = canon.fast_hash();
+        let existing = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes);
+        let existing_class =
+            existing.map(|existing_node| self.find(self.node_class[existing_node.0 as usize]));
+        if existing_class == Some(target) {
+            return false;
+        }
+
         // Guard acyclicity: no child of `canon` may reach `target` (single multi-source DFS).
         let (children, arity) = canon.children();
         if arity > 0 && self.any_reaches_target(&children[..arity], target) {
             return false;
         }
 
-        let hash = canon.fast_hash();
-        let existing = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes);
-        if let Some(existing_node) = existing {
-            let existing_class = self.find(self.node_class[existing_node.0 as usize]);
-            if existing_class == target {
-                return false;
-            }
+        if let Some(existing_class) = existing_class {
             if !self.has_shared_actions {
                 return self.union_acyclic(target, existing_class);
             }
@@ -1981,5 +1985,30 @@ mod tests {
         nodes.set(1, ENodeId(99));
         nodes.truncate(3);
         assert_eq!(nodes.as_slice(), &[ENodeId(10), ENodeId(99), ENodeId(30)]);
+    }
+
+    #[test]
+    fn add_equivalent_skips_dfs_for_existing_member_and_preserves_cycle_guard() {
+        let mut graph = AeGraph::with_capacity(8);
+        let input = graph.add(ENode::External(VirtualRegisterId(1)));
+        let zero = graph.add(ENode::Const(0));
+        let sum = graph.add(ENode::Add(input, zero));
+        let other = graph.add(ENode::External(VirtualRegisterId(2)));
+
+        // Re-adding an already-present canonical node to its own class must return
+        // false in O(1) without advancing `reach_epoch` (no acyclicity DFS).
+        let epoch_before = graph.reach_epoch;
+        assert!(!graph.add_equivalent(sum, ENode::Add(zero, input)));
+        assert_eq!(graph.reach_epoch, epoch_before);
+
+        // Adding a node that already exists in another class (`sum`) whose child
+        // reaches `target` (`input`) must still be rejected without merging.
+        assert!(!graph.add_equivalent(input, ENode::Add(input, zero)));
+        assert_ne!(graph.find(input), graph.find(sum));
+
+        // Adding an existing node from an acyclic sibling class (`sum`) into an
+        // unrelated class (`other`) must still merge the two classes.
+        assert!(graph.add_equivalent(other, ENode::Add(input, zero)));
+        assert_eq!(graph.find(other), graph.find(sum));
     }
 }

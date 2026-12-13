@@ -14,18 +14,18 @@ public const BK_CMP_ZERO: u8 = 5u8;
 public const BK_CMP_IMM: u8 = 6u8;
 
 public data BridgeInst [copy] {
-    id: u32;
-    kind: u8;
-    op0: u32;
-    op1: u32;
-    op2: u32;
-    dst: u32;
-    use_count: u8;
-    has_dst: bool;
     cmp_imm: u64;
     implicit_use_mask: u64;
     implicit_def_mask: u64;
     clobber_mask: u64;
+    id: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    dst: u32;
+    kind: u8;
+    use_count: u8;
+    has_dst: bool;
     is_eligible_pure: bool;
 }
 
