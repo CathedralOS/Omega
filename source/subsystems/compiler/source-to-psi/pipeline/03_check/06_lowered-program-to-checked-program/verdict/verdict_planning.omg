@@ -215,30 +215,108 @@ public machine reduce_affine_outcomes(
     reduce_affine_loop(outcomes, notes, 0u64, 0u64, 0u64, 0u64)
 }
 
-machine insert_desc_by_blocks(
+machine witness_task_precedes(
+    left: WitnessTask,
+    right: WitnessTask
+) -> bool {
+    left.blocks > right.blocks || (left.blocks == right.blocks && left.input_index < right.input_index)
+}
+
+machine sift_down_witness_tasks(
     buf: @mutable [WitnessTask],
-    pos: u64,
-    task: WitnessTask
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_length <= buf.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    transition pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0] = task;
-        },
-        _ -> {
-            let prev: u64 = pos - 1u64;
-            let prev_task: WitnessTask = buf[prev];
-            transition prev_task.blocks < task.blocks {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev_task;
-                    insert_desc_by_blocks(buf, prev, task)
-                },
-                _ -> {
-                    buf[pos] = task;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match witness_task_precedes(buf[root_index], buf[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
+                        true ->
+                            match witness_task_precedes(buf[largest_with_left], buf[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: WitnessTask = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_witness_tasks(buf, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_witness_tasks_heap(
+    buf: @mutable [WitnessTask],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= buf.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_witness_tasks(buf, heap_length, root_index, 64u64);
+            build_witness_tasks_heap(buf, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_witness_tasks_heap(
+    buf: @mutable [WitnessTask],
+    heap_length: u64
+)
+    requires heap_length <= buf.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_task: WitnessTask = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_task;
+            sift_down_witness_tasks(buf, last_index, 0u64, 64u64);
+            extract_witness_tasks_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_witness_tasks_heapsort(
+    buf: @mutable [WitnessTask],
+    task_count: u64
+)
+    requires task_count <= buf.length
+{
+    match task_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_witness_tasks_heap(buf, task_count, task_count / 2u64);
+            extract_witness_tasks_heap(buf, task_count);
         }
     }
 }
@@ -252,6 +330,7 @@ machine bucket_witnesses_loop(
     large_count: u64
 ) -> ScheduleCounts
     requires i <= block_counts.length, small_count <= small.length, large_count <= large.length
+    ensures result.small_count <= small.length, result.large_count <= large.length
     terminates by block_counts.length - i
 {
     transition i < block_counts.length {
@@ -262,7 +341,7 @@ machine bucket_witnesses_loop(
                 true -> {
                     transition large_count < large.length {
                         true -> {
-                            insert_desc_by_blocks(large, large_count, task);
+                            large[large_count] = task;
                             bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count, large_count + 1u64)
                         },
                         _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
@@ -271,7 +350,7 @@ machine bucket_witnesses_loop(
                 _ -> {
                     transition small_count < small.length {
                         true -> {
-                            insert_desc_by_blocks(small, small_count, task);
+                            small[small_count] = task;
                             bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count + 1u64, large_count)
                         },
                         _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
@@ -290,7 +369,10 @@ public machine schedule_witness_buckets(
     small: @mutable [WitnessTask],
     large: @mutable [WitnessTask]
 ) -> ScheduleCounts {
-    bucket_witnesses_loop(block_counts, small, large, 0u64, 0u64, 0u64)
+    let counts: ScheduleCounts = bucket_witnesses_loop(block_counts, small, large, 0u64, 0u64, 0u64);
+    sort_witness_tasks_heapsort(small, counts.small_count);
+    sort_witness_tasks_heapsort(large, counts.large_count);
+    counts
 }
 
 machine template_lt(
@@ -460,47 +542,101 @@ machine bsearch_sorted_u64(
     }
 }
 
-machine insert_sorted_u64(
-    pos: u64,
-    value: u64,
-    buf: @mutable [u64]
+machine sift_down_u64(
+    buf: @mutable [u64],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_length <= buf.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = value;
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match value < prev {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_sorted_u64(pos - 1u64, value, buf)
-                },
-                false -> {
-                    buf[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
+                        true ->
+                            match buf[largest_with_left] < buf[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_u64(buf, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_prefix(
-    slot_index: u64,
-    count: u64,
-    buf: @mutable [u64]
+machine build_u64_heap(
+    buf: @mutable [u64],
+    heap_length: u64,
+    next_root: u64
 )
-    requires slot_index <= count && count <= buf.length
-    terminates by count - slot_index
+    requires heap_length <= buf.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match slot_index >= count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: u64 = buf[slot_index];
-            insert_sorted_u64(slot_index, value, buf);
-            sort_u64_prefix(slot_index + 1u64, count, buf)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(buf, heap_length, root_index, 64u64);
+            build_u64_heap(buf, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    buf: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= buf.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_value: u64 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_value;
+            sift_down_u64(buf, last_index, 0u64, 64u64);
+            extract_u64_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    buf: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= buf.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(buf, value_count, value_count / 2u64);
+            extract_u64_heap(buf, value_count);
         }
     }
 }
@@ -512,47 +648,101 @@ machine spanned_cand_precedes(
     left.span_key < right.span_key || (left.span_key == right.span_key && left.branch_index < right.branch_index)
 }
 
-machine insert_sorted_spanned_cand(
-    pos: u64,
-    value: SpannedCandidateRow,
-    buf: @mutable [SpannedCandidateRow]
+machine sift_down_spanned_cands(
+    buf: @mutable [SpannedCandidateRow],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_length <= buf.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = value;
-        },
-        false -> {
-            let prev: SpannedCandidateRow = buf[pos - 1u64];
-            match spanned_cand_precedes(value, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_sorted_spanned_cand(pos - 1u64, value, buf)
-                },
-                false -> {
-                    buf[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match spanned_cand_precedes(buf[root_index], buf[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
+                        true ->
+                            match spanned_cand_precedes(buf[largest_with_left], buf[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: SpannedCandidateRow = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_spanned_cands(buf, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_spanned_cands(
-    slot_index: u64,
-    count: u64,
-    buf: @mutable [SpannedCandidateRow]
+machine build_spanned_cands_heap(
+    buf: @mutable [SpannedCandidateRow],
+    heap_length: u64,
+    next_root: u64
 )
-    requires slot_index <= count && count <= buf.length
-    terminates by count - slot_index
+    requires heap_length <= buf.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match slot_index >= count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: SpannedCandidateRow = buf[slot_index];
-            insert_sorted_spanned_cand(slot_index, value, buf);
-            sort_spanned_cands(slot_index + 1u64, count, buf)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_spanned_cands(buf, heap_length, root_index, 64u64);
+            build_spanned_cands_heap(buf, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_spanned_cands_heap(
+    buf: @mutable [SpannedCandidateRow],
+    heap_length: u64
+)
+    requires heap_length <= buf.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_row: SpannedCandidateRow = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_row;
+            sift_down_spanned_cands(buf, last_index, 0u64, 64u64);
+            extract_spanned_cands_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_spanned_cands_heapsort(
+    buf: @mutable [SpannedCandidateRow],
+    candidate_count: u64
+)
+    requires candidate_count <= buf.length
+{
+    match candidate_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_spanned_cands_heap(buf, candidate_count, candidate_count / 2u64);
+            extract_spanned_cands_heap(buf, candidate_count);
         }
     }
 }
@@ -795,7 +985,7 @@ public machine select_impossible_authored_arms(
                 true -> 0u64,
                 false -> {
                     match counts.reachable_count > 1u64 {
-                        true -> sort_u64_prefix(1u64, counts.reachable_count, reachable_spans),
+                        true -> sort_u64_heapsort(reachable_spans, counts.reachable_count),
                         false -> {}
                     };
                     clear_keep_flags(0u64, branch_count, keep_flags);
@@ -811,7 +1001,7 @@ public machine select_impossible_authored_arms(
                         keep_flags
                     );
                     match spanned_count > 1u64 {
-                        true -> sort_spanned_cands(1u64, spanned_count, spanned_cands),
+                        true -> sort_spanned_cands_heapsort(spanned_cands, spanned_count),
                         false -> {}
                     };
                     mark_earliest_spanned_keepers(0u64, spanned_count, spanned_cands, branch_count, keep_flags);

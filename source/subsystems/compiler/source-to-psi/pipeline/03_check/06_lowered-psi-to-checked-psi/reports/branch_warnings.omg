@@ -150,57 +150,101 @@ public machine resolve_point(
     }
 }
 
-machine insert_sorted_point_step(
+machine sift_down_points(
     points: @mutable [PointRefutation],
-    cur: u64,
-    key: PointRefutation
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    terminates by cur
+    requires heap_length <= points.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match cur > 0u64 && cur < points.length {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: PointRefutation = points[cur - 1u64];
-            match point_less(key.point, prev.point) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < points.length {
+                false -> {},
                 true -> {
-                    points[cur] = prev;
-                    insert_sorted_point_step(points, cur - 1u64, key)
-                },
-                false -> {
-                    points[cur] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match point_less(points[root_index].point, points[left_child].point) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < points.length {
+                        true ->
+                            match point_less(points[largest_with_left].point, points[right_child].point) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: PointRefutation = points[root_index];
+                            points[root_index] = points[largest_index];
+                            points[largest_index] = saved_root;
+                            sift_down_points(points, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        false ->
-            match cur < points.length {
-                true -> {
-                    points[cur] = key;
-                },
-                false -> {
-                }
-            }
+        }
     }
 }
 
-machine sort_points_step(
+machine build_points_heap(
     points: @mutable [PointRefutation],
-    len: u64,
-    idx: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires idx >= 1u64
-    requires idx <= points.length
-    terminates by points.length - idx
+    requires heap_length <= points.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match idx < len && idx < points.length {
-        true -> {
-            let key: PointRefutation = points[idx];
-            match point_less(key.point, points[idx - 1u64].point) {
-                true -> insert_sorted_point_step(points, idx, key),
-                false -> {
-                }
-            };
-            sort_points_step(points, len, idx + 1u64)
-        },
+    match next_root == 0u64 {
+        true -> {},
         false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_points(points, heap_length, root_index, 64u64);
+            build_points_heap(points, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_points_heap(
+    points: @mutable [PointRefutation],
+    heap_length: u64
+)
+    requires heap_length <= points.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_point: PointRefutation = points[0u64];
+            points[0u64] = points[last_index];
+            points[last_index] = top_point;
+            sift_down_points(points, last_index, 0u64, 64u64);
+            extract_points_heap(points, last_index)
+        }
+    }
+}
+
+machine sort_points_heapsort(
+    points: @mutable [PointRefutation],
+    point_count: u64
+)
+    requires point_count <= points.length
+{
+    match point_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_points_heap(points, point_count, point_count / 2u64);
+            extract_points_heap(points, point_count);
         }
     }
 }
@@ -297,13 +341,11 @@ public machine prepare_query_points(
             match raw_len <= 1u64 {
                 true -> raw_len,
                 false -> {
-                    match out.length > 1u64 {
-                        true -> {
-                            sort_points_step(out, raw_len, 1u64);
-                        },
-                        false -> {
-                        }
+                    let sort_len: u64 = match raw_len <= out.length {
+                        true -> raw_len,
+                        false -> out.length
                     };
+                    sort_points_heapsort(out, sort_len);
                     dedup_points_step(out, raw_len, 0u64, 0u64)
                 }
             }
@@ -388,8 +430,7 @@ machine clear_bools_step(
             buf[idx] = false;
             clear_bools_step(buf, len, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

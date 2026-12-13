@@ -41,48 +41,101 @@ machine row_precedes(
     left.key < right.key || (left.key == right.key && left.fact_index < right.fact_index)
 }
 
-machine insert_sorted_row(
-    pos: u64,
-    value: FloatIntKeyRow,
-    rows: @mutable [FloatIntKeyRow]
+machine sift_down_key_rows(
+    rows: @mutable [FloatIntKeyRow],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < rows.length
-    terminates by pos
+    requires heap_length <= rows.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = value;
-        },
-        false -> {
-            let prev: FloatIntKeyRow = rows[pos - 1u64];
-            match row_precedes(value, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[pos] = prev;
-                    insert_sorted_row(pos - 1u64, value, rows)
-                },
-                false -> {
-                    rows[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match row_precedes(rows[root_index], rows[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
+                        true ->
+                            match row_precedes(rows[largest_with_left], rows[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: FloatIntKeyRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_key_rows(rows, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_key_rows(
-    row_index: u64,
-    row_count: u64,
-    rows: @mutable [FloatIntKeyRow]
+machine build_key_rows_heap(
+    rows: @mutable [FloatIntKeyRow],
+    heap_length: u64,
+    next_root: u64
 )
-    requires row_index <= row_count
-    requires row_count <= rows.length
-    terminates by row_count - row_index
+    requires heap_length <= rows.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match row_index >= row_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: FloatIntKeyRow = rows[row_index];
-            insert_sorted_row(row_index, value, rows);
-            sort_key_rows(row_index + 1u64, row_count, rows)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_key_rows(rows, heap_length, root_index, 64u64);
+            build_key_rows_heap(rows, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_key_rows_heap(
+    rows: @mutable [FloatIntKeyRow],
+    heap_length: u64
+)
+    requires heap_length <= rows.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_row: FloatIntKeyRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_key_rows(rows, last_index, 0u64, 64u64);
+            extract_key_rows_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_key_rows_heapsort(
+    rows: @mutable [FloatIntKeyRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_key_rows_heap(rows, row_count, row_count / 2u64);
+            extract_key_rows_heap(rows, row_count);
         }
     }
 }
@@ -130,7 +183,7 @@ public machine compact_earliest_key_rows(
     match row_count <= 1u64 {
         true -> row_count,
         false -> {
-            sort_key_rows(1u64, row_count, rows);
+            sort_key_rows_heapsort(rows, row_count);
             dedup_earliest_key_rows(0u64, row_count, 0u64, rows)
         }
     }
